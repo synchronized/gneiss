@@ -16,7 +16,7 @@ struct material_source {
 /** CPU 材质持有解码时确定的纹理版本；空槽位为空指针。 */
 struct material {
   material_parameters parameters;
-  std::array<version_ref, 5> textures;
+  std::array<snapshot<texture>, 5> textures;
 };
 /** 向已登记 Serialization 基础类型的可写注册表添加材质 Schema 和两种 Loader。
  * 首个冲突或注册失败时返回错误。宿主完成其余登记后冻结注册表。 */

@@ -21,12 +21,15 @@ async::task<result<meta::any>> load_material(load_context context) {
     if (id.is_nil())
       continue;
     const auto found = std::ranges::find(context.required, id, &loaded_version::id);
-    if (found == context.required.end() || !(*found)->value.try_cast<texture>())
+    if (found == context.required.end())
       co_return error::dependency_failed;
-    output.textures[i] = *found;
+    output.textures[i] = snapshot<texture>::from(*found);
+    if (!output.textures[i])
+      co_return error::dependency_failed;
   }
   for (const auto& dependency : context.required)
-    if (std::ranges::find(output.textures, dependency) == output.textures.end())
+    if (std::ranges::none_of(source->textures,
+                             [&](const auto& ref) { return ref.id() == dependency->id; }))
       co_return error::dependency_failed;
   co_return meta::any::make<material>(context.type.registry(), std::move(output));
 }

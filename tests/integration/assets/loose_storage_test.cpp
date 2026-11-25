@@ -171,16 +171,15 @@ void builtin_loading(const fs::path& source, const fs::path& output,
   auto registry = asset::create_builtin_loader_registry();
   check(storage && registry, "生产资产注册失败");
   asset::manager manager{std::move(*storage), *registry};
-  const auto version = wait(manager.load_async(*id), *files);
-  check(version.ok(), "生产材质解码失败");
-  check(wait(stop_manager(manager), *files), "生产 Loader 未排空");
-  const auto* mat = (*version)->value.try_cast<asset::material>();
+  auto resident = wait(manager.load_async<asset::material>(*id), *files);
+  check(resident.ok(), "生产材质解码失败");
+  const auto mat = resident->acquire();
   check(mat && mat->parameters.metallic == 0.25F && mat->parameters.color[1] == 0 &&
             mat->parameters.roughness == 1 && mat->textures[0] && mat->textures[1] &&
             !mat->textures[2] && mat->textures[0] == mat->textures[3] && !mat->textures[4],
         "材质参数、空槽或重复槽绑定错误");
-  const auto* black = mat->textures[0]->value.try_cast<asset::texture>();
-  const auto* mips = mat->textures[1]->value.try_cast<asset::texture>();
+  const auto black = mat->textures[0];
+  const auto mips = mat->textures[1];
   check(black && !black->transfer && black->levels.size() == 1 && black->levels[0].width == 1 &&
             black->levels[0].height == 1 &&
             black->levels[0].pixels ==
@@ -190,6 +189,22 @@ void builtin_loading(const fs::path& source, const fs::path& output,
             mips->levels[0].width == 2 && mips->levels[0].pixels == image.levels[0].pixels &&
             mips->levels[1].pixels == image.levels[1].pixels,
         "KTX2 Mip 或传递函数错误");
+  check(wait(manager.load_async<asset::material>(*png), *files).error() == error::invalid_argument,
+        "接受错误类型的驻留");
+  {
+    auto texture = wait(manager.load_async<asset::texture>(*png), *files);
+    check(texture && texture->acquire() == black, "纹理驻留未复用材质解码时的版本");
+    auto copy = *texture;
+    *texture = {};
+    manager.collect_garbage();
+    check(wait(manager.load_async<asset::texture>(*png), *files)->acquire() == copy.acquire(),
+          "仍有驻留时驱逐了纹理");
+  }
+  manager.collect_garbage();
+  auto reloaded = wait(manager.load_async<asset::texture>(*png), *files);
+  check(reloaded && reloaded->acquire() != black && black->levels[0].pixels[3] == std::byte{255},
+        "最后一个驻留释放后未驱逐，或破坏了固定快照");
+  check(wait(stop_manager(manager), *files), "生产 Loader 未排空");
   write(png_path, "invalid PNG");
   check(tooling::build_loose_assets(source, output).ok(), "无法发布损坏纹理夹具");
   auto broken = wait(asset::loose_storage::open_async(files, "res://"), *files);
