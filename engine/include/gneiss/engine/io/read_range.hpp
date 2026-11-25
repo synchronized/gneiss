@@ -13,4 +13,7 @@ namespace gneiss::io {
  * 在该线程销毁等待者会撤销其等待。宿主须继续分发并按服务约定关闭。 */
 [[nodiscard]] GNEISS_FILES_API async::task<result<files::bytes>>
 read_range_async(std::shared_ptr<files::service> service, std::string uri, files::range range);
+/** 一次完整读取，遵循相同的所属线程与取消约定，字节上限由文件服务控制。 */
+[[nodiscard]] GNEISS_FILES_API async::task<result<files::bytes>>
+read_all_async(std::shared_ptr<files::service> service, std::string uri);
 } // namespace gneiss::io

@@ -3,6 +3,7 @@
 
 if(GNEISS_TASK_THREADS AND NOT EMSCRIPTEN)
   add_executable(gneiss_async_range_test range_test.cpp)
+  target_include_directories(gneiss_async_range_test PRIVATE "${PROJECT_SOURCE_DIR}/tests")
   target_link_libraries(gneiss_async_range_test PRIVATE gneiss_files)
   target_compile_features(gneiss_async_range_test PRIVATE cxx_std_20)
   gneiss_target_compile_warnings(gneiss_async_range_test)

@@ -4,6 +4,7 @@
 #include "assetc_application.hpp"
 #include <gneiss/tooling/build/asset_build.hpp>
 #include <gneiss/tooling/build/ktx2_probe.hpp>
+#include <gneiss/tooling/build/loose_build.hpp>
 #include <gneiss/tooling/build/runtime_texture_probe.hpp>
 #include <gneiss/tooling/import/asset_sidecar.hpp>
 #include <gneiss/tooling/import/asset_writer.hpp>
@@ -23,6 +24,7 @@ void print_usage() {
   std::cerr << "用法：\n"
                "  gneiss_assetc register <material.material.json|texture.png|texture.ktx2>\n"
                "  gneiss_assetc scan <source-directory>\n"
+               "  gneiss_assetc build-loose <source-directory> --output <directory>\n"
                "  gneiss_assetc inspect <source.gltf|source.glb>\n"
                "  gneiss_assetc inspect <mesh.gneiss-mesh>\n"
                "  gneiss_assetc inspect <texture.ktx2>\n"
@@ -85,6 +87,16 @@ int inspect_ktx2(const std::filesystem::path& path) {
 } // namespace
 
 int gneiss::host::run(int argc, char** argv) { // NOLINT(bugprone-exception-escape)
+  if (argc == 5 && std::string_view{argv[1]} == "build-loose" &&
+      std::string_view{argv[3]} == "--output") {
+    const auto built = tooling::build_loose_assets(argv[2], argv[4]);
+    if (!built) {
+      std::cerr << built.error() << '\n';
+      return 1;
+    }
+    std::cout << "构建索引已发布：" << built->path() << '\n';
+    return 0;
+  }
   if (argc == 3 && std::string_view{argv[1]} == "register") {
     const auto result = tooling::register_asset_source(std::filesystem::path{argv[2]});
     if (result) {
@@ -97,8 +109,8 @@ int gneiss::host::run(int argc, char** argv) { // NOLINT(bugprone-exception-esca
   if (argc == 3 && std::string_view{argv[1]} == "scan") {
     const auto result = tooling::scan_asset_sources(std::filesystem::path{argv[2]});
     if (result) {
-      for (const auto& [id, path] : *result) {
-        const auto utf8 = path.generic_u8string();
+      for (const auto& [id, source] : *result) {
+        const auto utf8 = source.path.generic_u8string();
         std::cout << id.string() << '\t' << std::string(utf8.begin(), utf8.end()) << '\n';
       }
       return 0;

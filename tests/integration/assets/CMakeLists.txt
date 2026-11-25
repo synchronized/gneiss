@@ -69,6 +69,16 @@ endif()
 if(NOT GNEISS_TASK_THREADS OR EMSCRIPTEN)
   return()
 endif()
+if(TARGET gneiss_tooling)
+  add_executable(gneiss_loose_storage_test loose_storage_test.cpp)
+  set_target_properties(gneiss_loose_storage_test PROPERTIES FOLDER "Tests")
+  target_include_directories(gneiss_loose_storage_test PRIVATE "${PROJECT_SOURCE_DIR}/tests")
+  target_link_libraries(gneiss_loose_storage_test PRIVATE gneiss_tooling)
+  gneiss_target_compile_warnings(gneiss_loose_storage_test)
+  gneiss_target_output_directories(gneiss_loose_storage_test)
+  add_test(NAME gneiss.assets.loose-publication COMMAND gneiss_loose_storage_test "${CMAKE_CURRENT_BINARY_DIR}")
+  set_tests_properties(gneiss.assets.loose-publication PROPERTIES TIMEOUT 30 LABELS "cpu;integration")
+endif()
 # 使用正式资源注册入口，验证 CPU 描述与保活契约；不创建 GPU 设备。
 add_executable(gneiss_asset_material_test material_description_test.cpp
   "${PROJECT_SOURCE_DIR}/engine/src/function/asset/detail/asset_decode.cpp"

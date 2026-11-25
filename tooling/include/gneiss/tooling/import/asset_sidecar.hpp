@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include <gneiss/engine/core/base/guid.hpp>
+#include <gneiss/engine/asset/loose_registry.hpp>
 
 #include <filesystem>
 #include <gneiss/engine/core/base/result.hpp>
@@ -16,7 +16,11 @@ namespace gneiss::tooling {
 [[nodiscard]] result<guid, std::string> register_asset_source(const std::filesystem::path& source);
 
 /** 一次扫描生成的身份到源文件映射，路径相对于传入目录。结果独立持有所有值。 */
-using asset_source_map = std::map<guid, std::filesystem::path>;
+struct asset_source {
+  std::filesystem::path path;
+  asset::loose_encoding encoding;
+};
+using asset_source_map = std::map<guid, asset_source>;
 
 /** 扫描材质、纹理和相邻 Sidecar，遇到身份冲突、缺失或格式错误时返回诊断。 */
 [[nodiscard]] result<asset_source_map, std::string>

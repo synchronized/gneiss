@@ -16,6 +16,27 @@ Runtime Mesh 优先使用二进制；Mesh、Material 与 Texture 描述使用严
 缺失的 Sidecar、重复身份、未知 Sidecar 类型或不支持的版本时报告错误。首版材质和纹理的
 `settings` 为空对象，`sub_assets` 为空数组。登记与扫描只处理身份，资源内容由对应的导入器验证。
 
+## Loose 构建与按版本读取
+
+运行 `gneiss_assetc build-loose <源目录> --output <构建目录>`。输出目录需支持同卷硬链接。
+每个非空源文件以原编码保存为一个完整载荷，材质 JSON、PNG、KTX2 分别记录各自的编码。
+这一步校验 Sidecar 和存储格式，材质解释与纹理解码由后续消费者负责。
+
+工具按资产 GUID 排序生成二进制索引。索引和载荷都位于 `objects/<小写 SHA-256>`。
+已有同名对象先验证长度和摘要。最后一次同卷重命名替换 `manifest.json`；此前失败时仍可打开上一次构建。
+并行发布的可见版本由最后一次成功替换决定。历史对象留在磁盘，失败构建也可能留下无索引引用的对象。
+
+磁盘索引以四字节 `GNLR`、32 位版本 1 和 32 位记录数开头。每条记录依次写入资产 GUID、稳定类型 GUID、
+32 位 Schema、32 位编码、64 位载荷字节数与 32 字节 SHA-256。整数按小端编码，GUID 按标准字节顺序保存。
+当前 Schema 为 1，编码 1、2、3 依次对应材质 JSON、PNG、KTX2。重复或无序的身份、未知类型或 Schema、
+错误长度均会使打开索引失败。
+
+将构建目录挂载到文件服务后，`co_await asset::loose_storage::open_async(files, "res://")`
+读取 Manifest 并校验索引。`storage.open(id)` 按 GUID 取得 Reader，`co_await reader.read_async()`
+返回通过长度和摘要校验的原始字节。Reader 可以在索引释放后使用，已经取得的惰性任务也可以在 Reader
+释放后启动。再次发布后，旧 Reader 继续定位原版本。对象被删除时返回 `not_found`，返回字节的大小
+或摘要不符时返回 `io`。完整读取受文件服务的单文件和缓冲预算约束。
+
 ## Mesh Binary v3
 
 建议扩展名为 `.gneiss-mesh`。只读写 v3；v1、v2 和未知版本返回 `unsupported_version`，

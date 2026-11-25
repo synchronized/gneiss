@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #include <gneiss/engine/resource/builtin_resource_registration.hpp>
+#include <gneiss/engine/asset/type_guids.hpp>
 #include <gneiss/engine/core/meta/registration.hpp>
 #include <gneiss/engine/resource/property_edit_policy.hpp>
 #include <gneiss/engine/core/serialization/json.hpp>
@@ -132,7 +133,7 @@ error register_builtin_resource_types() {
   if (status.failed())
     return status;
   status = meta::registration::type<gneiss::texture>()
-               .guid(guid::literal("601bc0bf-b255-4eb1-a51f-f06b59e3ff3d"))
+               .guid(asset::texture_type_guid)
                .name("texture")
                .metadata(serialization::reference_policy{
                    .encode = detail::encode_asset_reference<gneiss::texture>,
@@ -152,7 +153,7 @@ error register_builtin_resource_types() {
   if (status.failed())
     return status;
   status = meta::registration::type<gneiss::material>()
-               .guid(guid::literal("c8edeac7-022d-446f-972f-941b5d193b66"))
+               .guid(asset::material_type_guid)
                .name("material")
                .metadata(serialization::reference_policy{
                    .encode = detail::encode_asset_reference<gneiss::material>,

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
+#include "support/coroutine_root.hpp"
 #include <gneiss/engine/function/files/backends/native.hpp>
 #include <gneiss/engine/io/read_range.hpp>
 #include <gneiss/engine/platform/io/executor.hpp>
@@ -16,22 +17,7 @@ void check(bool ok) {
     throw std::runtime_error("协程读取契约失败");
 }
 
-// 测试宿主持有根帧，可以在 IO 已接受、所属线程尚未分发时释放等待者。
-struct root {
-  struct promise_type {
-    root get_return_object() {
-      return root{std::coroutine_handle<promise_type>::from_promise(*this)};
-    }
-    std::suspend_never initial_suspend() noexcept { return {}; }
-    std::suspend_always final_suspend() noexcept { return {}; }
-    void return_void() noexcept {}
-    void unhandled_exception() noexcept { std::terminate(); }
-  };
-  explicit root(std::coroutine_handle<promise_type> frame) : frame(frame) {}
-  root(const root&) = delete;
-  ~root() { frame.destroy(); }
-  std::coroutine_handle<promise_type> frame;
-};
+using root = gneiss::tests::coroutine_root;
 
 using bytes_read = result<files::bytes>;
 root observe(async::task<bytes_read> read, std::optional<bytes_read>& outcome,

@@ -14,13 +14,18 @@ namespace gneiss::tooling {
 namespace {
 namespace fs = std::filesystem;
 
-std::string_view importer_for(const fs::path& source) {
+std::optional<asset::loose_encoding> encoding_for(const fs::path& source) {
   const auto filename = source.filename().u8string();
   if (filename.ends_with(u8".material.json"))
-    return "material";
-  if (filename.ends_with(u8".png") || filename.ends_with(u8".ktx2"))
-    return "texture";
+    return asset::loose_encoding::material_json;
+  if (filename.ends_with(u8".png"))
+    return asset::loose_encoding::png;
+  if (filename.ends_with(u8".ktx2"))
+    return asset::loose_encoding::ktx2;
   return {};
+}
+std::string_view importer_for(asset::loose_encoding encoding) {
+  return encoding == asset::loose_encoding::material_json ? "material" : "texture";
 }
 
 fs::path sidecar_path(fs::path source) { return source += ".meta"; }
@@ -37,7 +42,7 @@ std::string_view string_value(yyjson_val* value) {
 }
 
 // 首版两个导入器均无设置和子资产。字段数量与必需键一起检查也能拒绝重复键。
-result<guid, std::string> read_identity(const fs::path& source) {
+result<guid, std::string> read_identity(const fs::path& source, asset::loose_encoding encoding) {
   std::error_code ec;
   if (!fs::is_regular_file(fs::symlink_status(sidecar_path(source), ec)))
     return std::string{"缺少 Sidecar 或 Sidecar 不是常规文件"};
@@ -58,7 +63,7 @@ result<guid, std::string> read_identity(const fs::path& source) {
   auto* importer = yyjson_obj_get(object, "importer");
   auto* settings_version = yyjson_obj_get(importer, "settings_version");
   if (!yyjson_is_obj(importer) || yyjson_obj_size(importer) != 2 ||
-      string_value(yyjson_obj_get(importer, "id")) != importer_for(source) ||
+      string_value(yyjson_obj_get(importer, "id")) != importer_for(encoding) ||
       !yyjson_is_uint(settings_version) || yyjson_get_uint(settings_version) != 1)
     return std::string{"导入器类型或设置版本不匹配"};
   auto* settings = yyjson_obj_get(object, "settings");
@@ -74,8 +79,8 @@ result<guid, std::string> read_identity(const fs::path& source) {
 } // namespace
 
 result<guid, std::string> register_asset_source(const fs::path& source) {
-  const auto importer = importer_for(source);
-  if (importer.empty())
+  const auto encoding = encoding_for(source);
+  if (!encoding)
     return "无法识别资产类型：" + path_text(source);
   std::error_code ec;
   if (!fs::is_regular_file(fs::symlink_status(source, ec)))
@@ -94,7 +99,7 @@ result<guid, std::string> register_asset_source(const fs::path& source) {
   const auto published = [&] {
     std::ofstream stream(staged, std::ios::binary);
     stream << "{\n  \"meta_version\": 1,\n  \"asset_id\": \"" << id.string()
-           << "\",\n  \"importer\": {\"id\": \"" << importer
+           << "\",\n  \"importer\": {\"id\": \"" << importer_for(*encoding)
            << "\", \"settings_version\": 1},\n  \"settings\": {},\n  \"sub_assets\": []\n}\n";
     stream.close();
     if (!stream)
@@ -122,11 +127,11 @@ result<asset_source_map, std::string> scan_asset_sources(const fs::path& root) {
     if (!fs::is_regular_file(status))
       continue;
     auto path = it->path();
-    if (!importer_for(path).empty()) {
+    if (encoding_for(path)) {
       sources.push_back(std::move(path));
     } else if (path.extension() == ".meta") {
       path.replace_extension();
-      if (importer_for(path).empty())
+      if (!encoding_for(path))
         return "Sidecar 对应未知源类型：" + path_text(path);
       if (!fs::is_regular_file(fs::symlink_status(path, ec)))
         return "Sidecar 缺少对应源文件：" + path_text(path);
@@ -136,14 +141,15 @@ result<asset_source_map, std::string> scan_asset_sources(const fs::path& root) {
     return "扫描资产目录失败：" + path_text(root) + " (" + ec.message() + ")";
   std::ranges::sort(sources);
   for (const auto& source : sources) {
-    auto identity = read_identity(source);
+    const auto encoding = *encoding_for(source);
+    auto identity = read_identity(source, encoding);
     if (!identity)
       return path_text(source) + "：" + identity.error();
     const auto id = *identity;
     const auto relative = source.lexically_relative(root);
-    const auto [existing, inserted] = output.emplace(id, relative);
+    const auto [existing, inserted] = output.emplace(id, asset_source{relative, encoding});
     if (!inserted)
-      return "重复资产 GUID " + id.string() + "：" + path_text(existing->second) + "、" +
+      return "重复资产 GUID " + id.string() + "：" + path_text(existing->second.path) + "、" +
              path_text(relative);
   }
   return output;

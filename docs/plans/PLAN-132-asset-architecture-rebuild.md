@@ -29,7 +29,9 @@
 步骤 1 已完成。步骤 2 已有类型化持久引用 `asset::ref<T>`，其引用能力在字段所属注册表中
 解析目标类型，JSON 以 GUID 或 null 往返。原有材质的贴图字段仍在步骤 4 切换。
 材质、PNG 与 KTX2 的作者身份已接入 [assetc 登记与扫描](../reference/render-asset-formats.md#作者文件的持久身份)。
-扫描结果用于定位源文件。运行时使用的不可变构建索引、稳定类型 GUID 和产物发布仍待实施。
+步骤 2 的[单块 loose 构建与发布](../reference/render-asset-formats.md#loose-构建与按版本读取)已接入 assetc。
+索引使用 Meta 登记的材质与纹理类型 GUID。Native 集成测试验证移动源文件、跨发布旧 Reader、构建失败、
+错误 Schema 以及对象损坏和缺失。当前载荷保留源编码；步骤 3 仍需将材质必需依赖写入索引，再由 Manager 调度。
 
 | 顺序 | 改动与消费者 | 退出条件 |
 | --- | --- | --- |
@@ -46,9 +48,8 @@
 当前 [task](../../engine/include/gneiss/engine/async/task.hpp) 已能惰性启动、移动和单次等待，
 首个 [范围读适配](../../engine/include/gneiss/engine/io/read_range.hpp) 在现有文件服务所属线程
 启动和恢复。Native 测试覆盖成功、越界、文件不存在及等待者提前销毁后的关闭排空。
-该适配在开始读取时按 URI 定位文件；要交付固定版本的 Reader，步骤 2/3 还需把打开的文件或
-不可变构建产物绑定到 Reader，并验证替换文件后旧 Reader 的行为。通用执行器恢复、根任务管理与
-共享操作按下述要求继续实施。
+首个 [loose Reader](../../engine/include/gneiss/engine/asset/loose_storage.hpp) 绑定不可变内容摘要，
+在文件服务所属线程恢复，按完整载荷校验版本。通用执行器恢复、根任务管理与共享操作按下述要求继续实施。
 
 - `task<T>` 惰性启动、只移动、单消费者。`async_runtime` 持有已启动的根任务，负责取消和排空；
   异步读取在返回惰性任务前保活文件状态，调用方随即释放文件句柄也能安全完成。
