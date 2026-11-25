@@ -54,3 +54,12 @@
 - 增量登记分别覆盖缺失宿主、无效原始 Ops、原生冲突、重复及冻结保护。失败批次中排在冲突前的能力也未发布。序列适配可返回写入拒绝原因，测试检查拒绝后原值。
 - 拥有值覆盖构造和复制异常、过度对齐、不可移动、可能抛出移动、析构计数及右值 cast 编译期限制；路径覆盖内外两层 setter 以及只移动的按值中间对象。Web 平台另以独立进程验证 Debug/Release 各四个断言分支，检查退出状态及失败诊断。
 - 此轮平台证据涵盖上述本地配置。ASan/UBSan、GPU、人工交互及远端发布矩阵未执行。版本标签与发布另见[版本计划](../plans/VER-053-0.53.0-meta-access.md)。
+
+## 后续验收：三项能力的 Contract 统一
+
+提交 5e43d76a 继续落实开放能力草案 §5–7 和 §13。此前实现已统一调用入口及静态适配，本次将序列和表示的 Facade 接入 type_capability_base，序列 View 接入 type_capability_view_base。领域快照使用 serialization::cap::reference_snapshot。
+
+- [能力用例](../../tests/engine/meta/type_ops_test.cpp)用同一个受 Contract 约束的函数查询三者。普通 vector 在空 registry 下绑定并读取，只有 builtin 的类型没有自定义查询函数。跨模块 vector 通过同一个 Facade 绑定本地实例。
+- 以显式 Traits 为未注册、不可默认构造的对象提供表示能力，JSON 编解码从类型查询相同绑定并完成往返。资源模块继续通过自身的 Model 提供快照，[实际资产测试](../../tests/engine/serialization/prefab_property_override_test.cpp)验证捕获和恢复。
+- 独立 Clang 编译验证了单独包含 type.hpp 和快照协议头，以及通过 provides 直接指定序列 Model。重复 Contract、禁用 Traits 和 value_type 不匹配分别触发编译诊断。
+- Windows Clang Debug 共享构建运行全部 CPU 回归，214/214 通过。Windows Clang Debug 静态、Windows MSVC Release 共享及 Emscripten 5.0.6/Node 的实例、容器、能力三组测试各 3/3 通过。此轮未运行 GPU、人工交互和远端发布矩阵。
