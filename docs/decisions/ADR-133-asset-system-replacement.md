@@ -3,7 +3,7 @@
 
 # ADR-133 新资产系统的所有权与替换策略
 
-2026-11-25，已接受目标边界，实施待开始。依据为[资产架构设计 v0.5](../design/asset-architecture-v0.5.md)。
+2026-11-25，已接受。依据为[资产架构设计 v0.5](../design/asset-architecture-v0.5.md)。
 
 ## 决策
 

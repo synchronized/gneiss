@@ -531,7 +531,7 @@ if(status EQUAL 0)
 endif()
 
 # 旧目录即使没有反向 include，也不得重新出现源码。
-foreach(old_path IN ITEMS "engine/src/asset" "engine/src/function/resource" "engine/src/function/game")
+foreach(old_path IN ITEMS "engine/src/function/resource" "engine/src/function/game")
   file(MAKE_DIRECTORY "${fixture}/${old_path}")
   file(WRITE "${fixture}/${old_path}/legacy.hpp" "// obsolete path\n")
   execute_process(COMMAND "${CMAKE_COMMAND}" "-DGNEISS_SOURCE_DIR=${fixture}"
@@ -540,6 +540,18 @@ foreach(old_path IN ITEMS "engine/src/asset" "engine/src/function/resource" "eng
   file(REMOVE "${fixture}/${old_path}/legacy.hpp")
   if(status EQUAL 0)
     message(FATAL_ERROR "边界检查未拒绝旧目录：${old_path}")
+  endif()
+endforeach()
+
+# PLAN-132 的新资产目录只允许依赖通用底层，不得把旧加载器或旧对象移进来。
+foreach(header IN ITEMS resource/texture.hpp function/asset/asset_manager.hpp)
+  file(WRITE "${fixture}/engine/src/asset/legacy_probe.hpp" "#include <gneiss/engine/${header}>\n")
+  execute_process(COMMAND "${CMAKE_COMMAND}" "-DGNEISS_SOURCE_DIR=${fixture}"
+    -P "${GNEISS_SOURCE_DIR}/cmake/testing/check_core_boundary.cmake"
+    RESULT_VARIABLE status OUTPUT_QUIET ERROR_QUIET)
+  file(REMOVE "${fixture}/engine/src/asset/legacy_probe.hpp")
+  if(status EQUAL 0)
+    message(FATAL_ERROR "新资产模块反向依赖旧入口：${header}")
   endif()
 endforeach()
 
