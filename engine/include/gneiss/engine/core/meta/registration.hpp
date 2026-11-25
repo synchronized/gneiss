@@ -350,12 +350,18 @@ private:
       ops.const_borrow = [](void*, const void* owner) -> const void* {
         return std::addressof(std::invoke(Getter, *static_cast<const object_type*>(owner)));
       };
-    if constexpr (std::is_constructible_v<property_type, returned>)
+    if constexpr (!std::is_reference_v<returned> && !std::is_void_v<property_type>) {
+      ops.read_construct = [](void*, const void* owner, void* destination) -> error {
+        ::new (destination) property_type(std::invoke(Getter, *static_cast<const object_type*>(owner)));
+        return error::success;
+      };
+    } else if constexpr (std::is_constructible_v<property_type, returned>) {
       ops.read_construct = [](void*, const void* owner, void* destination) -> error {
         std::construct_at(static_cast<property_type*>(destination),
                           std::invoke(Getter, *static_cast<const object_type*>(owner)));
         return error::success;
       };
+    }
     return ops;
   }
   template <class Extension> void add_extension(std::size_t index, Extension value) {

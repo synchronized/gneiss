@@ -181,6 +181,18 @@ getter 显式失败保留原始错误码。访问器异常（包括 bad_alloc）
 setter 应先校验再修改，Core 不回滚第三方回调已经产生的副作用。Prefab 临时数据使用同一 setter，
 跨字段联合校验由提交数据的调用方负责。
 
+### 原生拥有值
+
+`meta::any::materialize(const_instance)` 把按值 getter 的结果直接构造到拥有存储中。
+对已有对象则调用原生复制构造，缺少所需原生操作时返回 `unsupported`。
+`meta::any::borrow(instance)` 或 `borrow(const_instance)` 可显式借用可寻址对象，并保留访问权限。
+`clone()` 采用原生复制语义，返回拥有值。
+
+`any` 只支持移动。通过 `try_borrow()` 或 `try_borrow_const()` 可取得反射实例。
+空值或可写权限不足时返回空实例。借用的宿主由调用方保活；
+持有者移动、重置或销毁后，应重新取得借用。修改拥有的 getter 结果后，
+调用原属性实例的 `assign()` 显式写回。容器子项依旧可以通过 `write_path()` 修改。
+
 ## 内建组件与生命周期
 
 `serialization::register_builtin_types` 注册基础值以及 `math::transform`、`math::camera_settings`，

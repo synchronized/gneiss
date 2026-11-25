@@ -199,17 +199,30 @@ basic_instance<Mutable>::object_data() const noexcept {
     return data_;
   }
 }
+bool detail::instance_access::can_construct_read(const const_instance& source) noexcept {
+  if (source.data_)
+    return source.access() && source.access()->copy_construct;
+  return source.binding_ && source.binding_->read_construct && source.access();
+}
+
+error detail::instance_access::construct_read(const const_instance& source, void* destination) {
+  if (source.data_) {
+    source.access()->copy_construct(destination, source.data_);
+    return error::success;
+  }
+  return source.binding_->read_construct(source.binding_->state, source.parent_, destination);
+}
+
 error detail::instance_access::read(const const_instance& source,
                                     const std::function<error(const const_instance&)>& consume) {
   GNEISS_ASSERT(source.type_ && consume, "值访问要求有效实例与回调");
   if (source.data_)
     return consume(source);
-  if (!source.binding_ || !source.binding_->read_construct || !source.access())
+  if (!can_construct_read(source))
     return error::unsupported;
   temporary_value storage{*source.access()};
-  auto status = storage.construct([&](void* destination) {
-    return source.binding_->read_construct(source.binding_->state, source.parent_, destination);
-  });
+  auto status = storage.construct(
+      [&](void* destination) { return construct_read(source, destination); });
   if (status.failed())
     return status;
   auto temporary = const_instance::from_access(source.registry(), *source.access(), storage.data());

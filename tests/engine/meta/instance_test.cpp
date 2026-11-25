@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
+#include <cstdint>
 #include <future>
+#include <gneiss/engine/core/meta/any.hpp>
 #include <gneiss/engine/core/meta/capabilities/enumeration.hpp>
 #include <gneiss/engine/core/meta/capabilities/object.hpp>
 #include <gneiss/engine/core/meta/capabilities/sequence.hpp>
@@ -1032,6 +1034,69 @@ struct computed_envelope {
     return e::error::success;
   }
 };
+
+struct alignas(128) immovable_getter_value {
+  static constexpr auto type_guid = e::guid::from_bytes({95, 34});
+  static inline int live = 0;
+  immovable_getter_value() { ++live; }
+  immovable_getter_value(const immovable_getter_value&) = delete;
+  immovable_getter_value(immovable_getter_value&&) = delete;
+  ~immovable_getter_value() { --live; }
+};
+
+struct immovable_getter_owner {
+  static constexpr auto type_guid = e::guid::from_bytes({95, 35});
+  [[nodiscard]] immovable_getter_value get() const { return {}; }
+};
+
+bool native_any() {
+  auto registry = m::create_registry();
+  if (m::registration::type<immovable_getter_value>(registry)
+          .name("immovable_getter_value")
+          .commit()
+          .failed() ||
+      m::registration::type<immovable_getter_owner>(registry)
+          .name("immovable_getter_owner")
+          .readonly<&immovable_getter_owner::get>(e::property_id{1}, "value")
+          .commit()
+          .failed() ||
+      m::freeze(registry).failed())
+    return false;
+
+  immovable_getter_owner owner;
+  auto object = m::view(registry, std::as_const(owner)).capability<m::cap::object>();
+  if (!object)
+    return false;
+  auto field = object->member("value");
+  if (!field || m::any::borrow(*field))
+    return false;
+  auto owned = m::any::materialize(*field);
+  if (!owned || !owned->owns_value() || immovable_getter_value::live != 1)
+    return false;
+  auto clone = owned->clone();
+  if (clone || clone.error() != e::error::unsupported)
+    return false;
+  m::any moved = std::move(*owned);
+  auto address = moved.try_borrow().object_data();
+  if (*owned || !address ||
+      reinterpret_cast<std::uintptr_t>(*address) % alignof(immovable_getter_value) != 0)
+    return false;
+  moved.reset();
+  if (immovable_getter_value::live != 0)
+    return false;
+
+  int number = 7;
+  auto borrowed = m::any::borrow(m::view(registry, number));
+  auto readonly = m::any::borrow(m::view(registry, std::as_const(number)));
+  auto snapshot = readonly.clone();
+  if (!borrowed || borrowed.owns_value() || !readonly || readonly.try_borrow().type() ||
+      !snapshot || !snapshot->owns_value() || borrowed.try_borrow().assign(9).failed() ||
+      number != 9)
+    return false;
+  auto copied = snapshot->try_borrow_const().read_value();
+  return copied && *copied == e::value{std::int64_t{7}};
+}
+
 bool computed_properties() {
   auto registry = m::create_registry();
   if (m::registration::type<move_probe>(registry).name("move_probe").commit().failed())
@@ -1121,6 +1186,30 @@ bool computed_properties() {
   envelope.data.data.second = 61;
   auto outer = m::view(registry, envelope);
   const e::property_path nested{e::property_id{1}, e::property_id{1}, e::property_id{1}};
+  {
+    auto outer_field = outer.capability<m::cap::object>()->member("data");
+    if (!outer_field)
+      return false;
+    auto outer_candidate = m::any::materialize(outer_field->as_const());
+    if (!outer_candidate)
+      return false;
+    auto inner_field =
+        outer_candidate->try_borrow().capability<m::cap::object>()->member("data");
+    if (!inner_field)
+      return false;
+    auto inner_candidate = m::any::materialize(inner_field->as_const());
+    if (!inner_candidate)
+      return false;
+    auto first = inner_candidate->try_borrow().capability<m::cap::object>()->member("first");
+    if (!first || first->assign(5).failed() ||
+        inner_field->assign(inner_candidate->try_borrow_const()).failed() ||
+        envelope.data.data.first == 5 ||
+        outer_field->assign(outer_candidate->try_borrow_const()).failed() ||
+        envelope.data.data.first != 5 || envelope.data.data.second != 61 || envelope.writes != 1)
+      return false;
+  }
+  envelope.data.data.first = 0;
+  envelope.writes = 0;
   if (m::write_path(outer, nested, e::value{std::int64_t{5}}).failed() ||
       envelope.data.data.first != 5 || envelope.data.data.second != 61 || envelope.writes != 1)
     return false;
@@ -1135,6 +1224,8 @@ bool computed_properties() {
 }
 
 int main() try {
+  if (!native_any())
+    return 51;
   if (!computed_properties() || computed_record::live != 0)
     return 50;
   if (!move_instances())

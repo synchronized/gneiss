@@ -6,7 +6,8 @@
 ## 状态与范围
 
 2026-11-25，开始实施。范围见 [0.53.0 版本计划](VER-053-0.53.0-meta-access.md)，顺序见
-[DEV-053](DEV-053-meta-access.md)。原始讨论见[值访问草案](../design/meta-value-access-v1.md)。
+[DEV-053](DEV-053-meta-access.md)。分工见 [ADR-132](../decisions/ADR-132-meta-value-and-location.md)，
+原始讨论见[值访问草案](../design/meta-value-access-v1.md)。
 本文以现有 [属性访问参考](../reference/reflection.md)为基线。
 
 ## 目标与设计边界
@@ -39,6 +40,9 @@
 3. 迁移序列化与其余调用点，删除 `instance` 中已无调用者的代理状态。与
    [PLAN-130](PLAN-130-meta-open-capabilities.md) 协调收敛能力 View，退出面向代理的临时接口。
 4. 补齐参考文档、定向回归及版本候选验证。评估模板权限迁移、容器代理元素和 SBO 的独立范围。
+
+首个切片已接入 `meta::any` 的拥有与借用存储。现有属性代理仍然承接属性位置，
+路径和显式赋值已用嵌套计算属性对照验证。下一切片接入 `property.bind()` 与 `value_ref`。
 
 ## 验收
 

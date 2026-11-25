@@ -143,3 +143,4 @@ Reference 和实现为准。
 - [ADR-129：Application 调度与宿主状态组合](ADR-129-application-scheduling.md)
 
 - [ADR-131：宿主会话与业务状态归属](ADR-131-host-business-ownership.md)
+- [ADR-132：Meta 原生值与属性位置](ADR-132-meta-value-and-location.md)

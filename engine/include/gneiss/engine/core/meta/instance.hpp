@@ -77,6 +77,7 @@ public:
     requires(Mutable);
 
 private:
+  friend class any;
   friend struct detail::instance_access;
   template <bool> friend class basic_instance;
   friend class cap::representation;
