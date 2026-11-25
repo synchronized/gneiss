@@ -3,17 +3,26 @@
 
 # PLAN-132 新资产系统重建与旧链路退出
 
-状态为设计中，尚未实施。原始需求见[设计草案](../design/asset-architecture-v0.5.md)，
+状态为实施中。原始需求见[设计草案](../design/asset-architecture-v0.5.md)，
 所有权与兼容决策见 [ADR-133](../decisions/ADR-133-asset-system-replacement.md)，首版范围见 [VER-054](VER-054-0.54.0-asset-foundation.md)。
 
 ## 实施基线
 
 | 当前入口 | 迁移起点 |
 | --- | --- |
-| [旧资产基类](../../engine/include/gneiss/engine/resource/asset.hpp)、[asset_ref](../../engine/include/gneiss/engine/resource/asset_ref.hpp) | `gneiss::asset` 已被类名占用，`asset_ref<T>` 复制后共享对象所有权。先释放命名空间，再分别迁移持久引用与运行时持有者。 |
+| [旧资产基类](../../engine/include/gneiss/engine/resource/asset_object.hpp)、[asset_ref](../../engine/include/gneiss/engine/resource/asset_ref.hpp) | 旧基类已改名为 `gneiss::asset_object`，`asset_ref<T>` 复制后共享对象所有权。后续分别迁移持久引用与运行时持有者。 |
 | [资产管理器](../../engine/include/gneiss/engine/function/asset/asset_manager.hpp)、[Loader](../../engine/include/gneiss/engine/function/asset/asset_loader.hpp) | 已有请求复用、依赖与停止路径。把消费者可观察的保证移植到新入口，切换时移除该链路的旧发布路径。 |
 | [IO 执行器](../../engine/src/platform/io/executor.cpp)、[Native 读取](../../engine/src/function/files/backends/native.cpp) | 复用实际运行的 libuv loop。对新 reader 验证范围、取消、回调排空和文件寿命，再决定底层搬迁范围。 |
 | [Meta 快照适配](../../engine/include/gneiss/engine/resource/asset_serialization.hpp) | 旧适配从实际资源对象提取 URI。新资产引用能力绑定保存 GUID 的字段值，遵循 Meta Contract、access_mode 与 setter 写回规则。 |
+
+## 材质链路的现有入口与退出条件
+
+| 当前消费者 | 切换后可以移除的职责 |
+| --- | --- |
+| [作者材质描述](../../engine/include/gneiss/engine/resource/material/material_description.hpp)、[材质编辑模型](../../editor/ui/panels/material_editor_model.cpp) | 读写端全部改用有类型的 GUID 字段后，移除材质贴图的 URI 数组及其校验，保留领域参数校验。 |
+| [IPC 资产消息](../../protocol/src/ipc_asset_protocol.cpp) | 材质重载的两端同时按 GUID 收发，在其余消息种类迁移前仍保留它们的旧定位逻辑。 |
+| [运行时资产管理器](../../engine/src/function/asset/asset_manager.cpp)、[材质装配](../../engine/src/function/asset/loaders/material_loader.cpp) | 新 Manager 接管材质发布，Render 消费固定 CPU 版本后，删除旧材质加载分支与按 URI 比较依赖的代码。 |
+| [材质编辑测试](../../tests/editor/material_editor_test.cpp)、[材质集成测试](../../tests/integration/assets/material_description_test.cpp) | 保留保存、重开与加载的断言，切换输入夹具；删除只检验旧格式的断言。 |
 
 ## 首版实施顺序
 

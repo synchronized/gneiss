@@ -5,7 +5,7 @@
 #include "resource/texture/detail/texture_resource_access.hpp"
 
 namespace gneiss {
-texture::texture(rid value) noexcept : asset(runtime_type_of<texture>()), rid_(value) {}
+texture::texture(rid value) noexcept : asset_object(runtime_type_of<texture>()), rid_(value) {}
 texture::~texture() = default;
 rid resource_handle(const ref<const texture>& value) noexcept {
   return value ? detail::texture_resource_access::handle(*value) : null_rid;

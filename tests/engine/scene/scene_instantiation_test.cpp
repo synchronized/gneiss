@@ -70,9 +70,9 @@ constexpr std::string_view object_json =
 void unified_resource_index() {
   using namespace gneiss;
   using gneiss::error;
-  struct text_asset final : asset {
+  struct text_asset final : asset_object {
     explicit text_asset(std::string text)
-        : asset(runtime_type_of<text_asset>()), content(std::move(text)) {}
+        : asset_object(runtime_type_of<text_asset>()), content(std::move(text)) {}
     std::string content;
   };
   class text_loader final : public asset_decoder {

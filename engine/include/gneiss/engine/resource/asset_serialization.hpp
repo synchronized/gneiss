@@ -5,10 +5,11 @@
 #include <gneiss/engine/core/serialization/reader.hpp>
 #include <gneiss/engine/core/serialization/reference_snapshot.hpp>
 #include <gneiss/engine/core/serialization/writer.hpp>
-#include <gneiss/engine/resource/asset.hpp>
+#include <gneiss/engine/resource/asset_object.hpp>
 #include <gneiss/engine/resource/asset_uri.hpp>
 namespace gneiss::meta::cap {
-template <std::derived_from<asset> T> struct model<serialization::cap::reference_snapshot, T> {
+template <std::derived_from<asset_object> T>
+struct model<serialization::cap::reference_snapshot, T> {
   using value_type = T;
   inline static constexpr serialization::cap::reference_snapshot::ops_type ops{
       [](guid type, const void* pointer) -> result<asset_reference_value> {

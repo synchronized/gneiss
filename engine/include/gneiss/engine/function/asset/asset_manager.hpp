@@ -101,10 +101,10 @@ public:
       std::function<std::shared_ptr<asset_loader>(asset_identity, asset_load_options)>;
   /** 注册完整加载协议；工厂在所属线程执行，decode 在工作线程执行；首次加载后冻结。 */
   /** 按进程类型加载注册资产；仅为异构引用调度使用，与模板入口共用记录。 */
-  GNEISS_ENGINE_API result<asset_request<asset>> load(type_id, std::string_view,
-                                                      asset_load_options = {});
+  GNEISS_ENGINE_API result<asset_request<asset_object>> load(type_id, std::string_view,
+                                                             asset_load_options = {});
   template <class T>
-    requires std::derived_from<T, asset>
+    requires std::derived_from<T, asset_object>
   error register_loader(loader_factory factory) {
     return register_loader(runtime_type_of<T>(), std::move(factory), reference_factory_for<T>());
   }
@@ -121,11 +121,11 @@ public:
     }
   }
   /** 默认复用已完成缓存；reload 重新读取并解析，在途同键请求合并。
-   * 仅接受 asset 派生类型；描述及普通 CPU 值返回 unsupported。
+   * 仅接受 asset_object 派生类型；描述及普通 CPU 值返回 unsupported。
    * 所属线程调用；执行器须存活至 stop 返回。 */
   template <typename T>
   [[nodiscard]] result<asset_request<T>> load(std::string_view uri, asset_load_options options) {
-    if constexpr (!std::derived_from<T, asset>)
+    if constexpr (!std::derived_from<T, asset_object>)
       return error::unsupported;
     if constexpr (render_resource<T>) {
       {
@@ -163,7 +163,7 @@ public:
   template <class T>
   [[nodiscard]] result<asset_ref<const T>> find(std::string_view uri,
                                                 asset_load_options options) const {
-    if constexpr (!std::derived_from<T, asset>)
+    if constexpr (!std::derived_from<T, asset_object>)
       return error::unsupported;
     if constexpr (render_resource<T>) {
       if (options.texture_profile != texture_prepare_profile{} &&
@@ -177,11 +177,11 @@ public:
         return resource_cast<T>(*found);
       }
     }
-    std::shared_ptr<const asset> value;
+    std::shared_ptr<const asset_object> value;
     const auto status = find_erased(runtime_type_of<T>(), uri, value, options);
     if (status.failed())
       return status;
-    if constexpr (std::derived_from<T, asset>)
+    if constexpr (std::derived_from<T, asset_object>)
       return asset_ref<const T>{std::static_pointer_cast<const T>(value)};
     else
       return error::unsupported;
@@ -200,10 +200,10 @@ public:
     requires(!render_resource<T>)
   [[nodiscard]] result<asset_ref<const T>>
   store(std::string_view uri, std::shared_ptr<const T> value, asset_load_options options) {
-    if constexpr (!std::derived_from<T, asset>)
+    if constexpr (!std::derived_from<T, asset_object>)
       return error::unsupported;
-    if constexpr (std::derived_from<T, asset>) {
-      std::shared_ptr<const asset> stored;
+    if constexpr (std::derived_from<T, asset_object>) {
+      std::shared_ptr<const asset_object> stored;
       const auto status =
           store_erased(runtime_type_of<T>(), uri, std::move(value), stored, options);
       if (status.failed())
@@ -233,12 +233,13 @@ public:
   [[nodiscard]] GNEISS_ENGINE_API std::size_t cached_count() const noexcept;
 
 private:
-  using reference_factory = result<asset_request<asset>> (*)(asset_manager&, std::string_view,
-                                                             asset_load_options);
+  using reference_factory = result<asset_request<asset_object>> (*)(asset_manager&,
+                                                                    std::string_view,
+                                                                    asset_load_options);
   GNEISS_ENGINE_API error register_loader(type_id, loader_factory, reference_factory);
   template <class T> static reference_factory reference_factory_for() noexcept {
     return +[](asset_manager& assets, std::string_view uri,
-               asset_load_options options) -> result<asset_request<asset>> {
+               asset_load_options options) -> result<asset_request<asset_object>> {
       auto requested = assets.load<T>(uri, options);
       if (!requested)
         return requested.error();
@@ -246,7 +247,7 @@ private:
         requested->state_->native_address = requested->template get<T>().get();
       else
         requested->state_->native_address = requested->resource().get();
-      return asset_request<asset>{requested->state_};
+      return asset_request<asset_object>{requested->state_};
     };
   }
   asset_diagnostic advance_dependencies(const std::shared_ptr<detail::asset_entry>&,
@@ -268,21 +269,21 @@ private:
       return status;
     return asset_request<T>{std::move(state)};
   }
-  // 双向转换保留控制块，并正确处理 asset 基类的地址偏移。
+  // 双向转换保留控制块，并正确处理 asset_object 基类的地址偏移。
   struct cache_conversion {
-    std::shared_ptr<const asset> (*to_asset)(const std::shared_ptr<const void>&){};
-    std::shared_ptr<const void> (*to_value)(const std::shared_ptr<const asset>&){};
-    std::shared_ptr<const void> (*snapshot)(const std::shared_ptr<const asset>&){};
+    std::shared_ptr<const asset_object> (*to_asset)(const std::shared_ptr<const void>&){};
+    std::shared_ptr<const void> (*to_value)(const std::shared_ptr<const asset_object>&){};
+    std::shared_ptr<const void> (*snapshot)(const std::shared_ptr<const asset_object>&){};
   };
   template <class T> static cache_conversion cache_casts() noexcept {
-    if constexpr (std::derived_from<T, asset>) {
-      return {+[](const std::shared_ptr<const void>& value) -> std::shared_ptr<const asset> {
+    if constexpr (std::derived_from<T, asset_object>) {
+      return {+[](const std::shared_ptr<const void>& value) -> std::shared_ptr<const asset_object> {
                 return std::static_pointer_cast<const T>(value);
               },
-              +[](const std::shared_ptr<const asset>& value) -> std::shared_ptr<const void> {
+              +[](const std::shared_ptr<const asset_object>& value) -> std::shared_ptr<const void> {
                 return std::static_pointer_cast<const T>(value);
               },
-              +[](const std::shared_ptr<const asset>& value) -> std::shared_ptr<const void> {
+              +[](const std::shared_ptr<const asset_object>& value) -> std::shared_ptr<const void> {
                 if constexpr (requires(const T& v) { detail::capture_asset_content(v); })
                   return detail::capture_asset_content(*std::static_pointer_cast<const T>(value))
                       .shared();
@@ -301,10 +302,12 @@ private:
   request(type_id type, std::string_view uri, asset_load_options options,
           std::shared_ptr<detail::asset_state>& output, decoder_factory fallback,
           cache_conversion conversion);
-  GNEISS_ENGINE_API error find_erased(type_id, std::string_view, std::shared_ptr<const asset>&,
+  GNEISS_ENGINE_API error find_erased(type_id, std::string_view,
+                                      std::shared_ptr<const asset_object>&,
                                       asset_load_options) const;
-  GNEISS_ENGINE_API error store_erased(type_id, std::string_view, std::shared_ptr<const asset>,
-                                       std::shared_ptr<const asset>&, asset_load_options);
+  GNEISS_ENGINE_API error store_erased(type_id, std::string_view,
+                                       std::shared_ptr<const asset_object>,
+                                       std::shared_ptr<const asset_object>&, asset_load_options);
   detail::asset_construction* construction() noexcept;
   struct implementation;
   std::unique_ptr<implementation> impl_;

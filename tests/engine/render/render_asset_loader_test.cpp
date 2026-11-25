@@ -411,8 +411,8 @@ bool material_parameter_roundtrip(gneiss::test_support::fixture_files& files,
 } // namespace
 
 namespace {
-struct test_asset final : gneiss::asset {
-  test_asset() : asset(gneiss::runtime_type_of<test_asset>()) {}
+struct test_asset final : gneiss::asset_object {
+  test_asset() : asset_object(gneiss::runtime_type_of<test_asset>()) {}
 };
 bool verify_reference_serialization(gneiss::asset_manager& assets) {
   using namespace gneiss;
@@ -623,7 +623,7 @@ bool verify_asset_identity() {
         delete value;
       })};
   std::weak_ptr<const test_asset> weak = original.shared();
-  ref<const asset> generic = original;
+  ref<const asset_object> generic = original;
   auto typed = asset_cast<test_asset>(generic);
   if (typed != original || asset_cast<gneiss::texture>(generic) || asset_cast<test_asset>({}) ||
       generic.shared().owner_before(original.shared()) ||

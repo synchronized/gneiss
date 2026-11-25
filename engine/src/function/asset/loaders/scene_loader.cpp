@@ -13,7 +13,7 @@ template <class T, class D> struct scene_loader final : asset_loader {
   std::map<std::string, std::shared_ptr<prefab_dependency>, std::less<>> required;
   explicit scene_loader(asset_identity identity, bool should_reload)
       : asset_loader(identity.uri), source(std::move(identity)), reload(should_reload) {}
-  std::shared_ptr<const asset> reserve() override {
+  std::shared_ptr<const asset_object> reserve() override {
     if constexpr (std::is_same_v<T, scene>)
       return scene_asset_access::make<T>(source, ref<const scene_content>{});
     else

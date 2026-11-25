@@ -29,7 +29,7 @@ template <> struct resource_traits<gneiss::material> {
   static constexpr render_resource_kind kind = render_resource_kind::material;
 };
 template <typename T>
-concept render_resource = std::derived_from<T, asset> && requires {
+concept render_resource = std::derived_from<T, asset_object> && requires {
   { resource_traits<T>::kind } -> std::convertible_to<render_resource_kind>;
 };
 
@@ -47,13 +47,13 @@ public:
       return {};
   }
   [[nodiscard]] explicit operator bool() const noexcept { return bool(value_); }
-  [[nodiscard]] ref<const asset> base() const noexcept { return value_; }
+  [[nodiscard]] ref<const asset_object> base() const noexcept { return value_; }
   void reset() noexcept { value_.reset(); }
   [[nodiscard]] long use_count() const noexcept { return value_.use_count(); }
   friend bool operator==(const render_resource_ref&, const render_resource_ref&) = default;
 
 private:
-  ref<const asset> value_;
+  ref<const asset_object> value_;
 };
 template <class T>
 [[nodiscard]] asset_ref<const T> resource_cast(const render_resource_ref& value) noexcept {

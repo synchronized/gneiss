@@ -15,19 +15,19 @@
 #include <string>
 #include <vector>
 
-template <class T> struct test_asset final : gneiss::asset {
-  explicit test_asset(T v) : asset(gneiss::runtime_type_of<test_asset<T>>()), value(v) {}
+template <class T> struct test_asset final : gneiss::asset_object {
+  explicit test_asset(T v) : asset_object(gneiss::runtime_type_of<test_asset<T>>()), value(v) {}
   T value;
 };
 template <class Loader>
-gneiss::error load_cached(
-    gneiss::resource_cache& cache, std::string_view uri, gneiss::type_id type,
-    Loader loader, std::shared_ptr<const gneiss::asset>& output,
-    std::shared_ptr<const gneiss::files::source_domain> source = {}, bool reload = false) {
+gneiss::error load_cached(gneiss::resource_cache& cache, std::string_view uri, gneiss::type_id type,
+                          Loader loader, std::shared_ptr<const gneiss::asset_object>& output,
+                          std::shared_ptr<const gneiss::files::source_domain> source = {},
+                          bool reload = false) {
   auto loaded = cache.load(
       uri, type,
-      [&]() -> gneiss::result<std::shared_ptr<const gneiss::asset>> {
-        std::shared_ptr<const gneiss::asset> value;
+      [&]() -> gneiss::result<std::shared_ptr<const gneiss::asset_object>> {
+        std::shared_ptr<const gneiss::asset_object> value;
         auto status = loader(value);
         if (status.failed())
           return status;
@@ -177,8 +177,8 @@ int main() try {
     auto owner = std::make_shared<const test_asset<int>>(23);
     {
       auto loaded = cache.load("asset://owner", runtime_type_of<test_asset<int>>(),
-                               [&]() -> result<std::shared_ptr<const gneiss::asset>> {
-                                 return std::shared_ptr<const gneiss::asset>{owner};
+                               [&]() -> result<std::shared_ptr<const gneiss::asset_object>> {
+                                 return std::shared_ptr<const gneiss::asset_object>{owner};
                                });
       if (!loaded || loaded->resource.owner_before(owner) || owner.owner_before(loaded->resource))
         return 18;
@@ -207,7 +207,7 @@ int main() try {
       return 14;
     auto failed = cache.load(
         "asset://loading", runtime_type_of<test_asset<int>>(),
-        []() -> result<std::shared_ptr<const gneiss::asset>> { return error::io; });
+        []() -> result<std::shared_ptr<const gneiss::asset_object>> { return error::io; });
     if (failed || cache.acquire(key) != record || lifetime.expired() || cache.size() != 0)
       return 15;
     cache.clear_loading();
@@ -221,9 +221,9 @@ int main() try {
     using namespace gneiss;
     resource_cache cache;
     int calls = 0;
-    const auto decode = [&]() -> result<std::shared_ptr<const gneiss::asset>> {
+    const auto decode = [&]() -> result<std::shared_ptr<const gneiss::asset_object>> {
       ++calls;
-      return std::shared_ptr<const gneiss::asset>(
+      return std::shared_ptr<const gneiss::asset_object>(
           std::make_shared<const test_asset<int>>(42));
     };
     auto loaded = cache.load("asset://direct", runtime_type_of<test_asset<int>>(), decode);
@@ -231,8 +231,9 @@ int main() try {
       return 10;
     auto wrong_type = cache.load(
         "asset://direct", runtime_type_of<test_asset<int>>(),
-        []() -> result<std::shared_ptr<const asset>> {
-          return std::shared_ptr<const asset>{std::make_shared<const test_asset<float>>(1.0F)};
+        []() -> result<std::shared_ptr<const asset_object>> {
+          return std::shared_ptr<const asset_object>{
+              std::make_shared<const test_asset<float>>(1.0F)};
         },
         {}, true);
     if (wrong_type || wrong_type.error() != error::invalid_argument ||
@@ -242,7 +243,7 @@ int main() try {
       return 22;
     auto failed = cache.load(
         "asset://direct", runtime_type_of<test_asset<int>>(),
-        []() -> result<std::shared_ptr<const gneiss::asset>> { return error::io; }, {},
+        []() -> result<std::shared_ptr<const gneiss::asset_object>> { return error::io; }, {},
         true);
     if (failed || failed.error() != error::io)
       return 11;
@@ -256,7 +257,7 @@ int main() try {
     resource_cache index;
     auto source_a = std::make_shared<gneiss::files::source_domain>();
     auto source_b = std::make_shared<gneiss::files::source_domain>();
-    std::shared_ptr<const gneiss::asset> a, b, c, again;
+    std::shared_ptr<const gneiss::asset_object> a, b, c, again;
     const auto integer = [](auto& output) {
       output = std::make_shared<const test_asset<int>>(42);
       return error::success;
@@ -296,13 +297,13 @@ int main() try {
 
   gneiss::resource_cache cache;
   std::size_t load_count = 0;
-  auto loader = [&load_count](std::shared_ptr<const gneiss::asset>& resource) {
+  auto loader = [&load_count](std::shared_ptr<const gneiss::asset_object>& resource) {
     ++load_count;
     resource = std::make_shared<test_asset<int>>(42);
     return gneiss::error::success;
   };
-  std::shared_ptr<const gneiss::asset> first;
-  std::shared_ptr<const gneiss::asset> second;
+  std::shared_ptr<const gneiss::asset_object> first;
+  std::shared_ptr<const gneiss::asset_object> second;
   if (load_cached(cache, "asset://models/triangle.mesh",
                   gneiss::runtime_type_of<test_asset<int>>(), loader,
                   first) != gneiss::error::success ||
@@ -312,7 +313,7 @@ int main() try {
       load_count != 1U || first != second || cache.size() != 1U) {
     return 3;
   }
-  auto reloader = [&load_count](std::shared_ptr<const gneiss::asset>& resource) {
+  auto reloader = [&load_count](std::shared_ptr<const gneiss::asset_object>& resource) {
     ++load_count;
     resource = std::make_shared<test_asset<int>>(84);
     return gneiss::error::success;
@@ -325,8 +326,8 @@ int main() try {
       static_cast<const test_asset<int>*>(second.get())->value != 84 || cache.size() != 1U) {
     return 3;
   }
-  std::shared_ptr<const gneiss::asset> failed_reload;
-  const auto failed_reloader = [](std::shared_ptr<const gneiss::asset>&) {
+  std::shared_ptr<const gneiss::asset_object> failed_reload;
+  const auto failed_reloader = [](std::shared_ptr<const gneiss::asset_object>&) {
     return gneiss::error::io;
   };
   if (load_cached(cache, "asset://models/triangle.mesh",
@@ -340,7 +341,7 @@ int main() try {
     return 3;
   }
   // 抛异常与空结果都不能污染索引，重载失败仍可获取旧值。
-  const auto throwing = [](std::shared_ptr<const gneiss::asset>&) -> gneiss::error {
+  const auto throwing = [](std::shared_ptr<const gneiss::asset_object>&) -> gneiss::error {
     throw std::bad_alloc{};
   };
   const auto propagates = [&](auto&&... args) {
@@ -363,14 +364,14 @@ int main() try {
                   throwing, first) ||
       cache.size() != 1U)
     return 8;
-  const auto empty = [](std::shared_ptr<const gneiss::asset>&) {
+  const auto empty = [](std::shared_ptr<const gneiss::asset_object>&) {
     return gneiss::error::success;
   };
   if (load_cached(cache, "asset://empty", gneiss::runtime_type_of<test_asset<int>>(), empty,
                   first) != gneiss::error::internal ||
       cache.size() != 1U)
     return 8;
-  const auto recursive = [&](std::shared_ptr<const gneiss::asset>& output) {
+  const auto recursive = [&](std::shared_ptr<const gneiss::asset_object>& output) {
     // 回调提前写入对象仍未完成创建，不能绕过同键递归保护。
     output = std::make_shared<test_asset<int>>(7);
     decltype(first) nested;
@@ -393,7 +394,7 @@ int main() try {
   }
 
   std::size_t failure_count = 0;
-  auto failing_loader = [&failure_count](std::shared_ptr<const gneiss::asset>&) {
+  auto failing_loader = [&failure_count](std::shared_ptr<const gneiss::asset_object>&) {
     ++failure_count;
     return gneiss::error::io;
   };

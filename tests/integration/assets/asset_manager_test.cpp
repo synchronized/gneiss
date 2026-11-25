@@ -31,8 +31,9 @@ struct asset_prefix {
   virtual ~asset_prefix() = default;
   std::uint64_t marker{0x12345678U};
 };
-struct asset_value : asset_prefix, gneiss::asset {
-  asset_value(char value = {}) : asset(gneiss::runtime_type_of<asset_value>()), byte(value) {}
+struct asset_value : asset_prefix, gneiss::asset_object {
+  asset_value(char value = {})
+      : asset_object(gneiss::runtime_type_of<asset_value>()), byte(value) {}
   asset_value(const asset_value& other) : asset_value(other.byte) {}
   asset_value& operator=(const asset_value& other) {
     byte = other.byte;
@@ -58,8 +59,9 @@ void check(bool ok, const char* message) {
     throw std::runtime_error(message);
 }
 using value = gneiss::test_support::asset_value;
-struct unreflected_value : asset {
-  unreflected_value(char value = {}) : asset(runtime_type_of<unreflected_value>()), byte(value) {}
+struct unreflected_value : asset_object {
+  unreflected_value(char value = {})
+      : asset_object(runtime_type_of<unreflected_value>()), byte(value) {}
   unreflected_value(const unreflected_value& other) : unreflected_value(other.byte) {}
 
   char byte{};

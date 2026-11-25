@@ -289,8 +289,8 @@ asset_manager::asset_manager(std::shared_ptr<gneiss::files::service> files)
     throw std::invalid_argument("资源 Registry 必须冻结");
 }
 error asset_manager::store_erased(type_id type, std::string_view uri,
-                                  std::shared_ptr<const asset> value,
-                                  std::shared_ptr<const asset>& output,
+                                  std::shared_ptr<const asset_object> value,
+                                  std::shared_ptr<const asset_object>& output,
                                   asset_load_options options) {
   auto& state = *impl_;
   if (state.stopped)
@@ -304,8 +304,8 @@ error asset_manager::store_erased(type_id type, std::string_view uri,
   const auto parameters = asset_load_parameters(options);
   auto record = cache().acquire({domain, std::string(uri), type, parameters});
   auto stored = cache().load(
-      uri, type, [&]() -> result<std::shared_ptr<const asset>> { return value; }, domain, true, 0,
-      parameters);
+      uri, type, [&]() -> result<std::shared_ptr<const asset_object>> { return value; }, domain,
+      true, 0, parameters);
   if (!stored)
     return stored.error();
   state.frozen = true;
@@ -359,8 +359,8 @@ error asset_manager::attach_render(gneiss::render::service& render) {
   return error::success;
 }
 texture_prepare_profile asset_manager::profile() const noexcept { return impl_->profile; }
-result<asset_request<asset>> asset_manager::load(type_id type, std::string_view uri,
-                                                 asset_load_options options) {
+result<asset_request<asset_object>> asset_manager::load(type_id type, std::string_view uri,
+                                                        asset_load_options options) {
   const auto found = impl_->references.find(type);
   if (found == impl_->references.end())
     return error::unsupported;
@@ -528,7 +528,7 @@ error asset_manager::request(type_id type, std::string_view uri, asset_load_opti
   return error::success;
 }
 error asset_manager::find_erased(type_id type, std::string_view uri,
-                                 std::shared_ptr<const asset>& output,
+                                 std::shared_ptr<const asset_object>& output,
                                  asset_load_options options) const {
   if (impl_->stopped || !impl_->files)
     return error::invalid_state;
@@ -706,7 +706,7 @@ void asset_manager::implementation::advance(asset_manager& owner) {
             const auto& [domain, uri, type, parameters] = entry->identity;
             auto cached = cache.load(
                 uri, type,
-                [&]() -> result<std::shared_ptr<const asset>> {
+                [&]() -> result<std::shared_ptr<const asset_object>> {
                   return work->conversion.to_asset(work->value);
                 },
                 domain, true, work->source_bytes, parameters, work->loader->metrics);
@@ -930,28 +930,28 @@ result<render_resource_ref> asset_manager::acquire_resource(const render_resourc
     auto identity = std::move(*identified);
     auto cached = cache().load(
         source.uri, cache_type(source.type),
-        [&]() -> result<std::shared_ptr<const asset>> {
+        [&]() -> result<std::shared_ptr<const asset_object>> {
           switch (source.type) {
           case render_resource_kind::mesh: {
             auto value = impl_->construction->reserve_mesh();
             if (!value)
               return value.error();
             detail::mesh_resource_access::set_source(**value, identity);
-            return std::shared_ptr<const asset>(value->shared());
+            return std::shared_ptr<const asset_object>(value->shared());
           }
           case render_resource_kind::texture: {
             auto value = impl_->construction->reserve_texture();
             if (!value)
               return value.error();
             detail::texture_resource_access::set_source(**value, identity);
-            return std::shared_ptr<const asset>(value->shared());
+            return std::shared_ptr<const asset_object>(value->shared());
           }
           case render_resource_kind::material: {
             auto value = impl_->construction->reserve_material();
             if (!value)
               return value.error();
             detail::material_resource_access::set_source(**value, identity);
-            return std::shared_ptr<const asset>(value->shared());
+            return std::shared_ptr<const asset_object>(value->shared());
           }
           default:
             return error::invalid_argument;

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #pragma once
-#include <gneiss/engine/core/serialization/diagnostic.hpp>
-#include <gneiss/engine/core/base/type_id.hpp>
-#include <gneiss/engine/function/asset/asset_loading.hpp>
-#include <gneiss/engine/resource/asset.hpp>
-#include <gneiss/engine/resource/asset_diagnostic.hpp>
 #include <functional>
+#include <gneiss/engine/core/base/type_id.hpp>
+#include <gneiss/engine/core/serialization/diagnostic.hpp>
+#include <gneiss/engine/function/asset/asset_loading.hpp>
+#include <gneiss/engine/resource/asset_diagnostic.hpp>
+#include <gneiss/engine/resource/asset_object.hpp>
 #include <memory>
 #include <string>
 #include <vector>
@@ -36,7 +36,7 @@ struct asset_loader {
   explicit asset_loader(std::string path) : uri(std::move(path)), next_uri(uri) {}
   virtual ~asset_loader() = default;
   /** 所属线程创建未就绪身份；通用自定义 Loader 可选择不支持提前引用。 */
-  virtual std::shared_ptr<const asset> reserve() { return {}; }
+  virtual std::shared_ptr<const asset_object> reserve() { return {}; }
   virtual void decode(const std::vector<std::byte>& bytes) = 0;
   std::vector<std::shared_ptr<asset_dependency>> dependencies;
   /** 全部声明依赖就绪后装配；不提交请求或推进服务。 */

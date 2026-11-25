@@ -32,7 +32,7 @@ struct asset_state {
   std::function<void()> changed;
   std::vector<std::function<void()>> completed;
   render_resource_ref target;
-  std::shared_ptr<const asset> identity;
+  std::shared_ptr<const asset_object> identity;
   const void* native_address{};
   std::shared_ptr<const void> snapshot;
   error status{error::not_ready};
@@ -94,22 +94,23 @@ public:
   }
   /** 已预留的运行资源身份；不表示内容或 GPU 已就绪。 */
   [[nodiscard]] auto resource() const {
-    if constexpr (std::is_same_v<T, asset>)
-      return state_ ? (state_->target ? state_->target.base() : ref<const asset>{state_->identity})
-                    : ref<const asset>{};
+    if constexpr (std::is_same_v<T, asset_object>)
+      return state_ ? (state_->target ? state_->target.base()
+                                      : ref<const asset_object>{state_->identity})
+                    : ref<const asset_object>{};
     else if constexpr (std::is_same_v<T, render_resource_ref>)
       return state_ ? state_->target : render_resource_ref{};
     else if constexpr (render_resource<T>)
       return state_ ? state_->target.template as<T>() : ref<const T>{};
-    else if constexpr (std::derived_from<T, asset>)
-      return state_ && state_->identity ? asset_cast<T>(ref<const asset>{state_->identity})
+    else if constexpr (std::derived_from<T, asset_object>)
+      return state_ && state_->identity ? asset_cast<T>(ref<const asset_object>{state_->identity})
                                         : ref<const T>{};
     else
       return ref<const T>{};
   }
   /** 按注册的实际 C++ 类型借用同一身份，供序列化引用绑定；不复制对象。 */
   [[nodiscard]] ref<void> native_reference() const
-    requires std::is_same_v<T, asset>
+    requires std::is_same_v<T, asset_object>
   {
     auto identity = resource();
     return identity && state_->native_address
@@ -152,7 +153,7 @@ public:
     reference value;
     if constexpr (std::is_same_v<T, render_resource_ref>) {
       value = state->target;
-    } else if constexpr (std::is_same_v<T, asset>) {
+    } else if constexpr (std::is_same_v<T, asset_object>) {
       value = resource();
     } else {
       value = state->target ? state->target.as<T>()

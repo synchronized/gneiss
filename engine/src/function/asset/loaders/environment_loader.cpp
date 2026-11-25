@@ -7,7 +7,7 @@ struct environment_loader final : asset_loader {
   asset_identity source;
   explicit environment_loader(asset_identity identity)
       : asset_loader(identity.uri), source(std::move(identity)) {}
-  std::shared_ptr<const asset> reserve() override {
+  std::shared_ptr<const asset_object> reserve() override {
     return std::shared_ptr<const environment>(new environment(source, {}));
   }
   void decode(const std::vector<std::byte>& bytes) override {

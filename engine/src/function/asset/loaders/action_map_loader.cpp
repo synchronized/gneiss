@@ -8,7 +8,7 @@ struct action_map_loader final : asset_loader {
   std::shared_ptr<const asset_decoder> decoder;
   action_map_loader(asset_identity identity, std::shared_ptr<const asset_decoder> parser)
       : asset_loader(identity.uri), source(std::move(identity)), decoder(std::move(parser)) {}
-  std::shared_ptr<const asset> reserve() override {
+  std::shared_ptr<const asset_object> reserve() override {
     return std::shared_ptr<const gneiss::input::action_map>(
         new gneiss::input::action_map(source, {}));
   }

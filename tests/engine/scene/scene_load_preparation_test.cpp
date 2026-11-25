@@ -86,9 +86,9 @@ custom_prefab(std::span<const std::byte> bytes) {
   ++prefab_decodes;
   return gneiss::asset_file::deserialize<prefab_description>(bytes);
 }
-struct linked_asset final : asset {
+struct linked_asset final : asset_object {
   ref<const linked_asset> child;
-  explicit linked_asset(asset_identity source) : asset(runtime_type_of<linked_asset>()) {
+  explicit linked_asset(asset_identity source) : asset_object(runtime_type_of<linked_asset>()) {
     identity_ = std::move(source);
   }
 };
@@ -300,7 +300,7 @@ void run() {
   check(memory->reads == before_declaration);
   check(dependency.advance(assets).ok() && dependency.resource() == prefab_asset);
   const auto dependency_content = dependency.content();
-  ref<const asset> erased = prefab_asset;
+  ref<const asset_object> erased = prefab_asset;
   check(asset_cast<gneiss::prefab>(erased) == prefab_asset && !asset_cast<gneiss::scene>(erased));
   const auto reads = memory->reads;
   composed = test_support::compose(inputs);
