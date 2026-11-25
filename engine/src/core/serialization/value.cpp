@@ -14,11 +14,16 @@
 #include <gneiss/engine/core/meta/views/sequence_view.hpp>
 #include <gneiss/engine/core/meta/views/variant_view.hpp>
 #include <gneiss/engine/core/serialization/policy.hpp>
+#include <gneiss/engine/core/serialization/reference_snapshot.hpp>
 #include <gneiss/engine/core/serialization/value.hpp>
 #include <unordered_set>
 namespace gneiss::serialization {
 namespace {
 using namespace meta;
+reference_snapshot_facade snapshot_for(const meta::type& type, const reference_policy* override) {
+  return override ? reference_snapshot_facade{} : type.capability<reference_snapshot>();
+}
+
 // 自定义 codec 的派生对象不能仅因继承身份字段就被当作完整字段快照。
 bool supports_field_snapshot(const meta::type& type) {
   const auto policy = policies_of(type);
@@ -187,13 +192,25 @@ struct capture_state {
       if (!binding)
         return binding.error();
       auto owner = reference_slot->owner();
-      if (binding->capture) {
+      const auto snapshot = snapshot_for(target_type, override);
+      if (binding->capture || snapshot) {
         auto address = detail::cast_base(source.registry(), reference_slot->actual_type().id(),
                                          target_type.id(), const_cast<void*>(owner.get()));
         if (!address)
           return address.error().error;
-        auto ref = binding->capture(target_type.guid(), *address);
-        return ref ? result<gneiss::value>{gneiss::value{*ref}}
+        if (binding->capture) {
+          auto ref = binding->capture(target_type.guid(), *address);
+          return ref ? result<gneiss::value>{gneiss::value{std::move(*ref)}}
+                     : result<gneiss::value>{ref.error()};
+        }
+        auto object = const_instance::from_object(target_type, *address);
+        if (!object)
+          return object.error();
+        auto view = snapshot.bind(*object);
+        if (!view)
+          return view.error();
+        auto ref = view->capture();
+        return ref ? result<gneiss::value>{gneiss::value{std::move(*ref)}}
                    : result<gneiss::value>{ref.error()};
       }
       // 自定义外部引用不能静默按内嵌对象复制。
@@ -413,11 +430,12 @@ struct restore_state {
       auto policy = reference_policy_for(target.type(), override);
       if (!policy)
         return policy.error();
+      auto element = target.type().capability<gneiss::meta::cap::reference>().element_type();
+      const bool external = policy->capture || bool(snapshot_for(element, override));
       if (auto asset = std::get_if<asset_reference_value>(&data.payload)) {
-        if (!policy->capture)
+        if (!external)
           return error::invalid_argument;
         auto type = resolve(registry, asset->type);
-        auto element = target.type().capability<gneiss::meta::cap::reference>().element_type();
         if (!type || !element || type.id() != element.id())
           return error::invalid_argument;
         if (asset->uri.empty()) {
@@ -431,7 +449,7 @@ struct restore_state {
           return owner.error().error;
         return reference_slot->assign_owner(type, *owner);
       }
-      if (policy->capture || policy->decode || policy->encode)
+      if (external || policy->decode || policy->encode)
         return error::unsupported;
       auto record = std::get_if<record_value>(&data.payload);
       if (!record)
@@ -442,7 +460,6 @@ struct restore_state {
       auto capability = type.capability<meta::cap::object>();
       if (!capability.can_construct())
         return error::unsupported;
-      auto element = target.type().capability<gneiss::meta::cap::reference>().element_type();
       if (!element)
         return error::unsupported;
       if (!policy->polymorphic && type.id() != element.id())

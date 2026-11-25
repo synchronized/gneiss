@@ -4,6 +4,7 @@
 #include "../../support/movement_component.hpp"
 #include "../../support/value_result.hpp"
 #include "documents/prefab_edit.hpp"
+#include "resource/scene/detail/scene_asset_access.hpp"
 #include <gneiss/engine/core/base/error.hpp>
 #include <gneiss/engine/core/base/guid.hpp>
 #include <gneiss/engine/core/meta/capabilities/object.hpp>
@@ -14,6 +15,7 @@
 
 #include <gneiss/engine/core/meta/registration.hpp>
 #include <gneiss/engine/core/serialization/json.hpp>
+#include <gneiss/engine/core/serialization/reference_snapshot.hpp>
 #include <gneiss/engine/core/serialization/value.hpp>
 
 #include <algorithm>
@@ -25,6 +27,47 @@
 #include <vector>
 
 namespace {
+bool prefab_asset_snapshot() {
+  using namespace gneiss;
+  constexpr std::string_view uri = "asset://prefab/source.gneiss";
+  ref<const prefab> resource{detail::scene_asset_access::make<prefab>(
+      {.source = {}, .uri = std::string(uri)}, make_ref<const prefab_description>())};
+  const auto type = meta::resolve<prefab>();
+  if (!type.capability<serialization::reference_snapshot>())
+    return false;
+
+  auto snapshot = serialization::capture_value(resource);
+  if (!snapshot)
+    return false;
+  const auto* external = std::get_if<asset_reference_value>(&snapshot->payload);
+  if (!external || external->type != type.guid() || external->uri != uri)
+    return false;
+  const auto unresolved = serialization::restore_value<ref<const prefab>>(*snapshot);
+  if (unresolved || unresolved.error().error != error::invalid_state)
+    return false;
+
+  struct resolver final : serialization::reference_resolver {
+    ref<const prefab> resource;
+    result<ref<void>, serialization::diagnostic> resolve(type_id type, std::string_view uri,
+                                                         std::string_view path) override {
+      if (type != runtime_type_of<prefab>() || uri != resource->source().uri || !path.empty())
+        return serialization::diagnostic{.error = error::invalid_argument};
+      return resource.alias<void>(const_cast<prefab*>(resource.get()));
+    }
+  } references;
+  references.resource = resource;
+  const auto restored = serialization::restore_value<ref<const prefab>>(
+      serialization::read_context{references}, *snapshot);
+  if (!restored || *restored != resource)
+    return false;
+
+  ref<const prefab> invalid{detail::scene_asset_access::make<prefab>(
+      {.source = {}, .uri = "invalid URI"}, make_ref<const prefab_description>())};
+  const auto invalid_snapshot = serialization::capture_value(invalid);
+  const auto empty_snapshot = serialization::capture_value(ref<const prefab>{});
+  return !invalid_snapshot && invalid_snapshot.error().error == error::invalid_argument &&
+         empty_snapshot && empty_snapshot->kind() == value_kind::invalid;
+}
 
 const auto source_a = *gneiss::guid::parse("20000000-0000-4000-8000-000000000001");
 const auto source_b = *gneiss::guid::parse("20000000-0000-4000-8000-000000000002");
@@ -47,6 +90,8 @@ int main() {
     return 1;
   if (gneiss::register_scene_component(gneiss::test_support::operations()).failed())
     return 1;
+  if (!prefab_asset_snapshot())
+    return 58;
 
   // 编辑回调异常必须传播，候选的修改不得污染来源或组件集合。
   {

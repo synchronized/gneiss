@@ -294,10 +294,11 @@ struct reference_ops {
   属性位置可读取拥有值，借出对象绑定 View，修改后显式提交 setter。
   Meta 测试覆盖直接借用，以及属性 setter 拒绝时保留原值。
 
-## 下一条领域接入
+## 资产引用快照接入
 
-先验证资源引用的快照捕获。以 [现有资产引用适配](../../engine/include/gneiss/engine/resource/asset_serialization.hpp)
-和 [序列化快照捕获](../../engine/src/core/serialization/value.cpp) 为接入点，用实际资产的强引用和
-URI 验证能力查询、绑定与读取。保持字段策略的覆盖顺序、空引用和无效 URI 的既有语义。
-写入测试使用现有资源解析上下文返回的强引用，按现有类型检查及 setter 规则提交。
-原型需要确认能力应绑定资产对象还是引用槽位，并以实际调用复杂度和生命周期决定边界。
+序列化公开 `reference_snapshot` Contract，资源模块通过模板 model 为五类内建资产随类型登记。
+快照能力绑定实际资源对象，资源模块从该对象读取 URI。引用槽保留强引用和解析后的写入职责。
+序列化依赖 Contract 本身，资源模块提供 Ops。字段策略优先级、空引用和 URI 错误沿用原约定。
+[反射参考](../reference/reflection.md#类型编解码)记录当前消费方式。
+Clang Debug 已验证实际 Prefab 强引用的快照往返、缺失解析器、空引用和无效 URI，
+以及字段策略覆盖类型能力。跨平台与版本候选验收仍由 DEV-053 跟踪。

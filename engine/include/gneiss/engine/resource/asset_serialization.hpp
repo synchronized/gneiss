@@ -3,17 +3,24 @@
 #pragma once
 #include <gneiss/engine/core/serialization/context.hpp>
 #include <gneiss/engine/core/serialization/reader.hpp>
+#include <gneiss/engine/core/serialization/reference_snapshot.hpp>
 #include <gneiss/engine/core/serialization/writer.hpp>
 #include <gneiss/engine/resource/asset.hpp>
 #include <gneiss/engine/resource/asset_uri.hpp>
-namespace gneiss::detail {
-template <class T>
-result<asset_reference_value> capture_asset_reference(guid type, const void* pointer) {
-  const auto& uri = static_cast<const T*>(pointer)->source().uri;
-  if (validate_uri(uri).failed())
-    return error::invalid_argument;
-  return asset_reference_value{type, uri};
+namespace gneiss::meta::cap {
+template <std::derived_from<asset> T> struct model<serialization::reference_snapshot, T> {
+  using value_type = T;
+  inline static constexpr serialization::reference_snapshot::ops_type ops{
+      [](guid type, const void* pointer) -> result<asset_reference_value> {
+        const auto& uri = static_cast<const T*>(pointer)->source().uri;
+        if (gneiss::validate_uri(uri).failed())
+          return error::invalid_argument;
+        return asset_reference_value{type, uri};
+      }};
+};
 }
+
+namespace gneiss::detail {
 
 template <class T>
 result<void*, serialization::diagnostic> encode_asset_reference(const serialization::write_context&,

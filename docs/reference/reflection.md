@@ -240,7 +240,11 @@ Registry 使用原生共享引用管理，不经全局句柄表。独立表在�
 `serialization/diagnostic.hpp` 提供拥有错误位置文本的 `serialization::diagnostic`。能力与类型、字段一起登记到同一 Registry，不依赖资源层。
 `registration::type<T>().extend(serialization::codec<Encode, Decode>)` 推导类型适配；任一函数可为 nullptr，
 但至少具备一个方向。同一 builder 不允许重复设置。
-每个类型当前只登记一组编解码函数，自定义文件格式标识及版本由 codec 自行校验，不提供任意 capability 或通用对象工厂。
+每个类型当前只登记一组编解码函数，自定义文件格式标识及版本由 codec 自行校验。
+
+资源引用的默认快照通过目标类型的 `serialization::reference_snapshot` 能力捕获。
+该能力在已绑定的资源对象上读取外部引用描述。恢复快照仍经读取上下文的解析器校验并绑定强引用。
+显式字段引用策略覆盖类型级策略，自定义 `reference_policy::capture` 继续支持独立的捕获行为。
 
 `serialization::find_policies` 按运行期 type_id 查询冻结 Registry 中的扩展函数表，不登记重复的格式名称。
 `serialization::json::encode_bytes<T>` 返回 `result<vector<byte>, serialization::diagnostic>`，`deserialize<T>` 返回

@@ -12,6 +12,7 @@
 #include <gneiss/engine/core/meta/resolve.hpp>
 #include <gneiss/engine/core/serialization/json.hpp>
 #include <gneiss/engine/core/serialization/policy.hpp>
+#include <gneiss/engine/core/serialization/reference_snapshot.hpp>
 #include <gneiss/engine/core/serialization/serialization.hpp>
 #include <gneiss/engine/core/serialization/value.hpp>
 #include <gneiss/engine/resource/asset_decoder.hpp>
@@ -276,6 +277,14 @@ bool asymmetric_reference_snapshot_contract() {
   }
   return true;
 }
+struct sample_snapshot_model {
+  using value_type = sample;
+  inline static constexpr e::serialization::reference_snapshot::ops_type ops{
+      [](e::guid type, const void*) -> e::result<e::asset_reference_value> {
+        return e::asset_reference_value{type, "asset://sample"};
+      }};
+};
+
 bool external_field_contract() {
   namespace ser = e::serialization;
   const ser::reference_policy external{
@@ -292,12 +301,16 @@ bool external_field_contract() {
       }};
   for (bool external_default : {false, true}) {
     auto registry = m::create_registry();
-    if (!registry ||
-        m::registration::type<sample>(registry)
-            .property<&sample::enabled>(gneiss::property_id{1}, "enabled")
-            .metadata(external_default ? external : ser::reference_policy{})
-            .commit()
-            .failed() ||
+    if (!registry)
+      return false;
+    auto builder = m::registration::type<sample>(registry);
+    builder.property<&sample::enabled>(gneiss::property_id{1}, "enabled");
+    if (external_default) {
+      auto policy = external;
+      policy.capture = nullptr;
+      builder.metadata(policy).capability<ser::reference_snapshot, sample_snapshot_model>();
+    }
+    if (builder.commit().failed() ||
         m::registration::type<reference_fields>(registry)
             .property<&reference_fields::default_reference>(gneiss::property_id{1}, "default")
             .property<&reference_fields::overridden_reference>(gneiss::property_id{2},
