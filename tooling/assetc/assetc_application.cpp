@@ -5,6 +5,7 @@
 #include <gneiss/tooling/build/asset_build.hpp>
 #include <gneiss/tooling/build/ktx2_probe.hpp>
 #include <gneiss/tooling/build/runtime_texture_probe.hpp>
+#include <gneiss/tooling/import/asset_sidecar.hpp>
 #include <gneiss/tooling/import/asset_writer.hpp>
 #include <gneiss/tooling/import/gltf_importer.hpp>
 
@@ -20,6 +21,8 @@ namespace {
 
 void print_usage() {
   std::cerr << "用法：\n"
+               "  gneiss_assetc register <material.material.json|texture.png|texture.ktx2>\n"
+               "  gneiss_assetc scan <source-directory>\n"
                "  gneiss_assetc inspect <source.gltf|source.glb>\n"
                "  gneiss_assetc inspect <mesh.gneiss-mesh>\n"
                "  gneiss_assetc inspect <texture.ktx2>\n"
@@ -82,6 +85,27 @@ int inspect_ktx2(const std::filesystem::path& path) {
 } // namespace
 
 int gneiss::host::run(int argc, char** argv) { // NOLINT(bugprone-exception-escape)
+  if (argc == 3 && std::string_view{argv[1]} == "register") {
+    const auto result = tooling::register_asset_source(std::filesystem::path{argv[2]});
+    if (result) {
+      std::cout << result->string() << '\n';
+      return 0;
+    }
+    std::cerr << result.error() << '\n';
+    return 1;
+  }
+  if (argc == 3 && std::string_view{argv[1]} == "scan") {
+    const auto result = tooling::scan_asset_sources(std::filesystem::path{argv[2]});
+    if (result) {
+      for (const auto& [id, path] : *result) {
+        const auto utf8 = path.generic_u8string();
+        std::cout << id.string() << '\t' << std::string(utf8.begin(), utf8.end()) << '\n';
+      }
+      return 0;
+    }
+    std::cerr << result.error() << '\n';
+    return 1;
+  }
   const bool inspect = argc == 3 && std::string_view{argv[1]} == "inspect";
   const bool import =
       argc == 5 && std::string_view{argv[1]} == "import" && std::string_view{argv[3]} == "--output";

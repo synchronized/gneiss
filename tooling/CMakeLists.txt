@@ -3,6 +3,7 @@
 
 add_library(
   gneiss_tooling STATIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/import/asset_sidecar.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/src/import/asset_index.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/include/gneiss/tooling/import/asset_index.hpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/src/import/asset_import_sdk.cpp"

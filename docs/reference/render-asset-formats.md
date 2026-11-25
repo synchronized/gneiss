@@ -6,6 +6,16 @@
 Runtime Mesh 优先使用二进制；Mesh、Material 与 Texture 描述使用严格 UTF-8 JSON。所有格式仅由
 内部 Loader 使用，资源 URI 规则见[资产 URI、目录挂载与缓存](assets.md)。
 
+## 作者文件的持久身份
+
+`gneiss_assetc register <源文件>` 为已有的 `.material.json`、`.png` 或 `.ktx2` 创建相邻的
+`<源文件>.meta`，并输出新资产的 GUID。在源目录中保存和提交这两个文件，移动时一起移动。
+重复登记会报告失败，原身份保留。当前发布 Sidecar 使用同卷硬链接，源目录必须支持创建硬链接。
+
+`gneiss_assetc scan <源目录>` 按 GUID 顺序输出身份与相对路径。扫描只读，发现缺失的源文件、
+缺失的 Sidecar、重复身份、未知 Sidecar 类型或不支持的版本时报告错误。首版材质和纹理的
+`settings` 为空对象，`sub_assets` 为空数组。登记与扫描只处理身份，资源内容由对应的导入器验证。
+
 ## Mesh Binary v3
 
 建议扩展名为 `.gneiss-mesh`。只读写 v3；v1、v2 和未知版本返回 `unsupported_version`，
