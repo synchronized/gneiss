@@ -1,19 +1,17 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #pragma once
-#include <gneiss/engine/core/data/value_edit.hpp>
-
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/data/value.hpp>
-#include <gneiss/engine/core/meta/ops/ops_fwd.hpp>
 
 #include <array>
+#include <gneiss/engine/core/data/value.hpp>
+#include <gneiss/engine/core/data/value_edit.hpp>
+#include <gneiss/engine/core/meta/cap/variant/contract.hpp>
 #include <memory>
-#include <span>
-#include <string_view>
+#include <type_traits>
+#include <utility>
 #include <variant>
 
-namespace gneiss::meta {
+namespace gneiss::meta::cap {
 /** 稳定分支名显式配置；供视图查询和持久化使用，未配置时仍支持按索引访问。 */
 template <class T> struct variant_case_traits {};
 template <> struct variant_case_traits<property_step> {
@@ -25,26 +23,19 @@ template <> struct variant_case_traits<value_operation> {
                                                          "move", "put_entry", "erase_entry"};
 };
 
-struct variant_ops {
-  std::span<const type_ops* const> alternatives;
-  std::span<const std::string_view> names;
-  bool (*valueless)(const void*);
-  std::size_t (*index)(const void*);
-  const void* (*const_get)(const void*);
-  void* (*get)(void*);
-  error (*select)(void*, std::size_t);
-};
 template <class T> struct variant_traits {
   static constexpr bool enabled = false;
 };
 template <class... T> struct variant_traits<std::variant<T...>> {
   static constexpr bool enabled = true;
-  using storage_type = std::variant<T...>;
+  using value_type = std::variant<T...>;
+  using storage_type = value_type;
   static auto& storage(storage_type& v) noexcept { return v; }
   static const auto& storage(const storage_type& v) noexcept { return v; }
 };
 template <> struct variant_traits<gneiss::value> {
   static constexpr bool enabled = true;
+  using value_type = gneiss::value;
   using storage_type = gneiss::value::storage_type;
   static auto& storage(gneiss::value& v) noexcept { return v.payload; }
   static const auto& storage(const gneiss::value& v) noexcept { return v.payload; }
@@ -73,7 +64,6 @@ template <> struct variant_case_traits<gneiss::value> {
                                                           "asset_reference",
                                                           "object_reference"};
 };
-namespace detail {
 template <class T, std::size_t I = 0> error select_variant(T& value, std::size_t index) {
   if constexpr (I == std::variant_size_v<T>)
     return error::invalid_argument;
@@ -88,30 +78,31 @@ template <class T, std::size_t I = 0> error select_variant(T& value, std::size_t
     return select_variant<T, I + 1>(value, index);
   }
 }
-template <class T> const variant_ops& variant_ops_of() {
-  using S = typename variant_traits<T>::storage_type;
-  static const auto alternatives = []<std::size_t... I>(std::index_sequence<I...>) {
-    return std::array<const type_ops*, sizeof...(I)>{
-        &ops_of<std::variant_alternative_t<I, S>>()...};
+template <class Traits> struct capability_model<variant, Traits> {
+  using T = typename Traits::value_type;
+  using S = typename Traits::storage_type;
+  inline static constexpr auto alternatives = []<std::size_t... I>(std::index_sequence<I...>) {
+    return std::array<variant_ops::alternative_type, sizeof...(I)>{
+        &meta::detail::ops_of<std::variant_alternative_t<I, S>>...};
   }(std::make_index_sequence<std::variant_size_v<S>>{});
-  static const variant_ops table = [] {
-    variant_ops ops{
+  static constexpr variant_ops make_ops() {
+    variant_ops table{
         alternatives,
         {},
         [](const void* p) {
-          return variant_traits<T>::storage(*static_cast<const T*>(p)).valueless_by_exception();
+          return Traits::storage(*static_cast<const T*>(p)).valueless_by_exception();
         },
-        [](const void* p) { return variant_traits<T>::storage(*static_cast<const T*>(p)).index(); },
+        [](const void* p) { return Traits::storage(*static_cast<const T*>(p)).index(); },
         [](const void* p) -> const void* {
           return std::visit([](const auto& v) -> const void* { return std::addressof(v); },
-                            variant_traits<T>::storage(*static_cast<const T*>(p)));
+                            Traits::storage(*static_cast<const T*>(p)));
         },
         [](void* p) -> void* {
           return std::visit([](auto& v) -> void* { return std::addressof(v); },
-                            variant_traits<T>::storage(*static_cast<T*>(p)));
+                            Traits::storage(*static_cast<T*>(p)));
         },
         [](void* p, std::size_t index) {
-          return select_variant(variant_traits<T>::storage(*static_cast<T*>(p)), index);
+          return select_variant(Traits::storage(*static_cast<T*>(p)), index);
         }};
     if constexpr (requires { variant_case_traits<T>::names; }) {
       constexpr auto& names = variant_case_traits<T>::names;
@@ -129,11 +120,10 @@ template <class T> const variant_ops& variant_ops_of() {
             return true;
           }(),
           "Variant labels must be nonempty and unique");
-      ops.names = names;
+      table.names = names;
     }
-    return ops;
-  }();
-  return table;
-}
-}
+    return table;
+  }
+  inline static constexpr auto ops = make_ops();
+};
 }

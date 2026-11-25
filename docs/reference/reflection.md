@@ -28,6 +28,7 @@ Meta 的类型与函数统一位于 `gneiss::meta`，不保留旧命名空间别
 | `meta/type_types.hpp` | 类型分类与枚举项 |
 | `meta/property.hpp` | 属性 ID、内存访问约束、注册描述与借用句柄 |
 | `meta/type.hpp` | `type` 查询句柄 |
+| `meta/view.hpp` | 从原生左值创建 `instance` 或 `const_instance` |
 | `meta/type_definition.hpp` | 注册输入，组合对象能力与不透明扩展元数据 |
 | `meta/ops/object_ops.hpp` | 构造、基类指针转换和反射对象转换 |
 | `meta/registry_fwd.hpp` | 注册表前置声明与 `registry_ref` 所有者 |
@@ -850,7 +851,7 @@ auto same_elements = source.capability<meta::cap::sequence>();
 unsupported，类型或注册表不匹配返回 invalid_argument。已有 as_sequence 等
 实例便捷入口复用该绑定规则；可读借用不会自动升级为可写访问。
 
-sequence 的类型和实例绑定共用开放 Contract 的 Facade/View 基类；associative、optional、reference 和 variant 继续使用 cap::container。
+八个内置 Contract 共享类型查询与 Facade 基类。带实例操作的能力通过 View 基类复用已选绑定。
 视图继续遵循实例借用及容器结构修改后的失效规则，持有 capability 不保活被绑定的对象。
 
 ### 模板能力与注册配置
@@ -880,7 +881,7 @@ auto view = sequence.bind(source);
 通过同一查询入口读取。配置由该 registry 的类型记录持有。独立模块可用 `registration::extend_type<T>(registry).capability<C>(settings).commit()`
 向既有记录增补多项能力。提交在写锁内检查冻结、目标和已有键；重复冲突保留原记录。可信模型也可传入具体 Ops 与配置。
 `capability_list<C>` 选用 Contract 的默认 Traits，`capability_binding<C, Traits>` 指定适配；
-`provides<C, Model>` 可直接提供 Model。显式 sequence/representation Traits 直接生成相应的 builtin 表。
+`provides<C, Model>` 可直接提供 Model。六项具有原生模型的能力支持显式 Traits，生成的绑定进入对应的 builtin 槽。
 Facade 和 View 保活冻结元数据，
 目标对象由调用方保活；跨目标的类型键遵循同工具链、同 ABI 及相同类型定义的约定。
 完整的双模块模板适配和实例调用见[跨目标夹具](../../tests/engine/meta/capability_fixture.hpp)
@@ -905,10 +906,15 @@ if (enumeration) {
 
 ### 能力头文件依赖
 
-`type.hpp` 只提供通用类型查询入口，不包含具体 capability。使用方按需显式包含
-`meta/capabilities/sequence.hpp`、`meta/capabilities/enumeration.hpp` 或
-`meta/capabilities/representation.hpp`；关联、可选、引用和 variant 能力定义在
-`meta/capabilities/container.hpp`。实例绑定还需包含 `instance.hpp`。仅声明友元不需要包含能力实现。
+`meta/cap/<能力名>.hpp` 提供类型外观及适用的实例视图。对于 sequence、associative、optional、
+reference、variant 和 representation，调用头与同目录下的 `<能力名>/model.hpp` 分别依赖
+`<能力名>/contract.hpp`。Contract 负责能力身份及 Ops 布局，模型头负责 Traits、标准类型适配和 Ops 生成。
+例如，编辑器访问已擦除的序列包含 `meta/cap/sequence.hpp`，为自定义容器提供序列适配则包含
+`meta/cap/sequence/model.hpp`。object 和 enumeration 各自保留单头，元数据由类型描述提供。
+`type.hpp` 和 `instance.hpp` 分别提供类型句柄和借用句柄。查询具体能力时包含其领域头。
+将原生对象转为借用时包含 `meta/view.hpp`，从 C++ 类型取得描述符时包含 `meta/resolve.hpp`。
+这两个模板入口通过 `type_ops` 装配内置模型，已擦除的句柄可以独立使用。
+对象字段、构造和枚举项从当前类型的冻结注册记录读取。
 
 ### 对象字段能力
 
@@ -916,7 +922,7 @@ if (enumeration) {
 properties/find_property，instance 不再提供 properties/member。
 
 ```cpp
-#include <gneiss/engine/core/meta/capabilities/object.hpp>
+#include <gneiss/engine/core/meta/cap/object.hpp>
 
 auto fields = type.capability<meta::cap::object>();
 for (auto field : fields.properties()) {

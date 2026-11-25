@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Gneiss contributors
 #pragma once
 
-#include <gneiss/engine/core/meta/capabilities/representation.hpp>
+#include <gneiss/engine/core/meta/cap/representation.hpp>
+#include <gneiss/engine/core/meta/view.hpp>
 #include <gneiss/engine/core/meta/instance.hpp>
 #include <gneiss/engine/core/serialization/context.hpp>
 #include <optional>

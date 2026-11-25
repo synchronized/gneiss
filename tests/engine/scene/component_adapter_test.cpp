@@ -6,7 +6,7 @@
 #include "../../support/value_result.hpp"
 #include "function/scene/world_state.hpp"
 #include <cstdio>
-#include <gneiss/engine/core/meta/capabilities/object.hpp>
+#include <gneiss/engine/core/meta/cap/object.hpp>
 #include <gneiss/engine/core/meta/object_type.hpp>
 #include <gneiss/engine/core/meta/registration.hpp>
 #include <gneiss/engine/core/meta/resolve.hpp>

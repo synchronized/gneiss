@@ -2,9 +2,12 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "../../support/async_asset.hpp"
+#include <gneiss/engine/core/meta/view.hpp>
+#include <gneiss/engine/core/meta/cap/sequence.hpp>
+#include <gneiss/engine/core/meta/cap/optional.hpp>
 #include "../../support/memory_file_fixture.hpp"
 #include "../../support/value_result.hpp"
-#include <gneiss/engine/core/meta/capabilities/object.hpp>
+#include <gneiss/engine/core/meta/cap/object.hpp>
 #include <gneiss/engine/core/meta/value_ref.hpp>
 #include <gneiss/engine/core/meta/registration.hpp>
 #include <gneiss/engine/core/serialization/json.hpp>

@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #include "core/serialization/detail/traversal.hpp"
+#include <gneiss/engine/core/meta/cap/sequence.hpp>
+#include <gneiss/engine/core/meta/cap/variant.hpp>
+#include <gneiss/engine/core/meta/cap/optional.hpp>
+#include <gneiss/engine/core/meta/cap/associative.hpp>
 #include "core/meta/instance_access.hpp"
 #include <algorithm>
-#include <gneiss/engine/core/meta/capabilities/container.hpp>
-#include <gneiss/engine/core/meta/capabilities/enumeration.hpp>
-#include <gneiss/engine/core/meta/capabilities/object.hpp>
-#include <gneiss/engine/core/meta/capabilities/representation.hpp>
+#include <gneiss/engine/core/meta/cap/reference.hpp>
+#include <gneiss/engine/core/meta/cap/enumeration.hpp>
+#include <gneiss/engine/core/meta/cap/object.hpp>
+#include <gneiss/engine/core/meta/cap/representation.hpp>
 #include <gneiss/engine/core/meta/resolve.hpp>
 #include <gneiss/engine/core/meta/value_ref.hpp>
 #include <gneiss/engine/core/serialization/policy.hpp>

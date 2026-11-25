@@ -2,15 +2,10 @@
 // Copyright (c) 2026 Gneiss contributors
 #pragma once
 
-#include <gneiss/engine/core/base/guid.hpp>
-#include <gneiss/engine/core/base/result.hpp>
-#include <gneiss/engine/core/meta/ops/ops_fwd.hpp>
-
 #include <array>
+#include <gneiss/engine/core/base/result.hpp>
 #include <concepts>
-#include <cstddef>
-#include <functional>
-#include <gneiss/engine/core/meta/capabilities/binding.hpp>
+#include <gneiss/engine/core/meta/cap/sequence/contract.hpp>
 #include <memory>
 #include <type_traits>
 #include <utility>
@@ -63,22 +58,7 @@ template <class E, std::size_t N>
 struct sequence_traits<std::array<E, N>> : indexed_sequence_traits<std::array<E, N>> {
   static constexpr bool fixed_size = true;
 };
-struct sequence_ops {
-  const type_ops& (*element)();
-  std::size_t (*size)(const void*);
-  const void* (*const_at)(const void*, std::size_t){};
-  void* (*at)(void*, std::size_t){};
-  void (*resize)(void*, std::size_t){};
-  std::size_t (*max_size)(const void*){};
-  bool fixed_size = false;
-  guid (*identity)(const void*, std::size_t){};
-  void (*read_construct)(const void*, std::size_t, void*){};
-  error (*write)(void*, std::size_t, const void*){};
-  error (*replace)(void*, const std::function<error(void*, const type_ops&)>&){};
-  [[nodiscard]] constexpr bool valid() const noexcept {
-    return element && size && (const_at || read_construct);
-  }
-};
+
 template <class Traits> struct capability_model<sequence, Traits> {
 private:
   using T = typename Traits::value_type;

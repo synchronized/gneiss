@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #include "../support/document_prefab.hpp"
+#include <gneiss/engine/core/meta/view.hpp>
 #include "../support/movement_editor.hpp"
 #include "../support/scene_instantiation.hpp"
 #include "../support/value_result.hpp"
@@ -10,11 +11,11 @@
 #include <algorithm>
 #include <cstdio>
 #include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/meta/capabilities/enumeration.hpp>
-#include <gneiss/engine/core/meta/capabilities/object.hpp>
+#include <gneiss/engine/core/meta/cap/enumeration.hpp>
+#include <gneiss/engine/core/meta/cap/object.hpp>
+#include <gneiss/engine/core/meta/cap/reference.hpp>
 #include <gneiss/engine/core/meta/object_type.hpp>
 #include <gneiss/engine/core/meta/resolve_path.hpp>
-#include <gneiss/engine/core/meta/views/reference_view.hpp>
 #include <gneiss/engine/core/serialization/json.hpp>
 #include <gneiss/engine/core/serialization/policy.hpp>
 #include <gneiss/engine/function/application/application.hpp>

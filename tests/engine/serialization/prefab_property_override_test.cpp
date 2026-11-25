@@ -2,12 +2,14 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "../../support/movement_component.hpp"
+#include <gneiss/engine/core/meta/view.hpp>
+#include <gneiss/engine/core/meta/cap/reference.hpp>
 #include "../../support/value_result.hpp"
 #include "documents/prefab_edit.hpp"
 #include "resource/scene/detail/scene_asset_access.hpp"
 #include <gneiss/engine/core/base/error.hpp>
 #include <gneiss/engine/core/base/guid.hpp>
-#include <gneiss/engine/core/meta/capabilities/object.hpp>
+#include <gneiss/engine/core/meta/cap/object.hpp>
 #include <gneiss/engine/core/meta/resolve.hpp>
 #include <gneiss/engine/core/meta/resolve_path.hpp>
 #include <gneiss/engine/function/meta_registration.hpp>

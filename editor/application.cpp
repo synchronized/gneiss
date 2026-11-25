@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "application.hpp"
+#include <gneiss/engine/core/meta/view.hpp>
 #include "documents/components/component_registration.hpp"
 #include "session.hpp"
 #include <gneiss/engine/core/base/error.hpp>

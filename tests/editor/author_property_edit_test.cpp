@@ -7,7 +7,7 @@
 #include "documents/commands/author_property_edit.hpp"
 #include "documents/scene_document_edit.hpp"
 #include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/meta/capabilities/object.hpp>
+#include <gneiss/engine/core/meta/cap/object.hpp>
 #include <gneiss/engine/core/meta/resolve.hpp>
 #include <gneiss/engine/function/application/application.hpp>
 #include <gneiss/engine/function/scene/camera_selection.hpp>

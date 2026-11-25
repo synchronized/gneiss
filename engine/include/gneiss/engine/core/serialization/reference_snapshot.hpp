@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 #pragma once
 
-#include <gneiss/engine/core/meta/capabilities/type_capability.hpp>
+#include <gneiss/engine/core/meta/cap/type_capability.hpp>
 #include <gneiss/engine/core/meta/instance.hpp>
 
 namespace gneiss::serialization::cap {

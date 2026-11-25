@@ -2,7 +2,9 @@
 // Copyright (c) 2026 Gneiss contributors
 #pragma once
 
-#include <gneiss/engine/core/meta/capabilities/object.hpp>
+#include <gneiss/engine/core/meta/cap/associative.hpp>
+#include <gneiss/engine/core/meta/cap/object.hpp>
+#include <gneiss/engine/core/meta/cap/sequence.hpp>
 #include <gneiss/engine/core/meta/instance.hpp>
 #include <gneiss/engine/core/meta/value_ref.hpp>
 

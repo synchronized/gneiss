@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "../../support/async_render.hpp"
+#include <gneiss/engine/core/meta/view.hpp>
 #include "../../support/codec_result.hpp"
 #include "../../support/memory_file_fixture.hpp"
 #include "../../support/prepare_render.hpp"

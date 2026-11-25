@@ -2,29 +2,57 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "instance_access.hpp"
+#include <gneiss/engine/core/meta/cap/enumeration.hpp>
+#include <gneiss/engine/core/meta/cap/variant.hpp>
+#include <gneiss/engine/core/meta/cap/reference.hpp>
+#include <gneiss/engine/core/meta/cap/optional.hpp>
+#include <gneiss/engine/core/meta/cap/associative.hpp>
 #include "temporary_value.hpp"
 #include <algorithm>
 #include <gneiss/engine/core/base/assert.hpp>
-#include <gneiss/engine/core/meta/capabilities/object.hpp>
-#include <gneiss/engine/core/meta/capabilities/representation.hpp>
-#include <gneiss/engine/core/meta/capabilities/sequence.hpp>
+#include <gneiss/engine/core/meta/cap/object.hpp>
+#include <gneiss/engine/core/meta/cap/representation.hpp>
+#include <gneiss/engine/core/meta/cap/sequence.hpp>
 #include <gneiss/engine/core/meta/instance.hpp>
 #include <gneiss/engine/core/meta/resolve.hpp>
 #include <gneiss/engine/core/meta/type_definition.hpp>
 #include <gneiss/engine/core/meta/value_ref.hpp>
 
 namespace gneiss::meta {
-const cap::binding<cap::sequence>*
-cap::capability_access::native_sequence(const meta::type& t) noexcept {
-  if (!t.access_)
-    return nullptr;
-  const auto* slot = std::get_if<const binding<sequence>*>(&t.access_->category);
-  return slot ? *slot : nullptr;
+template <cap::contract C>
+const cap::binding<C>* cap::capability_access::native_binding(const meta::type& t) noexcept {
+  if constexpr (std::is_same_v<C, object> || std::is_same_v<C, enumeration>) {
+    // 元数据能力由描述符决定，动态对象也可没有原生 type_ops。
+    static constexpr binding<C> selected{};
+    if constexpr (std::is_same_v<C, object>)
+      return t.kind() == type_kind::object ? &selected : nullptr;
+    else
+      return t.is_enum() ? &selected : nullptr;
+  } else if constexpr (std::is_same_v<C, representation>) {
+    return t.access_ ? t.access_->representation : nullptr;
+  } else {
+    if (!t.access_)
+      return nullptr;
+    const auto* slot = std::get_if<const binding<C>*>(&t.access_->category);
+    return slot ? *slot : nullptr;
+  }
 }
-const cap::binding<cap::representation>*
-cap::capability_access::native_representation(const meta::type& t) noexcept {
-  return t.access_ ? t.access_->representation : nullptr;
-}
+template GNEISS_META_API const cap::binding<cap::associative>*
+cap::capability_access::native_binding<cap::associative>(const meta::type&) noexcept;
+template GNEISS_META_API const cap::binding<cap::optional>*
+cap::capability_access::native_binding<cap::optional>(const meta::type&) noexcept;
+template GNEISS_META_API const cap::binding<cap::reference>*
+cap::capability_access::native_binding<cap::reference>(const meta::type&) noexcept;
+template GNEISS_META_API const cap::binding<cap::variant>*
+cap::capability_access::native_binding<cap::variant>(const meta::type&) noexcept;
+template GNEISS_META_API const cap::binding<cap::object>*
+cap::capability_access::native_binding<cap::object>(const meta::type&) noexcept;
+template GNEISS_META_API const cap::binding<cap::enumeration>*
+cap::capability_access::native_binding<cap::enumeration>(const meta::type&) noexcept;
+template GNEISS_META_API const cap::binding<cap::sequence>*
+cap::capability_access::native_binding<cap::sequence>(const meta::type&) noexcept;
+template GNEISS_META_API const cap::binding<cap::representation>*
+cap::capability_access::native_binding<cap::representation>(const meta::type&) noexcept;
 error cap::representation_facade::decode(
     const std::function<error(const instance&)>& read,
     const std::function<error(const instance&)>& consume) const {
@@ -71,33 +99,32 @@ meta::type cap::sequence_facade::element_type() const {
   GNEISS_ASSERT(*this, "元素类型查询要求有效能力");
   return meta::detail::resolve_type(registry(), ops()->element());
 }
-std::size_t cap::variant::alternative_count() const noexcept {
+std::size_t cap::variant_facade::alternative_count() const noexcept {
   GNEISS_ASSERT(*this, "分支查询要求有效能力");
-  return type_.access_->get<variant_ops>()->alternatives.size();
+  return ops()->alternatives.size();
 }
-std::span<const std::string_view> cap::variant::names() const noexcept {
+std::span<const std::string_view> cap::variant_facade::names() const noexcept {
   GNEISS_ASSERT(*this, "分支查询要求有效能力");
-  return type_.access_->get<variant_ops>()->names;
+  return ops()->names;
 }
-result<meta::type> cap::variant::alternative(std::size_t index) const {
+result<meta::type> cap::variant_facade::alternative(std::size_t index) const {
   if (index >= alternative_count())
     return error::invalid_argument;
-  return detail::resolve_type(type_.registry_,
-                              *type_.access_->get<variant_ops>()->alternatives[index]);
+  return detail::resolve_type(registry(), ops()->alternatives[index]());
 }
 
-template <type_kind Kind, template <access_mode> class View>
-meta::type cap::container<Kind, View>::element_type_impl() const {
+meta::type cap::associative_facade::element_type() const {
   GNEISS_ASSERT(*this, "元素类型查询要求有效能力");
-  return detail::resolve_type(type_.registry_, type_.access_->element());
+  return detail::resolve_type(registry(), ops()->element());
 }
-template GNEISS_META_API meta::type
-cap::container<type_kind::associative, basic_associative_view>::element_type_impl() const;
-template GNEISS_META_API meta::type
-cap::container<type_kind::optional, basic_optional_view>::element_type_impl() const;
-template GNEISS_META_API meta::type
-cap::container<type_kind::reference, basic_reference_view>::element_type_impl() const;
-
+meta::type cap::optional_facade::element_type() const {
+  GNEISS_ASSERT(*this, "元素类型查询要求有效能力");
+  return detail::resolve_type(registry(), ops()->element());
+}
+meta::type cap::reference_facade::element_type() const {
+  GNEISS_ASSERT(*this, "元素类型查询要求有效能力");
+  return detail::resolve_type(registry(), ops()->element());
+}
 template <access_mode Access>
 result<basic_instance<Access>> basic_instance<Access>::from_object(meta::type description,
                                                                    pointer object) {
@@ -122,8 +149,8 @@ basic_instance<Access> basic_instance<Access>::from_access(registry_ref registry
   return output;
 }
 template <access_mode Access>
-result<basic_instance<Access>> basic_object_view<Access>::cast(meta::type type) const {
-  auto address = target_.type_.template capability<cap::object>().cast_address(type, target_.data_);
+result<basic_instance<Access>> cap::basic_object_view<Access>::cast(meta::type type) const {
+  auto address = object_metadata_ops::cast_address(this->type(), type, this->data());
   if (!address)
     return address.error();
   if constexpr (is_mutable_v<Access>)
@@ -132,22 +159,24 @@ result<basic_instance<Access>> basic_object_view<Access>::cast(meta::type type) 
     return const_instance::from_object(std::move(type), *address);
 }
 template <access_mode Access>
-result<basic_value_ref<Access>> basic_object_view<Access>::member(std::string_view name) const {
-  const auto field = target_.type().template capability<cap::object>().find_property(name);
+result<basic_value_ref<Access>>
+cap::basic_object_view<Access>::member(std::string_view name) const {
+  const auto field = object_metadata_ops::find_property(this->type(), name);
   return field ? bind_field(field) : result<basic_value_ref<Access>>{error::not_found};
 }
 
 template <access_mode Access>
-result<basic_value_ref<Access>> basic_object_view<Access>::member(property_id id) const {
-  const auto field = target_.type().template capability<cap::object>().find_property(id);
+result<basic_value_ref<Access>> cap::basic_object_view<Access>::member(property_id id) const {
+  const auto field = object_metadata_ops::find_property(this->type(), id);
   return field ? bind_field(field) : result<basic_value_ref<Access>>{error::not_found};
 }
 
 template <access_mode Access>
-result<basic_value_ref<Access>> basic_object_view<Access>::bind_field(const property& field) const {
+result<basic_value_ref<Access>>
+cap::basic_object_view<Access>::bind_field(const property& field) const {
   using location = basic_value_ref<Access>;
-  if (field.declaring_type() != target_.type()) {
-    auto base = cast(target_.type().template capability<cap::object>().base_type());
+  if (field.declaring_type() != this->type()) {
+    auto base = cast(object_metadata_ops::base_type(this->type()));
     if (!base)
       return base.error();
     auto object = base->template capability<cap::object>();
@@ -156,7 +185,7 @@ result<basic_value_ref<Access>> basic_object_view<Access>::bind_field(const prop
   const auto* binding = field.binding();
   if (!binding || (!binding->const_borrow && !binding->read_construct && !binding->write))
     return error::unsupported;
-  return location{field.type(), target_.data_, binding};
+  return location{field.type(), this->data(), binding};
 }
 template <access_mode Access>
 result<typename basic_instance<Access>::pointer>
@@ -187,7 +216,7 @@ template <access_mode Access> result<value> basic_instance<Access>::read_value()
   if (type().kind() == type_kind::variant && type().id() == runtime_type_of<value>() && data_)
     return *static_cast<const value*>(data_);
   if (type().kind() == type_kind::reference && native_ops()) {
-    const auto* ops = native_ops()->template get<reference_ops>();
+    const auto* ops = native_ops()->template get<cap::reference_ops>();
     return ops && ops->read_object ? result<value>{value{ops->read_object(data_)}}
                                    : result<value>{error::unsupported};
   }
@@ -215,7 +244,7 @@ error basic_instance<Access>::assign(const value& input) const
     return error::success;
   }
   if (type().kind() == type_kind::reference && native_ops()) {
-    const auto* ops = native_ops()->template get<reference_ops>();
+    const auto* ops = native_ops()->template get<cap::reference_ops>();
     if (!mutable_data() || !ops || !ops->write_object)
       return error::unsupported;
     const auto* object = std::get_if<ref<meta::object>>(&input.payload);
@@ -314,9 +343,8 @@ error basic_value_ref<Access>::set(const value& input) const
     if (auto direct = try_borrow(); direct.type())
       return direct.assign(input);
   }
-  return detail::instance_access::replace(*this, [&](const instance& candidate) {
-    return candidate.assign(input);
-  });
+  return detail::instance_access::replace(
+      *this, [&](const instance& candidate) { return candidate.assign(input); });
 }
 
 error detail::instance_access::replace(const value_ref& target,
@@ -334,86 +362,34 @@ error detail::instance_access::replace(const value_ref& target,
   return initialized.failed() ? initialized : target.set(candidate.as_const());
 }
 
-template <type_kind Kind, template <access_mode> class View>
-template <access_mode Access>
-result<View<Access>> cap::container<Kind, View>::bind(const basic_instance<Access>& source) const {
-  if (source.type().kind() == type_kind::invalid)
-    return error::invalid_state;
-  if (!*this)
-    return error::unsupported;
-  if (source.type() != type_)
-    return error::invalid_argument;
-  if (!source.data_)
-    return error::unsupported;
-  return View<Access>{source};
-}
 template <access_mode Access>
 result<cap::basic_sequence_view<Access>> basic_instance<Access>::as_sequence() const noexcept {
   return capability<cap::sequence>();
 }
 template <access_mode Access>
-result<basic_associative_view<Access>> basic_instance<Access>::as_associative() const noexcept {
+result<cap::basic_associative_view<Access>>
+basic_instance<Access>::as_associative() const noexcept {
   return capability<cap::associative>();
 }
-template GNEISS_META_API result<basic_associative_view<access_mode::read_only>>
-cap::container<type_kind::associative, basic_associative_view>::bind(
-    const basic_instance<access_mode::read_only>&) const;
-template GNEISS_META_API result<basic_associative_view<access_mode::read_write>>
-cap::container<type_kind::associative, basic_associative_view>::bind(
-    const basic_instance<access_mode::read_write>&) const;
 template <access_mode Access>
-result<basic_optional_view<Access>> basic_instance<Access>::as_optional() const noexcept {
+result<cap::basic_optional_view<Access>> basic_instance<Access>::as_optional() const noexcept {
   return capability<cap::optional>();
 }
-template GNEISS_META_API result<basic_optional_view<access_mode::read_only>>
-cap::container<type_kind::optional, basic_optional_view>::bind(
-    const basic_instance<access_mode::read_only>&) const;
-template GNEISS_META_API result<basic_optional_view<access_mode::read_write>>
-cap::container<type_kind::optional, basic_optional_view>::bind(
-    const basic_instance<access_mode::read_write>&) const;
 template <access_mode Access>
-result<basic_reference_view<Access>> basic_instance<Access>::as_reference() const noexcept {
+result<cap::basic_reference_view<Access>> basic_instance<Access>::as_reference() const noexcept {
   return capability<cap::reference>();
 }
-template GNEISS_META_API result<basic_reference_view<access_mode::read_only>>
-cap::container<type_kind::reference, basic_reference_view>::bind(
-    const basic_instance<access_mode::read_only>&) const;
-template GNEISS_META_API result<basic_reference_view<access_mode::read_write>>
-cap::container<type_kind::reference, basic_reference_view>::bind(
-    const basic_instance<access_mode::read_write>&) const;
 template <access_mode Access>
-result<basic_variant_view<Access>> basic_instance<Access>::as_variant() const noexcept {
+result<cap::basic_variant_view<Access>> basic_instance<Access>::as_variant() const noexcept {
   return capability<cap::variant>();
 }
-template GNEISS_META_API result<basic_variant_view<access_mode::read_only>>
-cap::container<type_kind::variant, basic_variant_view>::bind(
-    const basic_instance<access_mode::read_only>&) const;
-template GNEISS_META_API result<basic_variant_view<access_mode::read_write>>
-cap::container<type_kind::variant, basic_variant_view>::bind(
-    const basic_instance<access_mode::read_write>&) const;
 
 template <access_mode Access>
-property_range basic_object_view<Access>::properties() const noexcept {
-  return target_.type().template capability<cap::object>().properties();
+property_range cap::basic_object_view<Access>::properties() const noexcept {
+  return object_metadata_ops::properties(this->type());
 }
-template <access_mode Access>
-result<basic_object_view<Access>> cap::object::bind(const basic_instance<Access>& source) const {
-  if (source.type().kind() == type_kind::invalid)
-    return error::invalid_state;
-  if (!*this)
-    return error::unsupported;
-  if (source.type() != type_)
-    return error::invalid_argument;
-  if (!source.data_)
-    return error::unsupported;
-  return basic_object_view<Access>{source};
-}
-template GNEISS_META_API result<basic_object_view<access_mode::read_only>>
-cap::object::bind(const basic_instance<access_mode::read_only>&) const;
-template GNEISS_META_API result<basic_object_view<access_mode::read_write>>
-cap::object::bind(const basic_instance<access_mode::read_write>&) const;
-template class basic_object_view<access_mode::read_only>;
-template class basic_object_view<access_mode::read_write>;
+template class cap::basic_object_view<access_mode::read_only>;
+template class cap::basic_object_view<access_mode::read_write>;
 
 template class basic_instance<access_mode::read_only>;
 template class basic_instance<access_mode::read_write>;
@@ -436,9 +412,7 @@ result<const_value_ref> property::bind(const const_instance& object) const {
   return bind_to(object);
 }
 
-result<value_ref> property::bind(const instance& object) const {
-  return bind_to(object);
-}
+result<value_ref> property::bind(const instance& object) const { return bind_to(object); }
 
 template <access_mode Access>
 result<basic_value_ref<Access>> cap::basic_sequence_view<Access>::element(std::size_t index) const {

@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "ui/panels/reflected_property_editor.hpp"
-#include <gneiss/engine/core/meta/capabilities/object.hpp>
+#include <gneiss/engine/core/meta/view.hpp>
+#include <gneiss/engine/core/meta/cap/object.hpp>
 #include <gneiss/engine/core/meta/registration.hpp>
 #include <gneiss/engine/core/meta/resolve_path.hpp>
 #include <gneiss/engine/core/meta/value_ref.hpp>

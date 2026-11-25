@@ -3,6 +3,7 @@
 #pragma once
 
 #include <gneiss/engine/core/meta/instance.hpp>
+#include <gneiss/engine/core/meta/ops/type_ops.hpp>
 
 #include <cstdint>
 

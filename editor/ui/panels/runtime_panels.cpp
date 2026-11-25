@@ -5,7 +5,7 @@
 #include "ui/panels/runtime_panels.hpp"
 #include "ui/panels/reflected_property_editor.hpp"
 #include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/meta/capabilities/object.hpp>
+#include <gneiss/engine/core/meta/cap/object.hpp>
 #include <gneiss/engine/core/meta/resolve.hpp>
 #include <gneiss/engine/core/serialization/json.hpp>
 #include <gneiss/engine/function/scene/scene_types.hpp>

@@ -26,7 +26,8 @@
 
 namespace gneiss::meta {
 namespace cap {
-class object;
+struct object_metadata_ops;
+template <access_mode> class basic_object_view;
 }
 struct type_ops;
 namespace detail {
@@ -113,8 +114,8 @@ private:
   [[nodiscard]] result<basic_value_ref<Access>> bind_to(const basic_instance<Access>&) const;
 
   friend class property_range;
-  friend class cap::object;
-  template <access_mode> friend class basic_object_view;
+  friend struct cap::object_metadata_ops;
+  template <access_mode> friend class cap::basic_object_view;
   [[nodiscard]] GNEISS_META_API bool supports_borrow(access_mode) const noexcept;
   [[nodiscard]] GNEISS_META_API const property_ops* binding() const noexcept;
   property(registry_ref registry, const detail::property_record* record)
@@ -165,7 +166,7 @@ public:
 
 private:
   friend class type_registry_state;
-  friend class cap::object;
+  friend struct cap::object_metadata_ops;
   property_range(registry_ref registry, const detail::property_record* records, std::size_t size)
       : registry_(std::move(registry)), records_(records), size_(size) {}
   registry_ref registry_;

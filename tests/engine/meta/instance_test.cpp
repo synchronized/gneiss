@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #include <cstddef>
+#include <gneiss/engine/core/meta/view.hpp>
+#include <gneiss/engine/core/meta/cap/variant.hpp>
+#include <gneiss/engine/core/meta/cap/reference.hpp>
+#include <gneiss/engine/core/meta/cap/optional.hpp>
+#include <gneiss/engine/core/meta/cap/associative.hpp>
 #include <cstdint>
 #include <future>
 #include <gneiss/engine/core/meta/any.hpp>
-#include <gneiss/engine/core/meta/capabilities/enumeration.hpp>
-#include <gneiss/engine/core/meta/capabilities/object.hpp>
-#include <gneiss/engine/core/meta/capabilities/sequence.hpp>
+#include <gneiss/engine/core/meta/cap/enumeration.hpp>
+#include <gneiss/engine/core/meta/cap/object.hpp>
+#include <gneiss/engine/core/meta/cap/sequence.hpp>
 #include <gneiss/engine/core/meta/instance.hpp>
 #include <gneiss/engine/core/meta/object_type.hpp>
 #include <gneiss/engine/core/meta/registration.hpp>
@@ -430,13 +435,13 @@ bool type_queries() {
       m::type{}.capability<m::cap::object>() || scalar.capability<m::cap::object>() ||
       !object_capability.bind(source_view) ||
       object_capability.bind(other_view).error() != e::error::invalid_argument ||
-      m::cap::object{}.bind(source_view).error() != e::error::unsupported ||
+      m::cap::object_facade{}.bind(source_view).error() != e::error::unsupported ||
       object_capability.bind(m::const_instance{}).error() != e::error::invalid_state)
     return false;
   static_assert(std::same_as<decltype(source_view.as_const().capability<m::cap::object>()),
-                             e::result<m::const_object_view>>);
+                             e::result<m::cap::const_object_view>>);
   static_assert(
-      std::same_as<decltype(source_view.capability<m::cap::object>()), e::result<m::object_view>>);
+      std::same_as<decltype(source_view.capability<m::cap::object>()), e::result<m::cap::object_view>>);
   // 类型视图保活注册表，但不要求对象实例存活。
   std::weak_ptr<m::type_registry_state> weak = registry;
   registry.reset();

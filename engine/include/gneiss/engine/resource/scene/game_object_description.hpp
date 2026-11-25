@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 #pragma once
 #include <gneiss/engine/core/math/camera.hpp>
+#include <gneiss/engine/core/meta/cap/sequence/model.hpp>
 #include <gneiss/engine/core/math/transform.hpp>
 #include <gneiss/engine/core/meta/object_type.hpp>
 #include <gneiss/engine/resource/scene/component_description.hpp>

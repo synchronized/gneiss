@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 #pragma once
 #include <gneiss/engine/resource/export.hpp>
+#include <gneiss/engine/core/meta/view.hpp>
 #include <gneiss/engine/core/serialization/json.hpp>
 #include <limits>
 namespace gneiss {

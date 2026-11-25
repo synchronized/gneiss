@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #include "core/serialization/detail/json_adapter.hpp"
+#include <gneiss/engine/core/meta/view.hpp>
 #include "core/serialization/detail/traversal.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
-#include <gneiss/engine/core/meta/capabilities/object.hpp>
+#include <gneiss/engine/core/meta/cap/object.hpp>
 #include <gneiss/engine/core/meta/instance.hpp>
 #include <gneiss/engine/core/serialization/json.hpp>
 #include <gneiss/engine/core/meta/value_ref.hpp>

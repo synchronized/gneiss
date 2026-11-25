@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #include <cstdio>
+#include <gneiss/engine/core/meta/cap/variant/model.hpp>
+#include <gneiss/engine/core/meta/view.hpp>
 #include <deque>
-#include <gneiss/engine/core/meta/capabilities/representation.hpp>
+#include <gneiss/engine/core/meta/cap/representation.hpp>
+#include <gneiss/engine/core/meta/cap/representation/model.hpp>
 #include <gneiss/engine/core/meta/object_type.hpp>
 #include <gneiss/engine/core/meta/registration.hpp>
 #include <gneiss/engine/core/serialization/builtin_registration.hpp>
@@ -120,7 +123,7 @@ struct derived : m::object_type<derived, base> {
 };
 using choice = std::variant<std::int64_t, std::string>;
 namespace gneiss::meta {
-template <> struct variant_case_traits<choice> {
+template <> struct cap::variant_case_traits<choice> {
   static constexpr std::array<std::string_view, 2> names{"number", "text"};
 };
 }

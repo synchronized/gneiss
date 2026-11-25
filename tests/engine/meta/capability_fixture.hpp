@@ -4,7 +4,7 @@
 
 #include "gneiss_meta_capability_fixture_export.h"
 
-#include <gneiss/engine/core/meta/capabilities/type_capability.hpp>
+#include <gneiss/engine/core/meta/cap/type_capability.hpp>
 
 namespace capability_test {
 namespace m = gneiss::meta;

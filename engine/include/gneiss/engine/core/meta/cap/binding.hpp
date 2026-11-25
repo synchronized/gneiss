@@ -4,15 +4,11 @@
 
 #include <gneiss/engine/core/base/type_id.hpp>
 
-#include <gneiss/engine/core/meta/capabilities/builtin_contracts.hpp>
-
 #include <concepts>
 #include <type_traits>
 
 namespace gneiss::meta::cap {
-template <class C>
-inline constexpr bool has_native_slot =
-    std::is_same_v<C, sequence> || std::is_same_v<C, representation>;
+template <class C> inline constexpr bool has_native_slot = false;
 /** 能力身份由 Contract 确定，多个能力可以共享同一操作表布局。 */
 template <class C>
 concept contract = requires {
@@ -182,6 +178,9 @@ template <class T, class... Entries>
 constexpr query_function make_query(capability_list<Entries...>) {
   static_assert(((count<typename Entries::capability, Entries...> == 1) && ...),
                 "Duplicate static capability contract");
+  static_assert(((!has_native_slot<typename Entries::capability> || requires {
+                   typename Entries::capability::template traits_type<T>;
+                 }) && ...), "Registry metadata capabilities are supplied by the type descriptor");
   return custom_query<T>(typename concat<custom_entry<Entries>...>::type{});
 }
 template <class T>

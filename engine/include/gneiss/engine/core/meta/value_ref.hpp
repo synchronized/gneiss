@@ -12,7 +12,7 @@ template <access_mode Access> class basic_value_ref {
   friend class any;
   template <access_mode> friend class cap::basic_sequence_view;
   template <access_mode> friend class basic_value_ref;
-  template <access_mode> friend class basic_object_view;
+  template <access_mode> friend class cap::basic_object_view;
   friend struct detail::instance_access;
   using target_type = basic_instance<Access>;
 

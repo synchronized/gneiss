@@ -3,8 +3,8 @@
 #pragma once
 #include <gneiss/engine/core/meta/export.hpp>
 
-#include <gneiss/engine/core/meta/ops/ops_fwd.hpp>
 #include <gneiss/engine/core/meta/type.hpp>
+#include <gneiss/engine/core/meta/ops/ops_fwd.hpp>
 
 namespace gneiss::meta {
 /** 可反射多态对象；不承担引用计数，具体对象由 ref 或其他拥有者管理。 */

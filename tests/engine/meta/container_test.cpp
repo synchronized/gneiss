@@ -1,8 +1,21 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
+#include <gneiss/engine/core/meta/cap/sequence.hpp>
+#include <vector>
+
+namespace {
+template <class T> concept sequence_model_visible = requires { T::enabled; };
+static_assert(!sequence_model_visible<gneiss::meta::cap::sequence_traits<std::vector<int>>>);
+}
+
 #include <cstdio>
+#include <gneiss/engine/core/meta/view.hpp>
+#include <gneiss/engine/core/meta/cap/variant.hpp>
+#include <gneiss/engine/core/meta/cap/reference.hpp>
+#include <gneiss/engine/core/meta/cap/optional.hpp>
+#include <gneiss/engine/core/meta/cap/associative.hpp>
 #include <future>
-#include <gneiss/engine/core/meta/capabilities/object.hpp>
+#include <gneiss/engine/core/meta/cap/object.hpp>
 #include <gneiss/engine/core/meta/instance.hpp>
 #include <gneiss/engine/core/meta/registration.hpp>
 #include <gneiss/engine/core/meta/resolve.hpp>
@@ -110,16 +123,16 @@ static_assert(!writable_sequence<m::cap::const_sequence_view> &&
               writable_sequence<m::cap::sequence_view>);
 static_assert(std::is_same_v<decltype(std::declval<const m::cap::sequence_view&>().as_const()),
                              m::cap::const_sequence_view>);
-static_assert(std::is_same_v<decltype(std::declval<const m::associative_view&>().as_const()),
-                             m::const_associative_view>);
-static_assert(std::is_same_v<decltype(std::declval<const m::optional_view&>().as_const()),
-                             m::const_optional_view>);
-static_assert(std::is_same_v<decltype(std::declval<const m::reference_view&>().as_const()),
-                             m::const_reference_view>);
-static_assert(std::is_same_v<decltype(std::declval<const m::variant_view&>().as_const()),
-                             m::const_variant_view>);
-static_assert(std::is_same_v<decltype(std::declval<const m::object_view&>().as_const()),
-                             m::const_object_view>);
+static_assert(std::is_same_v<decltype(std::declval<const m::cap::associative_view&>().as_const()),
+                             m::cap::const_associative_view>);
+static_assert(std::is_same_v<decltype(std::declval<const m::cap::optional_view&>().as_const()),
+                             m::cap::const_optional_view>);
+static_assert(std::is_same_v<decltype(std::declval<const m::cap::reference_view&>().as_const()),
+                             m::cap::const_reference_view>);
+static_assert(std::is_same_v<decltype(std::declval<const m::cap::variant_view&>().as_const()),
+                             m::cap::const_variant_view>);
+static_assert(std::is_same_v<decltype(std::declval<const m::cap::object_view&>().as_const()),
+                             m::cap::const_object_view>);
 static_assert(writable_sequence<const m::cap::sequence_view>);
 int main() try {
   auto r = m::create_registry();

@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #pragma once
-#include <gneiss/engine/core/meta/export.hpp>
 
-#include <functional>
-#include <gneiss/engine/core/meta/capabilities/type_capability.hpp>
+#include <gneiss/engine/core/meta/cap/representation/contract.hpp>
+#include <gneiss/engine/core/meta/cap/type_capability.hpp>
 
 namespace gneiss::meta::cap {
 /** 类型能力视图，持有类型上下文，不持有实例；转换回调只允许同步借用。 */

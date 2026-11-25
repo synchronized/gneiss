@@ -1,32 +1,23 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #pragma once
-#include <gneiss/engine/core/meta/export.hpp>
-
-#include <gneiss/engine/core/meta/ops/type_ops.hpp>
-#include <gneiss/engine/core/meta/registry.hpp>
-
-#include <functional>
-#include <stdexcept>
-#include <type_traits>
-#include <utility>
+#include <gneiss/engine/core/meta/type.hpp>
+#include <gneiss/engine/core/meta/ops/scalar_ops.hpp>
 
 namespace gneiss::meta {
+namespace cap {
+template <access_mode> class basic_associative_view;
+template <access_mode> class basic_optional_view;
+template <access_mode> class basic_reference_view;
+template <access_mode> class basic_variant_view;
+template <access_mode> class basic_object_view;
+template <access_mode> class basic_sequence_view;
+class representation_facade;
+}
+
 namespace detail {
 struct instance_access;
 }
-template <access_mode Access> class basic_associative_view;
-using const_associative_view = basic_associative_view<access_mode::read_only>;
-using associative_view = basic_associative_view<access_mode::read_write>;
-template <access_mode Access> class basic_optional_view;
-using const_optional_view = basic_optional_view<access_mode::read_only>;
-using optional_view = basic_optional_view<access_mode::read_write>;
-template <access_mode Access> class basic_reference_view;
-using const_reference_view = basic_reference_view<access_mode::read_only>;
-using reference_view = basic_reference_view<access_mode::read_write>;
-template <access_mode Access> class basic_variant_view;
-using const_variant_view = basic_variant_view<access_mode::read_only>;
-using variant_view = basic_variant_view<access_mode::read_write>;
 /** 真实对象借用。Access 在编译期限定写入能力；目标对象由调用方保活。 */
 template <access_mode Access> class basic_instance {
   using pointer = access_pointer_t<void, Access>;
@@ -74,11 +65,13 @@ public:
   }
   [[nodiscard]] GNEISS_META_API result<cap::basic_sequence_view<Access>>
   as_sequence() const noexcept;
-  [[nodiscard]] GNEISS_META_API result<basic_associative_view<Access>>
+  [[nodiscard]] GNEISS_META_API result<cap::basic_associative_view<Access>>
   as_associative() const noexcept;
-  [[nodiscard]] GNEISS_META_API result<basic_optional_view<Access>> as_optional() const noexcept;
-  [[nodiscard]] GNEISS_META_API result<basic_reference_view<Access>> as_reference() const noexcept;
-  [[nodiscard]] GNEISS_META_API result<basic_variant_view<Access>> as_variant() const noexcept;
+  [[nodiscard]] GNEISS_META_API result<cap::basic_optional_view<Access>>
+  as_optional() const noexcept;
+  [[nodiscard]] GNEISS_META_API result<cap::basic_reference_view<Access>>
+  as_reference() const noexcept;
+  [[nodiscard]] GNEISS_META_API result<cap::basic_variant_view<Access>> as_variant() const noexcept;
   /** 要求有效目标实例；类型或内容不匹配、能力缺失返回错误。 */
   [[nodiscard]] GNEISS_META_API error assign(const value&) const
     requires(mutable_access<Access>);
@@ -101,18 +94,16 @@ private:
   friend struct detail::instance_access;
   template <access_mode> friend class basic_instance;
   friend class cap::representation_facade;
-  friend class cap::object;
-  template <access_mode> friend class basic_object_view;
-  template <type_kind, template <access_mode> class> friend class cap::container;
+  template <access_mode> friend class cap::basic_object_view;
   template <class T> friend const_instance view(const registry_ref&, const T&);
   template <class T>
     requires(!std::is_const_v<T>)
   friend instance view(const registry_ref&, T&);
   template <access_mode> friend class cap::basic_sequence_view;
-  template <access_mode> friend class basic_associative_view;
-  template <access_mode> friend class basic_optional_view;
-  template <access_mode> friend class basic_variant_view;
-  template <access_mode> friend class basic_reference_view;
+  template <access_mode> friend class cap::basic_associative_view;
+  template <access_mode> friend class cap::basic_optional_view;
+  template <access_mode> friend class cap::basic_variant_view;
+  template <access_mode> friend class cap::basic_reference_view;
   static GNEISS_META_API basic_instance from_access(registry_ref, const type_ops&, pointer);
   [[nodiscard]] const type_ops* native_ops() const noexcept { return type_.access_; }
   basic_instance(meta::type type, pointer data) noexcept : type_(std::move(type)), data_(data) {}
@@ -133,36 +124,4 @@ template <access_mode Access> const_instance basic_instance<Access>::as_const() 
   return out;
 }
 
-/** 借用只读左值，视图保活注册表但不保活目标对象。 */
-template <class T> const_instance view(const registry_ref& registry, const T& object) {
-  return const_instance::from_access(registry, detail::ops_of<std::remove_cv_t<T>>(),
-                                     std::addressof(object));
 }
-/** 借用可写左值，沿用目标 getter/setter 与失效规则。 */
-template <class T>
-  requires(!std::is_const_v<T>)
-instance view(const registry_ref& registry, T& object) {
-  return instance::from_access(registry, detail::ops_of<T>(), std::addressof(object));
-}
-template <class T> void view(const registry_ref&, volatile T&) = delete;
-template <class T> void view(volatile T&) = delete;
-template <class T> const_instance view(const T& object) { return view(default_registry(), object); }
-template <class T>
-  requires(!std::is_const_v<T>)
-instance view(T& object) {
-  return view(default_registry(), object);
-}
-template <class T>
-  requires(!std::is_lvalue_reference_v<T>)
-void view(T&&) = delete;
-template <class T>
-  requires(!std::is_lvalue_reference_v<T>)
-void view(const registry_ref&, T&&) = delete;
-}
-#include <gneiss/engine/core/meta/views/associative_view.hpp>
-#include <gneiss/engine/core/meta/views/object_view.hpp>
-#include <gneiss/engine/core/meta/views/optional_view.hpp>
-#include <gneiss/engine/core/meta/views/reference_view.hpp>
-#include <gneiss/engine/core/meta/views/sequence_view.hpp>
-
-#include <gneiss/engine/core/meta/views/variant_view.hpp>

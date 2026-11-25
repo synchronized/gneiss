@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #include "ui/panels/reflected_property_editor.hpp"
+#include <gneiss/engine/core/meta/cap/sequence.hpp>
+#include <gneiss/engine/core/meta/cap/variant.hpp>
+#include <gneiss/engine/core/meta/cap/reference.hpp>
 #include "ui/viewport/editor_rotation_math.hpp"
 #include <cstring>
-#include <gneiss/engine/core/meta/capabilities/enumeration.hpp>
-#include <gneiss/engine/core/meta/capabilities/object.hpp>
+#include <gneiss/engine/core/meta/cap/enumeration.hpp>
+#include <gneiss/engine/core/meta/cap/object.hpp>
 #include <gneiss/engine/core/meta/resolve.hpp>
 #include <gneiss/engine/core/meta/resolve_path.hpp>
 #include <gneiss/engine/core/serialization/json.hpp>

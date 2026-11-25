@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #include "ui/panels/material_editor_panel.hpp"
+#include <gneiss/engine/core/meta/view.hpp>
 #include "ui/panels/reflected_property_editor.hpp"
 #include <gneiss/engine/core/meta/resolve.hpp>
 #include <imgui.h>

@@ -29,10 +29,9 @@ array 的 cap::sequence_facade::is_resizable() 为 false，resize 仅接受原�
 关联视图通过 keys() 获取排序后的自有键列表，通过 find(key) 获取值实例；键不可通过视图修改。
 可写关联视图提供 insert、erase、clear，insert 已存在键时保留原值。
 
-序列、关联与引用视图分别定义在 meta/views/sequence_view.hpp、associative_view.hpp、
-reference_view.hpp；每类通过 basic_*_view<Mutable> 区分读写，不共用跨类别 container_view。
-instance.hpp 汇集这些视图，原有容器调用方无需更换 include。引用视图语义见
-[引用属性访问](reflection.md#引用属性访问)。
+每个容器的视图定义在 `meta/cap/<能力名>.hpp`，原生模板适配器定义在 `meta/cap/<能力名>/model.hpp`。
+例如 `meta::cap::sequence_view` 和 `meta::cap::const_sequence_view` 都来自 `sequence.hpp`。
+引用视图的保活和写入语义见[引用属性访问](reflection.md#引用属性访问)。
 
 ```cpp
 auto root = meta::view(registry, std::as_const(object));
@@ -63,18 +62,18 @@ auto snapshot = element->read_value(); // 仅当元素为标量时成功
 
 静态 `meta::type_ops` 保存类型身份、赋值操作及一个类别 variant；不再携带全部容器回调。
 静态类别表分为 `scalar_ops`、`sequence_ops`、`associative_ops`、`optional_ops`、`variant_ops` 和 `reference_ops`，
-位于 `engine/include/gneiss/engine/core/meta/ops/`，每个 C++ 类型共享静态表，不随对象分配。
+容器 Ops 与对应 Contract 同在 `meta/cap/<能力名>/contract.hpp`，标量操作在 `meta/ops/scalar_ops.hpp`。每个 C++ 类型共享静态表，不随对象分配。
 ref 表保留共享引用保活和赋值语义；目前只内置适配引擎 `ref<T>`，
 不自动接管裸指针、shared_ptr 或 unique_ptr，也不新增动态操作注册中心。
 
 在第一次生成该类型的反射操作表前专门化 `meta::cap::sequence_traits<T>` 或
-`meta::associative_traits<T>`；特化应放在所有使用该类型反射的翻译单元可见的同一头文件中。
+`meta::cap::associative_traits<T>`；特化应放在所有使用该类型反射的翻译单元可见的同一头文件中。
 类型不能同时声明为序列和映射。对象属性、名称与 GUID 仍由 registration 注册。
 
 | traits | 必需成员 | 可选成员 |
 | --- | --- | --- |
 | cap::sequence_traits | enabled=true、value_type、element、size(const T&)、只读 at 或按值 get | 可写 at 或 set、resize(T&, size_t)、fixed_size=true、replace(T&, const vector<element>&) |
-| associative_traits | enabled=true、element、size(const T&)、keys(const T&)、find(const T&, string_view) | find(T&, string_view)、insert、erase、clear |
+| associative_traits | enabled=true、value_type、element、size(const T&)、keys(const T&)、find(const T&, string_view) | find(T&, string_view)、insert、erase、clear |
 
 size 返回 size_t；keys 返回自有 vector<string>，操作表统一按键排序。at/find 返回 const element*，
 可写访问与 insert 返回 element*；find 未找到返回 nullptr。insert 保留已有值，erase 返回是否删除，
@@ -136,7 +135,7 @@ valueless_by_exception 状态下 index/value 返回 invalid_state；select 可�
 
 ```cpp
 using choice = std::variant<float, std::string>;
-namespace gneiss::meta {
+namespace gneiss::meta::cap {
 template <> struct variant_case_traits<choice> {
   static constexpr std::array<std::string_view, 2> names{"number", "text"};
 };
@@ -154,7 +153,7 @@ Variant 本身不支持 read_value，须先 value() 取得当前分支。此能�
 
 `gneiss::property_step` 显式使用 property/index/key/element 标签；property_id 作为范围受限的 uint32 数值编解码。
 `gneiss::value` 使用同一 variant 包装，variant_traits 将访问转交给 payload。
-自定义包装类型可提供 storage_type 与可变/只读 storage()；分支名仍通过 variant_case_traits 配置。
+自定义包装类型可提供 value_type、storage_type 与可变/只读 storage()；分支名仍通过 variant_case_traits 配置。
 
 ### 修改操作的失败边界
 

@@ -15,7 +15,7 @@
 | §4 原生值 | [any](../../engine/include/gneiss/engine/core/meta/any.hpp)、[存储与析构](../../engine/src/core/meta/any.cpp) | 借用、只读借用、独占拥有和空值可区分。make 按参直接构造，generate 接受精确返回 T 的工厂并支持不可移动对象。clone 显式复制，移动后源变空。构造与复制的 C++ 异常向调用者传播。 |
 | §5 逻辑位置 | [value_ref](../../engine/include/gneiss/engine/core/meta/value_ref.hpp)、[实例用例](../../tests/engine/meta/instance_test.cpp) | 位置保存宿主及有限定位信息。get 产生只读借用或拥有值，copy 产生独立值。modify 允许就地编辑，modify_copy 的回调成功后才写回。 |
 | §6 属性 | [属性入口](../../engine/include/gneiss/engine/core/meta/property.hpp)、[注册](../../engine/include/gneiss/engine/core/meta/registration.hpp) | 属性和绑定位置采用同一读写/借用规则。按值 getter、只读引用、显式可写借用和只写 setter 均可表达。只读成员可以在可写宿主中定位。set 尊重 setter 的错误。 |
-| §7 代理序列 | [序列操作](../../engine/include/gneiss/engine/core/meta/ops/sequence_ops.hpp)、[容器用例](../../tests/engine/meta/container_test.cpp) | element 每次按索引定位。普通 vector 重新分配后仍能访问该位置；缩容越界返回 not_found。位代理读出拥有的 bool，写入单个位，索取实际元素地址返回 unsupported。 |
+| §7 代理序列 | [序列操作](../../engine/include/gneiss/engine/core/meta/cap/sequence.hpp)、[容器用例](../../tests/engine/meta/container_test.cpp) | element 每次按索引定位。普通 vector 重新分配后仍能访问该位置；缩容越界返回 not_found。位代理读出拥有的 bool，写入单个位，索取实际元素地址返回 unsupported。 |
 | §8–10 能力、路径与消费者 | [路径](../../engine/src/core/meta/resolve_path.cpp)、[序列化遍历](../../engine/src/core/serialization/traversal.cpp)、[Inspector](../../editor/ui/panels/reflected_property_editor.cpp) | View 只绑定活对象。递归读取期间保活 getter 的结果。写入先改内层，再提交外层 setter；只移动的按值候选同样可用。位代理通过 JSON 与值快照往返。上下文不匹配返回 invalid_argument。 |
 | §11–13 实施与验收 | [PLAN-131](../plans/PLAN-131-meta-value-access.md)、下表 | 保留项目既有 type()、view()、result 和 read_path/write_path 拼写。穷举的定位方式限于真实地址、已登记属性和序列索引，宿主须由调用者保活。 |
 
@@ -23,7 +23,7 @@
 
 | 草案章节 | 实现与验收入口 | 调用方可以依赖的行为 |
 | --- | --- | --- |
-| §2–3、5–6 Contract、Facade、View | [关联类型与绑定](../../engine/include/gneiss/engine/core/meta/capabilities/binding.hpp)、[两类基类](../../engine/include/gneiss/engine/core/meta/capabilities/type_capability.hpp) | type 负责发现，Facade 保活上下文，View 缓存已选 Ops 和配置。纯类型能力可以省略 View。可写 View 能单向降级。共享同一个 Ops 布局的两个 Contract 独立发现。 |
+| §2–3、5–6 Contract、Facade、View | [关联类型与绑定](../../engine/include/gneiss/engine/core/meta/cap/binding.hpp)、[两类基类](../../engine/include/gneiss/engine/core/meta/cap/type_capability.hpp) | type 负责发现，Facade 保活上下文，View 缓存已选 Ops 和配置。纯类型能力可以省略 View。可写 View 能单向降级。共享同一个 Ops 布局的两个 Contract 独立发现。 |
 | §4、7 原生发现 | [原生类型操作表](../../engine/include/gneiss/engine/core/meta/ops/type_ops.hpp)、[模块夹具](../../tests/engine/meta/capability_fixture.hpp) | 模板族无需登记。支持默认 traits、显式 traits 和直接 Model。多个模块静态汇总，重复 Contract 在编译期报错。保留已确认的 builtin 直接操作表；显式序列/表示 traits 在编译期选择。仅自定义静态能力的查询函数匹配运行时 Contract 身份，无逐类型运行时列表。 |
 | §8 登记 | [注册入口](../../engine/include/gneiss/engine/core/meta/registration.hpp)、[类型登记与冻结](../../engine/src/core/meta/registry.cpp)、[能力用例](../../tests/engine/meta/type_ops_test.cpp) | 初次登记和独立 extend_type 共享校验。在已有类型上暂存整批不可变 Ops 和可选配置，commit 成功才发布到本 registry 的记录。未知类型、重复、原生冲突及冻结后写入具有独立的失败用例。 |
 | §9 Asset 示例 | [资产快照用例](../../tests/engine/serialization/prefab_property_override_test.cpp)、[领域快照协议](../../engine/include/gneiss/engine/core/serialization/reference_snapshot.hpp) | 项目中的 asset_ref 是 ref 的别名。模板引用槽提供原生目标类型、所有权和替换；资产模块提供具体对象到 URI 的快照能力，恢复由解析器完成。复用现有资产身份约定，Meta 保持单向依赖。 |
@@ -63,3 +63,17 @@
 - 以显式 Traits 为未注册、不可默认构造的对象提供表示能力，JSON 编解码从类型查询相同绑定并完成往返。资源模块继续通过自身的 Model 提供快照，[实际资产测试](../../tests/engine/serialization/prefab_property_override_test.cpp)验证捕获和恢复。
 - 独立 Clang 编译验证了单独包含 type.hpp 和快照协议头，以及通过 provides 直接指定序列 Model。重复 Contract、禁用 Traits 和 value_type 不匹配分别触发编译诊断。
 - Windows Clang Debug 共享构建运行全部 CPU 回归，214/214 通过。Windows Clang Debug 静态、Windows MSVC Release 共享及 Emscripten 5.0.6/Node 的实例、容器、能力三组测试各 3/3 通过。此轮未运行 GPU、人工交互和远端发布矩阵。
+
+## 内置能力头文件的依赖验收
+
+Windows Clang 对 24 个头各编译一个独立翻译单元，并核对编译器列出的仓内依赖。
+
+| 入口 | 编译器观察到的依赖 |
+| --- | --- |
+| `type.hpp`、`instance.hpp` | 只使用已擦除句柄时，无具体能力、原生模型或完整的 type_ops 定义。 |
+| 八个 `cap/<能力名>.hpp` | 各自只含该项能力的调用接口，无原生模型。 |
+| 六对 `contract.hpp` 与 `model.hpp` | 契约可单独包含；每个模型仅引入自身适配和所需契约，无具体 Facade/View 定义。 |
+| `view.hpp`、`resolve.hpp` | 原生装配可见全部六个模型，无具体 Facade/View 定义。 |
+
+同一布局下，Windows Clang Debug 共享构建的 CPU 回归通过 214/214。Windows Clang Debug 静态、
+MSVC Release 共享和 Emscripten/Node 分别通过实例、容器与能力三组回归（各 3/3）。

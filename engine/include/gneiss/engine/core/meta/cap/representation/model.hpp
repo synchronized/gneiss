@@ -4,10 +4,15 @@
 
 #include <algorithm>
 #include <array>
-#include <functional>
-#include <gneiss/engine/core/meta/capabilities/binding.hpp>
-#include <gneiss/engine/core/meta/ops/scalar_ops.hpp>
+#include <gneiss/engine/core/base/guid.hpp>
+#include <gneiss/engine/core/base/result.hpp>
+#include <gneiss/engine/core/math/types.hpp>
+#include <gneiss/engine/core/meta/cap/representation/contract.hpp>
+#include <memory>
 #include <optional>
+#include <string>
+#include <type_traits>
+#include <utility>
 
 namespace gneiss::meta::cap {
 /** 固定类型表示；特化须在首次生成类型能力前可见，各编译单元保持一致。 */
@@ -62,14 +67,6 @@ struct representation_traits<math::matrix3> : binding_detail::math_representatio
 template <>
 struct representation_traits<math::matrix4> : binding_detail::math_representation<math::matrix4> {};
 
-/** 回调中的地址仅在调用期间有效；转换不修改已有实例，也不依赖注册数据。 */
-struct representation_ops {
-  using const_visitor = std::function<error(const void*, const type_ops&)>;
-  using visitor = std::function<error(void*, const type_ops&)>;
-  error (*encode)(const void*, const const_visitor&);
-  error (*decode)(const visitor& read, const visitor& consume);
-  [[nodiscard]] constexpr bool valid() const noexcept { return encode && decode; }
-};
 namespace binding_detail {
 // 精确区分普通值与结果包装；optional 等可空表示本身不是错误状态。
 template <class T, class Output, class Visitor>

@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 #pragma once
 #include "function/scene/world_state.hpp"
+#include <gneiss/engine/core/meta/cap/sequence/model.hpp>
 #include "value_result.hpp"
 #include <gneiss/engine/core/meta/object_type.hpp>
 #include <gneiss/engine/core/meta/registration.hpp>

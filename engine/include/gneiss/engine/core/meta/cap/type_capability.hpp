@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 #pragma once
 
-#include <gneiss/engine/core/meta/detail/type_definition.hpp>
+#include <gneiss/engine/core/meta/type.hpp>
 
 namespace gneiss::meta::cap {
 template <contract C> class type_capability_base;
@@ -74,6 +74,8 @@ public:
       return error::unsupported;
     if (source.type() != type_)
       return error::invalid_argument;
+    if (!source)
+      return error::unsupported;
     return typename Contract::template view_type<Access>{
         type_capability_view_base<C, Access>{source, *binding_}};
   }

@@ -3,15 +3,15 @@
 
 #pragma once
 
-#include <gneiss/engine/core/meta/capabilities/binding.hpp>
+#include <gneiss/engine/core/meta/cap/associative/model.hpp>
+#include <gneiss/engine/core/meta/cap/binding.hpp>
+#include <gneiss/engine/core/meta/cap/optional/model.hpp>
+#include <gneiss/engine/core/meta/cap/reference/model.hpp>
+#include <gneiss/engine/core/meta/cap/representation/model.hpp>
+#include <gneiss/engine/core/meta/cap/sequence/model.hpp>
+#include <gneiss/engine/core/meta/cap/variant/model.hpp>
 #include <gneiss/engine/core/meta/object.hpp>
-#include <gneiss/engine/core/meta/ops/associative_ops.hpp>
-#include <gneiss/engine/core/meta/ops/optional_ops.hpp>
-#include <gneiss/engine/core/meta/ops/reference_ops.hpp>
-#include <gneiss/engine/core/meta/ops/representation_ops.hpp>
-#include <gneiss/engine/core/meta/ops/sequence_ops.hpp>
 #include <gneiss/engine/core/meta/ops/value_ops.hpp>
-#include <gneiss/engine/core/meta/ops/variant_ops.hpp>
 #include <gneiss/engine/core/traits/type_identity.hpp>
 
 #include <cstddef>
@@ -21,9 +21,10 @@
 namespace gneiss::meta {
 /** 每个 C++ 类型共享的静态只读表；不持有实例，类别由 variant 唯一确定。 */
 struct type_ops {
-  using category_ops = std::variant<std::monostate, const scalar_ops*,
-                                    const cap::binding<cap::sequence>*, const associative_ops*,
-                                    const optional_ops*, const reference_ops*, const variant_ops*>;
+  using category_ops =
+      std::variant<std::monostate, const scalar_ops*, const cap::binding<cap::sequence>*,
+                   const cap::binding<cap::associative>*, const cap::binding<cap::optional>*,
+                   const cap::binding<cap::reference>*, const cap::binding<cap::variant>*>;
 
   bool enumeration = false;
   bool empty = false;
@@ -46,8 +47,8 @@ struct type_ops {
       return values;
     } else if constexpr (std::is_same_v<Ops, cap::representation_ops>) {
       return representation ? &representation->ops : nullptr;
-    } else if constexpr (std::is_same_v<Ops, cap::sequence_ops>) {
-      const auto* slot = std::get_if<const cap::binding<cap::sequence>*>(&category);
+    } else if constexpr (requires { typename Ops::capability_type; }) {
+      const auto* slot = std::get_if<const cap::binding<typename Ops::capability_type>*>(&category);
       return slot && *slot ? &(*slot)->ops : nullptr;
     } else {
       const auto* p = std::get_if<const Ops*>(&category);
@@ -66,11 +67,11 @@ struct type_ops {
             return type_kind::scalar;
           else if constexpr (std::is_same_v<P, const cap::binding<cap::sequence>*>)
             return type_kind::sequence;
-          else if constexpr (std::is_same_v<P, const associative_ops*>)
+          else if constexpr (std::is_same_v<P, const cap::binding<cap::associative>*>)
             return type_kind::associative;
-          else if constexpr (std::is_same_v<P, const optional_ops*>)
+          else if constexpr (std::is_same_v<P, const cap::binding<cap::optional>*>)
             return type_kind::optional;
-          else if constexpr (std::is_same_v<P, const reference_ops*>)
+          else if constexpr (std::is_same_v<P, const cap::binding<cap::reference>*>)
             return type_kind::reference;
           else
             return type_kind::variant;
@@ -86,12 +87,10 @@ struct type_ops {
         [](auto p) -> const type_ops* {
           using P = decltype(p);
           if constexpr (std::is_same_v<P, std::monostate> || std::is_same_v<P, const scalar_ops*> ||
-                        std::is_same_v<P, const variant_ops*>)
+                        std::is_same_v<P, const cap::binding<cap::variant>*>)
             return nullptr;
-          else if constexpr (std::is_same_v<P, const cap::binding<cap::sequence>*>)
-            return &p->ops.element();
           else
-            return &p->element();
+            return &p->ops.element();
         },
         category);
   }
@@ -103,9 +102,9 @@ template <class F>
 error visit_type_leaves(const type_ops& access, const F& check, std::size_t depth = 0) {
   if (depth > 64)
     return error::invalid_argument;
-  if (const auto* variant = access.get<variant_ops>()) {
-    for (const auto* child : variant->alternatives) {
-      auto status = visit_type_leaves(*child, check, depth + 1);
+  if (const auto* variant = access.get<cap::variant_ops>()) {
+    for (auto child : variant->alternatives) {
+      auto status = visit_type_leaves(child(), check, depth + 1);
       if (status.failed())
         return status;
     }
@@ -119,11 +118,16 @@ error visit_type_leaves(const type_ops& access, const F& check, std::size_t dept
 template <class T> const type_ops& ops_of() {
   using entries =
       decltype(cap::binding_detail::normalize<T>(cap::binding_detail::declared_entries<T>{}));
+  using associative_model = cap::binding_detail::native_model_t<T, cap::associative, entries>;
+  using optional_model = cap::binding_detail::native_model_t<T, cap::optional, entries>;
+  using reference_model = cap::binding_detail::native_model_t<T, cap::reference, entries>;
+  using variant_model = cap::binding_detail::native_model_t<T, cap::variant, entries>;
   using sequence_model = cap::binding_detail::native_model_t<T, cap::sequence, entries>;
   using representation_model = cap::binding_detail::native_model_t<T, cap::representation, entries>;
-  static_assert(int(!std::is_void_v<sequence_model>) + int(associative_traits<T>::enabled) +
-                        int(optional_traits<T>::enabled) + int(reference_traits<T>::enabled) +
-                        int(variant_traits<T>::enabled) <=
+  static_assert(int(!std::is_void_v<sequence_model>) + int(!std::is_void_v<associative_model>) +
+                        int(!std::is_void_v<optional_model>) +
+                        int(!std::is_void_v<reference_model>) +
+                        int(!std::is_void_v<variant_model>) <=
                     1,
                 "Conflicting reflection categories");
   static const type_ops table = [] {
@@ -165,16 +169,17 @@ template <class T> const type_ops& ops_of() {
       };
     if constexpr (reflected_value_kind<T>() != value_kind::invalid)
       ops.category = &scalar_ops_of<T>();
-    else if constexpr (variant_traits<T>::enabled)
-      ops.category = &variant_ops_of<T>();
+    else if constexpr (!std::is_void_v<variant_model>)
+      ops.category = &cap::binding_detail::checked_binding<T, cap::variant, variant_model>();
     else if constexpr (!std::is_void_v<sequence_model>)
       ops.category = &cap::binding_detail::checked_binding<T, cap::sequence, sequence_model>();
-    else if constexpr (associative_traits<T>::enabled)
-      ops.category = &associative_ops_of<T>();
-    else if constexpr (optional_traits<T>::enabled)
-      ops.category = &optional_ops_of<T>();
-    else if constexpr (reference_traits<T>::enabled)
-      ops.category = &reference_ops_of<T>();
+    else if constexpr (!std::is_void_v<associative_model>)
+      ops.category =
+          &cap::binding_detail::checked_binding<T, cap::associative, associative_model>();
+    else if constexpr (!std::is_void_v<optional_model>)
+      ops.category = &cap::binding_detail::checked_binding<T, cap::optional, optional_model>();
+    else if constexpr (!std::is_void_v<reference_model>)
+      ops.category = &cap::binding_detail::checked_binding<T, cap::reference, reference_model>();
     return ops;
   }();
   return table;

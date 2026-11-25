@@ -722,7 +722,7 @@ endforeach()
 
 # 注册与内存访问仅使用通用扩展元数据，不可反向依赖序列化策略。
 foreach(path IN ITEMS "registration.hpp" "registry.cpp" "type_definition.hpp" "instance.hpp"
-    "builtin_registration.cpp" "math_registration.cpp" "views/sequence_view.hpp")
+    "builtin_registration.cpp" "math_registration.cpp" "cap/sequence.hpp")
   file(WRITE "${fixture}/engine/src/core/meta/${path}" "#include <engine/core/serialization/policy.hpp>\n")
   execute_process(COMMAND "${CMAKE_COMMAND}" "-DGNEISS_SOURCE_DIR=${fixture}"
     -P "${GNEISS_SOURCE_DIR}/cmake/testing/check_core_boundary.cmake"

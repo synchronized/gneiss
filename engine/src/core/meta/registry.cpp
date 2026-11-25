@@ -5,8 +5,8 @@
 #include <gneiss/engine/core/base/error.hpp>
 #include <gneiss/engine/core/base/string_name.hpp>
 #include <gneiss/engine/core/base/utf8.hpp>
-#include <gneiss/engine/core/meta/capabilities/enumeration.hpp>
-#include <gneiss/engine/core/meta/capabilities/object.hpp>
+#include <gneiss/engine/core/meta/cap/enumeration.hpp>
+#include <gneiss/engine/core/meta/cap/object.hpp>
 #include <gneiss/engine/core/meta/ops/type_ops.hpp>
 #include <gneiss/engine/core/meta/registration.hpp>
 #include <gneiss/engine/core/meta/resolve.hpp>
@@ -515,47 +515,46 @@ gneiss::guid type::guid() const noexcept {
 value_kind type::scalar_kind() const noexcept {
   return access_ ? access_->scalar_kind() : record_ ? record_->scalar : value_kind::invalid;
 }
-std::span<const enum_entry> cap::enumeration::entries() const noexcept {
-  return type_.record_ ? std::span<const enum_entry>{type_.record_->entries}
-                       : std::span<const enum_entry>{};
+std::span<const enum_entry>
+cap::enumeration_metadata_ops::entries(const meta::type& target) noexcept {
+  return target.record_ ? std::span<const enum_entry>{target.record_->entries}
+                        : std::span<const enum_entry>{};
 }
 const property_ops* property::binding() const noexcept {
   return record_ ? &record_->accessor : nullptr;
 }
-property cap::object::find_property(property_id property) const noexcept {
-  if (!*this)
+property cap::object_metadata_ops::find_property(const meta::type& description,
+                                                 property_id property) noexcept {
+  if (description.kind() != type_kind::object)
     return {};
-  if (type_.kind() != type_kind::object)
+  if (!description.record_)
     return {};
-  if (!type_.record_)
+  const auto found = std::ranges::lower_bound(description.record_->properties, property.get(), {},
+                                              &property_record::id);
+  if (found == description.record_->properties.end() || found->id != property.get())
     return {};
-  const auto found =
-      std::ranges::lower_bound(type_.record_->properties, property.get(), {}, &property_record::id);
-  if (found == type_.record_->properties.end() || found->id != property.get())
-    return {};
-  return meta::property{type_.registry_, &*found};
+  return meta::property{description.registry_, &*found};
 }
-property cap::object::find_property(std::string_view name) const noexcept {
-  if (!*this)
+property cap::object_metadata_ops::find_property(const meta::type& description,
+                                                 std::string_view name) noexcept {
+  if (description.kind() != type_kind::object)
     return {};
-  if (type_.kind() != type_kind::object)
+  if (!description.record_)
     return {};
-  if (!type_.record_)
+  const auto found = std::ranges::lower_bound(
+      description.record_->property_names, name, {}, [&](std::size_t index) -> std::string_view {
+        return description.record_->properties[index].name.view();
+      });
+  if (found == description.record_->property_names.end() ||
+      description.record_->properties[*found].name != name)
     return {};
-  const auto found = std::ranges::lower_bound(type_.record_->property_names, name, {},
-                                              [&](std::size_t index) -> std::string_view {
-                                                return type_.record_->properties[index].name.view();
-                                              });
-  if (found == type_.record_->property_names.end() ||
-      type_.record_->properties[*found].name != name)
-    return {};
-  return meta::property{type_.registry_, &type_.record_->properties[*found]};
+  return meta::property{description.registry_, &description.record_->properties[*found]};
 }
-property_range cap::object::properties() const noexcept {
-  if (type_.kind() != type_kind::object || !type_.record_)
+property_range cap::object_metadata_ops::properties(const meta::type& description) noexcept {
+  if (description.kind() != type_kind::object || !description.record_)
     return {};
-  return property_range{type_.registry_, type_.record_->properties.data(),
-                        type_.record_->properties.size()};
+  return property_range{description.registry_, description.record_->properties.data(),
+                        description.record_->properties.size()};
 }
 bool operator==(const type& left, const type& right) noexcept {
   if (!left || !right)
@@ -571,7 +570,7 @@ const void* type::extension(gneiss::type_id key) const noexcept {
 }
 const void* type::native_capability(gneiss::type_id key) const noexcept {
   return access_ && access_->query_static_capability ? access_->query_static_capability(key)
-                                                    : nullptr;
+                                                     : nullptr;
 }
 const void* property::extension(gneiss::type_id key) const noexcept {
   return record_ ? record_->extensions.find(key) : nullptr;
@@ -646,25 +645,26 @@ property property_range::operator[](std::size_t index) const noexcept {
 }
 
 namespace gneiss::meta {
-meta::type cap::object::base_type() const {
-  return type_.record_ && type_.record_->object.base_type
-             ? resolve(type_.registry_, type_.record_->object.base_type)
+meta::type cap::object_metadata_ops::base_type(const meta::type& description) {
+  return description.record_ && description.record_->object.base_type
+             ? resolve(description.registry_, description.record_->object.base_type)
              : meta::type{};
 }
-bool cap::object::can_construct() const noexcept {
-  return type_.record_ && type_.record_->object.construct;
+bool cap::object_metadata_ops::can_construct(const meta::type& description) noexcept {
+  return description.record_ && description.record_->object.construct;
 }
-result<ref<void>> cap::object::construct() const {
-  if (!can_construct())
+result<ref<void>> cap::object_metadata_ops::construct(const meta::type& description) {
+  if (!can_construct(description))
     return error::unsupported;
-  auto owner = type_.record_->object.construct();
+  auto owner = description.record_->object.construct();
   GNEISS_ASSERT(owner, "对象构造器必须返回存储，分配失败通过异常传播");
   return owner;
 }
-result<const void*> cap::object::cast_address(meta::type target, const void* address) const {
-  if (!type_ || !target || type_.registry_ != target.registry_)
+result<const void*> cap::object_metadata_ops::cast_address(const meta::type& description,
+                                                           meta::type target, const void* address) {
+  if (!description || !target || description.registry_ != target.registry_)
     return error::invalid_argument;
-  auto current = type_;
+  auto current = description;
   for (std::size_t depth = 0; depth <= 64; ++depth) {
     if (current == target)
       return address;
@@ -681,14 +681,11 @@ result<const void*> cap::object::cast_address(meta::type target, const void* add
       return error::invalid_argument;
     if (address)
       address = ops.upcast(const_cast<void*>(address));
-    current = resolve(type_.registry_, ops.base_type);
+    current = resolve(description.registry_, ops.base_type);
     if (!current)
       return error::not_found;
   }
   return error::invalid_state;
-}
-bool cap::object::is_a(meta::type target) const {
-  return bool(cast_address(std::move(target), nullptr));
 }
 }
 

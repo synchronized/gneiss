@@ -1,19 +1,35 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
-#include <gneiss/engine/core/meta/type.hpp>
+#include <gneiss/engine/core/meta/instance.hpp>
 
-// 在其他 Meta 头之前检查汇总入口，防止依赖间接 include 才能取得完整能力类型。
-static_assert(sizeof(gneiss::meta::cap::object) + sizeof(gneiss::meta::cap::enumeration) +
-                  sizeof(gneiss::meta::cap::representation_facade) +
-                  sizeof(gneiss::meta::cap::sequence_facade) +
-                  sizeof(gneiss::meta::cap::associative) + sizeof(gneiss::meta::cap::optional) +
-                  sizeof(gneiss::meta::cap::reference) + sizeof(gneiss::meta::cap::variant) >
-              0);
+// 只传递类型和借用句柄时，原生模型表和具体视图应保持不完整。
+namespace header_boundary {
+template <class T> concept complete = requires { sizeof(T); };
+static_assert(!complete<gneiss::meta::type_ops>);
+static_assert(!complete<gneiss::meta::cap::basic_sequence_view<gneiss::meta::access_mode::read_only>>);
+}
+
+#include <gneiss/engine/core/meta/view.hpp>
+
+// 原生装配能生成 vector 模型，类型访问外观仍只需前置声明。
+static_assert(gneiss::meta::cap::sequence_traits<std::vector<int>>::enabled);
+static_assert(!header_boundary::complete<gneiss::meta::cap::sequence_facade>);
+
+#include <gneiss/engine/core/meta/cap/representation.hpp>
+#include <gneiss/engine/core/meta/cap/sequence.hpp>
+#include <gneiss/engine/core/meta/cap/sequence/model.hpp>
+#include <gneiss/engine/core/meta/cap/enumeration.hpp>
+#include <gneiss/engine/core/meta/cap/object.hpp>
+#include <gneiss/engine/core/meta/cap/variant.hpp>
+#include <gneiss/engine/core/meta/cap/variant/model.hpp>
+#include <gneiss/engine/core/meta/cap/reference.hpp>
+#include <gneiss/engine/core/meta/cap/optional.hpp>
+#include <gneiss/engine/core/meta/cap/associative.hpp>
+#include <gneiss/engine/core/meta/cap/associative/model.hpp>
 
 #include "../../support/throws.hpp"
 #include "capability_fixture.hpp"
 #include <cstdio>
-#include <gneiss/engine/core/meta/instance.hpp>
 #include <gneiss/engine/core/meta/registration.hpp>
 #include <gneiss/engine/core/meta/resolve.hpp>
 #include <gneiss/engine/core/meta/value_ref.hpp>
@@ -25,13 +41,21 @@ static_assert(sizeof(gneiss::meta::cap::object) + sizeof(gneiss::meta::cap::enum
 namespace e = gneiss;
 namespace m = e::meta;
 template <m::cap::contract C> auto query(m::type type) { return type.capability<C>(); }
-static_assert(std::same_as<decltype(query<m::cap::sequence>({})), m::cap::sequence_facade>);
-static_assert(
-    std::same_as<decltype(query<m::cap::representation>({})), m::cap::representation_facade>);
+template <class C>
+concept builtin_contract =
+    m::cap::contract<C> && !m::cap::extension_contract<C> &&
+    std::derived_from<typename C::facade_type, m::cap::type_capability_base<C>> &&
+    std::same_as<decltype(query<C>({})), typename C::facade_type>;
+static_assert(builtin_contract<m::cap::associative>);
+static_assert(builtin_contract<m::cap::optional>);
+static_assert(builtin_contract<m::cap::reference>);
+static_assert(builtin_contract<m::cap::variant>);
+static_assert(builtin_contract<m::cap::object>);
+static_assert(builtin_contract<m::cap::enumeration>);
+static_assert(builtin_contract<m::cap::sequence>);
+static_assert(builtin_contract<m::cap::representation>);
 static_assert(std::same_as<decltype(query<e::serialization::cap::reference_snapshot>({})),
                            e::serialization::cap::reference_snapshot_facade>);
-static_assert(!m::cap::extension_contract<m::cap::sequence> &&
-              !m::cap::extension_contract<m::cap::representation>);
 #define CHECK(expression)                                                                          \
   do {                                                                                             \
     if (!(expression)) {                                                                           \
@@ -132,7 +156,8 @@ template <> struct cap::sequence_traits<readonly_numbers> {
   static std::size_t size(const readonly_numbers& v) { return v.values.size(); }
   static const float* at(const readonly_numbers& v, std::size_t i) { return &v.values[i]; }
 };
-template <bool Mutable> struct associative_traits<dictionary<Mutable>> {
+template <bool Mutable> struct cap::associative_traits<dictionary<Mutable>> {
+  using value_type = dictionary<Mutable>;
   static constexpr bool enabled = true;
   using element = float;
   static std::size_t size(const dictionary<Mutable>& v) { return v.values.size(); }
@@ -211,13 +236,13 @@ using throwing_choice = std::variant<int, throwing_value>;
 using choice = std::variant<std::int32_t, std::string>;
 using reordered_choice = std::variant<std::string, std::int32_t>;
 namespace gneiss::meta {
-template <> struct variant_case_traits<throwing_choice> {
+template <> struct cap::variant_case_traits<throwing_choice> {
   static constexpr std::array<std::string_view, 2> names{"number", "throwing"};
 };
-template <> struct variant_case_traits<choice> {
+template <> struct cap::variant_case_traits<choice> {
   static constexpr std::array<std::string_view, 2> names{"number", "text"};
 };
-template <> struct variant_case_traits<reordered_choice> {
+template <> struct cap::variant_case_traits<reordered_choice> {
   static constexpr std::array<std::string_view, 2> names{"text", "number"};
 };
 }
@@ -245,9 +270,8 @@ struct capability_property_owner {
 }
 
 template <class Instance, class C>
-concept can_query_instance_capability = requires(const Instance& target) {
-  target.template capability<C>();
-};
+concept can_query_instance_capability =
+    requires(const Instance& target) { target.template capability<C>(); };
 static_assert(!can_query_instance_capability<m::instance, probe_contract<4>>);
 
 template <class V>
@@ -406,8 +430,8 @@ int main() {
   auto bound = m::view(configured, object).capability<probe_contract<3>>();
   CHECK(bound && bound->configuration() == 17);
   CHECK(bound->set(12).ok() && object.value == 12);
-  auto readonly_probe = registered.capability<probe_contract<3>>().bind(
-      m::view(configured, std::as_const(object)));
+  auto readonly_probe =
+      registered.capability<probe_contract<3>>().bind(m::view(configured, std::as_const(object)));
   CHECK(readonly_probe && readonly_probe->configuration() == 17);
   auto read_direct = readonly_probe->get();
   CHECK(read_direct && *read_direct == 12);
@@ -432,8 +456,8 @@ int main() {
   auto empty_source = registered.capability<probe_contract<3>>().bind(m::const_instance{});
   CHECK(!empty_source && empty_source.error() == e::error::invalid_state);
   int wrong_object = 0;
-  auto mismatch = registered.capability<probe_contract<3>>().bind(
-      m::view(configured, wrong_object));
+  auto mismatch =
+      registered.capability<probe_contract<3>>().bind(m::view(configured, wrong_object));
   CHECK(!mismatch && mismatch.error() == e::error::invalid_argument);
   CHECK(m::resolve(configured, registered.id()).capability<probe_contract<3>>().binding->data ==
         17);
@@ -449,8 +473,7 @@ int main() {
   CHECK(m::resolve<capability_subject>(separate).capability<probe_contract<3>>().binding->data ==
         29);
   CHECK(registered.capability<probe_contract<3>>().binding->data == 17);
-  auto cross_registry =
-      registered.capability<probe_contract<3>>().bind(m::view(separate, object));
+  auto cross_registry = registered.capability<probe_contract<3>>().bind(m::view(separate, object));
   CHECK(!cross_registry && cross_registry.error() == e::error::invalid_argument);
 
   auto duplicate = m::create_registry();
@@ -545,8 +568,10 @@ int main() {
 
   document source;
   auto view = m::view(registry, source);
-  auto sequence =
-      view.template capability<gneiss::meta::cap::object>()->member("sequence")->try_borrow().as_sequence();
+  auto sequence = view.template capability<gneiss::meta::cap::object>()
+                      ->member("sequence")
+                      ->try_borrow()
+                      .as_sequence();
   CHECK(sequence && sequence->resize(3).ok());
   CHECK(sequence->at(2)->assign(e::value{9.0F}).ok());
   CHECK(sequence->at(3).error() == e::error::not_found);
@@ -562,8 +587,10 @@ int main() {
   auto bounded_view = m::view(registry, bounded);
   CHECK(bounded_view.as_sequence()->resize(bounded.max_size() + 1) == e::error::invalid_argument);
   CHECK(bounded.size() == 1);
-  auto mapping =
-      view.template capability<gneiss::meta::cap::object>()->member("mapping")->try_borrow().as_associative();
+  auto mapping = view.template capability<gneiss::meta::cap::object>()
+                     ->member("mapping")
+                     ->try_borrow()
+                     .as_associative();
   CHECK(mapping && *mapping->keys() == std::vector<std::string>({"a", "z"}));
   CHECK(mapping->find("missing").error() == e::error::not_found);
   auto encoded = gneiss::serialization::json::encode_bytes(

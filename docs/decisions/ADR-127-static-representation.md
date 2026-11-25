@@ -28,3 +28,5 @@ ODR；放弃运行时按上下文替换同类型表示。字段、元数据和�
 保留 instance 名称与借用语义，普通结构体无需继承 meta::object 即可使用对象能力。
 
 序列与表示采用开放 Contract 的关联类型和 Model 校验协议。编译期为原生序列类别和固定表示保留直接槽，指向同一份不可变绑定；额外的静态能力按 Contract 身份发现。这样泛型调用方可以统一查询，未注册容器的访问仍直接取表。领域 Contract 归定义模块的 cap 命名空间，Meta 的共用基类与模型扩展点归 meta::cap。[反射参考](../reference/reflection.md#模板能力与注册配置)
+
+各内置能力提供同名调用头 `meta/cap/<能力名>.hpp`。有原生模型的能力将 Traits 与模型生成放入 `<能力名>/model.hpp`，两端共用 `<能力名>/contract.hpp`。已擦除的 type 和 instance 头只依赖通用协议，实例便捷方法前置声明返回视图。按 C++ 类型装配静态模型的依赖由 resolve 和 view 模板入口承担。

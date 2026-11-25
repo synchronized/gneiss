@@ -3,7 +3,7 @@
 #pragma once
 
 #include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/meta/capabilities/container.hpp>
+#include <gneiss/engine/core/meta/cap/reference.hpp>
 #include <gneiss/engine/core/meta/property.hpp>
 #include <gneiss/engine/core/meta/registry.hpp>
 #include <gneiss/engine/core/meta/resolve.hpp>
