@@ -81,6 +81,14 @@ private:
 namespace cap {
 /** 返回由类型句柄保活的绑定，调用者须保留该句柄。 */
 struct capability_access {
+  template <bool Mutable>
+  [[nodiscard]] static bool can_bind(const basic_instance<Mutable>& source) noexcept {
+    if constexpr (Mutable)
+      return (source.data_ || source.parent_) && source.writable_;
+    else
+      return source.data_ || source.parent_;
+  }
+
   template <contract C>
   [[nodiscard]] static const binding<C>* find(const meta::type& type) noexcept {
     if (const auto* native = type.native_capability(runtime_type_of<C>()))

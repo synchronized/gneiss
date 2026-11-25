@@ -104,6 +104,7 @@ private:
   {
     return const_cast<void*>(parent_);
   }
+  friend struct cap::capability_access;
   meta::type type_;
   const void* data_{};
   const void* parent_{};

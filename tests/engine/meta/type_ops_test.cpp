@@ -12,6 +12,7 @@ static_assert(sizeof(gneiss::meta::cap::object) + sizeof(gneiss::meta::cap::enum
 
 #include "../../support/throws.hpp"
 #include <cstdio>
+#include <gneiss/engine/core/meta/capabilities/type_capability.hpp>
 #include <gneiss/engine/core/meta/instance.hpp>
 #include <gneiss/engine/core/meta/registration.hpp>
 #include <gneiss/engine/core/serialization/json.hpp>
@@ -193,10 +194,16 @@ template <int I> struct probe_contract {
     constexpr bool valid() const noexcept { return true; }
   };
   using data_type = int;
-  struct facade_type {
-    m::type owner;
-    const m::cap::binding<probe_contract>* binding =
-        m::cap::capability_access::find<probe_contract>(owner);
+  struct facade_type : m::cap::type_capability_base<probe_contract> {
+    using m::cap::type_capability_base<probe_contract>::type_capability_base;
+    const m::cap::binding<probe_contract>* binding = this->selected_binding();
+  };
+  template <bool Mutable>
+    requires(I != 4)
+  struct view_type : m::cap::type_capability_view_base<probe_contract, Mutable> {
+    using base = m::cap::type_capability_view_base<probe_contract, Mutable>;
+    explicit view_type(const base& state) : base(state) {}
+    int configuration() const { return this->selected_binding()->data; }
   };
 };
 template <int I> struct probe_model {
@@ -215,13 +222,23 @@ template <> struct m::cap::capability_models<first_module, capability_subject> {
 template <> struct m::cap::capability_models<second_module, capability_subject> {
   using type = capability_list<provides<probe_contract<2>, probe_model<2>>>;
 };
+template <> struct m::cap::static_capability_traits<capability_subject> {
+  using type = capability_list<provides<probe_contract<4>, probe_model<4>>>;
+};
 template <int I> struct m::cap::model<probe_contract<I>, capability_subject> : probe_model<I> {};
+
+template <class Instance, class C>
+concept can_query_instance_capability = requires(const Instance& target) {
+  target.template capability<C>();
+};
+static_assert(!can_query_instance_capability<m::instance, probe_contract<4>>);
 
 int main() {
   auto native = m::resolve<capability_subject>({});
   CHECK(native.capability<probe_contract<1>>().binding->data == 1);
   CHECK(native.capability<probe_contract<2>>().binding->data == 2);
   CHECK(!native.capability<probe_contract<3>>().binding);
+  CHECK(native.capability<probe_contract<4>>().binding->data == 4);
 
   auto configured = m::create_registry();
   constexpr auto subject_guid = e::guid::from_bytes({130, 1});
@@ -235,6 +252,18 @@ int main() {
   const auto registered = m::resolve(configured, subject_guid);
   CHECK(registered.capability<probe_contract<1>>().binding->data == 1);
   CHECK(registered.capability<probe_contract<3>>().binding->data == 17);
+  capability_subject object;
+  auto bound = m::view(configured, object).capability<probe_contract<3>>();
+  CHECK(bound && bound->configuration() == 17);
+  auto readonly_probe = registered.capability<probe_contract<3>>().bind(
+      m::view(configured, std::as_const(object)));
+  CHECK(readonly_probe && readonly_probe->configuration() == 17);
+  auto invalid = registered.capability<probe_contract<3>>().bind(m::const_instance{});
+  CHECK(!invalid && invalid.error() == e::error::invalid_state);
+  int wrong_object = 0;
+  auto mismatch = registered.capability<probe_contract<3>>().bind(
+      m::view(configured, wrong_object));
+  CHECK(!mismatch && mismatch.error() == e::error::invalid_argument);
   CHECK(m::resolve(configured, registered.id()).capability<probe_contract<3>>().binding->data ==
         17);
 
@@ -249,6 +278,9 @@ int main() {
   CHECK(m::resolve<capability_subject>(separate).capability<probe_contract<3>>().binding->data ==
         29);
   CHECK(registered.capability<probe_contract<3>>().binding->data == 17);
+  auto cross_registry =
+      registered.capability<probe_contract<3>>().bind(m::view(separate, object));
+  CHECK(!cross_registry && cross_registry.error() == e::error::invalid_argument);
 
   auto duplicate = m::create_registry();
   CHECK(m::registration::type<capability_subject>(duplicate)

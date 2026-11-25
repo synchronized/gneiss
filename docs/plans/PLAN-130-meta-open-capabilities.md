@@ -281,3 +281,12 @@ struct reference_ops {
   能力侧通过只读绑定访问，builder 在暂存阶段拒绝重复与原生冲突。
 - 当前实际 `asset_ref<T>` 是 `ref<T>` 的别名。附件中的 GUID 读写形状仅作为协议示例。
   领域接入应先核对实际强引用、URI 与资产解析流程，再决定 Contract 的方法和写回行为。
+
+## 发现与绑定基础
+
+- 先完成共用协议，再接领域适配。`static_capability_traits<T>` 可声明类型所有者的静态能力，
+  和 `capability_models<Module, T>` 一起装配，重复 Contract 使用同一套编译期检查。
+- `type_capability_base<C>` 负责查询、保活和绑定校验。
+  `type_capability_view_base<C, Mutable>` 接收已校验的实例与绑定，复用查询时选定的 Ops 和配置。
+  无 View 的 Contract 只参与类型查询。绑定沿用 `result<View>`，记录不匹配会保留错误原因。
+- 现有 builtin 仍使用直接操作表。领域 View 对属性代理的读取和写回将在资产适配中接入和验证。

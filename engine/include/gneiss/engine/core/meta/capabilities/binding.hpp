@@ -43,6 +43,10 @@ template <class T> struct capability_modules {
 template <class Module, class T> struct capability_models {
   using type = capability_list<>;
 };
+/** 类型所有者可为模板族直接声明能力。 */
+template <class T> struct static_capability_traits {
+  using type = capability_list<>;
+};
 
 namespace binding_detail {
 template <class... Lists> struct concat;
@@ -58,7 +62,8 @@ struct concat<capability_list<A...>, capability_list<B...>, Lists...>
 
 template <class T, class... Modules>
 auto models_for(capability_list<Modules...>) ->
-    typename concat<typename capability_models<Modules, T>::type...>::type;
+    typename concat<typename static_capability_traits<T>::type,
+                    typename capability_models<Modules, T>::type...>::type;
 
 template <class T, class Entry> const void* query_binding(gneiss::type_id id) noexcept {
   using C = typename Entry::capability;
