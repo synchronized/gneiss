@@ -11,8 +11,8 @@ static_assert(sizeof(gneiss::meta::cap::object) + sizeof(gneiss::meta::cap::enum
               0);
 
 #include "../../support/throws.hpp"
+#include "capability_fixture.hpp"
 #include <cstdio>
-#include <gneiss/engine/core/meta/capabilities/type_capability.hpp>
 #include <gneiss/engine/core/meta/instance.hpp>
 #include <gneiss/engine/core/meta/registration.hpp>
 #include <gneiss/engine/core/serialization/json.hpp>
@@ -186,46 +186,19 @@ struct variant_document {
 };
 
 namespace {
-struct capability_subject {};
-struct first_module {};
-struct second_module {};
-template <int I> struct probe_contract {
-  struct ops_type {
-    constexpr bool valid() const noexcept { return true; }
-  };
-  using data_type = int;
-  struct facade_type : m::cap::type_capability_base<probe_contract> {
-    using m::cap::type_capability_base<probe_contract>::type_capability_base;
-    const m::cap::binding<probe_contract>* binding = this->selected_binding();
-  };
-  template <bool Mutable>
-    requires(I != 4)
-  struct view_type : m::cap::type_capability_view_base<probe_contract, Mutable> {
-    using base = m::cap::type_capability_view_base<probe_contract, Mutable>;
-    explicit view_type(const base& state) : base(state) {}
-    int configuration() const { return this->selected_binding()->data; }
-  };
-};
-template <int I> struct probe_model {
-  using value_type = capability_subject;
-  inline static constexpr typename probe_contract<I>::ops_type ops{};
-  inline static constexpr m::cap::binding<probe_contract<I>> binding{ops, I};
+using capability_test::capability_subject;
+using capability_test::probe_contract;
+struct capability_property_owner {
+  capability_subject subject{7};
+  capability_subject get() const { return subject; }
+  e::error set(const capability_subject& candidate) {
+    if (candidate.value < 0)
+      return e::error::invalid_argument;
+    subject = candidate;
+    return e::error::success;
+  }
 };
 }
-
-template <> struct m::cap::capability_modules<capability_subject> {
-  using type = capability_list<first_module, second_module>;
-};
-template <> struct m::cap::capability_models<first_module, capability_subject> {
-  using type = capability_list<provides<probe_contract<1>, probe_model<1>>>;
-};
-template <> struct m::cap::capability_models<second_module, capability_subject> {
-  using type = capability_list<provides<probe_contract<2>, probe_model<2>>>;
-};
-template <> struct m::cap::static_capability_traits<capability_subject> {
-  using type = capability_list<provides<probe_contract<4>, probe_model<4>>>;
-};
-template <int I> struct m::cap::model<probe_contract<I>, capability_subject> : probe_model<I> {};
 
 template <class Instance, class C>
 concept can_query_instance_capability = requires(const Instance& target) {
@@ -239,13 +212,26 @@ int main() {
   CHECK(native.capability<probe_contract<2>>().binding->data == 2);
   CHECK(!native.capability<probe_contract<3>>().binding);
   CHECK(native.capability<probe_contract<4>>().binding->data == 4);
+  const auto other_unit = capability_test::type_from_view_in_other_unit();
+  CHECK(other_unit == native);
+  CHECK(other_unit.capability<probe_contract<1>>().binding ==
+        native.capability<probe_contract<1>>().binding);
+  CHECK(other_unit.capability<probe_contract<2>>().binding ==
+        native.capability<probe_contract<2>>().binding);
 
   auto configured = m::create_registry();
-  constexpr auto subject_guid = e::guid::from_bytes({130, 1});
+  constexpr auto subject_guid = capability_subject::type_guid;
   CHECK((m::registration::type<capability_subject>(configured)
              .name("capability_subject")
              .guid(subject_guid)
              .capability<probe_contract<3>>(17)
+             .commit())
+            .ok());
+  CHECK((m::registration::type<capability_property_owner>(configured)
+             .name("capability_property_owner")
+             .guid(e::guid::from_bytes({130, 2}))
+             .property<&capability_property_owner::get, &capability_property_owner::set>(
+                 e::property_id{1}, "subject")
              .commit())
             .ok());
   CHECK(m::freeze(configured).ok());
@@ -255,9 +241,24 @@ int main() {
   capability_subject object;
   auto bound = m::view(configured, object).capability<probe_contract<3>>();
   CHECK(bound && bound->configuration() == 17);
+  CHECK(bound->set(12).ok() && object.value == 12);
   auto readonly_probe = registered.capability<probe_contract<3>>().bind(
       m::view(configured, std::as_const(object)));
   CHECK(readonly_probe && readonly_probe->configuration() == 17);
+  auto read_direct = readonly_probe->get();
+  CHECK(read_direct && *read_direct == 12);
+
+  capability_property_owner proxy_owner;
+  auto proxy_owner_view = m::view(configured, proxy_owner).capability<m::cap::object>();
+  CHECK(proxy_owner_view);
+  auto property = proxy_owner_view->member("subject");
+  CHECK(property);
+  auto proxy = property->capability<probe_contract<3>>();
+  CHECK(proxy);
+  auto read_proxy = proxy->get();
+  CHECK(read_proxy && *read_proxy == 7);
+  CHECK(proxy->set(14).ok() && proxy_owner.subject.value == 14);
+  CHECK(proxy->set(-1) == e::error::invalid_argument && proxy_owner.subject.value == 14);
   auto invalid = registered.capability<probe_contract<3>>().bind(m::const_instance{});
   CHECK(!invalid && invalid.error() == e::error::invalid_state);
   int wrong_object = 0;

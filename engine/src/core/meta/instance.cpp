@@ -360,6 +360,39 @@ error detail::instance_access::edit(const instance& target,
   });
 }
 
+bool cap::capability_access::can_bind(const const_instance& source) noexcept {
+  return source.data_ ||
+         (source.parent_ && source.binding_ && source.binding_->read_construct && source.access());
+}
+
+bool cap::capability_access::can_bind(const instance& source) noexcept {
+  return source.mutable_data() ||
+         (can_bind(source.as_const()) && source.parent_ && source.binding_ &&
+          source.binding_->write && source.access() && source.access()->copy_construct);
+}
+
+error cap::capability_access::read(const const_instance& source,
+                                   const std::function<error(const void*)>& consume) {
+  if (!source.type())
+    return error::invalid_state;
+  if (!consume)
+    return error::invalid_argument;
+  return detail::instance_access::read(
+      source, [&](const const_instance& concrete) { return consume(concrete.data_); });
+}
+
+error cap::capability_access::edit(const instance& source,
+                                   const std::function<error(void*)>& modify) {
+  if (!source.type())
+    return error::invalid_state;
+  if (!modify)
+    return error::invalid_argument;
+  if (auto* data = source.mutable_data())
+    return modify(data);
+  return detail::instance_access::edit(
+      source, [&](const instance& candidate) { return modify(candidate.mutable_data()); });
+}
+
 template <type_kind Kind, template <bool> class View>
 template <bool Mutable>
 result<View<Mutable>>
