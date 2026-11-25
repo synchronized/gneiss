@@ -735,5 +735,6 @@
 - [Meta 能力设计草案](design/meta-capability-v1.md)
 - [PLAN-131：Meta 原生值与属性位置](plans/PLAN-131-meta-value-access.md)
 - [ADR-132：Meta 原生值与属性位置](decisions/ADR-132-meta-value-and-location.md)
+- [PLAN-131 本地验收](records/2026-11-25-plan131-meta-value-access.md)
 - [DEV-053：Meta 访问与能力实施计划](plans/DEV-053-meta-access.md)
 - [VER-053：0.53.0 Meta 值访问与开放能力](plans/VER-053-0.53.0-meta-access.md)

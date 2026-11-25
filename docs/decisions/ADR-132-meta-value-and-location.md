@@ -5,7 +5,7 @@
 
 ## 状态
 
-2026-11-25，实施中。接口迁移与验收见 [PLAN-131](../plans/PLAN-131-meta-value-access.md)。
+2026-11-25，已实施。接口迁移与验收见 [PLAN-131](../plans/PLAN-131-meta-value-access.md)。
 
 ## 背景
 
