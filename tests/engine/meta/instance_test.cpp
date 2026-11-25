@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
+#include <cstddef>
 #include <cstdint>
 #include <future>
 #include <gneiss/engine/core/meta/any.hpp>
@@ -1038,6 +1039,8 @@ struct computed_envelope {
 struct alignas(128) immovable_getter_value {
   static constexpr auto type_guid = e::guid::from_bytes({95, 34});
   static inline int live = 0;
+  // 大小与对齐相同，使该夹具的对齐要求独立于编译器填充。
+  std::byte storage[128]{};
   immovable_getter_value() { ++live; }
   immovable_getter_value(const immovable_getter_value&) = delete;
   immovable_getter_value(immovable_getter_value&&) = delete;
