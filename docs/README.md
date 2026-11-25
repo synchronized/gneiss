@@ -90,6 +90,9 @@
 
 ## 路线图与开发计划
 
+- [VER-054：0.54.0 新资产系统的首版范围](plans/VER-054-0.54.0-asset-foundation.md)
+- [PLAN-132：新资产系统重建与旧链路退出](plans/PLAN-132-asset-architecture-rebuild.md)
+- [资产系统架构设计 v0.5 草案](design/asset-architecture-v0.5.md)
 - [统一异步文件服务](plans/PLAN-051-async-file-service.md)
 - [网格与纹理异步加载](plans/PLAN-052-async-render-assets.md)
 - [场景对象身份与资源 RID 分离](plans/PLAN-053-scene-object-identities.md)
@@ -223,6 +226,7 @@
 
 ## 架构决策
 
+- [ADR-133：新资产系统的所有权与替换策略](decisions/ADR-133-asset-system-replacement.md)
 - [ADR-087：类型化渲染资源与服务生命周期](decisions/ADR-087-render-resource-model.md)
 
 - [ADR-084：统一回调式文件服务](decisions/ADR-084-async-file-service.md)
