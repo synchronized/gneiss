@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "instance_access.hpp"
-
 #include <gneiss/engine/core/meta/any.hpp>
+#include <gneiss/engine/core/meta/value_ref.hpp>
 
 #include <memory>
 #include <new>
@@ -28,30 +27,41 @@ any::~any() { reset(); }
 
 any any::borrow(const const_instance& source) noexcept {
   any out;
-  out.value_ = source.borrow_object();
+  if (source.type_)
+    out.value_ = source;
   return out;
 }
 
 any any::borrow(const instance& source) noexcept {
   auto out = borrow(source.as_const());
-  out.writable_ = source.mutable_data() != nullptr;
+  out.writable_ = bool(out);
   return out;
 }
 
 result<any> any::materialize(const const_instance& source) {
-  if (!source.type_)
+  return materialize(const_value_ref::from_instance(source), source);
+}
+
+result<any> any::materialize(const const_value_ref& source, const const_instance& borrowed) {
+  if (!source)
     return error::invalid_state;
-  const auto* ops = source.access();
-  if (!ops || !ops->size || !ops->alignment || !ops->destroy ||
-      !detail::instance_access::can_construct_read(source))
+  const auto* ops = source.type_.access_;
+  if (!ops || !ops->size || !ops->alignment || !ops->destroy)
+    return error::unsupported;
+  if (borrowed.data_ ? !ops->copy_construct : !source.binding_ || !source.binding_->read_construct)
     return error::unsupported;
 
   const auto alignment = std::align_val_t{ops->alignment};
   auto release = [alignment](void* data) noexcept { ::operator delete(data, alignment); };
   std::unique_ptr<void, decltype(release)> storage{::operator new(ops->size, alignment), release};
-  const auto status = detail::instance_access::construct_read(source, storage.get());
-  if (status.failed())
-    return status;
+  if (borrowed.data_)
+    ops->copy_construct(storage.get(), borrowed.data_);
+  else {
+    const auto status =
+        source.binding_->read_construct(source.binding_->state, source.address_, storage.get());
+    if (status.failed())
+      return status;
+  }
 
   any out;
   out.value_.type_ = source.type_;

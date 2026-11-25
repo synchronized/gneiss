@@ -239,14 +239,14 @@ int main() try {
       auto property = root.template capability<gneiss::meta::cap::object>()->member(p{1});
       if (!property)
         return property.error();
-      auto reference = property->as_reference();
+      auto reference = property->try_borrow().as_reference();
       if (!reference)
         return reference.error();
       auto target = reference->get();
       if (!target)
         return target.error();
       auto amount = target->template capability<gneiss::meta::cap::object>()->member(p{1});
-      return amount ? amount->assign(e::value{8.0F}) : amount.error();
+      return amount ? amount->set(e::value{8.0F}) : amount.error();
     };
     auto changed = e::modify_component(original, change);
     check(changed && shared->amount == 1);
@@ -416,9 +416,11 @@ int main() try {
   auto source_view = (*prefab->objects[0].components.begin())->view();
   check(current_view && source_view);
   // 只绘制本次测试的序列，避免依赖组件其他字段的绘制顺序。
-  current_view = e::meta::resolve_path(*current_view, ed::property_path{p{4}});
-  source_view = e::meta::resolve_path(*source_view, ed::property_path{p{4}});
-  check(current_view && source_view);
+  auto current_samples = e::meta::resolve_path(*current_view, ed::property_path{p{4}});
+  auto source_samples = e::meta::resolve_path(*source_view, ed::property_path{p{4}});
+  check(current_samples && source_samples);
+  *current_view = current_samples->try_borrow_const();
+  *source_view = source_samples->try_borrow_const();
   ImGui::CreateContext();
   auto& io = ImGui::GetIO();
   io.IniFilename = nullptr;

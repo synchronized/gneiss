@@ -26,21 +26,8 @@ public:
 protected:
   [[nodiscard]] const basic_instance<Mutable>& source() const noexcept { return source_; }
   [[nodiscard]] const binding<C>* selected_binding() const noexcept { return binding_; }
-  /** 地址只在回调内有效；代理读取可能构造临时值。 */
-  [[nodiscard]] error read(const std::function<error(const void*)>& consume) const {
-    if (!binding_)
-      return error::invalid_state;
-    if constexpr (Mutable)
-      return capability_access::read(source_.as_const(), consume);
-    else
-      return capability_access::read(source_, consume);
-  }
-  /** 直接实例就地修改；属性代理仅在回调成功后通过 setter 提交。 */
-  [[nodiscard]] error edit(const std::function<error(void*)>& modify) const
-    requires Mutable
-  {
-    return binding_ ? capability_access::edit(source_, modify) : error::invalid_state;
-  }
+  /** 借用与实例相同寿命的对象地址。 */
+  [[nodiscard]] auto data() const noexcept { return capability_access::data(source_); }
 };
 
 /** 按 Contract 查找一次绑定。视图复用已查到的操作表及配置。 */
@@ -68,8 +55,6 @@ public:
       return error::unsupported;
     if (source.type() != type_)
       return error::invalid_argument;
-    if (!capability_access::can_bind(source))
-      return error::unsupported;
     return typename Contract::template view_type<Mutable>{
         type_capability_view_base<C, Mutable>{source, *binding_}};
   }

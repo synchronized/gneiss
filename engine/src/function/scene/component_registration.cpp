@@ -515,7 +515,7 @@ error write_component_property(world& world, std::uint64_t entity, guid type,
   if (!bound)
     return bound.error();
   auto member = bound->member(field);
-  auto status = member ? member->assign(value) : member.error();
+  auto status = member ? member->set(value) : member.error();
   return status.failed() ? status : target->set_local_transform(transform);
 }
 }

@@ -35,7 +35,7 @@ struct capture_state {
   diagnostic failure;
   result<gneiss::value> read(const const_instance& source, std::size_t depth,
                              const reference_policy* override = nullptr) {
-    return read(meta::detail::instance_access::locate(source), depth, override);
+    return read(const_value_ref::from_instance(source), depth, override);
   }
   result<gneiss::value> read(const const_value_ref& source, std::size_t depth,
                              const reference_policy* override = nullptr) {
@@ -221,7 +221,7 @@ struct restore_state {
   diagnostic failure;
   error write(const instance& target, const gneiss::value& data, std::size_t depth,
               bool sequence_candidate = false, const reference_policy* override = nullptr) {
-    return write(meta::detail::instance_access::locate(target), data, depth, sequence_candidate,
+    return write(value_ref::from_instance(target), data, depth, sequence_candidate,
                  override);
   }
   error write(const value_ref& target, const gneiss::value& data, std::size_t depth,
@@ -473,6 +473,10 @@ struct restore_state {
 }
 result<gneiss::value, diagnostic> capture_value(const write_context& ctx,
                                                 const meta::const_instance& source) {
+  return capture_value(ctx, const_value_ref::from_instance(source));
+}
+result<gneiss::value, diagnostic> capture_value(const write_context& ctx,
+                                                const meta::const_value_ref& source) {
   detail::operation_scope operation{ctx};
   auto registry = ctx.registry();
   if (!registry)
@@ -504,6 +508,10 @@ diagnostic apply_value(const read_context& ctx, const meta::instance& target,
   return status.failed() ? state.failure : diagnostic{};
 }
 result<gneiss::value, diagnostic> capture_value(const meta::const_instance& source) {
+  write_context ctx{source.registry()};
+  return capture_value(ctx, source);
+}
+result<gneiss::value, diagnostic> capture_value(const meta::const_value_ref& source) {
   write_context ctx{source.registry()};
   return capture_value(ctx, source);
 }

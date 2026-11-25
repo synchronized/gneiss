@@ -29,10 +29,14 @@ GNEISS_JSON_API result<std::vector<std::byte>, serialization::diagnostic>
 encode_instance(const write_context&, const const_instance&);
 GNEISS_JSON_API result<void, serialization::diagnostic>
 read_into(const read_context&, const instance&, std::span<const std::byte>);
+GNEISS_JSON_API result<void, serialization::diagnostic>
+read_into(const read_context&, const meta::value_ref&, std::span<const std::byte>);
 /** 使用视图绑定的注册表，包含独立注册表；不重新查询默认表。 */
 GNEISS_JSON_API result<std::vector<std::byte>, serialization::diagnostic>
 encode_instance(const const_instance&);
 GNEISS_JSON_API result<void, serialization::diagnostic> read_into(const instance&,
+                                                                  std::span<const std::byte>);
+GNEISS_JSON_API result<void, serialization::diagnostic> read_into(const meta::value_ref&,
                                                                   std::span<const std::byte>);
 /** 返回编码后的字节；未知类型不隐式注册。 */
 template <class T>

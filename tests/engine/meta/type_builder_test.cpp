@@ -3,6 +3,7 @@
 #include "../../support/value_result.hpp"
 #include <gneiss/engine/core/base/string_name.hpp>
 #include <gneiss/engine/core/meta/capabilities/enumeration.hpp>
+#include <gneiss/engine/core/meta/value_ref.hpp>
 #include <gneiss/engine/core/meta/capabilities/object.hpp>
 #include <gneiss/engine/core/meta/object_type.hpp>
 #include <gneiss/engine/core/meta/registration.hpp>
@@ -78,7 +79,7 @@ bool explicit_registration() {
   auto member = root.template capability<gneiss::meta::cap::object>()->member("items");
   if (!member)
     return false;
-  auto sequence = member->as_sequence();
+  auto sequence = member->try_borrow().as_sequence();
   if (!sequence || sequence->size() != 2 || sequence->at(2).error() != e::error::not_found)
     return false;
   auto item = sequence->at(0);
@@ -143,12 +144,12 @@ bool runtime_only_registration() {
   auto child = root.template capability<gneiss::meta::cap::object>()->member("child");
   if (!child)
     return false;
-  auto number = child->template capability<gneiss::meta::cap::object>()->member("number");
+  auto number = child->try_borrow().template capability<gneiss::meta::cap::object>()->member("number");
   auto field = child->type().template capability<gneiss::meta::cap::object>().find_property(
       gneiss::property_id{1});
   if (!number || !field || field.declaring_type() != m::resolve<runtime_child>(registry) ||
-      number->assign(7.0F).failed() || object.child.number != 7 ||
-      field.get(foreign).error() != e::error::invalid_argument)
+      number->set(7.0F).failed() || object.child.number != 7 ||
+      field.bind(foreign).error() != e::error::invalid_argument)
     return false;
   e::serialization::write_context context{registry};
   e::serialization::read_context read_context{registry};
@@ -312,15 +313,15 @@ int main() {
   if (gneiss::test_support::assign_value(speed->read_value(), output).failed() ||
       std::get<float>(output.payload) != 1)
     return 6;
-  if (speed->assign(e::value{2.0F}).failed() || object.speed != 2)
+  if (speed->set(e::value{2.0F}).failed() || object.speed != 2)
     return 7;
-  if (speed->assign(e::value{-1.0F}) != e::error::invalid_argument || object.speed != 2)
+  if (speed->set(e::value{-1.0F}) != e::error::invalid_argument || object.speed != 2)
     return 8;
   if (reflected->member("active").error() == e::error::success || !object.active)
     return 9;
-  if (raw_speed->assign(e::value{3.0F}).failed() || object.speed != 3)
+  if (raw_speed->set(e::value{3.0F}).failed() || object.speed != 3)
     return 10;
-  if (speed->assign(e::value{true}) != e::error::invalid_argument || object.speed != 3)
+  if (speed->set(e::value{true}) != e::error::invalid_argument || object.speed != 3)
     return 11;
   return 0;
 }

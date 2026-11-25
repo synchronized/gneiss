@@ -598,7 +598,7 @@ result<ref<void>, serialization::diagnostic> decode_owned(const read_context& ct
       auto view = instance::from_object(gneiss::meta::resolve(registry, actual), object.get());
       if (!view)
         return failure(view.error());
-      status = decode_representation(ctx, meta::detail::instance_access::locate(*view), content);
+      status = decode_representation(ctx, value_ref::from_instance(*view), content);
     } else {
       status = decode_members(ctx, registry, actual, object.get(), content, depth + (root ? 0 : 1));
     }
@@ -654,7 +654,7 @@ serialization::diagnostic decode_nested(const read_context& ctx, const registry_
 serialization::diagnostic decode_nonobject(const read_context&, const registry_ref&,
                                            const instance&, reader::node, std::size_t,
                                            const reference_policy*);
-static diagnostic decode_location(const read_context& ctx, const registry_ref& registry,
+diagnostic decode_location(const read_context& ctx, const registry_ref& registry,
                                   const value_ref& location, reader::node input, std::size_t depth,
                                   const reference_policy* override) {
   depth_scope scope{ctx, depth};
@@ -679,7 +679,7 @@ static diagnostic decode_location(const read_context& ctx, const registry_ref& r
 serialization::diagnostic decode_view(const read_context& ctx, const registry_ref& registry,
                                       const instance& view, reader::node input, std::size_t depth,
                                       const reference_policy* override) {
-  return decode_location(ctx, registry, meta::detail::instance_access::locate(view), input, depth,
+  return decode_location(ctx, registry, value_ref::from_instance(view), input, depth,
                          override);
 }
 serialization::diagnostic decode_nonobject(const read_context& ctx, const registry_ref& registry,
@@ -957,7 +957,7 @@ encode_location(const write_context& ctx, const registry_ref& registry, const co
 result<writer::node, serialization::diagnostic>
 encode_view(const write_context& ctx, const registry_ref& registry, const const_instance& view,
             writer* doc, std::size_t depth, const reference_policy* override) {
-  return encode_location(ctx, registry, meta::detail::instance_access::locate(view), doc, depth,
+  return encode_location(ctx, registry, const_value_ref::from_instance(view), doc, depth,
                          override);
 }
 }
@@ -974,6 +974,6 @@ static diagnostic validate_location(const read_context& ctx, const registry_ref&
 }
 serialization::diagnostic validate_view(const read_context& ctx, const registry_ref& registry,
                                         const const_instance& view, std::size_t depth) {
-  return validate_location(ctx, registry, meta::detail::instance_access::locate(view), depth);
+  return validate_location(ctx, registry, const_value_ref::from_instance(view), depth);
 }
 }

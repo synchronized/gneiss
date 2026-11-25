@@ -5,6 +5,7 @@
 #include <gneiss/engine/core/base/guid.hpp>
 #include <gneiss/engine/core/base/rid.hpp>
 #include <gneiss/engine/core/meta/capabilities/object.hpp>
+#include <gneiss/engine/core/meta/value_ref.hpp>
 #include <gneiss/engine/core/meta/registration.hpp>
 #include <gneiss/engine/core/meta/resolve.hpp>
 #include <gneiss/engine/function/meta_registration.hpp>
@@ -215,7 +216,7 @@ int main(int argc, char** argv) {
   if (gneiss::meta::view(candidate_transform)
               .capability<gneiss::meta::cap::object>()
               ->member("translation")
-              ->assign(proposed) != gneiss::error::success ||
+              ->set(proposed) != gneiss::error::success ||
       candidate_transform.translation[0] != 2) {
     return 15;
   }
@@ -223,7 +224,7 @@ int main(int argc, char** argv) {
   if (gneiss::meta::view(candidate_transform)
               .capability<gneiss::meta::cap::object>()
               ->member("scale")
-              ->assign(proposed) != gneiss::error::invalid_argument ||
+              ->set(proposed) != gneiss::error::invalid_argument ||
       candidate_transform.scale[0] != 1) {
     return 16;
   }
@@ -232,14 +233,14 @@ int main(int argc, char** argv) {
   if (gneiss::meta::view(candidate_camera.settings)
           .capability<gneiss::meta::cap::object>()
           ->member(gneiss::property_id{2})
-          ->assign(proposed) != gneiss::error::success) {
+          ->set(proposed) != gneiss::error::success) {
     return 17;
   }
   proposed.payload = 40.0F;
   if (gneiss::meta::view(candidate_camera.settings)
               .capability<gneiss::meta::cap::object>()
               ->member("far")
-              ->assign(proposed) != gneiss::error::success ||
+              ->set(proposed) != gneiss::error::success ||
       candidate_camera.settings.near_plane != 30 || candidate_camera.settings.far_plane != 40) {
     return 18;
   }

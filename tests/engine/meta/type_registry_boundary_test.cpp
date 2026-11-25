@@ -5,6 +5,7 @@
 #include "../../support/value_result.hpp"
 #include <gneiss/engine/core/base/error.hpp>
 #include <gneiss/engine/core/meta/capabilities/object.hpp>
+#include <gneiss/engine/core/meta/value_ref.hpp>
 #include <gneiss/engine/core/meta/registration.hpp>
 #include <gneiss/engine/core/meta/resolve.hpp>
 
@@ -112,8 +113,8 @@ bool native_values() {
     return false;
   }
   const gneiss::value invalid{.payload = 1.0F};
-  if (member->assign(invalid) != gneiss::error::invalid_argument || text.size() != 2000 ||
-      member->assign(copy).failed() || text != "初始文本") {
+  if (member->set(invalid) != gneiss::error::invalid_argument || text.size() != 2000 ||
+      member->set(copy).failed() || text != "初始文本") {
     return false;
   }
   gneiss::meta::type metadata;
@@ -213,18 +214,18 @@ int main() try {
     if (!field || !readonly || object->member("value").error() != gneiss::error::unsupported ||
         gneiss::meta::instance::from_object(info, nullptr).error() !=
             gneiss::error::invalid_argument ||
-        field->assign(proposed).failed() || candidate != 2 ||
+        field->set(proposed).failed() || candidate != 2 ||
         gneiss::meta::register_type(state, definition, bindings) != gneiss::error::invalid_state)
       return 12;
     proposed.payload = -1.0F;
-    if (field->assign(proposed) != gneiss::error::invalid_argument || candidate != 2)
+    if (field->set(proposed) != gneiss::error::invalid_argument || candidate != 2)
       return 13;
     proposed.payload = 99.0F;
-    if (!gneiss::test_support::throws<std::runtime_error>([&] { (void)field->assign(proposed); }) ||
+    if (!gneiss::test_support::throws<std::runtime_error>([&] { (void)field->set(proposed); }) ||
         candidate != 2)
       return 14;
     proposed.payload = true;
-    if (field->assign(proposed) != gneiss::error::invalid_argument || candidate != 2)
+    if (field->set(proposed) != gneiss::error::invalid_argument || candidate != 2)
       return 15;
     if (!gneiss::test_support::throws<std::runtime_error>([&] { (void)readonly->read_value(); }))
       return 5;

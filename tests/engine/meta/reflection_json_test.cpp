@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <future>
 #include <gneiss/engine/core/meta/capabilities/object.hpp>
+#include <gneiss/engine/core/meta/value_ref.hpp>
 #include <gneiss/engine/core/meta/instance.hpp>
 #include <gneiss/engine/core/meta/registration.hpp>
 #include <gneiss/engine/core/meta/resolve.hpp>
@@ -480,8 +481,8 @@ int main() try {
   auto view = m::view(registry, original);
   auto uv = view.template capability<gneiss::meta::cap::object>()->member(gneiss::property_id{11});
   if (!uv || uv->read_value()->kind() != e::value_kind::vec2 ||
-      uv->assign(e::value{e::math::vector2{2, 3}}).failed() || original.uv.x != 2 ||
-      uv->assign(e::value{e::math::vector3{2, 3, 4}}).ok())
+      uv->set(e::value{e::math::vector2{2, 3}}).failed() || original.uv.x != 2 ||
+      uv->set(e::value{e::math::vector3{2, 3, 4}}).ok())
     return 33;
   original.uv.y = std::numeric_limits<float>::infinity();
   auto invalid_uv = gneiss::serialization::json::encode_bytes(

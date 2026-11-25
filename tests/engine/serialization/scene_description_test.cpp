@@ -5,6 +5,7 @@
 #include "../../support/memory_file_fixture.hpp"
 #include "../../support/value_result.hpp"
 #include <gneiss/engine/core/meta/capabilities/object.hpp>
+#include <gneiss/engine/core/meta/value_ref.hpp>
 #include <gneiss/engine/core/meta/registration.hpp>
 #include <gneiss/engine/core/serialization/json.hpp>
 #include <gneiss/engine/core/serialization/policy.hpp>
@@ -533,7 +534,7 @@ int main() try {
       return 97;
     auto slot = meta::view(std::as_const(scene.objects[1]));
     auto reference =
-        slot.template capability<gneiss::meta::cap::object>()->member("prefab")->as_optional();
+        slot.template capability<gneiss::meta::cap::object>()->member("prefab")->try_borrow().as_optional();
     if (!reference || !reference->has_value())
       return 98;
     auto contents = reference->get();
@@ -542,7 +543,7 @@ int main() try {
             3 ||
         contents->template capability<gneiss::meta::cap::object>()
                 ->member("overrides")
-                ->as_sequence()
+                ->try_borrow().as_sequence()
                 ->size() != 1)
       return 98;
     auto copied = scene.objects[1];

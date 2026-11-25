@@ -3,6 +3,7 @@
 
 #include "ui/panels/reflected_property_editor.hpp"
 #include <gneiss/engine/core/meta/capabilities/object.hpp>
+#include <gneiss/engine/core/meta/value_ref.hpp>
 #include <gneiss/engine/core/meta/registration.hpp>
 #include <gneiss/engine/function/meta_registration.hpp>
 #include <gneiss/engine/resource/scene/scene_description.hpp>
@@ -61,6 +62,11 @@ int main() try {
         source_view.template capability<gneiss::meta::cap::object>()->member(property);
     if (!current_property || !source_property)
       return false;
+    auto current_value = current_property->get();
+    auto source_value = source_property->get();
+    if (!current_value || !source_value)
+      return false;
+    const auto source_field = source_value->try_borrow_const();
     std::optional<property_edit> requested;
     ImVec2 button;
     const auto frame = [&] {
@@ -68,8 +74,8 @@ int main() try {
       ImGui::SetNextWindowPos({0, 0});
       ImGui::SetNextWindowSize({1000, 700});
       ImGui::Begin("Restore test");
-      auto edit = draw_reflected_properties(*current_property, "Property", serial, error, {},
-                                            &*source_property);
+      auto edit = draw_reflected_properties(current_value->try_borrow_const(), "Property",
+                                            serial, error, {}, &source_field);
       if (edit)
         requested = std::move(edit);
       button = GImGui->LastItemData.Rect.GetCenter();

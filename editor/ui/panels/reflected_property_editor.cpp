@@ -33,10 +33,10 @@ result<value> edit_reference_snapshot(const value& source, const property_edit& 
     return target.error();
   auto status = [&]() -> error {
     if (!edit.object)
-      return target->assign(edit.data);
+      return target->set(edit.data);
     auto replacement = meta::const_instance::from_object(gneiss::meta::resolve(edit.object_type),
                                                          edit.object.get());
-    return replacement ? target->assign(*replacement) : replacement.error();
+    return replacement ? target->set(*replacement) : replacement.error();
   }();
   if (status.failed())
     return status;
@@ -169,7 +169,12 @@ void draw_value(const meta::const_instance& view, const std::string& name, prope
         status = error::not_found;
       else
         for (const auto& property : properties) {
-          auto child = property.get(view);
+          auto field = property.bind(view);
+          if (!field) {
+            status = field.error();
+            continue;
+          }
+          auto child = field->get();
           if (!child) {
             status = child.error();
             continue;
@@ -181,17 +186,21 @@ void draw_value(const meta::const_instance& view, const std::string& name, prope
               !gneiss::is_edit_read_only(property) &&
               meta::has_flags(property.capabilities(), meta::property_capabilities::writable);
           ImGui::BeginDisabled(!writable);
-          std::optional<meta::const_instance> original;
+          std::optional<meta::any> original;
           if (source && writable) {
             auto object = source->capability<meta::cap::object>();
             if (object) {
               auto member = object->member(property.id());
-              if (member)
-                original = *member;
+              if (member) {
+                auto current = member->get();
+                if (current)
+                  original.emplace(std::move(*current));
+              }
             }
           }
-          draw_value(*child, std::string(property.name()), path, pending, serial, status, readonly,
-                     original ? &*original : nullptr, depth + 1);
+          const auto original_view = original ? original->try_borrow_const() : meta::const_instance{};
+          draw_value(child->try_borrow_const(), std::string(property.name()), path, pending, serial,
+                     status, readonly, original ? &original_view : nullptr, depth + 1);
           ImGui::EndDisabled();
           ImGui::PopID();
           path.pop_back();

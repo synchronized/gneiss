@@ -5,6 +5,7 @@
 #include <array>
 #include <gneiss/engine/core/data/value_edit.hpp>
 #include <gneiss/engine/core/meta/capabilities/object.hpp>
+#include <gneiss/engine/core/meta/value_ref.hpp>
 #include <gneiss/engine/core/meta/object_type.hpp>
 #include <gneiss/engine/core/meta/registration.hpp>
 #include <gneiss/engine/core/serialization/builtin_registration.hpp>
@@ -143,14 +144,14 @@ bool inherited_properties() {
     return false;
   auto number = view.template capability<gneiss::meta::cap::object>()->member("number");
   auto values = view.template capability<gneiss::meta::cap::object>()->member("values");
-  if (!number || !values || number->assign(e::value{std::int64_t{42}}).failed() ||
-      input.number != 42 || input.sentinel != 123 || !values->as_sequence())
+  if (!number || !values || number->set(e::value{std::int64_t{42}}).failed() ||
+      input.number != 42 || input.sentinel != 123 || !values->try_borrow().as_sequence())
     return false;
   auto read = number->read_value();
   if (!read || *read != e::value{std::int64_t{42}} ||
-      number->assign(e::value{std::int64_t{43}}).failed() || input.number != 43)
+      number->set(e::value{std::int64_t{43}}).failed() || input.number != 43)
     return false;
-  auto sequence = values->as_sequence();
+  auto sequence = values->try_borrow().as_sequence();
   if (!sequence || sequence->resize(3).failed())
     return false;
   auto element = sequence->at(2);
@@ -159,14 +160,14 @@ bool inherited_properties() {
   auto nested = view.template capability<gneiss::meta::cap::object>()->member("nested");
   captured_data candidate{{7}, {{"entry", {8}}}};
   auto candidate_view = gneiss::meta::view(registry, std::as_const(candidate));
-  if (!nested || nested->assign(candidate_view).failed() || input.nested != candidate)
+  if (!nested || nested->set(candidate_view).failed() || input.nested != candidate)
     return false;
   auto nested_values =
-      nested->as_const().template capability<gneiss::meta::cap::object>()->member("values");
-  if (!nested_values || !nested_values->as_sequence())
+      nested->try_borrow_const().template capability<gneiss::meta::cap::object>()->member("values");
+  if (!nested_values || !nested_values->try_borrow().as_sequence())
     return false;
   candidate.values.clear();
-  if (nested->assign(candidate_view) != e::error::invalid_argument ||
+  if (nested->set(candidate_view) != e::error::invalid_argument ||
       input.nested.values.size() != 1)
     return false;
   e::serialization::write_context ctx{registry};

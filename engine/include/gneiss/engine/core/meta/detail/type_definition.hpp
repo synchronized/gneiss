@@ -24,6 +24,7 @@ class object;
 template <type_kind, template <bool> class> class container;
 }
 namespace detail {
+struct instance_access;
 template <class T> class type_builder;
 struct type_factory;
 struct type_record;
@@ -68,6 +69,9 @@ private:
   friend struct cap::capability_access;
   [[nodiscard]] GNEISS_META_API const void* native_capability(gneiss::type_id) const noexcept;
   template <bool> friend class basic_instance;
+  template <bool> friend class basic_value_ref;
+  friend class any;
+  friend struct detail::instance_access;
   friend struct detail::type_factory;
   friend class cap::representation;
   friend class cap::sequence;
@@ -82,12 +86,13 @@ private:
 namespace cap {
 /** 返回由类型句柄保活的绑定，调用者须保留该句柄。 */
 struct capability_access {
-  [[nodiscard]] static GNEISS_META_API bool can_bind(const basic_instance<false>&) noexcept;
-  [[nodiscard]] static GNEISS_META_API bool can_bind(const basic_instance<true>&) noexcept;
-  [[nodiscard]] static GNEISS_META_API error read(
-      const basic_instance<false>&, const std::function<error(const void*)>&);
-  [[nodiscard]] static GNEISS_META_API error edit(
-      const basic_instance<true>&, const std::function<error(void*)>&);
+  template <bool Mutable>
+  [[nodiscard]] static auto data(const basic_instance<Mutable>& source) noexcept {
+    if constexpr (Mutable)
+      return source.mutable_data();
+    else
+      return source.data_;
+  }
 
   template <contract C>
   [[nodiscard]] static const binding<C>* find(const meta::type& type) noexcept {

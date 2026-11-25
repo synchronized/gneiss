@@ -166,7 +166,7 @@ gneiss::error editor_asset_edit::request_property(app::application& app,
                                          std::string(resource_uri(binding.material))};
   auto root = meta::view(description);
   auto field = meta::resolve_path(root, edit.path);
-  auto status = field ? field->assign(edit.data) : field.error();
+  auto status = field ? field->set(edit.data) : field.error();
   if (status.failed())
     return status;
   auto valid = gneiss::serialization::json::encode_bytes(description);

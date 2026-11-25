@@ -84,10 +84,11 @@ public:
   /** 绑定宿主上的逻辑位置。宿主必须属于同一注册表，继承字段按原规则调整地址。 */
   [[nodiscard]] GNEISS_META_API result<const_value_ref> bind(const const_instance&) const;
   [[nodiscard]] GNEISS_META_API result<value_ref> bind(const instance&) const;
-  [[nodiscard]] GNEISS_META_API result<const_instance> get(const const_instance&) const;
-  [[nodiscard]] GNEISS_META_API result<instance> get(const instance&) const;
 
 private:
+  template <bool Mutable>
+  [[nodiscard]] result<basic_value_ref<Mutable>> bind_to(const basic_instance<Mutable>&) const;
+
   friend class property_range;
   friend class cap::object;
   template <bool> friend class basic_object_view;

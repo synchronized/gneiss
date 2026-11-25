@@ -3,6 +3,7 @@
 #include "../../support/value_result.hpp"
 #include <cmath>
 #include <gneiss/engine/core/meta/capabilities/object.hpp>
+#include <gneiss/engine/core/meta/value_ref.hpp>
 #include <gneiss/engine/core/meta/registration.hpp>
 #include <gneiss/engine/core/serialization/builtin_registration.hpp>
 #include <gneiss/engine/core/base/rid.hpp>
@@ -95,9 +96,9 @@ int main() {
               root.template capability<gneiss::meta::cap::object>()->member(gneiss::property_id{1});
           if (!settings)
             return settings.error();
-          auto field = settings->template capability<gneiss::meta::cap::object>()->member(
+          auto field = settings->try_borrow().template capability<gneiss::meta::cap::object>()->member(
               gneiss::property_id{2});
-          return field ? field->assign(gneiss::value{near}) : field.error();
+          return field ? field->set(gneiss::value{near}) : field.error();
         });
     if (!changed)
       return changed.error();

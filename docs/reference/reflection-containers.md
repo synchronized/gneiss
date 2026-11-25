@@ -37,10 +37,11 @@ instance.hpp 汇集这些视图，原有容器调用方无需更换 include。�
 
 ```cpp
 auto root = meta::view(registry, std::as_const(object));
-if (!root) return root.error();
-auto items = root->member("items");
+auto object_view = root.capability<meta::cap::object>();
+if (!object_view) return object_view.error();
+auto items = object_view->member("items");
 if (!items) return items.error();
-auto sequence = items->as_sequence();
+auto sequence = items->try_borrow_const().as_sequence();
 if (!sequence) return sequence.error();
 auto element = sequence->at(0);
 if (!element) return element.error();

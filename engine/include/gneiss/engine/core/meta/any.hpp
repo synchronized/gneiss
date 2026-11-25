@@ -37,6 +37,8 @@ public:
   GNEISS_META_API void reset() noexcept;
 
 private:
+  template <bool> friend class basic_value_ref;
+  [[nodiscard]] static result<any> materialize(const const_value_ref&, const const_instance&);
   const_instance value_;
   const type_ops* owned_ops_{};
   bool writable_{};

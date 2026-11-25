@@ -11,7 +11,7 @@ template <bool Mutable> class basic_object_view {
   template <bool> friend class basic_object_view;
   friend class cap::object;
   friend class property;
-  [[nodiscard]] GNEISS_META_API result<basic_instance<Mutable>> bind_field(const property&) const;
+  [[nodiscard]] GNEISS_META_API result<basic_value_ref<Mutable>> bind_field(const property&) const;
   explicit basic_object_view(basic_instance<Mutable> target) : target_(std::move(target)) {}
   basic_instance<Mutable> target_;
 
@@ -23,8 +23,8 @@ public:
   /** 返回调整基类地址后的借用，保留原实例的只读性；不保活宿主。 */
   [[nodiscard]] GNEISS_META_API result<basic_instance<Mutable>> cast(meta::type) const;
   [[nodiscard]] GNEISS_META_API property_range properties() const noexcept;
-  [[nodiscard]] GNEISS_META_API result<basic_instance<Mutable>> member(property_id) const;
-  [[nodiscard]] GNEISS_META_API result<basic_instance<Mutable>> member(std::string_view) const;
+  [[nodiscard]] GNEISS_META_API result<basic_value_ref<Mutable>> member(property_id) const;
+  [[nodiscard]] GNEISS_META_API result<basic_value_ref<Mutable>> member(std::string_view) const;
 };
 using const_object_view = basic_object_view<false>;
 using object_view = basic_object_view<true>;

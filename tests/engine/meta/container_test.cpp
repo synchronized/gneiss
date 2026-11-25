@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <future>
 #include <gneiss/engine/core/meta/capabilities/object.hpp>
+#include <gneiss/engine/core/meta/value_ref.hpp>
 #include <gneiss/engine/core/meta/instance.hpp>
 #include <gneiss/engine/core/meta/registration.hpp>
 #include <gneiss/engine/core/serialization/json.hpp>
@@ -144,18 +145,17 @@ int main() try {
   auto optional_root = m::view(r, optional);
   CHECK(optional_root.template capability<gneiss::meta::cap::object>()
             ->member("number")
-            ->as_optional()
-            .error() == e::error::unsupported);
+            ->try_borrow().type() == m::type{});
   CHECK(optional_root.as_const()
             .template capability<gneiss::meta::cap::object>()
             ->member("number")
-            ->as_optional()
+            ->try_borrow().as_optional()
             ->has_value());
   auto rejected_number = gneiss::serialization::json::decode<optional_description>(
       gneiss::serialization::read_context{r}, bytes(R"({"number":-1})"));
   CHECK(!rejected_number && rejected_number.error().path == "/number");
   auto slot =
-      optional_root.template capability<gneiss::meta::cap::object>()->member("item")->as_optional();
+      optional_root.template capability<gneiss::meta::cap::object>()->member("item")->try_borrow().as_optional();
   CHECK(slot && !slot->has_value());
   CHECK(slot->get().error() == e::error::not_found);
   CHECK(optional_root.template capability<gneiss::meta::cap::object>()
@@ -166,7 +166,7 @@ int main() try {
   CHECK(slot->get()
             ->template capability<gneiss::meta::cap::object>()
             ->member("speed")
-            ->assign(e::value{4.0f})
+            ->set(e::value{4.0f})
             .ok());
   auto optional_json =
       gneiss::serialization::json::encode_bytes(gneiss::serialization::write_context{r}, optional);
@@ -205,8 +205,8 @@ int main() try {
   auto items = root.template capability<gneiss::meta::cap::object>()->member("items");
   CHECK(items);
   CHECK(items->read_value().error() == e::error::unsupported);
-  CHECK(items->as_associative().error() == e::error::unsupported);
-  auto seq = items->as_sequence();
+  CHECK(items->try_borrow().as_associative().error() == e::error::unsupported);
+  auto seq = items->try_borrow().as_sequence();
   CHECK(seq && seq->size() == 1);
   CHECK(seq->at(2).error() == e::error::not_found);
   auto readonly_seq = seq->as_const();
@@ -216,7 +216,7 @@ int main() try {
   CHECK(object);
   CHECK(object->template capability<gneiss::meta::cap::object>()
             ->member("speed")
-            ->assign(e::value{5.0F})
+            ->set(e::value{5.0F})
             .ok());
   CHECK(source.items[1].speed == 5);
   CHECK(root.template capability<gneiss::meta::cap::object>()->member("readonly").error() ==
@@ -224,11 +224,11 @@ int main() try {
   auto readonly = root.as_const()
                       .template capability<gneiss::meta::cap::object>()
                       ->member("readonly")
-                      ->as_sequence();
+                      ->try_borrow().as_sequence();
   CHECK(readonly);
   CHECK(std::get<float>(readonly->at(0)->read_value()->payload) == 4);
   auto groups =
-      root.template capability<gneiss::meta::cap::object>()->member("groups")->as_associative();
+      root.template capability<gneiss::meta::cap::object>()->member("groups")->try_borrow().as_associative();
   CHECK(groups && groups->size() == source.groups.size());
   auto inserted = groups->insert("a/b~");
   CHECK(inserted);
@@ -244,7 +244,7 @@ int main() try {
   CHECK(groups->insert("a/b~")->as_sequence()->at(1)->read_value()->kind() ==
         e::value_kind::float32);
   auto maybe =
-      root.template capability<gneiss::meta::cap::object>()->member("maybe")->as_sequence();
+      root.template capability<gneiss::meta::cap::object>()->member("maybe")->try_borrow().as_sequence();
   CHECK(maybe && maybe->resize(1).ok() && source.maybe.size() == 1);
   source.labels = {{"z", "last"}, {"a", "first"}};
   auto encoded =
@@ -295,7 +295,7 @@ int main() try {
   auto future = std::async(std::launch::async, [view = root.as_const()] {
     return view.template capability<gneiss::meta::cap::object>()
         ->member("items")
-        ->as_sequence()
+        ->try_borrow().as_sequence()
         ->size();
   });
   auto count = future.get();

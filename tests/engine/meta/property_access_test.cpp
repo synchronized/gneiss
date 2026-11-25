@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <gneiss/engine/core/meta/capabilities/object.hpp>
+#include <gneiss/engine/core/meta/value_ref.hpp>
 #include <gneiss/engine/core/meta/registration.hpp>
 #include <gneiss/engine/core/meta/resolve.hpp>
 #include <limits>
@@ -129,15 +130,15 @@ int main(int argc, char** argv) try {
     if (!fov || !label || !malformed)
       return 5;
     if (mode == "empty-source") {
-      (void)fov->assign(gneiss::meta::const_instance{});
+      (void)gneiss::meta::view(registry, fixture.field_of_view).assign(gneiss::meta::const_instance{});
       return 90;
     }
     if (gneiss::meta::instance::from_object(root->type(), nullptr).error() !=
             error::invalid_argument ||
         std::get<float>(fov->read_value()->payload) != 60.0F ||
-        fov->assign(gneiss::value{90.0F}).failed() || fixture.field_of_view != 90.0F ||
-        fov->assign(gneiss::value{-1.0F}) != error::invalid_argument ||
-        fov->assign(gneiss::value{std::uint64_t{90}}) != error::invalid_argument ||
+        fov->set(gneiss::value{90.0F}).failed() || fixture.field_of_view != 90.0F ||
+        fov->set(gneiss::value{-1.0F}) != error::invalid_argument ||
+        fov->set(gneiss::value{std::uint64_t{90}}) != error::invalid_argument ||
         fixture.field_of_view != 90.0F || object->member("label").error() != error::unsupported ||
         readonly->member("unbound").error() != error::not_found ||
         malformed->read_value().error() != error::invalid_argument)
@@ -148,7 +149,7 @@ int main(int argc, char** argv) try {
     auto other_root = gneiss::meta::instance::from_object(root->type(), &another);
     auto other_field = other_root->capability<gneiss::meta::cap::object>()->member("field_of_view");
     if (!other_field || std::get<float>(other_field->read_value()->payload) != 45.0F ||
-        other_field->assign(gneiss::value{75.0F}).failed() || another.field_of_view != 75.0F ||
+        other_field->set(gneiss::value{75.0F}).failed() || another.field_of_view != 75.0F ||
         fixture.field_of_view != 90.0F)
       return 7;
     const float invalid_scalar = std::numeric_limits<float>::infinity();
@@ -165,7 +166,7 @@ int main(int argc, char** argv) try {
     fixture.fail_get = false;
     fixture.fail_set = true;
     if (!gneiss::test_support::throws<std::runtime_error>(
-            [&] { (void)fov->assign(gneiss::value{100.0F}); }) ||
+            [&] { (void)fov->set(gneiss::value{100.0F}); }) ||
         fixture.field_of_view != 90.0F)
       return 11;
     fixture.fail_set = false;
@@ -180,14 +181,14 @@ int main(int argc, char** argv) try {
     fixture.fail_allocate = true;
     if (!gneiss::test_support::throws<std::bad_alloc>([&] { (void)fov->read_value(); }) ||
         !gneiss::test_support::throws<std::bad_alloc>(
-            [&] { (void)fov->assign(gneiss::value{120.0F}); }) ||
+            [&] { (void)fov->set(gneiss::value{120.0F}); }) ||
         fixture.field_of_view != 90.0F)
       return 14;
     fixture.fail_allocate = false;
     // 注册表由字段实例保活；原始表引用释放后，绑定仍可读写。
     registry.reset();
     if (lifetime.expired() || std::get<float>(fov->read_value()->payload) != 90.0F ||
-        fov->assign(gneiss::value{100.0F}).failed() || fixture.field_of_view != 100.0F)
+        fov->set(gneiss::value{100.0F}).failed() || fixture.field_of_view != 100.0F)
       return 15;
   }
   return lifetime.expired() && std::get<std::string>(snapshot.payload) == "主相机" ? 0 : 16;

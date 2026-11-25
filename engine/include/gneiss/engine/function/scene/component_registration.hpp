@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #pragma once
+#include <gneiss/engine/core/meta/value_ref.hpp>
 #include <gneiss/engine/export.hpp>
 #include <functional>
 #include <gneiss/engine/core/meta/capabilities/object.hpp>
@@ -152,7 +153,7 @@ template <class T> component_adapter make_component_adapter(component_operations
           if (!object)
             return object.error();
           auto field = object->member(property);
-          return field ? field->assign(input) : field.error();
+          return field ? field->set(input) : field.error();
         }();
         if (status.ok())
           status = ops.validate(copy);

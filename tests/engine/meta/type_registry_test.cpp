@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <gneiss/engine/core/math/camera.hpp>
 #include <gneiss/engine/core/meta/capabilities/object.hpp>
+#include <gneiss/engine/core/meta/value_ref.hpp>
 #include <gneiss/engine/core/meta/capabilities/sequence.hpp>
 #include <gneiss/engine/core/meta/registration.hpp>
 #include <gneiss/engine/core/meta/resolve.hpp>
@@ -133,7 +134,7 @@ bool math_registration() {
                     gneiss::meta::resolve(registry, e::math::transform::type_guid), &value)
                     ->capability<gneiss::meta::cap::object>()
                     ->member(gneiss::property_id{3})
-                    ->assign(e::value{e::math::vector3{0, 1, 1}});
+                    ->set(e::value{e::math::vector3{0, 1, 1}});
   // 通用解码只恢复字段；相机采用边界显式检查透视范围。
   return unchecked && !unchecked->valid() && status == e::error::invalid_argument &&
          value.scale.x == 1;
@@ -332,10 +333,10 @@ int main() {
         std::get<std::int64_t>(value.payload) != 2)
       return 8;
     value.payload = std::int64_t{7};
-    if (bound_field->assign(value).failed() || stored != 7)
+    if (bound_field->set(value).failed() || stored != 7)
       return 9;
     value.payload = std::int64_t{11};
-    if (bound_field->assign(value) != error::invalid_argument || stored != 7)
+    if (bound_field->set(value) != error::invalid_argument || stored != 7)
       return 10;
   }
   const std::weak_ptr lifetime = registry;

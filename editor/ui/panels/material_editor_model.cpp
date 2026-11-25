@@ -58,7 +58,7 @@ error material_editor_model::apply(const property_path& path, const value* input
     if (target->type().kind() != meta::type_kind::object ||
         source->type().kind() != meta::type_kind::object)
       return error::unsupported;
-    status = target->assign(*source);
+    status = target->set(*source);
   } else {
     status = meta::write_path(root, path, *input);
   }

@@ -72,7 +72,7 @@ int main() {
       (void)modify_component(original, [](meta::instance candidate) -> error {
         auto speed = candidate.template capability<gneiss::meta::cap::object>()->member(
             gneiss::property_id{1});
-        if (!speed || speed->assign(value{99.0F}).failed())
+        if (!speed || speed->set(value{99.0F}).failed())
           return error::invalid_argument;
         throw std::runtime_error("测试编辑回调异常");
       });
@@ -134,7 +134,7 @@ int main() {
     auto map = meta::view(mapping);
     const gneiss::property_path map_path{std::string("a/b")};
     auto leaf = meta::resolve_path(map, map_path, true);
-    if (!leaf || leaf->assign(value{4.0F}).failed() || mapping["a/b"] != 4)
+    if (!leaf || leaf->set(value{4.0F}).failed() || mapping["a/b"] != 4)
       return 48;
   }
   // 实际 Prefab 列表通过稳定身份重排、删除、新增；文件保持操作顺序。
@@ -244,9 +244,9 @@ int main() {
     auto view = meta::view(std::as_const(movement));
     auto samples =
         view.template capability<gneiss::meta::cap::object>()->member(gneiss::property_id{4});
-    auto before = serialization::capture_value(*samples);
+    auto before = serialization::capture_value(samples->as_const());
     movement.samples = {8, 9, 10};
-    auto after = serialization::capture_value(*samples);
+    auto after = serialization::capture_value(samples->as_const());
     if (!before || !after)
       return 50;
     prefab_property_override change{.key = {.target = {source_b, movement_description::type_guid},

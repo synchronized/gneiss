@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
+#include <gneiss/engine/core/meta/value_ref.hpp>
 #include "documents/prefab_edit.hpp"
 #include <algorithm>
 #include <array>
@@ -25,14 +26,22 @@ error collect_component_overrides(meta::const_instance source, meta::const_insta
       if (!meta::has_flags(property.capabilities(), meta::property_capabilities::writable) ||
           gneiss::is_edit_read_only(property))
         continue;
-      auto left = property.get(source), right = property.get(candidate);
+      auto left = property.bind(source), right = property.bind(candidate);
       if (!left)
         return left.error();
       if (!right)
         return right.error();
       auto next = key;
       next.path.emplace_back(property.id());
-      auto status = collect_component_overrides(*left, *right, std::move(next), output, depth + 1);
+      auto left_value = left->get();
+      if (!left_value)
+        return left_value.error();
+      auto right_value = right->get();
+      if (!right_value)
+        return right_value.error();
+      auto status = collect_component_overrides(left_value->try_borrow_const(),
+                                                right_value->try_borrow_const(), std::move(next),
+                                                output, depth + 1);
       if (status.failed())
         return status;
     }

@@ -4,6 +4,7 @@
 
 #include <gneiss/engine/core/meta/capabilities/object.hpp>
 #include <gneiss/engine/core/meta/instance.hpp>
+#include <gneiss/engine/core/meta/value_ref.hpp>
 
 #include <gneiss/engine/core/data/property_path.hpp>
 
@@ -17,36 +18,50 @@ read_path(const const_instance&, std::span<const property_step>, bool persistent
                                                const value&, bool persistent = false);
 
 /** 每次从根重新定位；持久化地址拒绝可变序列的位置下标。 */
-template <class View>
-result<View> resolve_path(View root, std::span<const property_step> path, bool persistent = false) {
+namespace detail {
+template <bool Mutable>
+result<basic_value_ref<Mutable>> resolve_step(const basic_instance<Mutable>& root,
+                                              const property_step& step, bool persistent) {
+  using location = basic_value_ref<Mutable>;
+  if (const auto* property = std::get_if<property_id>(&step)) {
+    auto object = root.template capability<cap::object>();
+    if (!object)
+      return object.error();
+    return object->member(*property);
+  }
+  if (const auto* key = std::get_if<std::string>(&step)) {
+    auto map = root.as_associative();
+    if (!map)
+      return map.error();
+    auto next = map->find(*key);
+    return next ? result<location>{location::from_instance(std::move(*next))}
+                : result<location>{next.error()};
+  }
+  auto sequence = root.as_sequence();
+  if (!sequence)
+    return sequence.error();
+  const auto* id = std::get_if<guid>(&step);
+  if (!id && persistent && !root.type().template capability<cap::sequence>().is_fixed_size())
+    return error::unsupported;
+  auto next = id ? sequence->find(*id) : sequence->at(std::get<std::size_t>(step));
+  return next ? result<location>{location::from_instance(std::move(*next))}
+              : result<location>{next.error()};
+}
+}
+template <bool Mutable>
+result<basic_value_ref<Mutable>> resolve_path(basic_instance<Mutable> root,
+                                              std::span<const property_step> path,
+                                              bool persistent = false) {
+  auto current = basic_value_ref<Mutable>::from_instance(std::move(root));
   for (const auto& step : path) {
-    result<View> next = error::unsupported;
-    if (const auto* property = std::get_if<property_id>(&step)) {
-      auto object = root.template capability<cap::object>();
-      if (!object)
-        return object.error();
-      next = object->member(*property);
-    } else if (const auto* key = std::get_if<std::string>(&step)) {
-      auto map = root.as_associative();
-      if (!map)
-        return map.error();
-      next = map->find(*key);
-    } else {
-      auto sequence = root.as_sequence();
-      if (!sequence)
-        return sequence.error();
-      if (const auto* id = std::get_if<guid>(&step))
-        next = sequence->find(*id);
-      else {
-        if (persistent && !root.type().template capability<cap::sequence>().is_fixed_size())
-          return error::unsupported;
-        next = sequence->at(std::get<std::size_t>(step));
-      }
-    }
+    auto object = current.try_borrow();
+    if (!object.type())
+      return current ? error::unsupported : error::invalid_state;
+    auto next = detail::resolve_step(object, step, persistent);
     if (!next)
       return next.error();
-    root = std::move(*next);
+    current = std::move(*next);
   }
-  return root;
+  return current;
 }
 }

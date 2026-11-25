@@ -30,8 +30,7 @@ using reference_view = basic_reference_view<true>;
 template <bool Mutable> class basic_variant_view;
 using const_variant_view = basic_variant_view<false>;
 using variant_view = basic_variant_view<true>;
-/** 借用实例：类型与访问位置共享一套表示；Mutable 在编译期限定写入能力。
- * 不保活目标对象。getter 按调用读取；受约束的复合属性仅允许整体替换。 */
+/** 真实对象借用。Mutable 在编译期限定写入能力；目标对象由调用方保活。 */
 template <bool Mutable> class basic_instance {
   using pointer = std::conditional_t<Mutable, void*, const void*>;
 
@@ -61,7 +60,7 @@ public:
   [[nodiscard]] GNEISS_META_API result<basic_optional_view<Mutable>> as_optional() const noexcept;
   [[nodiscard]] GNEISS_META_API result<basic_reference_view<Mutable>> as_reference() const noexcept;
   [[nodiscard]] GNEISS_META_API result<basic_variant_view<Mutable>> as_variant() const noexcept;
-  /** 要求有效目标实例；类型/内容不匹配、能力缺失及 setter 业务拒绝仍返回错误。 */
+  /** 要求有效目标实例；类型或内容不匹配、能力缺失返回错误。 */
   [[nodiscard]] GNEISS_META_API error assign(const value&) const
     requires(Mutable);
   template <class T>
@@ -69,10 +68,10 @@ public:
   [[nodiscard]] error assign(const T& input) const {
     return assign(detail::scalar_value(input));
   }
-  /** 要求有效的来源与目标实例。普通对象按值复制；引用共享控制块；受约束属性调用 setter。 */
+  /** 要求有效的来源与目标实例。普通对象按值复制，引用共享控制块。 */
   [[nodiscard]] GNEISS_META_API error assign(const const_instance&) const
     requires(Mutable);
-  /** 允许移动来源对象；来源必须可直接写入。受约束目标经过 setter，来源不保证被消耗。 */
+  /** 允许移动来源对象；来源必须可直接写入。 */
   [[nodiscard]] GNEISS_META_API error move_from(const instance&) const
     requires(Mutable);
 
@@ -96,39 +95,21 @@ private:
   template <bool> friend class basic_reference_view;
   static GNEISS_META_API basic_instance from_access(registry_ref, const type_ops&, pointer);
   [[nodiscard]] const type_ops* access() const noexcept { return type_.access_; }
-  /** 仅保留对象地址与类型；受约束属性无法转为可写对象借用。 */
-  [[nodiscard]] basic_instance borrow_object() const noexcept {
-    if (!data_ || (Mutable && !writable_))
-      return {};
-    basic_instance out;
-    out.type_ = type_;
-    out.data_ = data_;
-    return out;
-  }
+  basic_instance(meta::type type, pointer data) noexcept : type_(std::move(type)), data_(data) {}
   [[nodiscard]] void* mutable_data() const noexcept
     requires(Mutable)
   {
-    return writable_ ? const_cast<void*>(data_) : nullptr;
-  }
-  [[nodiscard]] void* mutable_parent() const noexcept
-    requires(Mutable)
-  {
-    return const_cast<void*>(parent_);
+    return const_cast<void*>(data_);
   }
   friend struct cap::capability_access;
   meta::type type_;
   const void* data_{};
-  const void* parent_{};
-  const property_ops* binding_{};
-  bool writable_ = Mutable;
 };
 
 template <bool Mutable> const_instance basic_instance<Mutable>::as_const() const noexcept {
   const_instance out;
   out.type_ = type_;
   out.data_ = data_;
-  out.parent_ = parent_;
-  out.binding_ = binding_;
   return out;
 }
 

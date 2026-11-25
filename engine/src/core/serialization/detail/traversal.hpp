@@ -26,6 +26,9 @@ encode_members(const write_context&, const registry_ref&, type_id, const void*, 
 GNEISS_SERIALIZATION_API serialization::diagnostic
 decode_view(const read_context&, const registry_ref&, const meta::instance&, reader::node,
             std::size_t, const reference_policy* = nullptr);
+GNEISS_SERIALIZATION_API serialization::diagnostic
+decode_location(const read_context&, const registry_ref&, const meta::value_ref&, reader::node,
+                std::size_t, const reference_policy* = nullptr);
 GNEISS_SERIALIZATION_API result<ref<void>, serialization::diagnostic>
 decode_owned(const read_context&, const registry_ref&, type_id, reader::node, std::size_t,
              bool root = false);

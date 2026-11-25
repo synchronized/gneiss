@@ -53,9 +53,9 @@ gneiss::error edit_description(scene_edit_session& document, editor_command_hist
                                                     edit.object.get());
     if (!source)
       return source.error();
-    status = target->assign(*source);
+    status = target->set(*source);
   } else
-    status = target->assign(edit.data);
+    status = target->set(edit.data);
   if (status.failed())
     return status;
   auto validated = serialization::capture_value(candidate);
@@ -244,16 +244,16 @@ gneiss::error edit_component_description(scene_edit_session& document,
         return target.error();
       if (!edit.object) {
         if (edit.data.kind() != value_kind::object)
-          return target->assign(edit.data);
+          return target->set(edit.data);
         auto captured = serialization::capture_value(edit.data);
         if (!captured)
           return captured.error().error;
         auto owned = serialization::restore_value<value>(*captured);
-        return owned ? target->assign(*owned) : owned.error().error;
+        return owned ? target->set(*owned) : owned.error().error;
       }
       auto source = meta::const_instance::from_object(gneiss::meta::resolve(edit.object_type),
                                                       edit.object.get());
-      return source ? target->assign(*source) : source.error();
+      return source ? target->set(*source) : source.error();
     });
     if (!changed)
       return changed.error();
@@ -268,8 +268,8 @@ gneiss::error edit_component_description(scene_edit_session& document,
       return before_property.error();
     if (!after_property)
       return after_property.error();
-    auto original = serialization::capture_value(*before_property),
-         next = serialization::capture_value(*after_property);
+    auto original = serialization::capture_value(before_property->as_const()),
+         next = serialization::capture_value(after_property->as_const());
     if (!original)
       return original.error().error;
     if (!next)

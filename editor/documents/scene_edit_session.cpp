@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
+#include <gneiss/engine/core/meta/value_ref.hpp>
 #include "documents/scene_edit_session.hpp"
 #include "documents/components/component_registration.hpp"
 #include "documents/scene_projection.hpp"
@@ -560,13 +561,16 @@ scene_edit_session::restore_prefab_transform_field(entity_id node, std::uint32_t
       gneiss::property_id{field_id});
   if (!property)
     return gneiss::error::invalid_argument;
-  auto source_field = property.get(source);
+  auto source_field = property.bind(source);
   if (!source_field)
     return source_field.error();
-  auto target_field = property.get(target);
+  auto target_field = property.bind(target);
   if (!target_field)
     return target_field.error();
-  const auto assigned = target_field->assign(source_field->as_const());
+  auto original_value = source_field->get();
+  if (!original_value)
+    return original_value.error();
+  const auto assigned = target_field->set(original_value->try_borrow_const());
   if (assigned.failed())
     return assigned;
   const auto previous = found->local_transform;

@@ -12,6 +12,10 @@ GNEISS_SERIALIZATION_API result<gneiss::value, diagnostic>
 capture_value(const write_context&, const meta::const_instance&);
 GNEISS_SERIALIZATION_API result<gneiss::value, diagnostic>
 capture_value(const meta::const_instance&);
+GNEISS_SERIALIZATION_API result<gneiss::value, diagnostic>
+capture_value(const write_context&, const meta::const_value_ref&);
+GNEISS_SERIALIZATION_API result<gneiss::value, diagnostic>
+capture_value(const meta::const_value_ref&);
 /** 恢复到候选对象；失败可留下部分修改，提交与回滚由编辑操作控制。 */
 GNEISS_SERIALIZATION_API diagnostic apply_value(const read_context&, const meta::instance&,
                                                 const gneiss::value&);

@@ -78,7 +78,7 @@ bool object_values() {
   if (!field || field->type().kind() != m::type_kind::reference)
     return false;
   // 显式保活独立于槽位；错误类型赋值不得改变原引用。
-  auto slot = field->as_reference();
+  auto slot = field->try_borrow().as_reference();
   if (!slot || view.registry() != registry ||
       slot->actual_type().id() != e::runtime_type_of<shared_probe>())
     return false;
@@ -105,11 +105,11 @@ bool object_values() {
   if (dynamic_cast<shared_probe*>(owner.get())->number != 19)
     return false;
   e::value wrong{e::ref<m::object>{e::make_ref<unrelated_probe>()}};
-  if (field->assign(wrong) != e::error::invalid_argument || holder.item->number != 19 ||
-      field->assign(e::value{true}) != e::error::invalid_argument)
+  if (field->set(wrong) != e::error::invalid_argument || holder.item->number != 19 ||
+      field->set(e::value{true}) != e::error::invalid_argument)
     return false;
   e::value empty{e::ref<m::object>{}};
-  if (field->assign(empty).failed() || holder.item || field->assign(copy).failed() ||
+  if (field->set(empty).failed() || holder.item || field->set(copy).failed() ||
       holder.item.get() != owner.get())
     return false;
   e::ref<const shared_probe> readonly = holder.item;
@@ -301,8 +301,8 @@ bool enum_registration() {
   auto field = view.template capability<m::cap::object>()->member("left");
   if (!field || !field->type().is_enum() ||
       field->type().capability<m::cap::enumeration>().entries().empty() ||
-      field->assign(e::value{std::int64_t{2}}).failed() || object.left != mode::second ||
-      field->assign(e::value{std::int64_t{128}}) != e::error::invalid_argument ||
+      field->set(e::value{std::int64_t{2}}).failed() || object.left != mode::second ||
+      field->set(e::value{std::int64_t{128}}) != e::error::invalid_argument ||
       object.left != mode::second)
     return false;
   return m::registration::enumeration<mode>(registry).value("late", mode::first).commit() ==
@@ -547,7 +547,7 @@ bool reference_properties() {
   auto root = m::view(registry, owner);
   auto field = root.template capability<m::cap::object>()->member("target");
   if (!field || field->type().kind() != m::type_kind::reference ||
-      field->as_reference()->get().error() != e::error::not_found ||
+      field->try_borrow().as_reference()->get().error() != e::error::not_found ||
       field->read_value().error() != e::error::unsupported)
     return false;
   auto target_type = field->type().capability<m::cap::reference>().element_type();
@@ -555,21 +555,21 @@ bool reference_properties() {
     return false;
   auto target = e::make_ref<reference_target>();
   auto source = m::view(registry, std::as_const(target));
-  if (field->assign(source).failed() || owner.target.get() != target.get())
+  if (field->set(source).failed() || owner.target.get() != target.get())
     return false;
-  auto pointed = field->as_reference()->get();
+  auto pointed = field->try_borrow().as_reference()->get();
   if (!pointed)
     return false;
   auto number = pointed->template capability<m::cap::object>()->member("number");
-  if (!number || number->assign(e::value{std::int64_t{42}}).failed() || target->number != 42)
+  if (!number || number->set(e::value{std::int64_t{42}}).failed() || target->number != 42)
     return false;
   owner.readonly = target;
   auto readonly = root.template capability<m::cap::object>()->member("readonly");
-  if (!readonly || readonly->as_reference()->get().error() != e::error::unsupported ||
-      !readonly->as_const().as_reference()->get() ||
-      field->assign(readonly->as_const()) != e::error::invalid_argument)
+  if (!readonly || readonly->try_borrow().as_reference()->get().error() != e::error::unsupported ||
+      !readonly->try_borrow_const().as_reference()->get() ||
+      field->set(readonly->try_borrow_const()) != e::error::invalid_argument)
     return false;
-  auto reference = field->as_reference();
+  auto reference = field->try_borrow().as_reference();
   if (!reference || !reference->has_value() ||
       root.as_reference().error() != e::error::unsupported ||
       m::const_instance{}.as_reference().error() != e::error::invalid_state)
@@ -579,7 +579,7 @@ bool reference_properties() {
   auto copied_view = copied_instance.as_reference();
   if (!copied_view || copied_view->has_value() ||
       copied_view->assign(reference->as_const()).failed() || copied.get() != target.get() ||
-      copied_view->assign(readonly->as_reference()->as_const()) != e::error::invalid_argument)
+      copied_view->assign(readonly->try_borrow().as_reference()->as_const()) != e::error::invalid_argument)
     return false;
   copied_view->reset();
   if (copied || !owner.target)
@@ -625,12 +625,12 @@ bool reference_properties() {
       std::as_bytes(std::span{input.data(), input.size()}));
   if (!decoded || decoded->target || decoded->readonly)
     return false;
-  field->as_reference()->reset();
+  field->try_borrow().as_reference()->reset();
   if (owner.target || !owner.readonly || target->number != 42)
     return false;
-  if (field->as_reference()->get().error() != e::error::not_found)
+  if (field->try_borrow().as_reference()->get().error() != e::error::not_found)
     return false;
-  readonly->as_reference()->reset();
+  readonly->try_borrow().as_reference()->reset();
   return !owner.readonly;
 }
 struct polymorphic_base : m::object {
@@ -827,11 +827,10 @@ bool bound_property_contract() {
   auto root = m::view(registry, object);
   auto values = root.template capability<m::cap::object>()->member("values"),
        child = root.template capability<m::cap::object>()->member("child");
-  if (!values || !child || values->as_sequence().error() != e::error::unsupported ||
-      child->object_data().error() != e::error::unsupported ||
-      child->capability<m::cap::object>().error() != e::error::unsupported ||
-      !values->as_const().as_sequence() ||
-      !child->as_const().template capability<m::cap::object>()->member("number"))
+  if (!values || !child || bool(values->try_borrow().type()) ||
+      bool(child->try_borrow().type()) ||
+      !values->try_borrow_const().as_sequence() ||
+      !child->try_borrow_const().template capability<m::cap::object>()->member("number"))
     return false;
   auto location = root.type().capability<m::cap::object>().find_property("values").bind(root);
   if (!location || location->try_borrow().type() ||
@@ -840,7 +839,7 @@ bool bound_property_contract() {
   auto stable = location->get();
   if (!stable || stable->owns_value() || stable->try_borrow().type())
     return false;
-  auto decode = [&](const m::instance& target, std::string_view json) {
+  auto decode = [&](const m::value_ref& target, std::string_view json) {
     return gneiss::serialization::json::read_into(
         gneiss::serialization::read_context{registry}, target,
         std::as_bytes(std::span{json.data(), json.size()}));
@@ -867,7 +866,7 @@ bool bound_property_contract() {
   if (location->set(source) != e::error::invalid_argument || object.values[0] != 5)
     return false;
   std::vector<float> wrong{1};
-  if (values->assign(m::view(registry, std::as_const(wrong))) != e::error::invalid_argument)
+  if (values->set(m::view(registry, std::as_const(wrong))) != e::error::invalid_argument)
     return false;
   auto encoded = gneiss::serialization::json::encode_bytes(
       gneiss::serialization::write_context{registry}, object);
@@ -912,12 +911,12 @@ bool property_handles() {
   if (field.declaring_type() != type ||
       field.declaring_type() == m::resolve<shared_probe>(second) || m::property{}.declaring_type())
     return false;
-  auto member = field.get(view);
-  if (!member || member->assign(23).failed() || probe.number != 23)
+  auto member = field.bind(view);
+  if (!member || member->set(23).failed() || probe.number != 23)
     return false;
-  if (field.get(foreign).error() != e::error::invalid_argument ||
-      field.get(unrelated).error() != e::error::invalid_argument || !field || m::property{} ||
-      m::property{}.get(view.as_const()).error() != e::error::invalid_state)
+  if (field.bind(foreign).error() != e::error::invalid_argument ||
+      field.bind(unrelated).error() != e::error::invalid_argument || !field || m::property{} ||
+      m::property{}.bind(view.as_const()).error() != e::error::invalid_state)
     return false;
   {
     property_child child;
@@ -1071,6 +1070,10 @@ struct immovable_getter_owner {
   [[nodiscard]] immovable_getter_value get() const { return {}; }
 };
 
+template <class T> concept temporary_borrow = requires(T value) { std::move(value).try_borrow(); };
+static_assert(!temporary_borrow<m::any>);
+static_assert(!temporary_borrow<const m::any>);
+
 bool native_any() {
   auto registry = m::create_registry();
   if (m::registration::type<immovable_getter_value>(registry)
@@ -1090,9 +1093,9 @@ bool native_any() {
   if (!object)
     return false;
   auto field = object->member("value");
-  if (!field || m::any::borrow(*field))
+  if (!field || field->try_borrow().type())
     return false;
-  auto owned = m::any::materialize(*field);
+  auto owned = field->get();
   if (!owned || !owned->owns_value() || immovable_getter_value::live != 1)
     return false;
   auto clone = owned->clone();
@@ -1116,7 +1119,19 @@ bool native_any() {
       number != 9)
     return false;
   auto copied = snapshot->try_borrow_const().read_value();
-  return copied && *copied == e::value{std::int64_t{7}};
+  if (!copied || *copied != e::value{std::int64_t{7}})
+    return false;
+
+  auto separate = m::create_registry();
+  if (m::freeze(separate).failed())
+    return false;
+  const auto lifetime = std::weak_ptr<m::type_registry_state>{separate};
+  auto retained = m::any::materialize(m::view(separate, std::as_const(number)));
+  separate.reset();
+  if (!retained || lifetime.expired())
+    return false;
+  retained->reset();
+  return lifetime.expired();
 }
 
 bool computed_properties() {
@@ -1151,7 +1166,7 @@ bool computed_properties() {
   if (!move_only ||
       m::write_path(root, move_path, e::value{std::int64_t{1}}) != e::error::unsupported)
     return false;
-  if (!field || field->capability<m::cap::object>().error() != e::error::unsupported)
+  if (!field || field->try_borrow().type())
     return false;
   const e::property_path path{e::property_id{1}, e::property_id{1}};
   if (m::write_path(root, path, e::value{std::int64_t{7}}).failed() || owner.data.first != 7 ||
@@ -1317,35 +1332,41 @@ int main() try {
     return 5;
   {
     auto writable_root = m::view(registry, source);
-    if (!entries[2].get(root) || entries[2].get(writable_root).error() != e::error::unsupported)
+    if (!entries[2].bind(root) || entries[2].bind(writable_root).error() != e::error::unsupported)
       return 44;
   }
   auto config = root.template capability<m::cap::object>()->member("config");
   if (!config || config->type().guid() != settings::type_guid ||
       config->type().kind() != m::type_kind::object)
     return 6;
-  auto speed = config->template capability<m::cap::object>()->member(gneiss::property_id{1});
+  auto speed = config->try_borrow().template capability<m::cap::object>()->member(gneiss::property_id{1});
   if (!speed || speed->type().kind() != m::type_kind::scalar ||
       speed->type().scalar_kind() != e::value_kind::float32 ||
       std::get<float>(speed->read_value()->payload) != 1)
     return 7;
-  if (speed->capability<m::cap::object>().error() != e::error::unsupported ||
-      root.template capability<m::cap::object>()->member("missing").error() !=
-          e::error::not_found ||
-      root.read_value().error() != e::error::unsupported ||
-      speed->object_data().error() != e::error::unsupported)
-    return 8;
+  {
+    auto stored_speed = speed->get();
+    if (!stored_speed)
+      return 8;
+    const auto speed_value = stored_speed->try_borrow_const();
+    if (speed_value.capability<m::cap::object>().error() != e::error::unsupported ||
+        root.template capability<m::cap::object>()->member("missing").error() !=
+            e::error::not_found ||
+        root.read_value().error() != e::error::unsupported ||
+        speed_value.object_data().error() != e::error::unsupported)
+      return 8;
+  }
   auto writable = m::view(registry, source);
   auto editable_config = writable.template capability<m::cap::object>()->member("config");
   if (!editable_config)
     return 10;
-  auto editable_speed = editable_config->template capability<m::cap::object>()->member("speed");
-  if (!editable_speed || editable_speed->assign(e::value{3.0F}).failed() ||
+  auto editable_speed = editable_config->try_borrow().template capability<m::cap::object>()->member("speed");
+  if (!editable_speed || editable_speed->set(e::value{3.0F}).failed() ||
       source.config.speed != 3)
     return 11;
-  if (editable_speed->assign(e::value{-1.0F}) != e::error::invalid_argument ||
+  if (editable_speed->set(e::value{-1.0F}) != e::error::invalid_argument ||
       source.config.speed != 3 ||
-      editable_speed->assign(e::value{true}) != e::error::invalid_argument)
+      editable_speed->set(e::value{true}) != e::error::invalid_argument)
     return 12;
   if (writable.template capability<m::cap::object>()->member("computed").error() !=
       e::error::unsupported)
@@ -1367,20 +1388,20 @@ int main() try {
       std::get<std::string>(label->read_value()->payload) != "new!")
     return 17;
   auto edit_label = writable.template capability<m::cap::object>()->member("label");
-  if (!edit_label || edit_label->assign(e::value{std::string("written")}).failed() ||
+  if (!edit_label || edit_label->set(e::value{std::string("written")}).failed() ||
       source.label != "written")
     return 18;
   settings replacement{9};
-  if (editable_config->move_from(writable) != e::error::invalid_argument ||
-      editable_config->move_from(m::view(registry, replacement)).failed() ||
+  if (editable_config->try_borrow().move_from(writable) != e::error::invalid_argument ||
+      editable_config->try_borrow().move_from(m::view(registry, replacement)).failed() ||
       source.config.speed != 9)
     return 19;
   {
     settings other{7};
     auto borrowed = m::view(registry, std::as_const(other));
-    if (editable_config->assign(borrowed).failed() || source.config.speed != 7 ||
-        other.speed != 7 || editable_config->assign(root) != e::error::invalid_argument ||
-        editable_speed->assign(borrowed) != e::error::invalid_argument)
+    if (editable_config->set(borrowed).failed() || source.config.speed != 7 ||
+        other.speed != 7 || editable_config->set(root) != e::error::invalid_argument ||
+        editable_speed->set(borrowed) != e::error::invalid_argument)
       return 25;
     object copy;
     auto destination = m::view(registry, copy);

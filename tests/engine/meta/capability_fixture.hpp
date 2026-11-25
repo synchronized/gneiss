@@ -33,20 +33,17 @@ template <int I> struct probe_contract {
     explicit view_type(const base& state) : base(state) {}
     int configuration() const { return this->selected_binding()->data; }
     gneiss::result<int> get() const {
-      int value{};
-      auto status = this->read([&](const void* address) {
-        value = this->selected_binding()->ops.read(address);
-        return gneiss::error::success;
-      });
-      return status.failed() ? gneiss::result<int>{status} : gneiss::result<int>{value};
+      if (!*this)
+        return gneiss::error::invalid_state;
+      return this->selected_binding()->ops.read(this->data());
     }
     gneiss::error set(int value) const
       requires Mutable
     {
-      return this->edit([&](void* address) {
-        this->selected_binding()->ops.write(address, value);
-        return gneiss::error::success;
-      });
+      if (!*this)
+        return gneiss::error::invalid_state;
+      this->selected_binding()->ops.write(this->data(), value);
+      return gneiss::error::success;
     }
   };
 };

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #include <gneiss/engine/core/meta/resolve.hpp>
+#include <gneiss/engine/core/meta/value_ref.hpp>
 #include <gneiss/engine/core/meta/type.hpp>
 
 // 在其他 Meta 头之前检查汇总入口，防止依赖间接 include 才能取得完整能力类型。
@@ -253,12 +254,18 @@ int main() {
   CHECK(proxy_owner_view);
   auto property = proxy_owner_view->member("subject");
   CHECK(property);
-  auto proxy = property->capability<probe_contract<3>>();
+  CHECK(!property->try_borrow().type());
+  auto candidate = property->get();
+  CHECK(candidate && candidate->owns_value());
+  auto proxy = candidate->try_borrow().capability<probe_contract<3>>();
   CHECK(proxy);
   auto read_proxy = proxy->get();
   CHECK(read_proxy && *read_proxy == 7);
-  CHECK(proxy->set(14).ok() && proxy_owner.subject.value == 14);
-  CHECK(proxy->set(-1) == e::error::invalid_argument && proxy_owner.subject.value == 14);
+  CHECK(proxy->set(14).ok() && proxy_owner.subject.value == 7);
+  CHECK(property->set(candidate->try_borrow_const()).ok() && proxy_owner.subject.value == 14);
+  CHECK(proxy->set(-1).ok());
+  CHECK(property->set(candidate->try_borrow_const()) == e::error::invalid_argument &&
+        proxy_owner.subject.value == 14);
   auto invalid = registered.capability<probe_contract<3>>().bind(m::const_instance{});
   CHECK(!invalid && invalid.error() == e::error::invalid_state);
   int wrong_object = 0;
@@ -333,9 +340,9 @@ int main() {
   auto owner_view = m::view(registry, owner);
   auto item = owner_view.template capability<gneiss::meta::cap::object>()->member("item");
   CHECK(item);
-  CHECK(item->assign(e::value{std::int64_t{-1}}) == e::error::invalid_argument);
+  CHECK(item->set(e::value{std::int64_t{-1}}) == e::error::invalid_argument);
   CHECK(owner.stored.number == 7);
-  CHECK(item->assign(e::value{std::int64_t{12}}).ok());
+  CHECK(item->set(e::value{std::int64_t{12}}).ok());
   CHECK(owner.stored.number == 12);
 
   // 整体转换不改变结构类别，也不改变默认 JSON 的对象格式。
@@ -372,7 +379,7 @@ int main() {
   document source;
   auto view = m::view(registry, source);
   auto sequence =
-      view.template capability<gneiss::meta::cap::object>()->member("sequence")->as_sequence();
+      view.template capability<gneiss::meta::cap::object>()->member("sequence")->try_borrow().as_sequence();
   CHECK(sequence && sequence->resize(3).ok());
   CHECK(sequence->at(2)->assign(e::value{9.0F}).ok());
   CHECK(sequence->at(3).error() == e::error::not_found);
@@ -389,7 +396,7 @@ int main() {
   CHECK(bounded_view.as_sequence()->resize(bounded.max_size() + 1) == e::error::invalid_argument);
   CHECK(bounded.size() == 1);
   auto mapping =
-      view.template capability<gneiss::meta::cap::object>()->member("mapping")->as_associative();
+      view.template capability<gneiss::meta::cap::object>()->member("mapping")->try_borrow().as_associative();
   CHECK(mapping && *mapping->keys() == std::vector<std::string>({"a", "z"}));
   CHECK(mapping->find("missing").error() == e::error::not_found);
   auto encoded = gneiss::serialization::json::encode_bytes(

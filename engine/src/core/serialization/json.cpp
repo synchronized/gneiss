@@ -8,6 +8,7 @@
 #include <gneiss/engine/core/meta/capabilities/object.hpp>
 #include <gneiss/engine/core/meta/instance.hpp>
 #include <gneiss/engine/core/serialization/json.hpp>
+#include <gneiss/engine/core/meta/value_ref.hpp>
 #include <gneiss/engine/core/serialization/policy.hpp>
 #include <limits>
 #include <new>
@@ -272,6 +273,10 @@ encode_instance(const write_context& ctx, const const_instance& view) {
 }
 result<void, serialization::diagnostic> read_into(const read_context& ctx, const instance& view,
                                                   std::span<const std::byte> bytes) {
+  return read_into(ctx, value_ref::from_instance(view), bytes);
+}
+result<void, serialization::diagnostic> read_into(const read_context& ctx, const value_ref& view,
+                                                  std::span<const std::byte> bytes) {
   auto selected = ctx.registry();
   if (!selected)
     return failure(selected.error());
@@ -292,8 +297,9 @@ result<void, serialization::diagnostic> read_into(const read_context& ctx, const
     return serialization::diagnostic{
         diagnostic.pos, "", diagnostic.msg ? diagnostic.msg : "无效 JSON", error::invalid_argument};
   }
-  auto status =
-      decode_view(ctx, registry, view, yyjson_doc_get_root(doc.get()), context_access::depth(ctx));
+  scoped_reader scope{ctx};
+  auto status = serialization::detail::decode_location(
+      ctx, registry, view, yyjson_doc_get_root(doc.get()), context_access::depth(ctx));
   if (status.error.failed())
     return status;
   return {};
@@ -365,6 +371,11 @@ encode_instance(const const_instance& view) {
   return encode_instance(ctx, view);
 }
 result<void, serialization::diagnostic> read_into(const instance& view,
+                                                  std::span<const std::byte> bytes) {
+  read_context ctx{view.registry()};
+  return read_into(ctx, view, bytes);
+}
+result<void, serialization::diagnostic> read_into(const value_ref& view,
                                                   std::span<const std::byte> bytes) {
   read_context ctx{view.registry()};
   return read_into(ctx, view, bytes);

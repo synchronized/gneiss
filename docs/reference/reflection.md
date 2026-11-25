@@ -77,7 +77,7 @@ invalid_argument。注册器只在显式 commit 时提交，重复 commit 返回
 `cap::object::find_property(property_id)` / `cap::object::find_property(name)` 直接返回可判空的属性句柄，
 缺少记录或属性时返回空句柄，不复制整份属性列表。
 空类型、非对象类型和不存在的属性均返回空属性句柄；需要数据的实际读写操作继续返回错误。
-属性句柄可继续查询类型、访问能力或通过 `get(instance)` 访问对象。
+属性句柄可继续查询类型、访问能力或通过 `bind(instance)` 取得属性位置。
 名称、属性范围与借用对象寿命分别遵循其所属句柄和实例的约束。
 
 `registered_types()` 返回 `result<type_range>`，一次检查冻结状态后直接遍历，保持 GUID 字节顺序；
@@ -134,7 +134,7 @@ return gneiss::meta::registration::type<math::transform>()
   显式注册应由宿主执行边界覆盖。纯身份设置、句柄构造等不分配操作仍保留 noexcept。
   builder 只允许提交一次；多个类型的注册不组成整体事务。
 - 直接成员适用于无需额外约束的属性；带约束的 setter 必须先校验再修改。
-  任意原生属性通过类型能力访问；只有 read_value/assign(value) 依赖 value 的表达范围。
+  任意原生属性通过值位置访问；只有 `read_value()` 和基于 `value` 的赋值依赖其表达范围。
 
 底层 `register_type(registry, definition, bindings)` 的非空 bindings 必须与 properties 等长、顺序对应。
 空 bindings 仅登记描述，不允许后续追加绑定；需要访问实例时随类型一起提交完整绑定。
@@ -160,8 +160,9 @@ resolve(id/guid)/find_property 返回可判空句柄，resolve<T> 提供未注�
 字段专属范围和四元数归一化由 setter 校验，失败不得留下部分修改。
 
 属性访问表统一借用原生类型存储，value 转换由 type_ops 的值能力负责。
-instance::read_value() 返回 result<value>；instance::assign(value) 先转换为属性原生类型，
-受约束属性再调用 setter。value 不承载任意 C++ 对象。
+`instance::read_value()` 和 `instance::assign(value)` 直接操作借用对象。
+`value_ref::read_value()` 和 `value_ref::set(value)` 负责属性转换及 setter 调用。
+`value` 具有固定的数据类型范围。
 
 property_ops 包含静态 type_ops 指针、借用上下文 state，以及 const_borrow、borrow、
 read_construct、write 四个可选回调。注册表复制访问表；上下文、类型表与模块代码须覆盖使用期。
@@ -172,8 +173,8 @@ read_construct 成功必须构造正确类型，失败或抛异常不得留下�
 未绑定字段或缺少对应方向能力返回 unsupported。数值非有限或文本非法返回 invalid_argument；
 getter 显式失败保留原始错误码。访问器异常（包括 bad_alloc）沿执行边界传播，不转换为普通属性错误。
 计算属性的临时存储、候选复制与 setter 提交由 Meta 私有实现管理，调用方不接收回调。
-按值 getter 无稳定借用时，直接获取 object/container view 返回 unsupported；
-使用 read_path/write_path 读取或修改路径叶值，序列化自动处理对象和容器。
+按值 getter 无稳定地址。可用 `get()` 持有值后再借用和绑定视图，或通过
+`read_path/write_path` 读写路径叶值。序列化自动处理对象和容器。
 
 基础 getter 接收 `const void* object`，setter 接收 `void* object`。对象仅在调用期间借用，Registry
 不复制、不持有对象，也不解释 World/Entity 标识。调用方必须保证对象实际类型、寿命及线程访问合法。
@@ -183,15 +184,16 @@ setter 应先校验再修改，Core 不回滚第三方回调已经产生的副�
 
 ### 原生拥有值
 
-`meta::any::materialize(const_instance)` 把按值 getter 的结果直接构造到拥有存储中。
-对已有对象则调用原生复制构造，缺少所需原生操作时返回 `unsupported`。
+`value_ref::get()` 将按值 getter 结果直接构造到拥有存储中。
+`meta::any::materialize(const_instance)` 对已有对象调用原生复制构造，缺少相应原生操作时
+返回 `unsupported`。
 `meta::any::borrow(instance)` 或 `borrow(const_instance)` 可显式借用可寻址对象，并保留访问权限。
 `clone()` 采用原生复制语义，返回拥有值。
 
 `any` 只支持移动。通过 `try_borrow()` 或 `try_borrow_const()` 可取得反射实例。
 空值或可写权限不足时返回空实例。借用的宿主由调用方保活；
 持有者移动、重置或销毁后，应重新取得借用。修改拥有的 getter 结果后，
-调用原属性实例的 `assign()` 显式写回。容器子项依旧可以通过 `write_path()` 修改。
+调用原属性位置的 `set()` 显式写回。容器子项也可通过 `write_path()` 修改。
 
 ### 属性位置
 
@@ -202,8 +204,8 @@ setter 应先校验再修改，Core 不回滚第三方回调已经产生的副�
 带 setter 的引用 getter 可以通过 `try_borrow_const()` 读取。
 
 路径读写同样以值位置为访问单位。读取保活按值 getter 的结果直至子路径读取完成。
-写入沿用候选值与 setter 的逐层提交规则。`property.get(instance)` 和 `object_view.member()`
-仍提供原有实例接口，供迁移中的调用点使用。
+写入沿用候选值与 setter 的逐层提交规则。`property.bind()` 和 `object_view.member()`
+都返回逻辑位置。需要直接操作实际对象时，在位置上借用或持有读取值。
 
 ## 内建组件与生命周期
 
@@ -408,13 +410,13 @@ World 运行期属性与 IPC 仍保留既有名称，这些协议不等于资产
 ```cpp
 auto fields = root->type().capability<meta::cap::object>().properties();
 for (auto property : fields) {
-  auto member = property.get(*root);
+  auto member = property.bind(*root);
   if (!member) return member.error();
   // property.name()/type()/capabilities() 查询同一份冻结定义。
 }
 ```
 
-`property::get` 校验注册表及字段声明类型；即使属性 ID 相同，也不能用于不相关类型。
+`property::bind` 校验注册表及字段声明类型；即使属性 ID 相同，也不能用于不相关类型。
 派生对象上的继承属性继续通过实例访问完成基类地址调整。
 句柄不持有目标对象；只读访问、getter 临时值与可写访问规则同下述实例视图。
 实例现命名为只读 const_instance、可写 instance；旧 mutable_instance 名称与静态 from 模板工厂已移除。
@@ -423,8 +425,8 @@ for (auto property : fields) {
 ## 实例视图
 
 `meta/instance.hpp` 提供 `basic_instance<Mutable>`；只读 `const_instance` 与可写 `instance`
-分别是 false/true 特化。两者共用类型句柄及访问位置布局，不新增对象所有者或注册表。
-写操作仅在 Mutable 为 true 时可用；as_const() 借用原位置，不复制业务对象。
+分别是 false/true 特化。两者保存类型句柄和实际对象地址。
+写操作仅在 Mutable 为 true 时可用；as_const() 借用同一对象，不复制业务对象。
 根视图通过 `meta::view(registry, object)` 创建，也可省略 registry 使用默认表；
 可写对象直接返回 `instance`，const 对象直接返回 `const_instance`；需要主动只读时传 `std::as_const(object)`。仅接受实际对象的左值，
 不接受临时对象。模板 view 可访问未注册类型的原生能力；属性访问需要已发布的注册数据。
@@ -439,14 +441,16 @@ auto object = root.capability<meta::cap::object>();
 if (!object) return object.error();
 auto settings = object->member("settings");
 if (!settings) return settings.error();
-auto settings_object = settings->capability<meta::cap::object>();
+auto stored = settings->get();
+if (!stored) return stored.error();
+auto settings_object = stored->try_borrow_const().capability<meta::cap::object>();
 if (!settings_object) return settings_object.error();
 auto near = settings_object->member("near");
 if (!near) return near.error();
 auto snapshot = near->read_value(); // result<value>，拥有读取结果
 ```
 
-对象视图的 `member(name)` 和 `member(property_id)` 返回同一种实例借用。对象能力支持 `properties()` 枚举。
+对象视图的 `member(name)` 和 `member(property_id)` 返回同一种值位置。对象能力支持 `properties()` 枚举。
 
 `read_value()` 要求有效且仍存活的借用实例，默认空实例读取触发断言。
 已绑定对象访问器必须返回成员存储地址；空强引用仍是合法值，不等于空成员地址。
@@ -823,8 +827,8 @@ if (!elements)
 auto same_elements = source.capability<meta::cap::sequence>();
 ```
 
-能力缺失时查询返回空 capability。bind 对无效源返回 invalid_state，能力缺失或不可访问的
-属性代理返回 unsupported，类型或注册表不匹配返回 invalid_argument。已有 as_sequence 等
+能力缺失时查询返回空 capability。bind 对无效源返回 invalid_state，能力缺失返回
+unsupported，类型或注册表不匹配返回 invalid_argument。已有 as_sequence 等
 实例便捷入口复用该绑定规则；可读借用不会自动升级为可写访问。
 
 容器能力共享 cap::container 绑定实现，不增加注册表、能力 key 或独立状态。
@@ -869,7 +873,7 @@ for (auto field : fields.properties()) {
 auto object = source.capability<meta::cap::object>();
 if (object) {
   auto position = object->member("position");
-  // position 是 instance 或 const_instance，沿用源实例的可写性。
+  // position 包装 value_ref 或 const_value_ref，沿用源实例的可写性。
 }
 ```
 
@@ -887,7 +891,7 @@ if (object) {
 
 `assign(const_instance)` 复制来源，`move_from(instance)` 允许移动可直接写入的来源对象。
 自移动不改变对象；来源类型不匹配返回 invalid_argument，缺少直接可写存储返回 unsupported。
-受约束目标仍通过 setter 完成替换，因此 move_from 不保证消耗来源。
+受 setter 约束的属性位置通过 `set(const_instance)` 替换，输入由调用方持有。
 
 ## 属性路径读写与内部候选
 
@@ -906,10 +910,10 @@ auto status = meta::write_path(root, path, value{std::int64_t{7}});
 read_path 返回 value，支持的叶值范围与 read_value 相同；不引入任意 C++ 拥有型容器。
 write_path 穿过受约束属性时，内部复制当前候选；成功后逐层经 setter 写回，保留未修改字段。
 路径错误、转换错误、getter/setter 失败沿调用链返回；内部修改失败不调用外层 setter。
-不可复制类型不支持穿过该属性局部修改，返回 unsupported；整项 assign 仍可使用原生值。
+不可复制类型不支持穿过该属性局部修改，返回 unsupported；整项 `set()` 仍可使用原生值。
 persistent 参数沿用 resolve_path 规则，拒绝可变序列的位置索引。
 
-resolve_path 继续用于稳定借用，不会返回计算临时值内部的悬空实例。
+resolve_path 返回末端值位置。中间步骤要求稳定借用，穿过按值 getter 时可使用 read_path/write_path。
 JSON 与 value 快照在私有协议内同步读取计算属性；完整解码使用默认候选，
 缺失字段遵循默认值规则，与保留其他字段的路径修改区别明确。
 

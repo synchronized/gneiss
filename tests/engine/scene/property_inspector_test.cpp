@@ -12,6 +12,7 @@
 #include <gneiss/engine/core/base/guid.hpp>
 #include <gneiss/engine/core/base/rid.hpp>
 #include <gneiss/engine/core/meta/capabilities/object.hpp>
+#include <gneiss/engine/core/meta/value_ref.hpp>
 #include <gneiss/engine/core/meta/registry.hpp>
 #include <gneiss/engine/core/tasks/scheduler.hpp>
 #include <gneiss/engine/function/application/application.hpp>
@@ -138,9 +139,9 @@ int main() try {
             root.template capability<gneiss::meta::cap::object>()->member(gneiss::property_id{1});
         if (!settings)
           return settings.error();
-        auto near = settings->template capability<gneiss::meta::cap::object>()->member(
+        auto near = settings->try_borrow().template capability<gneiss::meta::cap::object>()->member(
             gneiss::property_id{2});
-        return near ? near->assign(gneiss::value{0.25F}) : near.error();
+        return near ? near->set(gneiss::value{0.25F}) : near.error();
       });
   if (!changed)
     return 3;

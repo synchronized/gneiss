@@ -3,47 +3,81 @@
 #pragma once
 
 #include <gneiss/engine/core/meta/any.hpp>
+#include <gneiss/engine/core/meta/ops/property_ops.hpp>
 
 namespace gneiss::meta {
 /** 绑定的值位置。保活类型与属性记录，宿主对象由调用方保活。 */
 template <bool Mutable> class basic_value_ref {
   friend class property;
+  friend class any;
+  template <bool> friend class basic_value_ref;
+  template <bool> friend class basic_object_view;
   friend struct detail::instance_access;
   using target_type = basic_instance<Mutable>;
 
-  explicit basic_value_ref(target_type target) noexcept : target_(std::move(target)) {}
-  target_type target_;
+  explicit basic_value_ref(target_type target) noexcept
+      : type_(std::move(target.type_)), address_(target.data_) {}
+  basic_value_ref(meta::type type, const void* address, const property_ops* binding) noexcept
+      : type_(std::move(type)), address_(address), binding_(binding) {}
+
+  meta::type type_;
+  const void* address_{};
+  const property_ops* binding_{};
 
 public:
   basic_value_ref() = default;
-  [[nodiscard]] explicit operator bool() const noexcept { return bool(type()); }
-  [[nodiscard]] meta::type type() const noexcept { return target_.type(); }
+  /** 已有对象也是一个可直接访问的值位置。 */
+  [[nodiscard]] static basic_value_ref from_instance(target_type target) noexcept {
+    return basic_value_ref{std::move(target)};
+  }
+  [[nodiscard]] explicit operator bool() const noexcept { return bool(type_) && address_; }
+  [[nodiscard]] meta::type type() const noexcept { return type_; }
+  [[nodiscard]] const registry_ref& registry() const noexcept { return type_.registry_; }
+  [[nodiscard]] const_value_ref as_const() const noexcept {
+    return const_value_ref{type_, address_, binding_};
+  }
 
   /** 稳定地址返回只读借用，按值 getter 返回拥有的原生值。 */
   [[nodiscard]] result<any> get() const {
-    auto target = target_.as_const();
-    if (auto borrowed = any::borrow(target))
-      return borrowed;
-    return any::materialize(target);
+    if (auto borrowed = try_borrow_const(); borrowed.type())
+      return any::borrow(borrowed);
+    return materialize();
   }
+
+  [[nodiscard]] GNEISS_META_API result<gneiss::value> read_value() const;
 
   /** 整体写入，保留类型匹配检查与 setter 的错误。 */
-  [[nodiscard]] error set(const const_instance& value) const
-    requires Mutable
-  {
-    return *this && value.type() ? target_.assign(value) : error::invalid_state;
-  }
+  [[nodiscard]] GNEISS_META_API error set(const const_instance&) const
+    requires Mutable;
 
-  [[nodiscard]] error set(const gneiss::value& value) const
-    requires Mutable
-  {
-    return *this ? target_.assign(value) : error::invalid_state;
+  [[nodiscard]] GNEISS_META_API error set(const gneiss::value&) const
+    requires Mutable;
+  template <class T>
+    requires(Mutable && detail::reflected_value_kind<std::remove_cv_t<T>>() != value_kind::invalid)
+  [[nodiscard]] error set(const T& value) const {
+    return set(detail::scalar_value(value));
   }
 
   /** 权限不足或缺少真实地址时返回空借用。可写借用不会绕过 setter。 */
-  [[nodiscard]] target_type try_borrow() const noexcept { return target_.borrow_object(); }
-  [[nodiscard]] const_instance try_borrow_const() const noexcept {
-    return target_.as_const().borrow_object();
+  [[nodiscard]] target_type try_borrow() const {
+    if constexpr (!Mutable)
+      return try_borrow_const();
+    else {
+      if (!*this || (binding_ && (!binding_->borrow || binding_->write)))
+        return {};
+      auto* host = const_cast<void*>(address_);
+      auto* data = binding_ ? binding_->borrow(binding_->state, host) : host;
+      return data ? target_type{type_, data} : target_type{};
+    }
   }
+  [[nodiscard]] const_instance try_borrow_const() const {
+    if (!*this || (binding_ && !binding_->const_borrow))
+      return {};
+    const auto* data = binding_ ? binding_->const_borrow(binding_->state, address_) : address_;
+    return data ? const_instance{type_, data} : const_instance{};
+  }
+
+private:
+  [[nodiscard]] GNEISS_META_API result<any> materialize() const;
 };
 }

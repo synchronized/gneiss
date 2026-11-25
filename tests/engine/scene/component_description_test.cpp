@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #include <gneiss/engine/core/meta/capabilities/object.hpp>
+#include <gneiss/engine/core/meta/value_ref.hpp>
 #include <gneiss/engine/core/meta/object_type.hpp>
 #include <gneiss/engine/core/meta/registration.hpp>
 #include <gneiss/engine/core/serialization/json.hpp>
@@ -186,11 +187,11 @@ int main() try {
   auto object_view = e::meta::view(guarded);
   auto property =
       object_view.template capability<gneiss::meta::cap::object>()->member("components");
-  if (!property || !property->as_sequence() ||
+  if (!property || !property->try_borrow().as_sequence() ||
       !property->type().capability<e::meta::cap::sequence>().supports_replacement() ||
-      property->as_sequence()->at(0).error() != e::error::unsupported ||
-      property->as_sequence()->resize(2) != e::error::unsupported ||
-      !property->as_const().as_sequence())
+      property->try_borrow().as_sequence()->at(0).error() != e::error::unsupported ||
+      property->try_borrow().as_sequence()->resize(2) != e::error::unsupported ||
+      !property->try_borrow_const().as_sequence())
     return 38;
   auto collection_bytes = gneiss::serialization::json::encode_bytes(guarded.components);
   if (!collection_bytes ||

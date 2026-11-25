@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
+#include <gneiss/engine/core/meta/value_ref.hpp>
 #include "ui/panels/runtime_panels.hpp"
 #include "ui/panels/reflected_property_editor.hpp"
 #include <gneiss/engine/core/base/error.hpp>
@@ -211,10 +212,14 @@ void draw_runtime_inspector(const runtime_scene_node& node,
     ImGui::PushID(component->guid().string().c_str());
     if (ImGui::CollapsingHeader(std::string(type.name()).c_str())) {
       for (const auto& property : properties) {
-        auto child = property.get(*view);
+        auto child = property.bind(*view);
         if (!child)
           continue;
-        auto value = child->read_value();
+        auto stored = child->get();
+        if (!stored)
+          continue;
+        const auto field_view = stored->try_borrow_const();
+        auto value = field_view.read_value();
         const bool supported = value && value->kind() != gneiss::value_kind::invalid;
         const auto observed = value ? *value : gneiss::value{};
         runtime_property_key key{.object = node.id,
@@ -231,7 +236,7 @@ void draw_runtime_inspector(const runtime_scene_node& node,
         gneiss::error status;
         ImGui::PushID(static_cast<int>(property.id().get()));
         if (supported && value->kind() == gneiss::value_kind::object) {
-          auto edit = draw_reflected_properties(*child, std::string(property.name()).c_str(),
+          auto edit = draw_reflected_properties(field_view, std::string(property.name()).c_str(),
                                                 serial, status);
           if (edit && edit->path.empty() && !edit->object)
             actions.report_result(
@@ -251,7 +256,7 @@ void draw_runtime_inspector(const runtime_scene_node& node,
                                        std::move(input)));
           }
         } else {
-          (void)draw_reflected_properties(*child, std::string(property.name()).c_str(), serial,
+          (void)draw_reflected_properties(field_view, std::string(property.name()).c_str(), serial,
                                           status);
         }
         ImGui::PopID();

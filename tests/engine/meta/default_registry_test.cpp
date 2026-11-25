@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 #include <array>
 #include <gneiss/engine/core/meta/capabilities/object.hpp>
+#include <gneiss/engine/core/meta/value_ref.hpp>
 #include <gneiss/engine/core/meta/registration.hpp>
 #include <gneiss/engine/core/serialization/json.hpp>
 #include <gneiss/engine/core/base/error.hpp>
@@ -104,7 +105,7 @@ int main(int argc, char** argv) {
       m::const_instance::from_object(m::resolve<sample>(), nullptr).error() !=
           e::error::invalid_argument)
     return 12;
-  if (mutable_view->capability<m::cap::object>()->member("speed")->assign(e::value{2.0F}).failed())
+  if (mutable_view->capability<m::cap::object>()->member("speed")->set(e::value{2.0F}).failed())
     return 5;
   auto value = mutable_view->capability<m::cap::object>()->member("speed")->read_value();
   if (!value || std::get<float>(value->payload) != 2.0F || object.speed != 2.0F)
