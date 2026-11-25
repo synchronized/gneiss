@@ -8,6 +8,7 @@
 #include <gneiss/engine/core/meta/capabilities/object.hpp>
 #include <gneiss/engine/core/meta/capabilities/representation.hpp>
 #include <gneiss/engine/core/meta/resolve.hpp>
+#include <gneiss/engine/core/meta/value_ref.hpp>
 #include <gneiss/engine/core/serialization/policy.hpp>
 namespace gneiss::serialization::detail {
 using namespace meta;
@@ -55,14 +56,14 @@ encode_representation(const write_context& ctx, const const_instance& source, wr
     return failure(status);
   return encoded;
 }
-diagnostic decode_representation(const read_context& ctx, const instance& target,
+diagnostic decode_representation(const read_context& ctx, const value_ref& target,
                                  reader::node input) {
   if (context_access::depth(ctx) >= ctx.maximum_depth())
     return failure(error::invalid_argument);
   diagnostic diagnostic;
   auto status = target.type().capability<gneiss::meta::cap::representation>().decode(
       [&](const instance& representation) {
-        diagnostic = decode_view(ctx, target.registry(), representation, input,
+        diagnostic = decode_view(ctx, representation.registry(), representation, input,
                                  context_access::depth(ctx) + 1);
         return diagnostic.error;
       },
@@ -78,9 +79,9 @@ diagnostic decode_representation(const read_context& ctx, const instance& target
         }
         if (candidate.type().kind() == type_kind::scalar) {
           auto value = candidate.read_value();
-          return value ? target.assign(*value) : value.error();
+          return value ? target.set(*value) : value.error();
         }
-        return target.assign(candidate.as_const());
+        return target.set(candidate.as_const());
       });
   return diagnostic.error.failed() ? diagnostic : failure(status);
 }
@@ -352,8 +353,6 @@ result<writer::node, serialization::diagnostic> encode_enum_name(const const_ins
                                                                  writer* doc) {
   const auto type = view.type();
   const auto entries = type.capability<gneiss::meta::cap::enumeration>().entries();
-  if (!type.is_enum() || !type.registered())
-    return failure(error::invalid_argument, "", "属性必须是已注册枚举");
   auto scalar = view.read_value();
   if (!scalar)
     return failure(scalar.error());
@@ -365,7 +364,7 @@ result<writer::node, serialization::diagnostic> encode_enum_name(const const_ins
     return failure(error::out_of_memory);
   return name;
 }
-serialization::diagnostic decode_enum_name(const read_context& ctx, const instance& view,
+serialization::diagnostic decode_enum_name(const read_context& ctx, const value_ref& view,
                                            reader::node input) {
   const auto type = view.type();
   const auto entries = type.capability<gneiss::meta::cap::enumeration>().entries();
@@ -375,9 +374,13 @@ serialization::diagnostic decode_enum_name(const read_context& ctx, const instan
   const auto found = std::ranges::find(entries, name, &enum_entry::name);
   if (found == entries.end())
     return failure(error::invalid_argument, "", "未知枚举名称");
-  auto status = view.assign(found->data);
+  auto status = view.set(found->data);
   return status.failed() ? failure(status) : serialization::diagnostic{};
 }
+static result<writer::node, diagnostic>
+encode_location(const write_context&, const registry_ref&, const const_value_ref&, writer*,
+                std::size_t, const reference_policy*, bool enum_name = false);
+
 result<writer::node, serialization::diagnostic> encode_members(const write_context& ctx,
                                                                const registry_ref& registry,
                                                                type_id id, const void* object,
@@ -402,13 +405,12 @@ result<writer::node, serialization::diagnostic> encode_members(const write_conte
                                                   gneiss::meta::property_capabilities::writable))
       continue;
     const auto path = field_path(property.name());
-    auto child = property.get(*view);
+    auto child = property.bind(*view);
     if (!child)
       return failure(child.error(), path);
-    auto encoded = policy->enum_name
-                       ? encode_enum_name(*child, doc)
-                       : encode_view(ctx, registry, *child, doc, depth + 1,
-                                     policy->reference ? &*policy->reference : nullptr);
+    auto encoded = encode_location(ctx, registry, *child, doc, depth + 1,
+                                   policy->reference ? &*policy->reference : nullptr,
+                                   policy->enum_name);
     if (!encoded)
       return prefix(std::move(encoded).error(), path);
     if (!doc->member(root, property.name(), *encoded))
@@ -420,6 +422,8 @@ serialization::diagnostic validate_defaults(const read_context& ctx, const regis
                                             const void*, std::size_t);
 serialization::diagnostic validate_view(const read_context&, const registry_ref&,
                                         const const_instance&, std::size_t);
+static diagnostic validate_location(const read_context&, const registry_ref&,
+                                    const const_value_ref&, std::size_t);
 static serialization::diagnostic validate_view_storage(const read_context& ctx,
                                                        const registry_ref& registry,
                                                        const const_instance& view,
@@ -548,10 +552,10 @@ serialization::diagnostic validate_defaults(const read_context& ctx, const regis
         !gneiss::meta::has_flags(property.capabilities(),
                                  gneiss::meta::property_capabilities::writable))
       continue;
-    auto child = property.get(*view);
+    auto child = property.bind(*view);
     if (!child)
       return failure(child.error(), field_path(property.name()));
-    auto status = validate_view(ctx, registry, *child, depth + 1);
+    auto status = validate_location(ctx, registry, *child, depth + 1);
     if (status.error.failed())
       return prefix(std::move(status), field_path(property.name()));
   }
@@ -594,7 +598,7 @@ result<ref<void>, serialization::diagnostic> decode_owned(const read_context& ct
       auto view = instance::from_object(gneiss::meta::resolve(registry, actual), object.get());
       if (!view)
         return failure(view.error());
-      status = decode_representation(ctx, *view, content);
+      status = decode_representation(ctx, meta::detail::instance_access::locate(*view), content);
     } else {
       status = decode_members(ctx, registry, actual, object.get(), content, depth + (root ? 0 : 1));
     }
@@ -650,33 +654,38 @@ serialization::diagnostic decode_nested(const read_context& ctx, const registry_
 serialization::diagnostic decode_nonobject(const read_context&, const registry_ref&,
                                            const instance&, reader::node, std::size_t,
                                            const reference_policy*);
+static diagnostic decode_location(const read_context& ctx, const registry_ref& registry,
+                                  const value_ref& location, reader::node input, std::size_t depth,
+                                  const reference_policy* override) {
+  depth_scope scope{ctx, depth};
+  if (location.type().capability<gneiss::meta::cap::representation>()) {
+    if (depth > ctx.maximum_depth())
+      return failure(error::invalid_argument);
+    return decode_representation(ctx, location, input);
+  }
+  if (auto view = location.try_borrow(); view.type()) {
+    if (view.type().kind() == type_kind::object)
+      return decode_nested(ctx, registry, view, input, depth);
+    return decode_nonobject(ctx, registry, view, input, depth, override);
+  }
+  diagnostic decoded;
+  const auto status =
+      meta::detail::instance_access::replace(location, [&](const instance& candidate) {
+        decoded = decode_view(ctx, registry, candidate, input, depth, override);
+        return decoded.error;
+      });
+  return decoded.error.failed() ? decoded : failure(status);
+}
 serialization::diagnostic decode_view(const read_context& ctx, const registry_ref& registry,
                                       const instance& view, reader::node input, std::size_t depth,
                                       const reference_policy* override) {
-  depth_scope scope{ctx, depth};
-  if (view.type().capability<gneiss::meta::cap::representation>()) {
-    if (depth > ctx.maximum_depth())
-      return failure(error::invalid_argument);
-    return decode_representation(ctx, view, input);
-  }
-  if (view.type().kind() == type_kind::object && !meta::detail::instance_access::constrained(view))
-    return decode_nested(ctx, registry, view, input, depth);
-  return decode_nonobject(ctx, registry, view, input, depth, override);
+  return decode_location(ctx, registry, meta::detail::instance_access::locate(view), input, depth,
+                         override);
 }
 serialization::diagnostic decode_nonobject(const read_context& ctx, const registry_ref& registry,
                                            const instance& view, reader::node input,
                                            std::size_t depth, const reference_policy* override) {
   depth_scope scope{ctx, depth};
-  if (meta::detail::instance_access::constrained(view)) {
-    serialization::diagnostic diagnostic;
-    auto status = meta::detail::instance_access::replace(view, [&](const instance& temporary) {
-      diagnostic = decode_view(ctx, registry, temporary, input, depth, override);
-      return diagnostic.error;
-    });
-    return diagnostic.error.failed()
-               ? diagnostic
-               : (status.failed() ? failure(status) : serialization::diagnostic{});
-  }
   const auto value_type = view.type();
   if (value_type.kind() == type_kind::empty)
     return context_access::input(ctx)->is_null(input) ? serialization::diagnostic{}
@@ -906,23 +915,23 @@ serialization::diagnostic decode_members(const read_context& ctx, const registry
       if (policy->required)
         return failure(error::invalid_argument, path, "缺少必填属性");
       if (property.type().kind() != type_kind::scalar) {
-        auto child = property.get(view->as_const());
+        auto child = property.bind(view->as_const());
         if (!child)
           return failure(child.error(), path);
-        auto status = validate_view(ctx, registry, *child, depth + 1);
+        auto status = validate_location(ctx, registry, *child, depth + 1);
         if (status.error.failed())
           return prefix(std::move(status), path);
       }
       continue;
     }
-    auto child = property.get(*view);
+    auto child = property.bind(*view);
     if (!child)
       return failure(child.error(), path);
     path_scope property_path{ctx, path};
     auto status = policy->enum_name
                       ? decode_enum_name(ctx, *child, input)
-                      : decode_view(ctx, registry, *child, input, depth + 1,
-                                    policy->reference ? &*policy->reference : nullptr);
+                      : decode_location(ctx, registry, *child, input, depth + 1,
+                                        policy->reference ? &*policy->reference : nullptr);
     if (status.error.failed())
       return prefix(std::move(status), path);
   }
@@ -932,26 +941,39 @@ serialization::diagnostic decode_members(const read_context& ctx, const registry
 }
 
 namespace gneiss::serialization::detail {
-result<writer::node, serialization::diagnostic>
-encode_view(const write_context& ctx, const registry_ref& registry, const const_instance& view,
-            writer* doc, std::size_t depth, const reference_policy* override) {
+static result<writer::node, diagnostic>
+encode_location(const write_context& ctx, const registry_ref& registry, const const_value_ref& view,
+                writer* doc, std::size_t depth, const reference_policy* override, bool enum_name) {
+  if (enum_name && (!view.type().is_enum() || !view.type().registered()))
+    return failure(error::invalid_argument, "", "属性必须是已注册枚举");
   result<writer::node, serialization::diagnostic> output = failure(error::unsupported);
   auto status = meta::detail::instance_access::read(view, [&](const const_instance& concrete) {
-    output = encode_view_storage(ctx, registry, concrete, doc, depth, override);
+    output = enum_name ? encode_enum_name(concrete, doc)
+                       : encode_view_storage(ctx, registry, concrete, doc, depth, override);
     return error::success;
   });
   return status.failed() ? failure(status) : output;
 }
+result<writer::node, serialization::diagnostic>
+encode_view(const write_context& ctx, const registry_ref& registry, const const_instance& view,
+            writer* doc, std::size_t depth, const reference_policy* override) {
+  return encode_location(ctx, registry, meta::detail::instance_access::locate(view), doc, depth,
+                         override);
+}
 }
 
 namespace gneiss::serialization::detail {
-serialization::diagnostic validate_view(const read_context& ctx, const registry_ref& registry,
-                                        const const_instance& view, std::size_t depth) {
+static diagnostic validate_location(const read_context& ctx, const registry_ref& registry,
+                                    const const_value_ref& view, std::size_t depth) {
   serialization::diagnostic output;
   auto status = meta::detail::instance_access::read(view, [&](const const_instance& concrete) {
     output = validate_view_storage(ctx, registry, concrete, depth);
     return error::success;
   });
   return status.failed() ? failure(status) : output;
+}
+serialization::diagnostic validate_view(const read_context& ctx, const registry_ref& registry,
+                                        const const_instance& view, std::size_t depth) {
+  return validate_location(ctx, registry, meta::detail::instance_access::locate(view), depth);
 }
 }

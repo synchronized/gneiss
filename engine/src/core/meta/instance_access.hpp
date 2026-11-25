@@ -12,14 +12,16 @@ struct instance_access {
   }
   static bool can_construct_read(const const_instance&) noexcept;
   static error construct_read(const const_instance&, void*);
-  static GNEISS_META_API error read(const const_instance&,
+  static error read(const const_instance&, const std::function<error(const const_instance&)>&);
+  static GNEISS_META_API error read(const const_value_ref&,
                                     const std::function<error(const const_instance&)>&);
   static bool constrained(const instance& target) noexcept {
     return target.parent_ && !target.writable_;
   }
-  static GNEISS_META_API error replace(const instance&,
+  static error replace(const instance&, const std::function<error(const instance&)>&);
+  static GNEISS_META_API error replace(const value_ref&,
                                        const std::function<error(const instance&)>&);
-  static GNEISS_META_API error edit(const instance&, const std::function<error(const instance&)>&);
+  static error edit(const instance&, const std::function<error(const instance&)>&);
   static error edit(const value_ref&, const std::function<error(const instance&)>&);
 };
 }

@@ -7,6 +7,7 @@
 #include <gneiss/engine/core/meta/capabilities/container.hpp>
 #include <gneiss/engine/core/meta/capabilities/object.hpp>
 #include <gneiss/engine/core/meta/resolve.hpp>
+#include <gneiss/engine/core/meta/value_ref.hpp>
 #include <gneiss/engine/core/meta/views/associative_view.hpp>
 #include <gneiss/engine/core/meta/views/optional_view.hpp>
 #include <gneiss/engine/core/meta/views/reference_view.hpp>
@@ -33,6 +34,10 @@ struct capture_state {
   std::unordered_set<const void*> active;
   diagnostic failure;
   result<gneiss::value> read(const const_instance& source, std::size_t depth,
+                             const reference_policy* override = nullptr) {
+    return read(meta::detail::instance_access::locate(source), depth, override);
+  }
+  result<gneiss::value> read(const const_value_ref& source, std::size_t depth,
                              const reference_policy* override = nullptr) {
     result<gneiss::value> result = error::unsupported;
     auto status = meta::detail::instance_access::read(source, [&](const const_instance& concrete) {
@@ -71,7 +76,7 @@ struct capture_state {
             !has_flags(field.capabilities(), property_capabilities::writable))
           continue;
         detail::path_scope path{ctx, "/properties/" + std::to_string(field.id().get())};
-        auto child = field.get(source);
+        auto child = field.bind(source);
         if (!child)
           return child.error();
         auto item =
@@ -216,18 +221,27 @@ struct restore_state {
   diagnostic failure;
   error write(const instance& target, const gneiss::value& data, std::size_t depth,
               bool sequence_candidate = false, const reference_policy* override = nullptr) {
-    auto status = write_impl(target, data, depth, sequence_candidate, override);
+    return write(meta::detail::instance_access::locate(target), data, depth, sequence_candidate,
+                 override);
+  }
+  error write(const value_ref& target, const gneiss::value& data, std::size_t depth,
+              bool sequence_candidate = false, const reference_policy* override = nullptr) {
+    auto status = write_at(target, data, depth, sequence_candidate, override);
     if (status.failed() && failure.error.ok())
       failure = {.path = std::string(ctx.property_path()), .error = status};
     return status;
   }
-  error write_impl(const instance& target, const gneiss::value& data, std::size_t depth,
-                   bool sequence_candidate, const reference_policy* override) {
+  error write_at(const value_ref& target, const gneiss::value& data, std::size_t depth,
+                 bool sequence_candidate, const reference_policy* override) {
     if (depth > ctx.maximum_depth())
       return error::invalid_argument;
-    if (meta::detail::instance_access::constrained(target))
-      return meta::detail::instance_access::replace(
-          target, [&](const instance& temp) { return write(temp, data, depth, false, override); });
+    if (auto view = target.try_borrow(); view.type())
+      return write_impl(view, data, depth, sequence_candidate, override);
+    return meta::detail::instance_access::replace(
+        target, [&](const instance& temp) { return write(temp, data, depth, false, override); });
+  }
+  error write_impl(const instance& target, const gneiss::value& data, std::size_t depth,
+                   bool sequence_candidate, const reference_policy* override) {
     switch (target.type().kind()) {
     case type_kind::empty:
       return data.kind() == value_kind::invalid ? error::success : error::invalid_argument;
@@ -256,7 +270,7 @@ struct restore_state {
           return field_policy.error();
         if (!field_policy->save)
           return error::invalid_argument;
-        auto child = descriptor.get(target);
+        auto child = descriptor.bind(target);
         if (!child)
           return child.error();
         auto status = write(*child, field.content, depth + 1, false,

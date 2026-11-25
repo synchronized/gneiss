@@ -1248,7 +1248,22 @@ bool computed_properties() {
   if (m::write_path(outer, nested, e::value{std::int64_t{6}}) != e::error::invalid_argument ||
       envelope.data.data.first != 5 || envelope.writes != 1)
     return false;
-  return true;
+
+  auto decode_envelope = [&](std::string_view json) {
+    return e::serialization::json::read_into(
+        e::serialization::read_context{registry}, outer,
+        std::as_bytes(std::span{json.data(), json.size()}));
+  };
+  envelope.reject = false;
+  auto inner_rejected = decode_envelope(R"({"data":{"data":{"first":-1}}})");
+  if (inner_rejected || inner_rejected.error().error != e::error::invalid_argument ||
+      inner_rejected.error().path != "/data/data" || envelope.writes != 1)
+    return false;
+  envelope.reject = true;
+  auto outer_rejected = decode_envelope(R"({"data":{"data":{"first":6}}})");
+  return !outer_rejected && outer_rejected.error().error == e::error::invalid_argument &&
+         outer_rejected.error().path == "/data" && envelope.data.data.first == 5 &&
+         envelope.data.data.second == 61 && envelope.writes == 1;
 }
 
 int main() try {

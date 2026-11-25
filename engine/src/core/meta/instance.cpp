@@ -230,6 +230,11 @@ error detail::instance_access::read(const const_instance& source,
   return consume(temporary);
 }
 
+error detail::instance_access::read(const const_value_ref& source,
+                                    const std::function<error(const const_instance&)>& consume) {
+  return read(source.target_, consume);
+}
+
 template <bool Mutable> result<value> basic_instance<Mutable>::read_value() const {
   GNEISS_ASSERT(type().kind() != type_kind::invalid, "读取值要求有效的借用实例");
   if (!data_) {
@@ -351,6 +356,11 @@ error detail::instance_access::replace(const instance& target,
   return status.failed() ? status
                          : target.binding_->write(target.binding_->state, target.mutable_parent(),
                                                   storage.data());
+}
+
+error detail::instance_access::replace(const value_ref& target,
+                                       const std::function<error(const instance&)>& initialize) {
+  return replace(target.target_, initialize);
 }
 
 error detail::instance_access::edit(const instance& target,
