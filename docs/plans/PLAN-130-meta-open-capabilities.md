@@ -96,6 +96,128 @@ if (!added)
 正常关闭时调用方结束视图使用，再销毁目标对象。Facade 或 View 可能继续保活冻结元数据，
 所以 registry 配置的析构以最后一个保活句柄释放为准。
 
+## 实现规格
+
+以下签名是实现草案。先核对当前 builder 的返回约定和内部类型名，再落到源文件。
+
+### Contract 与绑定表示
+
+```cpp
+template<class C>
+concept capability_contract = requires {
+  typename C::ops_type;
+  typename C::facade_type;
+};
+
+template<class C>
+struct capability_entry {
+  typename C::ops_type ops;
+  [[no_unique_address]] capability_data_t<C> data;
+};
+
+struct static_capability_entry {
+  gneiss::type_id contract;
+  const void* binding;
+};
+```
+
+`capability_data_t<C>` 在没有 `data_type` 时解析为空类型。先完成 Contract 声明，Facade 和
+View 可以前置声明。查询实例化时检查 Facade 构造和返回签名，绑定实例化时才检查 View。
+这样基类在实例化时无需访问尚未完成定义的派生类。Contract 的规范类型为 `remove_cvref_t<C>`。
+编译期按 Contract 类型去重；运行时验证现有类型身份机制在支持的模块间一致。
+
+能力表中的擦除指针只通过匹配 Contract 的内部入口还原。生命周期由类型或实例句柄保活。
+静态条目引用每个 `<C, Model>` 的不可变记录，注册条目持有记录及其 Data。配置按值移动到
+冻结记录，若确需引用外部状态，由能力作者显式选择所有权类型。
+
+### 静态装配算法
+
+1. 集成配置向类型构造器提供固定模块列表。各模块以 `capability_models<Module, T>` 返回
+   `capability_list<provides<C, Model>...>`，默认列表为空。支持类型所有者以自己的模块贡献。
+2. `ops_of<T>()` 规范化 `T`，展开每个模块的列表并拼接。检查 Contract 类型唯一、
+   Model 声明的目标类型准确、生成的 Ops 类型匹配且必须操作有效。
+   模块用约束筛除不支持的类型，显式贡献但生成失败时给出编译诊断。
+3. 为启用项生成共享条目数组并附到原生描述。空列表使用空 span。原生类别和 representation
+   字段继续由现有生成逻辑初始化，保留其特化和错误语义。
+4. `resolve<T>()` 和 `view(T&)` 使用同一个描述。按 ID/GUID 查询已注册类型时，
+   从冻结记录关联到构建该记录时选定的原生描述。原型须确认已有记录是否保存了该关联，
+   以及仅有 schema 的记录应如何保持可查询。
+
+第 1 阶段用两个独立目标和两个编译单元验证这一步。模板特化必须在首次实例化前可见。
+应用特有模块若无法安全进入整个构建共享的配置，则该模块先走注册级路径，并记录实际限制。
+如果最终必须让类型描述携带配置身份，单独评审跨目标的类型相等、缓存和注册行为。
+
+### 查询与实例绑定
+
+```cpp
+template<class C>
+auto type::capability() const {
+  if constexpr (cap::capability_contract<C>)
+    return typename C::facade_type{*this};
+  else
+    return C{*this};
+}
+```
+
+自定义 Facade 构造时调用内部 `find_binding<C>(type)`，把类型句柄和已解析的记录一起保存。
+生命周期检查属于公共入口。View 构造入口由绑定代码控制，保证 View 中的记录来自对应 Type。
+使用 `bind(source)` 时依次检查有效源、能力存在、精确类型和 registry 身份及访问权限。
+预期沿用 `invalid_state`、`unsupported`、`invalid_argument` 的现有语义；
+代理的访问校验须与现有容器绑定的归类一致。仅类型级 Contract 不提供实例查询重载。
+
+View 的读取操作在现有读取访问回调内使用已选 Ops。写入通过现有编辑入口处理直接对象或候选值，
+代理由 setter 提交。可写 View 的 `can_set()` 同时考虑实际权限和对应操作是否存在。
+禁止把代理临时值的地址保存到 View 或暴露给调用方。移动时清空源绑定指针，
+或者采用与现有类型句柄一致的保活移动语义，并覆盖移动后对象的判空行为。
+
+### 注册与失败原子性
+
+拟议入口支持默认 Model、显式 Model 和带配置的绑定三种形式。名字随 builder 现有链式风格落定。
+
+```cpp
+builder.extend_type<T>().add_capability<C>();
+builder.extend_type<T>().add_capability<C, CustomModel>();
+builder.extend_type<T>().add_capability<C>(make_binding(settings));
+```
+
+注册顺序为声明类型、执行模块扩展、冻结。扩展入口先检查 builder 状态及目标记录存在，
+再验证必要 Ops、已登记 Contract 及原生冲突，最后转移绑定所有权。失败不留下半条记录。
+冻结时验证记录全部满足查找约定，并禁止通用扩展写入伪造的 capability 记录。
+若复用通用 extension，使用内部保留载荷以及独立的校验入口。以 registry 构建现有机制处理
+分配失败和错误传播，并验证重复扩展后的记录内容。显式 Ops 入口能绕过强类型 Model 的签名检查，
+因此实现先限制在可信内部接口，由真正的外部用例决定是否公开。
+
+### 两个适配的接口细节
+
+Asset Reference 首轮只需要目标类型、读取标识和可选写入。类型级查询将所属 registry 传给
+`resolve<Asset>()`，标识为空时按业务值处理。Model 校验强类型读取签名，只在适配支持写入时
+生成写操作。复用现有 Asset Reference 的错误和所有权语义，并以实际消费点验证调用流程。
+
+```cpp
+struct reference_ops {
+  meta::type (*target_type)(const meta::registry_ref&);
+  guid (*get)(const void*);
+  result<void> (*set)(void*, guid);
+};
+```
+
+上例中的地址仅在 Meta 访问回调内部使用。Matrix Inspector 用一个共享 Ops 和两个不同 Data
+验证配置隔离。至少提供一个类型级配置读取和一个读取实例数据的操作，后者显式把绑定配置传给
+同一 Ops。使用可观测的配置析构和拒绝登记用例检查保活与失败路径。
+
+### 文件归属
+
+| 位置 | 变更范围 |
+| --- | --- |
+| Meta 类型和实例头 | 查询入口、关联类型约束、访问对接。 |
+| Meta 原生操作表与内部生成 | 静态贡献汇总、记录引用、构建配置一致性。 |
+| Meta 注册构建与冻结记录 | 类型扩展、冲突校验、持有带配置绑定。 |
+| Asset 模块 | Reference Contract、模板适配及实际消费者。Meta 核心保持现有依赖方向。 |
+| Meta 与 Asset 测试 | 独立编译单元、错误和生命周期，以及现有 builtin 行为回归。 |
+
+文件数量由实际依赖决定。优先把查询、绑定和记录所有权集中于已有组件；
+只有在两个适配中出现重复且职责稳定时再提取公共层。
+
 ## 实施阶段与退出条件
 
 | 阶段 | 实施 | 退出条件 |
