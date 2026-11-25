@@ -190,6 +190,7 @@ setter 应先校验再修改，Core 不回滚第三方回调已经产生的副�
 `meta::any::borrow(instance)` 或 `borrow(const_instance)` 可显式借用可寻址对象，并保留访问权限。
 `clone()` 采用原生复制语义，返回拥有值。
 
+`any::access()` 从存储模式推导权限，空值及只读借用返回 `read_only`，拥有值及可写借用返回 `read_write`。
 `any` 只支持移动。通过 `try_borrow()` 或 `try_borrow_const()` 可取得反射实例。
 空值或可写权限不足时返回空实例。借用的宿主由调用方保活；
 持有者移动、重置或销毁后，应重新取得借用。修改拥有的 getter 结果后，
@@ -428,9 +429,9 @@ for (auto property : fields) {
 
 ## 实例视图
 
-`meta/instance.hpp` 提供 `basic_instance<Mutable>`；只读 `const_instance` 与可写 `instance`
+`meta/instance.hpp` 提供 `basic_instance<Access>`；只读 `const_instance` 与可写 `instance`
 分别是 false/true 特化。两者保存类型句柄和实际对象地址。
-写操作仅在 Mutable 为 true 时可用；as_const() 借用同一对象，不复制业务对象。
+`access_mode::read_write` 允许请求写操作，具体支持情况取决于操作表。实例和值位置通过 `as_const()` 借出同一对象或位置的只读句柄。自定义 Contract 用 `template<meta::access_mode Access> using view_type = ...` 传播权限；能力 View 降级时复用已选绑定。
 根视图通过 `meta::view(registry, object)` 创建，也可省略 registry 使用默认表；
 可写对象直接返回 `instance`，const 对象直接返回 `const_instance`；需要主动只读时传 `std::as_const(object)`。仅接受实际对象的左值，
 不接受临时对象。模板 view 可访问未注册类型的原生能力；属性访问需要已发布的注册数据。
@@ -837,6 +838,19 @@ unsupported，类型或注册表不匹配返回 invalid_argument。已有 as_seq
 
 容器能力共享 cap::container 绑定实现，不增加注册表、能力 key 或独立状态。
 视图继续遵循实例借用及容器结构修改后的失效规则，持有 capability 不保活被绑定的对象。
+
+### 模板能力与注册配置
+
+类型所有者通过 `static_capability_traits<T>` 提供能力，其他模块可通过
+`capability_models<Module, T>` 为同一类型族提供不同 Contract。集成头用
+`capability_modules<T>` 选定模块。凡会实例化该类型原生描述的目标都须先看见相同声明。
+未注册类型支持 `resolve<T>().capability<C>()`；builtin 序列继续直接从原生类别取得操作表。
+
+随类型登记的 `registration::type<T>(registry).capability<C>(settings).commit()` 在冻结后
+通过同一查询入口读取。配置由该 registry 的类型记录持有。Facade 和 View 保活冻结元数据，
+目标对象由调用方保活；跨目标的类型键遵循同工具链、同 ABI 及相同类型定义的约定。
+完整的双模块模板适配和实例调用见[跨目标夹具](../../tests/engine/meta/capability_fixture.hpp)
+与[能力测试](../../tests/engine/meta/type_ops_test.cpp)。
 
 ### 元素类型与枚举项
 

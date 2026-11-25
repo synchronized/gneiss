@@ -207,18 +207,90 @@ concept can_query_instance_capability = requires(const Instance& target) {
 };
 static_assert(!can_query_instance_capability<m::instance, probe_contract<4>>);
 
+template <class V>
+concept can_set_probe = requires(const V& view) { view.set(1); };
+using writable_probe = probe_contract<1>::view_type<m::access_mode::read_write>;
+using readonly_probe_type = probe_contract<1>::view_type<m::access_mode::read_only>;
+static_assert(can_set_probe<writable_probe> && !can_set_probe<readonly_probe_type>);
+static_assert(
+    std::same_as<decltype(std::declval<writable_probe>().as_const()), readonly_probe_type>);
+static_assert(!std::constructible_from<writable_probe, readonly_probe_type>);
+static_assert(std::same_as<m::access_pointer_t<const int, m::access_mode::read_write>, const int*>);
+
+static int cross_module_capabilities() {
+  capability_test::subject_sequence values(2);
+  auto local = m::view(m::registry_ref{}, values);
+  auto remote = capability_test::sequence_type_from_module();
+  const auto resolved = m::resolve<capability_test::subject_sequence>({});
+  CHECK(!remote.registered() && remote == resolved);
+  CHECK(resolved.capability<probe_contract<1>>() && local.type().capability<probe_contract<2>>());
+  auto empty = remote.capability<probe_contract<1>>().bind(local);
+  auto multiple = remote.capability<probe_contract<2>>().bind(local);
+  CHECK(empty && multiple && empty->configuration() == 1 && multiple->configuration() == 2);
+  auto readonly = multiple->as_const();
+  const auto empty_before = empty->get();
+  const auto multiple_before = readonly.get();
+  CHECK(empty_before && *empty_before == 0 && multiple_before && *multiple_before == 1);
+  CHECK(multiple->set(0) == e::error::unsupported);
+  auto sequence = remote.capability<m::cap::sequence>().bind(local);
+  CHECK(sequence && sequence->size() == 2 && sequence->resize(0).ok());
+  const auto empty_after = empty->get();
+  const auto multiple_after = readonly.get();
+  CHECK(empty_after && *empty_after == 1 && multiple_after && *multiple_after == 0);
+  return 0;
+}
+
+static int configured_binding_lifetime() {
+  using contract = probe_contract<5, std::shared_ptr<const int>>;
+  capability_subject object{19};
+  std::weak_ptr<const int> config_lifetime;
+  std::weak_ptr<m::type_registry_state> registry_lifetime;
+  std::optional<contract::view_type<m::access_mode::read_only>> readonly;
+  {
+    auto registry = m::create_registry();
+    registry_lifetime = registry;
+    auto settings = std::make_shared<const int>(31);
+    config_lifetime = settings;
+    CHECK((m::registration::type<capability_subject>(registry)
+               .name("capability_subject")
+               .guid(capability_subject::type_guid)
+               .capability<contract, capability_test::probe_model<5>>(settings)
+               .commit())
+              .ok());
+    CHECK(m::freeze(registry).ok());
+    CHECK((m::registration::type<capability_subject>(registry)
+               .name("capability_subject")
+               .guid(capability_subject::type_guid)
+               .capability<contract, capability_test::probe_model<5>>(settings)
+               .commit()) == e::error::invalid_state);
+    settings.reset();
+    auto facade = m::resolve<capability_subject>(registry).capability<contract>();
+    auto view = facade.bind(m::view(registry, object));
+    CHECK(view);
+    auto copy = facade;
+    auto retained = std::move(copy);
+    registry.reset();
+    CHECK(retained && *retained.binding->data == 31);
+    auto view_copy = *view;
+    auto retained_view = std::move(view_copy);
+    readonly.emplace(retained_view.as_const());
+  }
+  CHECK(!config_lifetime.expired() && !registry_lifetime.expired());
+  auto value = readonly->get();
+  CHECK(value && *value == 19 && *readonly->configuration() == 31);
+  readonly.reset();
+  CHECK(config_lifetime.expired() && registry_lifetime.expired());
+  return 0;
+}
+
 int main() {
+  CHECK(configured_binding_lifetime() == 0);
   auto native = m::resolve<capability_subject>({});
   CHECK(native.capability<probe_contract<1>>().binding->data == 1);
   CHECK(native.capability<probe_contract<2>>().binding->data == 2);
   CHECK(!native.capability<probe_contract<3>>().binding);
   CHECK(native.capability<probe_contract<4>>().binding->data == 4);
-  const auto other_unit = capability_test::type_from_view_in_other_unit();
-  CHECK(other_unit == native);
-  CHECK(other_unit.capability<probe_contract<1>>().binding ==
-        native.capability<probe_contract<1>>().binding);
-  CHECK(other_unit.capability<probe_contract<2>>().binding ==
-        native.capability<probe_contract<2>>().binding);
+  CHECK(cross_module_capabilities() == 0);
 
   auto configured = m::create_registry();
   constexpr auto subject_guid = capability_subject::type_guid;
@@ -266,8 +338,8 @@ int main() {
   CHECK(proxy->set(-1).ok());
   CHECK(property->set(candidate->try_borrow_const()) == e::error::invalid_argument &&
         proxy_owner.subject.value == 14);
-  auto invalid = registered.capability<probe_contract<3>>().bind(m::const_instance{});
-  CHECK(!invalid && invalid.error() == e::error::invalid_state);
+  auto empty_source = registered.capability<probe_contract<3>>().bind(m::const_instance{});
+  CHECK(!empty_source && empty_source.error() == e::error::invalid_state);
   int wrong_object = 0;
   auto mismatch = registered.capability<probe_contract<3>>().bind(
       m::view(configured, wrong_object));

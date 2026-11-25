@@ -15,26 +15,29 @@ namespace gneiss::meta {
 namespace detail {
 struct instance_access;
 }
-template <bool Mutable> class basic_sequence_view;
-using const_sequence_view = basic_sequence_view<false>;
-using sequence_view = basic_sequence_view<true>;
-template <bool Mutable> class basic_associative_view;
-using const_associative_view = basic_associative_view<false>;
-using associative_view = basic_associative_view<true>;
-template <bool Mutable> class basic_optional_view;
-using const_optional_view = basic_optional_view<false>;
-using optional_view = basic_optional_view<true>;
-template <bool Mutable> class basic_reference_view;
-using const_reference_view = basic_reference_view<false>;
-using reference_view = basic_reference_view<true>;
-template <bool Mutable> class basic_variant_view;
-using const_variant_view = basic_variant_view<false>;
-using variant_view = basic_variant_view<true>;
-/** 真实对象借用。Mutable 在编译期限定写入能力；目标对象由调用方保活。 */
-template <bool Mutable> class basic_instance {
-  using pointer = std::conditional_t<Mutable, void*, const void*>;
+template <access_mode Access> class basic_sequence_view;
+using const_sequence_view = basic_sequence_view<access_mode::read_only>;
+using sequence_view = basic_sequence_view<access_mode::read_write>;
+template <access_mode Access> class basic_associative_view;
+using const_associative_view = basic_associative_view<access_mode::read_only>;
+using associative_view = basic_associative_view<access_mode::read_write>;
+template <access_mode Access> class basic_optional_view;
+using const_optional_view = basic_optional_view<access_mode::read_only>;
+using optional_view = basic_optional_view<access_mode::read_write>;
+template <access_mode Access> class basic_reference_view;
+using const_reference_view = basic_reference_view<access_mode::read_only>;
+using reference_view = basic_reference_view<access_mode::read_write>;
+template <access_mode Access> class basic_variant_view;
+using const_variant_view = basic_variant_view<access_mode::read_only>;
+using variant_view = basic_variant_view<access_mode::read_write>;
+/** 真实对象借用。Access 在编译期限定写入能力；目标对象由调用方保活。 */
+template <access_mode Access> class basic_instance {
+  using pointer = access_pointer_t<void, Access>;
 
 public:
+  static_assert(is_const_v<Access> || is_mutable_v<Access>);
+  static constexpr access_mode access = Access;
+  static constexpr bool is_mutable = is_mutable_v<Access>;
   basic_instance() = default;
   [[nodiscard]] const registry_ref& registry() const noexcept { return type_.registry_; }
   [[nodiscard]] meta::type type() const noexcept { return type_; }
@@ -54,50 +57,51 @@ public:
   [[nodiscard]] auto capability() const {
     return type_.template capability<Capability>().bind(*this);
   }
-  [[nodiscard]] GNEISS_META_API result<basic_sequence_view<Mutable>> as_sequence() const noexcept;
-  [[nodiscard]] GNEISS_META_API result<basic_associative_view<Mutable>>
+  [[nodiscard]] GNEISS_META_API result<basic_sequence_view<Access>> as_sequence() const noexcept;
+  [[nodiscard]] GNEISS_META_API result<basic_associative_view<Access>>
   as_associative() const noexcept;
-  [[nodiscard]] GNEISS_META_API result<basic_optional_view<Mutable>> as_optional() const noexcept;
-  [[nodiscard]] GNEISS_META_API result<basic_reference_view<Mutable>> as_reference() const noexcept;
-  [[nodiscard]] GNEISS_META_API result<basic_variant_view<Mutable>> as_variant() const noexcept;
+  [[nodiscard]] GNEISS_META_API result<basic_optional_view<Access>> as_optional() const noexcept;
+  [[nodiscard]] GNEISS_META_API result<basic_reference_view<Access>> as_reference() const noexcept;
+  [[nodiscard]] GNEISS_META_API result<basic_variant_view<Access>> as_variant() const noexcept;
   /** 要求有效目标实例；类型或内容不匹配、能力缺失返回错误。 */
   [[nodiscard]] GNEISS_META_API error assign(const value&) const
-    requires(Mutable);
+    requires(mutable_access<Access>);
   template <class T>
-    requires(Mutable && detail::reflected_value_kind<std::remove_cv_t<T>>() != value_kind::invalid)
+    requires(mutable_access<Access> &&
+             detail::reflected_value_kind<std::remove_cv_t<T>>() != value_kind::invalid)
   [[nodiscard]] error assign(const T& input) const {
     return assign(detail::scalar_value(input));
   }
   /** 要求有效的来源与目标实例。普通对象按值复制，引用共享控制块。 */
   [[nodiscard]] GNEISS_META_API error assign(const const_instance&) const
-    requires(Mutable);
+    requires(mutable_access<Access>);
   /** 允许移动来源对象；来源必须可直接写入。 */
   [[nodiscard]] GNEISS_META_API error move_from(const instance&) const
-    requires(Mutable);
+    requires(mutable_access<Access>);
 
 private:
   friend class any;
-  template <bool> friend class basic_value_ref;
+  template <access_mode> friend class basic_value_ref;
   friend struct detail::instance_access;
-  template <bool> friend class basic_instance;
+  template <access_mode> friend class basic_instance;
   friend class cap::representation;
   friend class cap::object;
-  template <bool> friend class basic_object_view;
-  template <type_kind, template <bool> class> friend class cap::container;
+  template <access_mode> friend class basic_object_view;
+  template <type_kind, template <access_mode> class> friend class cap::container;
   template <class T> friend const_instance view(const registry_ref&, const T&);
   template <class T>
     requires(!std::is_const_v<T>)
   friend instance view(const registry_ref&, T&);
-  template <bool> friend class basic_sequence_view;
-  template <bool> friend class basic_associative_view;
-  template <bool> friend class basic_optional_view;
-  template <bool> friend class basic_variant_view;
-  template <bool> friend class basic_reference_view;
+  template <access_mode> friend class basic_sequence_view;
+  template <access_mode> friend class basic_associative_view;
+  template <access_mode> friend class basic_optional_view;
+  template <access_mode> friend class basic_variant_view;
+  template <access_mode> friend class basic_reference_view;
   static GNEISS_META_API basic_instance from_access(registry_ref, const type_ops&, pointer);
-  [[nodiscard]] const type_ops* access() const noexcept { return type_.access_; }
+  [[nodiscard]] const type_ops* native_ops() const noexcept { return type_.access_; }
   basic_instance(meta::type type, pointer data) noexcept : type_(std::move(type)), data_(data) {}
   [[nodiscard]] void* mutable_data() const noexcept
-    requires(Mutable)
+    requires(mutable_access<Access>)
   {
     return const_cast<void*>(data_);
   }
@@ -106,7 +110,7 @@ private:
   const void* data_{};
 };
 
-template <bool Mutable> const_instance basic_instance<Mutable>::as_const() const noexcept {
+template <access_mode Access> const_instance basic_instance<Access>::as_const() const noexcept {
   const_instance out;
   out.type_ = type_;
   out.data_ = data_;

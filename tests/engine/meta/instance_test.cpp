@@ -345,8 +345,8 @@ static_assert(sizeof(m::instance) == sizeof(m::const_instance));
 template <class T>
 concept can_write_instance = requires(T target, const e::value& input) { target.assign(input); };
 static_assert(can_write_instance<m::instance> && !can_write_instance<m::const_instance>);
-static_assert(std::same_as<m::instance, m::basic_instance<true>>);
-static_assert(std::same_as<m::const_instance, m::basic_instance<false>>);
+static_assert(std::same_as<m::instance, m::basic_instance<m::access_mode::read_write>>);
+static_assert(std::same_as<m::const_instance, m::basic_instance<m::access_mode::read_only>>);
 static_assert(std::same_as<decltype(m::view(std::declval<const object&>())), m::const_instance>);
 static_assert(
     std::same_as<decltype(m::view(std::declval<const m::registry_ref&>(), std::declval<object&>())),
@@ -1096,25 +1096,27 @@ bool native_any() {
   if (!field || field->try_borrow().type())
     return false;
   auto owned = field->get();
-  if (!owned || !owned->owns_value() || immovable_getter_value::live != 1)
+  if (!owned || owned->access() != m::access_mode::read_write || !owned->owns_value() ||
+      immovable_getter_value::live != 1)
     return false;
   auto clone = owned->clone();
   if (clone || clone.error() != e::error::unsupported)
     return false;
   m::any moved = std::move(*owned);
   auto address = moved.try_borrow().object_data();
-  if (*owned || !address ||
+  if (*owned || owned->access() != m::access_mode::read_only || !address ||
       reinterpret_cast<std::uintptr_t>(*address) % alignof(immovable_getter_value) != 0)
     return false;
   int number = 7;
   moved = m::any::borrow(m::view(registry, std::as_const(number)));
-  if (!moved || moved.owns_value() || moved.try_borrow().type() ||
-      immovable_getter_value::live != 0)
+  if (!moved || moved.access() != m::access_mode::read_only || moved.owns_value() ||
+      moved.try_borrow().type() || immovable_getter_value::live != 0)
     return false;
   auto borrowed = m::any::borrow(m::view(registry, number));
   auto snapshot = moved.clone();
-  if (!borrowed || borrowed.owns_value() || !snapshot || !snapshot->owns_value() ||
-      borrowed.try_borrow().assign(9).failed() || number != 9)
+  if (!borrowed || borrowed.access() != m::access_mode::read_write || borrowed.owns_value() ||
+      !snapshot || !snapshot->owns_value() || borrowed.try_borrow().assign(9).failed() ||
+      number != 9)
     return false;
   auto copied = snapshot->try_borrow_const().read_value();
   if (!copied || *copied != e::value{std::int64_t{7}})

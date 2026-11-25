@@ -26,6 +26,10 @@ public:
   [[nodiscard]] GNEISS_META_API result<any> clone() const;
 
   [[nodiscard]] explicit operator bool() const noexcept { return mode_ != mode::empty; }
+  [[nodiscard]] access_mode access() const noexcept {
+    return mode_ == mode::heap_owned || mode_ == mode::borrowed ? access_mode::read_write
+                                                                : access_mode::read_only;
+  }
   [[nodiscard]] bool owns_value() const noexcept { return mode_ == mode::heap_owned; }
   [[nodiscard]] meta::type type() const noexcept { return type_; }
 
@@ -39,7 +43,7 @@ public:
   GNEISS_META_API void reset() noexcept;
 
 private:
-  template <bool> friend class basic_value_ref;
+  template <access_mode> friend class basic_value_ref;
   [[nodiscard]] static result<any> materialize(const const_value_ref&, const const_instance&);
 
   enum class mode : std::uint8_t { empty, heap_owned, borrowed, const_borrowed };

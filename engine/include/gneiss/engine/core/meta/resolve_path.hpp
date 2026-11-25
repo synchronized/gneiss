@@ -19,10 +19,10 @@ read_path(const const_instance&, std::span<const property_step>, bool persistent
 
 /** 每次从根重新定位；持久化地址拒绝可变序列的位置下标。 */
 namespace detail {
-template <bool Mutable>
-result<basic_value_ref<Mutable>> resolve_step(const basic_instance<Mutable>& root,
-                                              const property_step& step, bool persistent) {
-  using location = basic_value_ref<Mutable>;
+template <access_mode Access>
+result<basic_value_ref<Access>> resolve_step(const basic_instance<Access>& root,
+                                             const property_step& step, bool persistent) {
+  using location = basic_value_ref<Access>;
   if (const auto* property = std::get_if<property_id>(&step)) {
     auto object = root.template capability<cap::object>();
     if (!object)
@@ -48,11 +48,11 @@ result<basic_value_ref<Mutable>> resolve_step(const basic_instance<Mutable>& roo
               : result<location>{next.error()};
 }
 }
-template <bool Mutable>
-result<basic_value_ref<Mutable>> resolve_path(basic_instance<Mutable> root,
-                                              std::span<const property_step> path,
-                                              bool persistent = false) {
-  auto current = basic_value_ref<Mutable>::from_instance(std::move(root));
+template <access_mode Access>
+result<basic_value_ref<Access>> resolve_path(basic_instance<Access> root,
+                                             std::span<const property_step> path,
+                                             bool persistent = false) {
+  auto current = basic_value_ref<Access>::from_instance(std::move(root));
   for (const auto& step : path) {
     auto object = current.try_borrow();
     if (!object.type())

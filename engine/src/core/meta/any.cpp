@@ -64,7 +64,7 @@ result<any> any::materialize(const const_value_ref& source, const const_instance
 result<any> any::clone() const { return materialize(try_borrow_const()); }
 
 instance any::try_borrow() & noexcept {
-  if (mode_ != mode::heap_owned && mode_ != mode::borrowed)
+  if (access() != access_mode::read_write)
     return {};
   return {type_, const_cast<void*>(address_)};
 }

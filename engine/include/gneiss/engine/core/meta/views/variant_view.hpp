@@ -6,27 +6,30 @@
 
 namespace gneiss::meta {
 /** 借用当前分支；select 后所有旧分支视图失效。未配置标签不影响内存访问。 */
-template <bool Mutable> class basic_variant_view {
-  template <bool> friend class basic_variant_view;
-  using target_type = std::conditional_t<Mutable, instance, const_instance>;
-  template <bool> friend class basic_instance;
-  template <type_kind, template <bool> class> friend class cap::container;
+template <access_mode Access> class basic_variant_view {
+  template <access_mode> friend class basic_variant_view;
+  using target_type = basic_instance<Access>;
+  template <access_mode> friend class basic_instance;
+  template <type_kind, template <access_mode> class> friend class cap::container;
   explicit basic_variant_view(target_type target) : target_(std::move(target)) {}
   const_instance readonly() const noexcept {
-    if constexpr (Mutable)
+    if constexpr (is_mutable_v<Access>)
       return target_.as_const();
     else
       return target_;
   }
   const variant_ops* ops() const noexcept {
-    return readonly().access()->template get<variant_ops>();
+    return readonly().native_ops()->template get<variant_ops>();
   }
   target_type target_;
 
 public:
+  static_assert(is_const_v<Access> || is_mutable_v<Access>);
+  static constexpr access_mode access = Access;
+  static constexpr bool is_mutable = is_mutable_v<Access>;
   /** 借用同一目标并移除写入能力，不复制目标数据。 */
-  [[nodiscard]] basic_variant_view<false> as_const() const noexcept {
-    return basic_variant_view<false>{target_.as_const()};
+  [[nodiscard]] basic_variant_view<access_mode::read_only> as_const() const noexcept {
+    return basic_variant_view<access_mode::read_only>{target_.as_const()};
   }
   bool valueless() const { return ops()->valueless(readonly().data_); }
   result<std::size_t> index() const {
@@ -39,7 +42,7 @@ public:
     if (!i)
       return i.error();
     auto view = readonly();
-    if constexpr (Mutable)
+    if constexpr (is_mutable_v<Access>)
       return instance::from_access(view.registry(), *ops()->alternatives[*i],
                                    ops()->get(target_.mutable_data()));
     else
@@ -47,7 +50,7 @@ public:
                                          ops()->const_get(view.data_));
   }
   error select(std::size_t i) const
-    requires(Mutable)
+    requires(mutable_access<Access>)
   {
     return ops()->select(target_.mutable_data(), i);
   }

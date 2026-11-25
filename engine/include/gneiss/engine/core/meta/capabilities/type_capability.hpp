@@ -8,23 +8,33 @@ namespace gneiss::meta::cap {
 template <contract C> class type_capability_base;
 
 /** 已校验的实例绑定。类型上下文随实例保活，目标对象仍由调用方持有。 */
-template <contract C, bool Mutable> class type_capability_view_base {
+template <contract C, access_mode Access> class type_capability_view_base {
   friend class type_capability_base<C>;
-  basic_instance<Mutable> source_;
+  template <contract, access_mode> friend class type_capability_view_base;
+  basic_instance<Access> source_;
   const binding<C>* binding_{};
 
-  type_capability_view_base(const basic_instance<Mutable>& source, const binding<C>& selected)
+  type_capability_view_base(const basic_instance<Access>& source, const binding<C>& selected)
       : source_(source), binding_(&selected) {}
 
 public:
+  static_assert(is_const_v<Access> || is_mutable_v<Access>);
+  static constexpr access_mode access = Access;
+  static constexpr bool is_mutable = is_mutable_v<Access>;
   type_capability_view_base() = default;
   type_capability_view_base(const type_capability_view_base&) = default;
   type_capability_view_base& operator=(const type_capability_view_base&) = default;
   [[nodiscard]] explicit operator bool() const noexcept { return binding_ != nullptr; }
   [[nodiscard]] meta::type type() const noexcept { return source_.type(); }
+  /** 降级为同一绑定的只读视图，沿用其配置与对象寿命。 */
+  [[nodiscard]] auto as_const() const {
+    using readonly_base = type_capability_view_base<C, access_mode::read_only>;
+    using readonly_view = typename C::template view_type<access_mode::read_only>;
+    return readonly_view{binding_ ? readonly_base{source_.as_const(), *binding_} : readonly_base{}};
+  }
 
 protected:
-  [[nodiscard]] const basic_instance<Mutable>& source() const noexcept { return source_; }
+  [[nodiscard]] const basic_instance<Access>& source() const noexcept { return source_; }
   [[nodiscard]] const binding<C>* selected_binding() const noexcept { return binding_; }
   /** 借用与实例相同寿命的对象地址。 */
   [[nodiscard]] auto data() const noexcept { return capability_access::data(source_); }
@@ -44,19 +54,19 @@ public:
   [[nodiscard]] explicit operator bool() const noexcept { return binding_ != nullptr; }
   [[nodiscard]] meta::type type() const noexcept { return type_; }
 
-  template <bool Mutable, class Contract = C>
+  template <access_mode Access, class Contract = C>
     requires std::is_same_v<Contract, C> &&
-             requires { typename Contract::template view_type<Mutable>; }
-  [[nodiscard]] auto bind(const basic_instance<Mutable>& source) const
-      -> result<typename Contract::template view_type<Mutable>> {
+             requires { typename Contract::template view_type<Access>; }
+  [[nodiscard]] auto bind(const basic_instance<Access>& source) const
+      -> result<typename Contract::template view_type<Access>> {
     if (!source.type())
       return error::invalid_state;
     if (!binding_)
       return error::unsupported;
     if (source.type() != type_)
       return error::invalid_argument;
-    return typename Contract::template view_type<Mutable>{
-        type_capability_view_base<C, Mutable>{source, *binding_}};
+    return typename Contract::template view_type<Access>{
+        type_capability_view_base<C, Access>{source, *binding_}};
   }
 
 protected:

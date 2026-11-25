@@ -3,6 +3,7 @@
 
 #pragma once
 #include <gneiss/engine/core/data/property_id.hpp>
+#include <gneiss/engine/core/meta/access_mode.hpp>
 #include <gneiss/engine/core/meta/export.hpp>
 
 #include <gneiss/engine/core/base/error.hpp>
@@ -57,12 +58,12 @@ struct property_ops;
 
 namespace gneiss::meta {
 class type;
-template <bool Mutable> class basic_instance;
-using const_instance = basic_instance<false>;
-using instance = basic_instance<true>;
-template <bool Mutable> class basic_value_ref;
-using const_value_ref = basic_value_ref<false>;
-using value_ref = basic_value_ref<true>;
+template <access_mode Access> class basic_instance;
+using const_instance = basic_instance<access_mode::read_only>;
+using instance = basic_instance<access_mode::read_write>;
+template <access_mode Access> class basic_value_ref;
+using const_value_ref = basic_value_ref<access_mode::read_only>;
+using value_ref = basic_value_ref<access_mode::read_write>;
 class property_range;
 /** 冻结属性句柄；保活注册表，不持有被访问对象。 */
 class property final {
@@ -86,12 +87,12 @@ public:
   [[nodiscard]] GNEISS_META_API result<value_ref> bind(const instance&) const;
 
 private:
-  template <bool Mutable>
-  [[nodiscard]] result<basic_value_ref<Mutable>> bind_to(const basic_instance<Mutable>&) const;
+  template <access_mode Access>
+  [[nodiscard]] result<basic_value_ref<Access>> bind_to(const basic_instance<Access>&) const;
 
   friend class property_range;
   friend class cap::object;
-  template <bool> friend class basic_object_view;
+  template <access_mode> friend class basic_object_view;
   [[nodiscard]] GNEISS_META_API const property_ops* binding() const noexcept;
   property(registry_ref registry, const detail::property_record* record)
       : registry_(std::move(registry)), record_(record) {}

@@ -21,7 +21,7 @@ class sequence;
 class variant;
 class enumeration;
 class object;
-template <type_kind, template <bool> class> class container;
+template <type_kind, template <access_mode> class> class container;
 }
 namespace detail {
 struct instance_access;
@@ -68,8 +68,8 @@ private:
   template <class T> friend class detail::type_builder;
   friend struct cap::capability_access;
   [[nodiscard]] GNEISS_META_API const void* native_capability(gneiss::type_id) const noexcept;
-  template <bool> friend class basic_instance;
-  template <bool> friend class basic_value_ref;
+  template <access_mode> friend class basic_instance;
+  template <access_mode> friend class basic_value_ref;
   friend class any;
   friend struct detail::instance_access;
   friend struct detail::type_factory;
@@ -78,7 +78,7 @@ private:
   friend class cap::variant;
   friend class cap::enumeration;
   friend class cap::object;
-  template <type_kind, template <bool> class> friend class cap::container;
+  template <type_kind, template <access_mode> class> friend class cap::container;
   registry_ref registry_;
   const type_ops* access_{};
   const detail::type_record* record_{};
@@ -86,9 +86,9 @@ private:
 namespace cap {
 /** 返回由类型句柄保活的绑定，调用者须保留该句柄。 */
 struct capability_access {
-  template <bool Mutable>
-  [[nodiscard]] static auto data(const basic_instance<Mutable>& source) noexcept {
-    if constexpr (Mutable)
+  template <access_mode Access>
+  [[nodiscard]] static auto data(const basic_instance<Access>& source) noexcept {
+    if constexpr (is_mutable_v<Access>)
       return source.mutable_data();
     else
       return source.data_;
