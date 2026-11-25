@@ -49,7 +49,7 @@ V1 交付用户定义的能力契约、静态模板适配、多个模块对同�
    同一个 `<C, T>` 由两个模块提供时编译失败。使用同一 Meta 类型体系的目标共享模块配置，
    通过多编译单元用例验证头文件可见性与实例化一致性。配置的具体落点由原型验证，
    需要同时维持 Meta 核心的依赖方向和现有 `resolve<T>()` 调用入口。
-3. 冻结前允许模块扩展已存在的类型记录。注册入口按 Contract 校验重复登记、与原生能力的冲突及操作有效性。
+3. 冻结前通过现有类型 builder 随类型登记能力。注册入口按 Contract 校验重复登记、与原生能力的冲突及操作有效性。
    失败沿用 builder 的错误传播规则，写入前完成检查。通过类型记录持有配置及其析构协议，
    避免通用 `extension<T>()` 写入绕过能力校验。同一具体类型在不同 registry 可以拥有独立配置。
 4. Facade 持有类型上下文，View 持有实例及对应元数据上下文。绑定时校验实例有效性、精确类型、
@@ -83,15 +83,16 @@ if (!view)
 return view->set(asset_id);
 ```
 
-配置能力由应用在类型声明之后、冻结之前登记。以下例子使用两份 registry 各自的配置。
+配置能力由应用在冻结前随类型登记。以下流程在两份 registry 中分别提交各自的配置。
 冻结后，应用通过 `resolve<Matrix>(registry).capability<editor::cap::inspector>()` 读取；
 按 ID 或 GUID 查询到同一注册记录时应能看到相同能力。
 
 ```cpp
-auto added = builder.extend_type<Matrix>().add_capability<editor::cap::inspector>(
-    make_matrix_inspector_binding(settings));
-if (!added)
-  return added.error();
+auto status = meta::registration::type<Matrix>(registry)
+    .capability<editor::cap::inspector>(settings)
+    .commit();
+if (status.failed())
+  return status;
 ```
 
 正常关闭时调用方结束视图使用，再销毁目标对象。Facade 或 View 可能继续保活冻结元数据，
@@ -175,20 +176,37 @@ View 的读取操作在现有读取访问回调内使用已选 Ops。写入通�
 
 ### 注册与失败原子性
 
-拟议入口支持默认 Model、显式 Model 和带配置的绑定三种形式。名字随 builder 现有链式风格落定。
+首版在现有 `type_builder<T>` 上增加链式 `capability<C>(...)`，返回 builder 引用。
+无配置的 Contract 可以省略参数。有配置的 Contract 接收其配置值。默认 Model 根据 `<C, T>`
+生成 Ops，调用方也可以显式选择 Model。
 
 ```cpp
-builder.extend_type<T>().add_capability<C>();
-builder.extend_type<T>().add_capability<C, CustomModel>();
-builder.extend_type<T>().add_capability<C>(make_binding(settings));
+type_builder.capability<C>();
+type_builder.capability<C>(settings);
+type_builder.capability<C, CustomModel>(settings);
 ```
 
-注册顺序为声明类型、执行模块扩展、冻结。扩展入口先检查 builder 状态及目标记录存在，
-再验证必要 Ops、已登记 Contract 及原生冲突，最后转移绑定所有权。失败不留下半条记录。
+Model 和 `T` 的匹配在编译期检查。登记入口检查 builder 状态、必要 Ops、暂存项中的重复
+Contract 和原生冲突，按现有错误传播规则保留首个错误。绑定及其自有配置暂存在 builder，
+由 `commit()` 随类型定义一起发布。任何一项失败时，整条类型记录均不发布。
 冻结时验证记录全部满足查找约定，并禁止通用扩展写入伪造的 capability 记录。
 若复用通用 extension，使用内部保留载荷以及独立的校验入口。以 registry 构建现有机制处理
 分配失败和错误传播，并验证重复扩展后的记录内容。显式 Ops 入口能绕过强类型 Model 的签名检查，
 因此实现先限制在可信内部接口，由真正的外部用例决定是否公开。
+
+若实际接入需要 Math 先声明 Matrix，再由 Editor 模块独立补 inspector，则增加只扩展能力的入口。
+
+```cpp
+auto status = builder.extend_type<Matrix>()
+    .capability<editor::cap::inspector>(settings)
+    .commit();
+if (status.failed())
+  return status;
+```
+
+`extend_type<T>()` 要求目标记录已存在且 registry 仍可构建。扩展 builder 暂存贡献，
+提交时检查目标记录、现有绑定与整批暂存贡献，复用随类型登记的校验和载荷。
+任何一项失败时，目标记录保留原内容。应用在所有模块扩展提交后冻结 registry。
 
 ### 两个适配的接口细节
 
@@ -228,7 +246,7 @@ struct reference_ops {
 | --- | --- | --- |
 | 1. 验证接入边界 | 核对原生类型解析、按 ID/GUID 的类型句柄、builder 错误传播及属性代理的访问协议。验证模块配置的编译边界。 | 确定静态贡献配置位置及同一注册记录的原生描述来源。需要改变长期模块边界时先完成 ADR 评审。 |
 | 2. 静态链路 | 加入 Contract 查询、静态贡献和绑定。以实际 `asset::ref<T>` 消费为入口，接入直接实例和代理。 | 未注册模板类型可查询、绑定和读写；两个模块能给同一模板族贡献不同能力。 |
-| 3. 注册链路 | 加入冻结前扩展和配置所有权，用 Matrix inspector 验证配置隔离。 | 重复或冲突失败后构建器状态一致，冻结后查询只读，两份 registry 独立生效。 |
+| 3. 注册链路 | 接入现有类型 builder 的链式登记和配置所有权，用 Matrix inspector 验证配置隔离。出现独立模块接入需求时再增加 `extend_type<T>()`。 | 登记失败时无部分发布，冻结后查询只读，两份 registry 独立生效。 |
 | 4. 集成与收尾 | 接通实际消费者，删除原型中的重复查询、临时绕行及无实际用途的基类。按实现同步参考文档和示例。 | 消费者通过统一入口完成初始化、操作、失败处理和关闭。完成回归与构建验证，记录未覆盖平台。 |
 
 ## 验收清单
