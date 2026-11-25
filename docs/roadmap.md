@@ -27,6 +27,7 @@
 [PLAN-129](plans/PLAN-129-next-architecture-baseline.md) 为准。
 
 - [PLAN-129](plans/PLAN-129-next-architecture-baseline.md)：下一轮设计与转入尾项，基线为 v0.52.0，具体方案待确认。
+- [VER-053](plans/VER-053-0.53.0-meta-access.md)：0.53.0 候选范围聚焦 Meta 值访问与开放能力，已开始实施。
 - [PLAN-128](plans/PLAN-128-host-business-ownership.md)：按阶段成果收尾、尾项转入 PLAN-129；视口与 Editor 会话已完成本地自动化范围，Runtime 会话所有权与构建边界已提取，后续为业务调度、工作区整理及手工验收。
 - [PLAN-127](plans/PLAN-127-world-system-scheduling.md)：本地范围完成；World 自有系统及宿主接入已验证，Application 继续管理共享服务与应用阶段。
 - [PLAN-119](plans/PLAN-119-engine-build-test-layout.md)：模块目录与多轮目标/测试迁移已落地，本地范围和版本跨平台验收已完成，见 0.52 归档。
