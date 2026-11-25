@@ -139,7 +139,8 @@ int main(int argc, char** argv) try {
         fov->set(gneiss::value{90.0F}).failed() || fixture.field_of_view != 90.0F ||
         fov->set(gneiss::value{-1.0F}) != error::invalid_argument ||
         fov->set(gneiss::value{std::uint64_t{90}}) != error::invalid_argument ||
-        fixture.field_of_view != 90.0F || object->member("label").error() != error::unsupported ||
+        fixture.field_of_view != 90.0F ||
+        object->member("label")->set(gneiss::value{true}) != error::unsupported ||
         readonly->member("unbound").error() != error::not_found ||
         malformed->read_value().error() != error::invalid_argument)
       return 6;

@@ -37,6 +37,8 @@ public:
     auto v = readonly();
     return ops()->size(v.data_);
   }
+  /** 取得当前索引的位置。每次访问重新检查范围，容器须由调用方保活。 */
+  [[nodiscard]] GNEISS_META_API result<basic_value_ref<Access>> element(std::size_t index) const;
   [[nodiscard]] result<target_type> at(std::size_t index) const {
     auto v = readonly();
     auto count = size();
@@ -47,9 +49,12 @@ public:
         return error::unsupported;
       return instance::from_access(v.registry(), ops()->element(),
                                    ops()->at(target_.mutable_data(), index));
-    } else
+    } else {
+      if (!ops()->const_at)
+        return error::unsupported;
       return const_instance::from_access(v.registry(), ops()->element(),
                                          ops()->const_at(v.data_, index));
+    }
   }
   [[nodiscard]] result<guid> identity(std::size_t index) const {
     if (!ops()->identity)

@@ -317,7 +317,9 @@ int main() {
     return 7;
   if (speed->set(e::value{-1.0F}) != e::error::invalid_argument || object.speed != 2)
     return 8;
-  if (reflected->member("active").error() == e::error::success || !object.active)
+  const auto active = reflected->member("active");
+  if (!active || active->writable() || active->set(false) != e::error::unsupported ||
+      !object.active)
     return 9;
   if (raw_speed->set(e::value{3.0F}).failed() || object.speed != 3)
     return 10;

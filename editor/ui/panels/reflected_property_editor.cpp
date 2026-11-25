@@ -212,24 +212,29 @@ void draw_value(const meta::const_instance& view, const std::string& name, prope
       else {
         auto size = sequence->size();
         for (std::size_t i = 0; i < size; ++i) {
-          auto child = sequence->at(i);
+          auto element = sequence->element(i);
+          auto child = element ? element->get() : result<meta::any>{element.error()};
           if (!child) {
             status = child.error();
             continue;
           }
           path.emplace_back(i);
           ImGui::PushID(static_cast<int>(i));
-          std::optional<meta::const_instance> original;
+          std::optional<meta::any> original;
           if (source) {
             auto sequence_source = source->as_sequence();
             if (sequence_source) {
-              auto value = sequence_source->at(i);
-              if (value)
-                original = *value;
+              auto location = sequence_source->element(i);
+              if (location) {
+                auto value = location->get();
+                if (value)
+                  original.emplace(std::move(*value));
+              }
             }
           }
-          draw_value(*child, "[" + std::to_string(i) + "]", path, pending, serial, status, readonly,
-                     original ? &*original : nullptr, depth + 1);
+          auto original_view = original ? original->try_borrow_const() : meta::const_instance{};
+          draw_value(child->try_borrow_const(), "[" + std::to_string(i) + "]", path, pending,
+                     serial, status, readonly, original ? &original_view : nullptr, depth + 1);
           ImGui::PopID();
           path.pop_back();
         }

@@ -108,7 +108,8 @@ using detail::type_record;
 
 bool valid_binding(const property_ops& ops) noexcept {
   return ops.access && (ops.const_borrow || ops.read_construct || ops.write) &&
-         (!ops.borrow || ops.const_borrow) && !(ops.borrow && ops.write) &&
+         (!ops.borrow || ops.const_borrow) &&
+         (!(ops.borrow && ops.write) || ops.allow_mutable_borrow) &&
          (!ops.read_construct ||
           (ops.access->size && ops.access->alignment && ops.access->destroy));
 }
@@ -271,6 +272,17 @@ public:
     return error::success;
   }
 
+  error extend_capabilities(type_id id, const meta::metadata& staged) {
+    std::unique_lock lock(mutex_);
+    if (is_frozen_)
+      return error::invalid_state;
+    auto record = by_cpp_type_.find(id);
+    if (record != by_cpp_type_.end())
+      return record->second->extensions.append(staged);
+    auto enumeration = enums_.find(id);
+    return enumeration == enums_.end() ? error::not_found
+                                       : enumeration->second.extensions.append(staged);
+  }
   [[nodiscard]] error freeze() {
     std::unique_lock lock(mutex_);
     if (is_frozen_) {
@@ -593,6 +605,10 @@ error register_type(const registry_ref& state, const type_definition& desc,
   return state ? state->register_type(desc, bindings) : error::invalid_handle;
 }
 
+error detail::extend_capabilities(const registry_ref& state, type_id id,
+                                  const meta::metadata& staged) {
+  return state ? state->extend_capabilities(id, staged) : error::invalid_handle;
+}
 error freeze(const registry_ref& state) { return state ? state->freeze() : error::invalid_handle; }
 bool is_frozen(const registry_ref& state) {
   GNEISS_ASSERT(state, "查询冻结状态要求有效注册表");

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
-#include "instance_access.hpp"
 #include <gneiss/engine/core/meta/resolve_path.hpp>
 #include <gneiss/engine/core/meta/value_ref.hpp>
 
@@ -26,9 +25,8 @@ error write_at(const value_ref& root, std::span<const property_step> path, const
     auto child = detail::resolve_step(object, path.front(), persistent);
     return child ? write_at(*child, path.subspan(1), input, persistent) : child.error();
   };
-  if (auto direct = root.try_borrow(); direct.type())
-    return descend(direct);
-  return detail::instance_access::edit(root, descend);
+  const auto status = root.modify(descend);
+  return status ? error::success : status.error();
 }
 }
 

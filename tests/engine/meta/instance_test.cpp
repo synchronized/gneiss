@@ -989,6 +989,9 @@ bool capability_binding() {
 
 // 移动入口处理对象内容；复制入口不应悄悄消耗不可复制的来源。
 struct move_probe {
+  static constexpr auto type_guid = e::guid::from_bytes({95, 41});
+  int get_number() const { return *payload; }
+  void set_number(int next) { *payload = next; }
   std::unique_ptr<int> payload;
 };
 bool move_instances() {
@@ -1034,8 +1037,9 @@ struct computed_owner {
     return e::error::success;
   }
   std::vector<int> get_numbers() const { return numbers; }
-  move_probe get_move() const { return {std::make_unique<int>(11)}; }
-  void set_move(const move_probe&) {}
+  int move_number = 11;
+  move_probe get_move() const { return {std::make_unique<int>(move_number)}; }
+  void set_move(const move_probe& next) { move_number = *next.payload; }
   void set_numbers(const std::vector<int>& next) { numbers = next; }
 };
 struct computed_envelope {
@@ -1074,7 +1078,136 @@ template <class T> concept temporary_borrow = requires(T value) { std::move(valu
 static_assert(!temporary_borrow<m::any>);
 static_assert(!temporary_borrow<const m::any>);
 
+struct copy_policy_owner {
+  static constexpr auto type_guid = e::guid::from_bytes({131, 35});
+  mutable int stored = 4;
+  int writes = 0;
+  int& stable() const { return stored; }
+  e::result<void> set(const int& value) {
+    if (value < 0)
+      return e::error::invalid_argument;
+    stored = value;
+    ++writes;
+    return {};
+  }
+};
+struct inline_probe {
+  static inline int live{};
+  int value;
+  explicit inline_probe(int x) : value(x) { ++live; }
+  inline_probe(const inline_probe& other) : inline_probe(other.value) {}
+  inline_probe(inline_probe&& other) noexcept : inline_probe(other.value) {}
+  ~inline_probe() { --live; }
+};
+// 即使对象很小，可能抛出的移动构造也不能用于 any 的 noexcept 迁移。
+struct throwing_probe {
+  static inline int live{};
+  explicit throwing_probe(bool fail) {
+    if (fail)
+      throw std::runtime_error{"构造失败"};
+    ++live;
+  }
+  throwing_probe(const throwing_probe&) : throwing_probe(true) {}
+  throwing_probe(throwing_probe&&) noexcept(false) : throwing_probe(true) {}
+  ~throwing_probe() { --live; }
+};
+template <class T>
+concept rvalue_castable = requires(T&& value) { std::move(value).template try_cast<int>(); };
+static_assert(!rvalue_castable<m::any> && !rvalue_castable<const m::any>);
+
+bool throwing_any(const m::registry_ref& registry) {
+  try {
+    (void)m::any::make<throwing_probe>(registry, true);
+    return false;
+  } catch (const std::runtime_error&) {
+  }
+  auto source = m::any::make<throwing_probe>(registry, false);
+  if (!source || throwing_probe::live != 1)
+    return false;
+  auto* address = source->try_cast<throwing_probe>();
+  auto moved = std::move(*source);
+  if (source->valid() || moved.try_cast<throwing_probe>() != address)
+    return false;
+  try {
+    (void)moved.clone();
+    return false;
+  } catch (const std::runtime_error&) {
+  }
+  if (throwing_probe::live != 1 || moved.try_cast<throwing_probe>() != address)
+    return false;
+  moved.reset();
+  return throwing_probe::live == 0;
+}
+bool complete_value_protocol() {
+  auto registry = m::create_registry();
+  using owner = copy_policy_owner;
+  if (m::registration::type<owner>(registry)
+          .name("copy_policy_owner")
+          .property<&owner::stable, &owner::set>(e::property_id{1}, "candidate",
+                                                 m::property_access::read_write,
+                                                 m::property_borrow::copy)
+          .property<&owner::stable, &owner::set>(e::property_id{2}, "stable",
+                                                 m::property_access::read_write,
+                                                 m::property_borrow::mutable_borrow)
+          .writeonly<int, &owner::set>(e::property_id{3}, "sink")
+          .commit()
+          .failed() ||
+      m::freeze(registry).failed())
+    return false;
+  owner host;
+  auto root = m::view(registry, host);
+  auto object = root.capability<m::cap::object>();
+  auto candidate = object->member("candidate");
+  auto stable = object->member("stable");
+  auto sink = object->member("sink");
+  if (!candidate || !stable || !sink || candidate->const_borrowable() || !stable->borrowable() ||
+      !sink->writable() || sink->readable() || sink->get().error() != e::error::unsupported)
+    return false;
+  if (sink->set(8).failed() || host.writes != 1 || !stable->try_borrow().try_cast<int>())
+    return false;
+  if (stable->set(9).failed() || host.writes != 2)
+    return false;
+  auto failed_edit = [](m::instance value) -> e::result<void> {
+    *value.try_cast<int>() = 17;
+    return e::error::invalid_argument;
+  };
+  if (candidate->modify_copy(failed_edit).ok() || host.stored != 9 ||
+      stable->modify(failed_edit).ok() || host.stored != 17)
+    return false;
+  auto info = root.type().capability<m::cap::object>().find_property("candidate");
+  auto independent = info.copy(root.as_const());
+  if (!independent || !independent->owns_value() || *independent->try_cast<int>() != 17 ||
+      info.try_borrow_const(root).valid() || info.borrowable<m::access_mode::read_write>())
+    return false;
+  auto separate = m::create_registry();
+  auto other = m::any::make<int>(separate, 18);
+  if (!other || candidate->set(other->try_borrow_const()) != e::error::invalid_argument)
+    return false;
+  {
+    auto value = m::any::make<inline_probe>(registry, 21);
+    if (!value || inline_probe::live != 1 || value->storage_kind() != m::any_storage_kind::owned)
+      return false;
+    auto old_address = reinterpret_cast<std::uintptr_t>(value->try_cast<inline_probe>());
+    auto moved = std::move(*value);
+    if (value->valid() || inline_probe::live != 1 ||
+        reinterpret_cast<std::uintptr_t>(moved.try_cast<inline_probe>()) == old_address ||
+        moved.try_cast<inline_probe>()->value != 21 || moved.try_cast<int>())
+      return false;
+    auto large =
+        m::any::generate<immovable_getter_value>(registry, [] { return immovable_getter_value{}; });
+    if (!large || !large->try_cast<immovable_getter_value>() ||
+        large->clone().error() != e::error::unsupported)
+      return false;
+    moved = std::move(*large);
+    if (inline_probe::live != 0 || large->valid())
+      return false;
+  }
+  return inline_probe::live == 0 && immovable_getter_value::live == 0 && throwing_any(registry);
+}
+
 bool native_any() {
+  if (!complete_value_protocol())
+    return false;
   auto registry = m::create_registry();
   if (m::registration::type<immovable_getter_value>(registry)
           .name("immovable_getter_value")
@@ -1136,9 +1269,12 @@ bool native_any() {
 
 bool computed_properties() {
   auto registry = m::create_registry();
-  if (m::registration::type<move_probe>(registry).name("move_probe").commit().failed())
-    return false;
-  if (m::registration::type<computed_record>(registry)
+  if (m::registration::type<move_probe>(registry)
+          .name("move_probe")
+          .property<&move_probe::get_number, &move_probe::set_number>(e::property_id{1}, "number")
+          .commit()
+          .failed() ||
+      m::registration::type<computed_record>(registry)
           .property<&computed_record::first>(e::property_id{1}, "first")
           .property<&computed_record::second>(e::property_id{2}, "second")
           .commit()
@@ -1163,8 +1299,8 @@ bool computed_properties() {
   auto field = root.capability<m::cap::object>()->member("data");
   auto move_only = root.capability<m::cap::object>()->member("move");
   const e::property_path move_path{e::property_id{3}, e::property_id{1}};
-  if (!move_only ||
-      m::write_path(root, move_path, e::value{std::int64_t{1}}) != e::error::unsupported)
+  if (!move_only || m::write_path(root, move_path, e::value{std::int64_t{1}}).failed() ||
+      owner.move_number != 1)
     return false;
   if (!field || field->try_borrow().type())
     return false;
@@ -1332,7 +1468,8 @@ int main() try {
     return 5;
   {
     auto writable_root = m::view(registry, source);
-    if (!entries[2].bind(root) || entries[2].bind(writable_root).error() != e::error::unsupported)
+    if (!entries[2].bind(root) ||
+        entries[2].bind(writable_root)->set(gneiss::value{true}) != e::error::unsupported)
       return 44;
   }
   auto config = root.template capability<m::cap::object>()->member("config");
@@ -1368,11 +1505,13 @@ int main() try {
       source.config.speed != 3 ||
       editable_speed->set(e::value{true}) != e::error::invalid_argument)
     return 12;
-  if (writable.template capability<m::cap::object>()->member("computed").error() !=
-      e::error::unsupported)
+  if (writable.template capability<m::cap::object>()
+          ->member("computed")
+          ->set(gneiss::value{true}) != e::error::unsupported)
     return 13;
-  if (writable.template capability<m::cap::object>()->member("readonly_config").error() !=
-      e::error::unsupported)
+  if (writable.template capability<m::cap::object>()
+          ->member("readonly_config")
+          ->set(gneiss::value{true}) != e::error::unsupported)
     return 28;
   auto computed = writable.as_const().template capability<m::cap::object>()->member("computed");
   if (!computed || std::get<float>(computed->read_value()->payload) != 6)

@@ -16,5 +16,6 @@ struct property_ops {
   void* (*borrow)(void*, void*){};
   error (*read_construct)(void*, const void*, void*){};
   error (*write)(void*, void*, const void*){};
+  bool allow_mutable_borrow{};
 };
 }

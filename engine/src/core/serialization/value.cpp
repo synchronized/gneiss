@@ -105,7 +105,7 @@ struct capture_state {
       data.elements.reserve(count);
       for (std::size_t i = 0; i < count; ++i) {
         detail::path_scope path{ctx, "/indices/" + std::to_string(i)};
-        auto child = view->at(i);
+        auto child = view->element(i);
         if (!child)
           return child.error();
         auto item = read(*child, depth + 1);
@@ -349,7 +349,7 @@ struct restore_state {
       }
       for (std::size_t i = 0; i < elements.size(); ++i) {
         detail::path_scope path{ctx, "/indices/" + std::to_string(i)};
-        auto child = view->at(i);
+        auto child = view->element(i);
         if (!child)
           return child.error();
         auto status = write(*child, elements[i], depth + 1);

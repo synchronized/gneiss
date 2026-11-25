@@ -21,9 +21,23 @@ struct probe_ops {
   constexpr bool valid() const noexcept { return read != nullptr; }
 };
 
+template <int I, class T> struct probe_traits {
+  static constexpr bool enabled = false;
+};
+template <class E, class A> struct probe_traits<1, std::vector<E, A>> {
+  using value_type = std::vector<E, A>;
+  static constexpr bool enabled = true;
+  static int read(const value_type& values) { return values.empty(); }
+};
+template <class T> struct multiple_traits {
+  using value_type = T;
+  static constexpr bool enabled = true;
+  static int read(const T& values) { return values.size() > 1; }
+};
 template <int I, class Config = int> struct probe_contract {
   using ops_type = probe_ops;
   using data_type = Config;
+  template <class T> using traits_type = probe_traits<I, T>;
   struct facade_type : m::cap::type_capability_base<probe_contract> {
     using m::cap::type_capability_base<probe_contract>::type_capability_base;
     const m::cap::binding<probe_contract>* binding = this->selected_binding();
@@ -76,24 +90,19 @@ using capability_test::second_module;
 template <class A> struct capability_modules<std::vector<capability_subject, A>> {
   using type = capability_list<first_module, second_module>;
 };
+template <int I, class Traits> struct capability_model<probe_contract<I>, Traits> {
+  inline static constexpr capability_test::probe_ops ops{
+      [](const void* p) {
+        return Traits::read(*static_cast<const typename Traits::value_type*>(p));
+      },
+      nullptr};
+};
 template <class E, class A> struct capability_models<first_module, std::vector<E, A>> {
-  struct empty_model {
-    using value_type = std::vector<E, A>;
-    inline static constexpr cap::binding<probe_contract<1>> binding{
-        {[](const void* p) -> int { return static_cast<const value_type*>(p)->empty(); }, nullptr},
-        1};
-  };
-  using type = capability_list<provides<probe_contract<1>, empty_model>>;
+  using type = capability_list<probe_contract<1>>;
 };
 template <class E, class A> struct capability_models<second_module, std::vector<E, A>> {
-  struct multiple_model {
-    using value_type = std::vector<E, A>;
-    inline static constexpr cap::binding<probe_contract<2>> binding{
-        {[](const void* p) -> int { return static_cast<const value_type*>(p)->size() > 1; },
-         nullptr},
-        2};
-  };
-  using type = capability_list<provides<probe_contract<2>, multiple_model>>;
+  using type = capability_list<
+      capability_binding<probe_contract<2>, capability_test::multiple_traits<std::vector<E, A>>>>;
 };
 
 template <> struct capability_modules<capability_subject> {

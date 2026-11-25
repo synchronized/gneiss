@@ -30,6 +30,31 @@ namespace m = e::meta;
     }                                                                                              \
   } while (false)
 
+struct projected_sequence {
+  std::array<int, 2> values{4, 7};
+};
+namespace gneiss::meta {
+template <> struct sequence_traits<projected_sequence> {
+  using element = int;
+  static constexpr bool enabled = true;
+  static std::size_t size(const projected_sequence& s) { return s.values.size(); }
+  static const int* at(const projected_sequence& s, std::size_t i) { return &s.values[i]; }
+};
+struct projected_tail : sequence_traits<projected_sequence> {
+  using value_type = projected_sequence;
+  static std::size_t size(const value_type&) { return 1; }
+  static const int* at(const value_type& s, std::size_t) { return &s.values.back(); }
+  static error set(value_type& s, std::size_t, int value) {
+    if (value < 0)
+      return error::invalid_argument;
+    s.values.back() = value;
+    return error::success;
+  }
+};
+template <> struct cap::static_capability_traits<projected_sequence> {
+  using type = cap::capability_list<cap::capability_binding<cap::sequence, projected_tail>>;
+};
+}
 struct numbers {
   std::vector<float> values{1, 2};
   bool fail_resize = false;
@@ -226,7 +251,7 @@ static int cross_module_capabilities() {
   CHECK(resolved.capability<probe_contract<1>>() && local.type().capability<probe_contract<2>>());
   auto empty = remote.capability<probe_contract<1>>().bind(local);
   auto multiple = remote.capability<probe_contract<2>>().bind(local);
-  CHECK(empty && multiple && empty->configuration() == 1 && multiple->configuration() == 2);
+  CHECK(empty && multiple);
   auto readonly = multiple->as_const();
   const auto empty_before = empty->get();
   const auto multiple_before = readonly.get();
@@ -284,6 +309,41 @@ static int configured_binding_lifetime() {
 }
 
 int main() {
+  auto plugins = m::create_registry();
+  CHECK(m::registration::extend_type<capability_subject>(plugins)
+            .capability<probe_contract<3>>(7)
+            .commit() == e::error::not_found);
+  CHECK(m::registration::type<capability_subject>(plugins)
+            .name("capability_subject")
+            .guid(capability_subject::type_guid)
+            .commit()
+            .ok());
+  CHECK(m::registration::extend_type<capability_subject>(plugins)
+            .capability<probe_contract<3>>(7)
+            .commit()
+            .ok());
+  auto conflicting = m::registration::extend_type<capability_subject>(plugins);
+  CHECK(conflicting.capability<probe_contract<5>>(9).capability<probe_contract<3>>(8).commit() ==
+        e::error::invalid_argument);
+  CHECK(conflicting.commit() == e::error::invalid_state);
+  CHECK(m::registration::extend_type<capability_subject>(plugins)
+            .capability<probe_contract<1>>()
+            .commit() == e::error::invalid_argument);
+  CHECK(m::registration::extend_type<capability_subject>(plugins)
+            .capability<probe_contract<6>>(probe_contract<6>::ops_type{}, 10)
+            .commit() == e::error::invalid_argument);
+  CHECK(m::registration::extend_type<capability_subject>(plugins)
+            .capability<probe_contract<6>>(capability_test::probe_model<6>::ops, 10)
+            .commit()
+            .ok());
+  CHECK(m::freeze(plugins).ok());
+  auto plugin_type = m::resolve<capability_subject>(plugins);
+  CHECK(plugin_type.capability<probe_contract<3>>().binding->data == 7);
+  CHECK(plugin_type.capability<probe_contract<6>>().binding->data == 10);
+  CHECK(!plugin_type.capability<probe_contract<5>>());
+  CHECK(m::registration::extend_type<capability_subject>(plugins)
+            .capability<probe_contract<5>>()
+            .commit() == e::error::invalid_state);
   CHECK(configured_binding_lifetime() == 0);
   auto native = m::resolve<capability_subject>({});
   CHECK(native.capability<probe_contract<1>>().binding->data == 1);
@@ -291,6 +351,14 @@ int main() {
   CHECK(!native.capability<probe_contract<3>>().binding);
   CHECK(native.capability<probe_contract<4>>().binding->data == 4);
   CHECK(cross_module_capabilities() == 0);
+  projected_sequence projected;
+  auto tail = m::view(std::as_const(projected)).as_sequence();
+  CHECK(tail && tail->size() == 1 && *tail->at(0)->try_cast<int>() == 7);
+  CHECK(!m::detail::ops_of<projected_sequence>().query_static_capability);
+  auto element = m::view(projected).as_sequence()->element(0);
+  CHECK(element && !element->borrowable() && element->const_borrowable());
+  CHECK(element->set(-1) == e::error::invalid_argument && projected.values.back() == 7);
+  CHECK(element->set(11).ok() && projected.values.back() == 11);
 
   auto configured = m::create_registry();
   constexpr auto subject_guid = capability_subject::type_guid;

@@ -35,6 +35,8 @@ struct property_record;
 /** 注册时约束内存读写；消费侧查询实际 capabilities。 */
 enum class property_access : std::uint8_t { read_write, read_only };
 // NOLINTNEXTLINE(performance-enum-size): 保留完整 ABI 标志位。
+/** 属性读取与直接借用策略。可写借用可显式绕过访问器 setter。 */
+enum class property_borrow : std::uint8_t { automatic, copy, const_borrow, mutable_borrow };
 enum class property_capabilities : std::uint32_t { none = 0, readable = 1, writable = 2 };
 template <typename T>
 concept property_flag_type = std::same_as<T, property_capabilities>;
@@ -64,6 +66,7 @@ using instance = basic_instance<access_mode::read_write>;
 template <access_mode Access> class basic_value_ref;
 using const_value_ref = basic_value_ref<access_mode::read_only>;
 using value_ref = basic_value_ref<access_mode::read_write>;
+class any;
 class property_range;
 /** 冻结属性句柄；保活注册表，不持有被访问对象。 */
 class property final {
@@ -82,6 +85,25 @@ public:
   [[nodiscard]] GNEISS_META_API meta::type declaring_type() const noexcept;
   [[nodiscard]] GNEISS_META_API meta::type type() const;
   [[nodiscard]] GNEISS_META_API property_capabilities capabilities() const noexcept;
+  [[nodiscard]] bool readable() const noexcept {
+    return has_flags(capabilities(), property_capabilities::readable);
+  }
+  [[nodiscard]] bool writable() const noexcept {
+    return has_flags(capabilities(), property_capabilities::writable);
+  }
+  template <access_mode Access> [[nodiscard]] bool borrowable() const noexcept {
+    return supports_borrow(Access);
+  }
+  [[nodiscard]] bool const_borrowable() const noexcept {
+    return supports_borrow(access_mode::read_only);
+  }
+  [[nodiscard]] GNEISS_META_API result<any> get(const const_instance&) const;
+  [[nodiscard]] GNEISS_META_API result<any> copy(const const_instance&) const;
+  [[nodiscard]] GNEISS_META_API error set(const instance&, const const_instance&) const;
+  template <access_mode Access>
+  [[nodiscard]] GNEISS_META_API basic_instance<Access>
+  try_borrow(const basic_instance<Access>&) const;
+  [[nodiscard]] GNEISS_META_API const_instance try_borrow_const(const const_instance&) const;
   /** 绑定宿主上的逻辑位置。宿主必须属于同一注册表，继承字段按原规则调整地址。 */
   [[nodiscard]] GNEISS_META_API result<const_value_ref> bind(const const_instance&) const;
   [[nodiscard]] GNEISS_META_API result<value_ref> bind(const instance&) const;
@@ -93,6 +115,7 @@ private:
   friend class property_range;
   friend class cap::object;
   template <access_mode> friend class basic_object_view;
+  [[nodiscard]] GNEISS_META_API bool supports_borrow(access_mode) const noexcept;
   [[nodiscard]] GNEISS_META_API const property_ops* binding() const noexcept;
   property(registry_ref registry, const detail::property_record* record)
       : registry_(std::move(registry)), record_(record) {}

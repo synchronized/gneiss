@@ -9,16 +9,22 @@
 #include <utility>
 
 namespace gneiss::meta {
-any::any(any&& other) noexcept
-    : type_(std::exchange(other.type_, {})), address_(std::exchange(other.address_, nullptr)),
-      mode_(std::exchange(other.mode_, mode::empty)) {}
-
+void any::take(any& other) noexcept {
+  type_ = std::exchange(other.type_, {});
+  mode_ = std::exchange(other.mode_, mode::empty);
+  if (mode_ == mode::inline_owned) {
+    type_.access_->relocate_nothrow(buffer_, other.buffer_);
+    address_ = buffer_;
+    other.address_ = nullptr;
+  } else {
+    address_ = std::exchange(other.address_, nullptr);
+  }
+}
+any::any(any&& other) noexcept { take(other); }
 any& any::operator=(any&& other) noexcept {
   if (this != &other) {
     reset();
-    type_ = std::exchange(other.type_, {});
-    address_ = std::exchange(other.address_, nullptr);
-    mode_ = std::exchange(other.mode_, mode::empty);
+    take(other);
   }
   return *this;
 }
@@ -43,22 +49,36 @@ result<any> any::materialize(const const_value_ref& source, const const_instance
   const auto* ops = source.type_.access_;
   if (!ops || !ops->size || !ops->alignment || !ops->destroy)
     return error::unsupported;
-  if (borrowed.data_ ? !ops->copy_construct : !source.binding_ || !source.binding_->read_construct)
+  if (borrowed.data_ ? !ops->copy_construct : !source.readable())
     return error::unsupported;
 
+  return construct(source.type_, [&](void* dst) {
+    if (!borrowed.data_)
+      return source.read_construct(dst);
+    ops->copy_construct(dst, borrowed.data_);
+    return error::success;
+  });
+}
+
+result<any> any::construct(meta::type type, void* context, error (*initialize)(void*, void*)) {
+  const auto* ops = type.access_;
+  if (!ops || !ops->size || !ops->alignment || !ops->destroy)
+    return error::unsupported;
+  any result;
   const auto alignment = std::align_val_t{ops->alignment};
   auto release = [alignment](void* data) noexcept { ::operator delete(data, alignment); };
-  std::unique_ptr<void, decltype(release)> storage{::operator new(ops->size, alignment), release};
-  if (borrowed.data_)
-    ops->copy_construct(storage.get(), borrowed.data_);
-  else {
-    const auto status =
-        source.binding_->read_construct(source.binding_->state, source.address_, storage.get());
-    if (status.failed())
-      return status;
-  }
-
-  return any{source.type_, storage.release(), mode::heap_owned};
+  const bool local = ops->size <= sizeof(result.buffer_) &&
+                     ops->alignment <= alignof(std::max_align_t) && ops->relocate_nothrow;
+  std::unique_ptr<void, decltype(release)> storage{
+      local ? nullptr : ::operator new(ops->size, alignment), release};
+  void* dst = local ? result.buffer_ : storage.get();
+  const auto status = initialize(context, dst);
+  if (status.failed())
+    return status;
+  result.type_ = std::move(type);
+  result.address_ = local ? dst : storage.release();
+  result.mode_ = local ? mode::inline_owned : mode::heap_owned;
+  return result;
 }
 
 result<any> any::clone() const { return materialize(try_borrow_const()); }
@@ -74,7 +94,8 @@ void any::reset() noexcept {
     const auto* ops = type_.access_;
     auto* data = const_cast<void*>(address_);
     ops->destroy(data);
-    ::operator delete(data, std::align_val_t{ops->alignment});
+    if (mode_ == mode::heap_owned)
+      ::operator delete(data, std::align_val_t{ops->alignment});
   }
   type_ = {};
   address_ = nullptr;

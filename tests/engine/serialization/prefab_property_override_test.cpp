@@ -32,6 +32,12 @@ bool prefab_asset_snapshot() {
   constexpr std::string_view uri = "asset://prefab/source.gneiss";
   ref<const prefab> resource{detail::scene_asset_access::make<prefab>(
       {.source = {}, .uri = std::string(uri)}, make_ref<const prefab_description>())};
+  const meta::registry_ref native{};
+  const auto slot = meta::resolve<ref<const prefab>>(native).capability<meta::cap::reference>();
+  auto bound = meta::view(native, std::as_const(resource)).as_reference();
+  if (!slot || slot.element_type() != meta::resolve<prefab>(native) || !bound ||
+      bound->owner().get() != resource.get())
+    return false;
   const auto type = meta::resolve<prefab>();
   if (!type.capability<serialization::reference_snapshot>())
     return false;

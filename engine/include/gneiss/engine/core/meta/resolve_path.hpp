@@ -43,7 +43,9 @@ result<basic_value_ref<Access>> resolve_step(const basic_instance<Access>& root,
   const auto* id = std::get_if<guid>(&step);
   if (!id && persistent && !root.type().template capability<cap::sequence>().is_fixed_size())
     return error::unsupported;
-  auto next = id ? sequence->find(*id) : sequence->at(std::get<std::size_t>(step));
+  if (!id)
+    return sequence->element(std::get<std::size_t>(step));
+  auto next = sequence->find(*id);
   return next ? result<location>{location::from_instance(std::move(*next))}
               : result<location>{next.error()};
 }

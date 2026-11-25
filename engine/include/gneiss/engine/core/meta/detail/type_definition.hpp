@@ -33,6 +33,8 @@ struct type_record;
 class type {
 public:
   type() = default;
+  type(const type&) = default;
+  type& operator=(const type&) = default;
   /** 借用冻结扩展元数据；缺少此类扩展返回 nullptr。 */
   template <class T> [[nodiscard]] const T* extension() const noexcept {
     return static_cast<const T*>(extension(runtime_type_of<T>()));
@@ -50,12 +52,14 @@ public:
   [[nodiscard]] GNEISS_META_API std::string_view name() const noexcept;
   /** 未登记版本的类型返回零。 */
   [[nodiscard]] GNEISS_META_API std::uint32_t schema_version() const noexcept;
+  [[nodiscard]] const registry_ref& registry() const noexcept { return registry_; }
   /** 查询静态能力；不支持时返回空 capability，不要求已有对象或已注册字段。 */
   template <class Capability> [[nodiscard]] auto capability() const {
-    if constexpr (cap::contract<Capability>)
-      return typename Capability::facade_type{*this};
+    using C = std::remove_cvref_t<Capability>;
+    if constexpr (cap::contract<C>)
+      return typename C::facade_type{*this};
     else
-      return Capability{*this};
+      return C{*this};
   }
 
   /** 同注册表内按类型身份比较；跨表比较身份时显式使用 id/guid。 */

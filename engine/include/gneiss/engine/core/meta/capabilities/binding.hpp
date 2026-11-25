@@ -4,9 +4,12 @@
 
 #include <gneiss/engine/core/base/type_id.hpp>
 
+#include <concepts>
 #include <type_traits>
 
 namespace gneiss::meta::cap {
+class sequence;
+class representation;
 /** 能力身份由 Contract 确定，多个能力可以共享同一操作表布局。 */
 template <class C>
 concept contract = requires {
@@ -29,7 +32,28 @@ template <contract C> struct binding {
   typename binding_detail::binding_data<C>::type data{};
 };
 
-template <class C, class T> struct model;
+template <class Ops>
+concept capability_ops = requires(const Ops& ops) {
+  { ops.valid() } noexcept -> std::same_as<bool>;
+};
+template <class C> [[nodiscard]] type_id capability_id() noexcept {
+  return runtime_type_of<std::remove_cvref_t<C>>();
+}
+template <class C, class Traits> struct capability_model;
+template <class C, class T> using default_traits_t = typename C::template traits_type<T>;
+/** 显式选择领域 Traits，类型所有者和模块可独立选择适配。 */
+template <class C, class Traits> struct capability_binding {};
+namespace binding_detail {
+template <class C, class T, class Traits> struct traits_model {
+  static_assert(Traits::enabled, "Explicit capability traits must be enabled");
+  static_assert(std::is_same_v<typename Traits::value_type, T>, "Capability traits type mismatch");
+  using value_type = T;
+  inline static constexpr auto ops = capability_model<C, Traits>::ops;
+};
+}
+template <class C, class T>
+struct model : binding_detail::traits_model<C, T, default_traits_t<C, T>> {};
+
 template <class... Entries> struct capability_list {};
 template <class C, class Model> struct provides {
   using capability = C;
@@ -65,13 +89,63 @@ auto models_for(capability_list<Modules...>) ->
     typename concat<typename static_capability_traits<T>::type,
                     typename capability_models<Modules, T>::type...>::type;
 
+template <class T, class C> struct entry_for {
+  using type = provides<C, model<C, T>>;
+};
+template <class T, class C, class M> struct entry_for<T, provides<C, M>> {
+  using type = provides<C, M>;
+};
+template <class T, class C, class Traits> struct entry_for<T, capability_binding<C, Traits>> {
+  using type = provides<C, traits_model<C, T, Traits>>;
+};
+template <class T, class... E>
+auto normalize(capability_list<E...>) -> capability_list<typename entry_for<T, E>::type...>;
+
+template <class C, class M> inline constexpr binding<C> default_binding{M::ops, {}};
+template <class C, class M> constexpr const binding<C>& static_binding() {
+  if constexpr (requires { M::binding; }) {
+    static_assert(std::is_same_v<decltype((M::binding)), const binding<C>&>);
+    return M::binding;
+  } else
+    return default_binding<C, M>;
+}
+
+template <class T>
+using declared_entries = decltype(models_for<T>(typename capability_modules<T>::type{}));
+
+template <class C, class Default, class Entry> struct builtin_entry {
+  using type = Default;
+};
+template <class C, class Default, class Traits>
+struct builtin_entry<C, Default, capability_binding<C, Traits>> {
+  using type = Traits;
+};
+template <class C, class Default, class M> struct builtin_entry<C, Default, provides<C, M>> {
+  using type = typename M::traits_type;
+};
+template <class C, class Default>
+auto builtin_traits(capability_list<>) -> std::type_identity<Default>;
+template <class C, class Default, class First, class... Rest>
+constexpr auto builtin_traits(capability_list<First, Rest...>) {
+  using next = typename builtin_entry<C, Default, First>::type;
+  return decltype(builtin_traits<C, next>(capability_list<Rest...>{})){};
+}
+template <class T, class C, class Default>
+using builtin_traits_t = typename decltype(builtin_traits<C, Default>(declared_entries<T>{}))::type;
+
+template <class E>
+using custom_entry = std::conditional_t<std::is_same_v<typename E::capability, sequence> ||
+                                            std::is_same_v<typename E::capability, representation>,
+                                        capability_list<>, capability_list<E>>;
+
 template <class T, class Entry> const void* query_binding(gneiss::type_id id) noexcept {
   using C = typename Entry::capability;
   using Model = typename Entry::model;
   static_assert(std::is_same_v<typename Model::value_type, T>);
-  static_assert(std::is_same_v<decltype((Model::binding)), const binding<C>&>);
-  static_assert(Model::binding.ops.valid());
-  return id == runtime_type_of<C>() ? &Model::binding : nullptr;
+  static_assert(capability_ops<typename C::ops_type>);
+  constexpr auto& selected = static_binding<C, Model>();
+  static_assert(selected.ops.valid());
+  return id == capability_id<C>() ? &selected : nullptr;
 }
 
 template <class T, class... Entries>
@@ -84,11 +158,13 @@ const void* query_list(gneiss::type_id id, capability_list<Entries...>) noexcept
 template <class C, class... Entries>
 inline constexpr int count = (0 + ... + int(std::is_same_v<C, typename Entries::capability>));
 
+template <class C, class... E> constexpr bool declares(capability_list<E...>) noexcept {
+  return count<C, E...> != 0;
+}
+
 using query_function = const void* (*)(gneiss::type_id) noexcept;
 template <class T, class... Entries>
-constexpr query_function make_query(capability_list<Entries...>) noexcept {
-  static_assert(((count<typename Entries::capability, Entries...> == 1) && ...),
-                "Duplicate static capability contract");
+constexpr query_function custom_query(capability_list<Entries...>) noexcept {
   if constexpr (sizeof...(Entries) == 0)
     return nullptr;
   else
@@ -97,8 +173,14 @@ constexpr query_function make_query(capability_list<Entries...>) noexcept {
     };
 }
 
+template <class T, class... Entries>
+constexpr query_function make_query(capability_list<Entries...>) {
+  static_assert(((count<typename Entries::capability, Entries...> == 1) && ...),
+                "Duplicate static capability contract");
+  return custom_query<T>(typename concat<custom_entry<Entries>...>::type{});
+}
 template <class T>
 inline constexpr query_function query_for =
-    make_query<T>(decltype(models_for<T>(typename capability_modules<T>::type{})){});
+    binding_detail::make_query<T>(decltype(binding_detail::normalize<T>(declared_entries<T>{})){});
 }
 }

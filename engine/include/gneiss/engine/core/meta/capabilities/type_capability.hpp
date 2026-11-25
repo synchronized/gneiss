@@ -24,8 +24,10 @@ public:
   type_capability_view_base() = default;
   type_capability_view_base(const type_capability_view_base&) = default;
   type_capability_view_base& operator=(const type_capability_view_base&) = default;
-  [[nodiscard]] explicit operator bool() const noexcept { return binding_ != nullptr; }
+  [[nodiscard]] bool valid() const noexcept { return binding_ != nullptr; }
+  [[nodiscard]] explicit operator bool() const noexcept { return valid(); }
   [[nodiscard]] meta::type type() const noexcept { return source_.type(); }
+  [[nodiscard]] basic_instance<Access> get_instance() const noexcept { return source_; }
   /** 降级为同一绑定的只读视图，沿用其配置与对象寿命。 */
   [[nodiscard]] auto as_const() const {
     using readonly_base = type_capability_view_base<C, access_mode::read_only>;
@@ -36,6 +38,9 @@ public:
 protected:
   [[nodiscard]] const basic_instance<Access>& source() const noexcept { return source_; }
   [[nodiscard]] const binding<C>* selected_binding() const noexcept { return binding_; }
+  [[nodiscard]] const typename C::ops_type* ops() const noexcept {
+    return binding_ ? &binding_->ops : nullptr;
+  }
   /** 借用与实例相同寿命的对象地址。 */
   [[nodiscard]] auto data() const noexcept { return capability_access::data(source_); }
 };
@@ -46,17 +51,21 @@ template <contract C> class type_capability_base {
   const binding<C>* binding_{};
 
 public:
+  using capability_type = C;
+  using ops_type = typename C::ops_type;
   type_capability_base() = default;
   explicit type_capability_base(meta::type type)
       : type_(std::move(type)), binding_(capability_access::find<C>(type_)) {}
   type_capability_base(const type_capability_base&) = default;
   type_capability_base& operator=(const type_capability_base&) = default;
-  [[nodiscard]] explicit operator bool() const noexcept { return binding_ != nullptr; }
-  [[nodiscard]] meta::type type() const noexcept { return type_; }
+  [[nodiscard]] bool valid() const noexcept { return binding_ != nullptr; }
+  [[nodiscard]] explicit operator bool() const noexcept { return valid(); }
+  [[nodiscard]] meta::type type() const noexcept { return valid() ? type_ : meta::type{}; }
 
   template <access_mode Access, class Contract = C>
     requires std::is_same_v<Contract, C> &&
-             requires { typename Contract::template view_type<Access>; }
+             requires { typename Contract::template view_type<Access>; } &&
+             (!std::is_void_v<typename Contract::template view_type<Access>>)
   [[nodiscard]] auto bind(const basic_instance<Access>& source) const
       -> result<typename Contract::template view_type<Access>> {
     if (!source.type())
@@ -70,6 +79,10 @@ public:
   }
 
 protected:
+  [[nodiscard]] const registry_ref& registry() const noexcept { return type_.registry(); }
   [[nodiscard]] const binding<C>* selected_binding() const noexcept { return binding_; }
+  [[nodiscard]] const typename C::ops_type* ops() const noexcept {
+    return binding_ ? &binding_->ops : nullptr;
+  }
 };
 }

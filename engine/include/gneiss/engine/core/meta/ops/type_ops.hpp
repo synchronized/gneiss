@@ -32,6 +32,7 @@ struct type_ops {
   std::size_t size{};
   std::size_t alignment{};
   void (*destroy)(void*) noexcept {};
+  void (*relocate_nothrow)(void*, void*) noexcept {};
   void (*default_construct)(void*){};
   void (*copy_construct)(void*, const void*){};
   void (*move_assign)(void*, void*){};
@@ -111,7 +112,23 @@ error visit_type_leaves(const type_ops& access, const F& check, std::size_t dept
 }
 
 template <class T> const type_ops& ops_of() {
-  static_assert(int(sequence_traits<T>::enabled) + int(associative_traits<T>::enabled) +
+  using sequence_adapter =
+      cap::binding_detail::builtin_traits_t<T, cap::sequence, sequence_traits<T>>;
+  using representation_adapter =
+      cap::binding_detail::builtin_traits_t<T, cap::representation, representation_traits<T>>;
+  using entries =
+      decltype(cap::binding_detail::normalize<T>(cap::binding_detail::declared_entries<T>{}));
+  static_assert(!cap::binding_detail::declares<cap::sequence>(entries{}) ||
+                sequence_adapter::enabled);
+  static_assert(!cap::binding_detail::declares<cap::representation>(entries{}) ||
+                representation_adapter::enabled);
+  if constexpr (!std::is_same_v<sequence_adapter, sequence_traits<T>>)
+    static_assert(sequence_adapter::enabled &&
+                  std::is_same_v<T, typename sequence_adapter::value_type>);
+  if constexpr (!std::is_same_v<representation_adapter, representation_traits<T>>)
+    static_assert(representation_adapter::enabled &&
+                  std::is_same_v<T, typename representation_adapter::value_type>);
+  static_assert(int(sequence_adapter::enabled) + int(associative_traits<T>::enabled) +
                         int(optional_traits<T>::enabled) + int(reference_traits<T>::enabled) +
                         int(variant_traits<T>::enabled) <=
                     1,
@@ -125,6 +142,12 @@ template <class T> const type_ops& ops_of() {
       ops.size = sizeof(T);
       ops.alignment = alignof(T);
       ops.destroy = [](void* p) noexcept { std::destroy_at(static_cast<T*>(p)); };
+      if constexpr (std::is_nothrow_move_constructible_v<T> && std::is_nothrow_destructible_v<T>)
+        ops.relocate_nothrow = [](void* dst, void* src) noexcept {
+          auto* object = static_cast<T*>(src);
+          std::construct_at(static_cast<T*>(dst), std::move(*object));
+          std::destroy_at(object);
+        };
       if constexpr (std::is_default_constructible_v<T>)
         ops.default_construct = [](void* p) { std::construct_at(static_cast<T*>(p)); };
       if constexpr (std::is_copy_constructible_v<T>)
@@ -134,8 +157,8 @@ template <class T> const type_ops& ops_of() {
     }
     ops.guid = type_identity<scalar_storage<T>>::guid();
     ops.enumeration = std::is_enum_v<T>;
-    if constexpr (representation_traits<T>::enabled)
-      ops.representation = &representation_ops_of<T>();
+    if constexpr (representation_adapter::enabled)
+      ops.representation = &representation_ops_of<T, representation_adapter>();
     if constexpr (value_traits<T>::enabled)
       ops.values = &value_ops_of<T>();
     if constexpr (std::is_copy_assignable_v<T>)
@@ -150,8 +173,8 @@ template <class T> const type_ops& ops_of() {
       ops.category = &scalar_ops_of<T>();
     else if constexpr (variant_traits<T>::enabled)
       ops.category = &variant_ops_of<T>();
-    else if constexpr (sequence_traits<T>::enabled)
-      ops.category = &sequence_ops_of<T>();
+    else if constexpr (sequence_adapter::enabled)
+      ops.category = &sequence_ops_of<T, sequence_adapter>();
     else if constexpr (associative_traits<T>::enabled)
       ops.category = &associative_ops_of<T>();
     else if constexpr (optional_traits<T>::enabled)

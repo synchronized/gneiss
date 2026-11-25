@@ -3,14 +3,16 @@
 #include <cstdio>
 #include <future>
 #include <gneiss/engine/core/meta/capabilities/object.hpp>
-#include <gneiss/engine/core/meta/value_ref.hpp>
 #include <gneiss/engine/core/meta/instance.hpp>
 #include <gneiss/engine/core/meta/registration.hpp>
+#include <gneiss/engine/core/meta/resolve.hpp>
+#include <gneiss/engine/core/meta/resolve_path.hpp>
+#include <gneiss/engine/core/meta/value_ref.hpp>
 #include <gneiss/engine/core/serialization/json.hpp>
 #include <gneiss/engine/core/serialization/policy.hpp>
 #include <gneiss/engine/core/serialization/serialization.hpp>
+#include <gneiss/engine/core/serialization/value.hpp>
 #include <limits>
-#include <gneiss/engine/core/meta/resolve.hpp>
 namespace e = gneiss;
 namespace m = e::meta;
 #define CHECK(expression)                                                                          \
@@ -141,6 +143,35 @@ int main() try {
              .commit()
              .ok()));
   CHECK(m::freeze(r).ok());
+  std::vector<bool> bits{false, true};
+  auto bit_root = m::view(r, bits);
+  auto bit_sequence = bit_root.as_sequence();
+  CHECK(bit_sequence && bit_sequence->at(0).error() == e::error::unsupported);
+  auto bit = bit_sequence->element(1);
+  CHECK(bit && !bit->try_borrow().type() && !bit->try_borrow_const().type());
+  auto snapshot = bit->get();
+  CHECK(snapshot && snapshot->owns_value() && bit->set(false).ok() && !bits[1]);
+  CHECK(*snapshot->try_borrow_const().read_value() == e::value{true});
+  const e::property_path bit_path{std::size_t{0}};
+  CHECK(m::write_path(bit_root, bit_path, e::value{true}).ok());
+  CHECK(*m::read_path(bit_root.as_const(), bit_path) == e::value{true});
+  const e::serialization::write_context bit_write{r};
+  const e::serialization::read_context bit_read{r};
+  auto encoded_bits = e::serialization::json::encode_bytes(bit_write, bits);
+  CHECK(encoded_bits);
+  auto decoded_bits = e::serialization::json::decode<std::vector<bool>>(bit_read, *encoded_bits);
+  CHECK(decoded_bits && *decoded_bits == bits);
+  auto bit_data = e::serialization::capture_value(bit_write, bits);
+  CHECK(bit_data);
+  auto restored_bits = e::serialization::restore_value<std::vector<bool>>(bit_read, *bit_data);
+  CHECK(restored_bits && *restored_bits == bits);
+  bits.clear();
+  CHECK(bit->get().error() == e::error::not_found && bit->set(true) == e::error::not_found);
+  std::vector<int> relocated{1};
+  auto indexed = m::view(r, relocated).as_sequence()->element(0);
+  CHECK(indexed && indexed->try_borrow().type());
+  relocated.reserve(relocated.capacity() + 1);
+  CHECK(indexed->set(2).ok() && relocated.front() == 2);
   optional_description optional;
   auto optional_root = m::view(r, optional);
   CHECK(optional_root.template capability<gneiss::meta::cap::object>()
@@ -219,8 +250,9 @@ int main() try {
             ->set(e::value{5.0F})
             .ok());
   CHECK(source.items[1].speed == 5);
-  CHECK(root.template capability<gneiss::meta::cap::object>()->member("readonly").error() ==
-        e::error::unsupported);
+  CHECK(root.template capability<gneiss::meta::cap::object>()
+            ->member("readonly")
+            ->set(gneiss::value{true}) == e::error::unsupported);
   auto readonly = root.as_const()
                       .template capability<gneiss::meta::cap::object>()
                       ->member("readonly")

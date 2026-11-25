@@ -14,6 +14,7 @@ template <class T> struct representation_traits {
   static constexpr bool enabled = false;
 };
 template <> struct representation_traits<guid> {
+  using value_type = guid;
   static constexpr bool enabled = true;
   using representation_type = std::optional<std::string>;
   static representation_type encode(const guid& input) {
@@ -30,6 +31,7 @@ template <> struct representation_traits<guid> {
 };
 namespace detail {
 template <class T> struct math_representation {
+  using value_type = T;
   static constexpr bool enabled = true;
   using representation_type =
       std::array<float, decltype(math::components(std::declval<T&>()))::extent>;
@@ -79,8 +81,8 @@ error visit_representation(Output& output, const Visitor& visit) {
   }
 }
 
-template <class T> const representation_ops& representation_ops_of() {
-  using A = representation_traits<T>;
+template <class T, class A = representation_traits<T>>
+const representation_ops& representation_ops_of() {
   using R = typename A::representation_type;
   static_assert(!std::is_same_v<T, R>, "Representation must differ from its source");
   static const representation_ops ops = [] {

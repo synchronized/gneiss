@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Gneiss contributors
 #pragma once
 
-#include <gneiss/engine/core/base/error.hpp>
 #include <gneiss/engine/core/base/guid.hpp>
+#include <gneiss/engine/core/base/result.hpp>
 #include <gneiss/engine/core/meta/ops/ops_fwd.hpp>
 
 #include <array>
@@ -16,7 +16,7 @@
 #include <vector>
 
 namespace gneiss::meta {
-/** 专门化以适配自定义序列；size/只读 at 必需，可写 at 重载及 resize/max_size/replace
+/** 专门化以适配自定义序列；size 和只读 at 或按值 get 必需，可写 at、set 及 resize/max_size/replace
  * 可选。元素地址仅借用。 replace(T&, const vector<element>&) 返回
  * error，负责整组校验，失败保持原集合。 */
 template <class T> struct sequence_traits {
@@ -40,12 +40,22 @@ template <class T> struct indexed_sequence_traits {
 };
 template <class E, class A>
 struct sequence_traits<std::vector<E, A>> : indexed_sequence_traits<std::vector<E, A>> {
-  static_assert(!std::is_same_v<E, bool>, "Proxy references are not supported");
   static void resize(std::vector<E, A>& v, std::size_t n)
     requires std::is_default_constructible_v<E>
   {
     v.resize(n);
   }
+};
+/** 位元素按索引取值和赋值，读取产生独立的 bool。 */
+template <class A> struct sequence_traits<std::vector<bool, A>> {
+  using sequence = std::vector<bool, A>;
+  using element = bool;
+  static constexpr bool enabled = true;
+  static std::size_t size(const sequence& values) { return values.size(); }
+  static std::size_t max_size(const sequence& values) { return values.max_size(); }
+  static void resize(sequence& values, std::size_t size) { values.resize(size); }
+  static bool get(const sequence& values, std::size_t index) { return values[index]; }
+  static void set(sequence& values, std::size_t index, bool value) { values[index] = value; }
 };
 template <class E, std::size_t N>
 struct sequence_traits<std::array<E, N>> : indexed_sequence_traits<std::array<E, N>> {
@@ -54,25 +64,47 @@ struct sequence_traits<std::array<E, N>> : indexed_sequence_traits<std::array<E,
 struct sequence_ops {
   const type_ops& (*element)();
   std::size_t (*size)(const void*);
-  const void* (*const_at)(const void*, std::size_t);
+  const void* (*const_at)(const void*, std::size_t){};
   void* (*at)(void*, std::size_t){};
   void (*resize)(void*, std::size_t){};
   std::size_t (*max_size)(const void*){};
   bool fixed_size = false;
   guid (*identity)(const void*, std::size_t){};
+  void (*read_construct)(const void*, std::size_t, void*){};
+  error (*write)(void*, std::size_t, const void*){};
   error (*replace)(void*, const std::function<error(void*, const type_ops&)>&){};
 };
 namespace detail {
-template <class T> const sequence_ops& sequence_ops_of() {
-  using traits = sequence_traits<T>;
+template <class T, class traits = sequence_traits<T>> const sequence_ops& sequence_ops_of() {
   using E = typename traits::element;
-  static_assert(std::same_as<decltype(traits::at(std::declval<const T&>(), 0)), const E*>);
   static const sequence_ops table = [] {
-    sequence_ops ops{&ops_of<E>,
-                     [](const void* p) { return traits::size(*static_cast<const T*>(p)); },
-                     [](const void* p, std::size_t i) -> const void* {
-                       return traits::at(*static_cast<const T*>(p), i);
-                     }};
+    sequence_ops ops{};
+    ops.element = &ops_of<E>;
+    ops.size = [](const void* p) { return traits::size(*static_cast<const T*>(p)); };
+    if constexpr (requires(const T& v) {
+                    { traits::at(v, 0) } -> std::same_as<const E*>;
+                  })
+      ops.const_at = [](const void* p, std::size_t i) -> const void* {
+        return traits::at(*static_cast<const T*>(p), i);
+      };
+    else {
+      static_assert(std::same_as<decltype(traits::get(std::declval<const T&>(), 0)), E>);
+      ops.read_construct = [](const void* p, std::size_t i, void* dst) {
+        ::new (dst) E(traits::get(*static_cast<const T*>(p), i));
+      };
+    }
+    if constexpr (requires(T& v, const E& value) { traits::set(v, 0, value); })
+      ops.write = [](void* p, std::size_t i, const void* src) {
+        auto& sequence = *static_cast<T*>(p);
+        const auto& value = *static_cast<const E*>(src);
+        if constexpr (std::is_void_v<decltype(traits::set(sequence, i, value))>) {
+          traits::set(sequence, i, value);
+          return error::success;
+        } else {
+          result<void> status = traits::set(sequence, i, value);
+          return status ? error::success : status.error();
+        }
+      };
     if constexpr (requires(T& v) {
                     { traits::at(v, 0) } -> std::same_as<E*>;
                   })

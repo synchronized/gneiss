@@ -7,20 +7,19 @@
 
 | C++ 类型 | kind / 访问入口 | JSON |
 | --- | --- | --- |
-| `std::vector<T>`（排除 bool）和 `std::array<T, N>` | sequence / as_sequence() | 数组 |
+| `std::vector<T>`和 `std::array<T, N>` | sequence / as_sequence() | 数组 |
 | `std::map<std::string, T>`、`std::unordered_map<std::string, T>` | associative / as_associative() | 对象 |
 
 元素可递归组合为标量、已注册对象或上述容器。std::optional<T> 的规则见[可选值反射](reflection.md#可选值反射)。
 读取元素不要求默认构造；vector 扩容、map 插入默认值才要求此能力。
-自动成员绑定仍要求成员可移动赋值。vector<bool>、set、非字符串键及返回临时容器的 getter
-不在内置支持范围。自定义序列/映射可使用下述 traits 适配；根 from 也可直接借用容器。
+按值返回容器的 getter 可通过绑定位置的 get() 取得拥有值。位序列用 element(index) 读写；set 与非字符串键需另行适配。原生容器也可直接通过 meta::view 借用。
 
 成员 `property::type().kind()` 提供结构类别；`scalar_kind()` 提供标量类别，容器为 invalid。
 `object_type` 对借用成员记录实际 C++ 类型 ID。容器没有人为生成的稳定 GUID；
 冻结时沿元素操作表检查对象叶子的 GUID 与运行期 ID，漏注册返回 not_found。
 递归对象（如 vector<Node>）只检查叶子身份，不在冻结阶段展开无限对象树。
 
-const_sequence_view 与 const_associative_view 的只读和可写版本都支持 size；顺序视图通过 at(index) 返回元素实例，越界返回 not_found。
+const_sequence_view 与 const_associative_view 的只读和可写版本都支持 size；顺序视图通过 element(index) 返回逻辑位置，at(index) 可借用有地址的元素。两个入口越界均返回 not_found。
 序列和关联视图的 `size()` 直接返回 `std::size_t`，空容器返回零；
 查询不提供错误分支，调用方仍需保证借用有效并同步访问。
 `at`、`find` 和 `keys` 保留越界、缺失或非法键等诊断。
@@ -43,7 +42,7 @@ auto items = object_view->member("items");
 if (!items) return items.error();
 auto sequence = items->try_borrow_const().as_sequence();
 if (!sequence) return sequence.error();
-auto element = sequence->at(0);
+auto element = sequence->element(0);
 if (!element) return element.error();
 auto snapshot = element->read_value(); // 仅当元素为标量时成功
 ```
@@ -74,12 +73,12 @@ ref 表保留共享引用保活和赋值语义；目前只内置适配引擎 `re
 
 | traits | 必需成员 | 可选成员 |
 | --- | --- | --- |
-| sequence_traits | enabled=true、element、size(const T&)、at(const T&, size_t) | at(T&, size_t)、resize(T&, size_t)、fixed_size=true、replace(T&, const vector<element>&) |
+| sequence_traits | enabled=true、element、size(const T&)、只读 at 或按值 get | 可写 at 或 set、resize(T&, size_t)、fixed_size=true、replace(T&, const vector<element>&) |
 | associative_traits | enabled=true、element、size(const T&)、keys(const T&)、find(const T&, string_view) | find(T&, string_view)、insert、erase、clear |
 
 size 返回 size_t；keys 返回自有 vector<string>，操作表统一按键排序。at/find 返回 const element*，
 可写访问与 insert 返回 element*；find 未找到返回 nullptr。insert 保留已有值，erase 返回是否删除，
-resize/clear 返回 void。回调返回真实、稳定的元素地址，不得返回临时对象或代理引用。
+resize/clear 返回 void。at/find 须返回真实元素地址。序列代理通过 get(const T&, size_t) 返回精确的 element 值，可写代理通过 set(T&, size_t, const element&) 或相容的按值签名赋值。set 可返回 void、error 或 result<void>；位置写入向上传播拒绝原因。
 可选 replace 返回 error：先在临时 vector 中完成解码，再由回调整组校验并替换。
 回调必须保证失败不改变原集合。存在 replace 时 JSON 解码优先使用该入口；
 类型能力通过 cap::sequence::supports_replacement() 查询，实际替换使用可写序列视图的 replace()，无需开放可写 at 重载或 resize。

@@ -3,8 +3,9 @@
 
 #include "ui/panels/reflected_property_editor.hpp"
 #include <gneiss/engine/core/meta/capabilities/object.hpp>
-#include <gneiss/engine/core/meta/value_ref.hpp>
 #include <gneiss/engine/core/meta/registration.hpp>
+#include <gneiss/engine/core/meta/resolve_path.hpp>
+#include <gneiss/engine/core/meta/value_ref.hpp>
 #include <gneiss/engine/function/meta_registration.hpp>
 #include <gneiss/engine/resource/scene/scene_description.hpp>
 
@@ -103,6 +104,33 @@ int main() try {
   changed_transform.scale = {2, 2, 2};
   if (!restore(changed_transform, transform, e::property_id{3}, e::value{transform.scale}))
     return 10;
+  // 位代理经 Inspector 产生下标路径，写回后相邻位保持原值。
+  std::vector<bool> bits{true, false};
+  std::optional<property_edit> bit_edit;
+  ImVec2 bit_button;
+  auto draw_bits = [&] {
+    ImGui::NewFrame();
+    ImGui::SetNextWindowPos({0, 0});
+    ImGui::SetNextWindowSize({800, 500});
+    ImGui::Begin("Bit sequence");
+    if (auto edit =
+            draw_reflected_properties(e::meta::view(std::as_const(bits)), "Bits", serial, error))
+      bit_edit = std::move(edit);
+    bit_button = GImGui->LastItemData.Rect.GetCenter();
+    ImGui::End();
+    ImGui::Render();
+  };
+  draw_bits();
+  draw_bits();
+  io.AddMousePosEvent(bit_button.x, bit_button.y);
+  io.AddMouseButtonEvent(0, true);
+  draw_bits();
+  io.AddMouseButtonEvent(0, false);
+  draw_bits();
+  if (!error.ok() || !bit_edit || bit_edit->path != e::property_path{std::size_t{1}} ||
+      e::meta::write_path(e::meta::view(bits), bit_edit->path, bit_edit->data).failed() ||
+      bits != std::vector<bool>{true, true})
+    return 15;
   auto changed_camera = camera.settings;
   changed_camera.far_plane = 200;
   if (!restore(changed_camera, camera.settings, e::property_id{3},

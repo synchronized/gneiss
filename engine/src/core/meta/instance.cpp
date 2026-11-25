@@ -142,9 +142,6 @@ result<basic_value_ref<Access>> basic_object_view<Access>::bind_field(const prop
     auto object = base->template capability<cap::object>();
     return object ? object->bind_field(field) : result<location>{object.error()};
   }
-  if constexpr (is_mutable_v<Access>)
-    if (!has_flags(field.capabilities(), property_capabilities::writable))
-      return error::unsupported;
   const auto* binding = field.binding();
   if (!binding || (!binding->const_borrow && !binding->read_construct && !binding->write))
     return error::unsupported;
@@ -170,16 +167,8 @@ basic_instance<Access>::object_data() const noexcept {
 error detail::instance_access::read(const const_value_ref& source,
                                     const std::function<error(const const_instance&)>& consume) {
   GNEISS_ASSERT(source && consume, "值访问要求有效位置与回调");
-  if (auto borrowed = source.try_borrow_const(); borrowed.type())
-    return consume(borrowed);
-  const auto* ops = source.type_.access_;
-  if (!source.binding_ || !source.binding_->read_construct || !ops)
-    return error::unsupported;
-  temporary_value storage{*ops};
-  const auto status = storage.construct([&](void* destination) {
-    return source.binding_->read_construct(source.binding_->state, source.address_, destination);
-  });
-  return status.failed() ? status : consume(const_instance{source.type_, storage.data()});
+  auto current = source.get();
+  return current ? consume(current->try_borrow_const()) : current.error();
 }
 
 template <access_mode Access> result<value> basic_instance<Access>::read_value() const {
@@ -289,8 +278,13 @@ error basic_value_ref<Access>::set(const const_instance& input) const
 {
   if (!*this || !input.type())
     return error::invalid_state;
-  if (type_.id() != input.type().id())
+  if (type_.id() != input.type().id() ||
+      (registry() && input.registry() && registry() != input.registry()))
     return error::invalid_argument;
+  if (!in_range())
+    return error::not_found;
+  if (sequence_ && sequence_->write)
+    return sequence_->write(const_cast<void*>(address_), index_, input.data_);
   if (binding_ && binding_->write)
     return binding_->write(binding_->state, const_cast<void*>(address_), input.data_);
   auto direct = try_borrow();
@@ -303,8 +297,12 @@ error basic_value_ref<Access>::set(const value& input) const
 {
   if (!*this)
     return error::invalid_state;
-  if (auto direct = try_borrow(); direct.type())
-    return direct.assign(input);
+  if (!in_range())
+    return error::not_found;
+  if (!binding_ || !binding_->write) {
+    if (auto direct = try_borrow(); direct.type())
+      return direct.assign(input);
+  }
   return detail::instance_access::replace(*this, [&](const instance& candidate) {
     return candidate.assign(input);
   });
@@ -314,7 +312,7 @@ error detail::instance_access::replace(const value_ref& target,
                                        const std::function<error(const instance&)>& initialize) {
   GNEISS_ASSERT(target && initialize, "替换要求有效位置与回调");
   const auto* ops = target.type_.access_;
-  if (!target.binding_ || !target.binding_->write || !ops)
+  if (!target.writable() || !ops)
     return error::unsupported;
   temporary_value storage{*ops};
   const auto status = storage.construct_default();
@@ -323,26 +321,6 @@ error detail::instance_access::replace(const value_ref& target,
   const instance candidate{target.type_, storage.data()};
   const auto initialized = initialize(candidate);
   return initialized.failed() ? initialized : target.set(candidate.as_const());
-}
-
-error detail::instance_access::edit(const value_ref& target,
-                                    const std::function<error(const instance&)>& modify) {
-  GNEISS_ASSERT(target && modify, "属性编辑要求有效位置与回调");
-  const auto* ops = target.type_.access_;
-  if (!target.binding_ || !target.binding_->write || !ops || !ops->copy_construct)
-    return error::unsupported;
-  return read(target.as_const(), [&](const const_instance& current) {
-    temporary_value storage{*ops};
-    auto status = storage.construct([&](void* destination) {
-      ops->copy_construct(destination, current.data_);
-      return error::success;
-    });
-    if (status.failed())
-      return status;
-    const instance candidate{target.type_, storage.data()};
-    status = modify(candidate);
-    return status.failed() ? status : target.set(candidate.as_const());
-  });
 }
 
 template <type_kind Kind, template <access_mode> class View>
@@ -455,6 +433,45 @@ result<const_value_ref> property::bind(const const_instance& object) const {
 
 result<value_ref> property::bind(const instance& object) const {
   return bind_to(object);
+}
+
+template <access_mode Access>
+result<basic_value_ref<Access>> basic_sequence_view<Access>::element(std::size_t index) const {
+  if (index >= size())
+    return error::not_found;
+  const auto* table = ops();
+  return basic_value_ref<Access>{detail::resolve_type(target_.registry(), table->element()),
+                                 target_.data_, table, index};
+}
+template GNEISS_META_API result<const_value_ref> const_sequence_view::element(std::size_t) const;
+template GNEISS_META_API result<value_ref> sequence_view::element(std::size_t) const;
+
+bool property::supports_borrow(access_mode access) const noexcept {
+  auto* ops = binding();
+  return ops && (access == access_mode::read_write ? ops->borrow != nullptr
+                                                   : ops->const_borrow != nullptr);
+}
+result<any> property::get(const const_instance& object) const {
+  auto position = bind(object);
+  return position ? position->get() : result<any>{position.error()};
+}
+result<any> property::copy(const const_instance& object) const {
+  auto position = bind(object);
+  return position ? position->copy() : result<any>{position.error()};
+}
+error property::set(const instance& object, const const_instance& input) const {
+  auto position = bind(object);
+  return position ? position->set(input) : position.error();
+}
+template <access_mode Access>
+basic_instance<Access> property::try_borrow(const basic_instance<Access>& object) const {
+  auto position = bind(object);
+  return position ? position->try_borrow() : basic_instance<Access>{};
+}
+template GNEISS_META_API instance property::try_borrow(const instance&) const;
+template GNEISS_META_API const_instance property::try_borrow(const const_instance&) const;
+const_instance property::try_borrow_const(const const_instance& object) const {
+  return try_borrow(object);
 }
 
 template class basic_value_ref<access_mode::read_only>;

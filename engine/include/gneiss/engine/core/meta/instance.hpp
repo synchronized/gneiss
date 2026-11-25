@@ -39,6 +39,24 @@ public:
   static constexpr access_mode access = Access;
   static constexpr bool is_mutable = is_mutable_v<Access>;
   basic_instance() = default;
+  [[nodiscard]] bool valid() const noexcept { return bool(type_) && data_; }
+  [[nodiscard]] explicit operator bool() const noexcept { return valid(); }
+  [[nodiscard]] pointer data() const noexcept {
+    return static_cast<pointer>(const_cast<void*>(data_));
+  }
+  template <class T>
+    requires(std::is_object_v<T> && std::same_as<T, std::remove_cv_t<T>>)
+  [[nodiscard]] access_pointer_t<T, Access> try_cast() const noexcept {
+    return valid() && type_.id() == runtime_type_of<T>()
+               ? static_cast<access_pointer_t<T, Access>>(data())
+               : nullptr;
+  }
+  operator const_instance() const noexcept
+    requires mutable_access<Access>
+  {
+    return as_const();
+  }
+
   [[nodiscard]] const registry_ref& registry() const noexcept { return type_.registry_; }
   [[nodiscard]] meta::type type() const noexcept { return type_; }
   /** 从已解析类型借用对象；支持无 C++ ID 的动态描述，调用方保证地址与描述匹配。
@@ -128,6 +146,8 @@ template <class T>
 instance view(const registry_ref& registry, T& object) {
   return instance::from_access(registry, detail::ops_of<T>(), std::addressof(object));
 }
+template <class T> void view(const registry_ref&, volatile T&) = delete;
+template <class T> void view(volatile T&) = delete;
 template <class T> const_instance view(const T& object) { return view(default_registry(), object); }
 template <class T>
   requires(!std::is_const_v<T>)

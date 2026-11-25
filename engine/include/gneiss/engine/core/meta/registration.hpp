@@ -159,7 +159,9 @@ private:
 /** 注册期间拥有字段名称；不持有实例。需外部同步，commit 后不可复用。
  * 访问器只在调用期间借用对象，setter 须先校验再修改，失败保持原对象。
  * 预期错误返回结果码，分配或用户扩展异常向调用方传播。 */
+template <class T> class capability_builder;
 template <class T> class type_builder {
+  friend class capability_builder<T>;
   using object_type = std::remove_cvref_t<T>;
   struct entry {
     property_id id;
@@ -181,11 +183,18 @@ public:
     }
     template <auto... Accessors>
     property_builder property(property_id id, std::string_view name,
-                              property_access access = property_access::read_write) {
-      return owner_->template property<Accessors...>(id, name, access);
+                              property_access access = property_access::read_write,
+                              property_borrow borrow = property_borrow::automatic) {
+      return owner_->template property<Accessors...>(id, name, access, borrow);
     }
-    template <auto Getter> property_builder readonly(property_id id, std::string_view name) {
-      return owner_->template readonly<Getter>(id, name);
+    template <auto Getter>
+    property_builder readonly(property_id id, std::string_view name,
+                              property_borrow borrow = property_borrow::automatic) {
+      return owner_->template readonly<Getter>(id, name, borrow);
+    }
+    template <class Value, auto Setter>
+    property_builder writeonly(property_id id, std::string_view name) {
+      return owner_->template writeonly<Value, Setter>(id, name);
     }
     template <class Base> type_builder& base() { return owner_->template base<Base>(); }
     template <class Extension> type_builder& metadata(Extension value) {
@@ -235,43 +244,54 @@ public:
   }
   template <auto Member>
   property_builder property(property_id id, std::string_view name,
-                            property_access access = property_access::read_write) {
+                            property_access access = property_access::read_write,
+                            property_borrow borrow = property_borrow::automatic) {
     static_assert(std::is_member_object_pointer_v<decltype(Member)>);
     using returned = std::invoke_result_t<decltype(Member), object_type&>;
     using property_type = std::remove_cvref_t<returned>;
-    property_ops ops;
-    ops.const_borrow = [](void*, const void* owner) -> const void* {
-      return std::addressof(std::invoke(Member, *static_cast<const object_type*>(owner)));
-    };
+    auto ops = getter_ops<Member>();
     if constexpr (!std::is_const_v<std::remove_reference_t<returned>>)
       ops.borrow = [](void*, void* owner) -> void* {
         return std::addressof(std::invoke(Member, *static_cast<object_type*>(owner)));
       };
-    return add<property_type>(id, name, access, ops);
+    if (access == property_access::read_write &&
+        (borrow == property_borrow::copy || borrow == property_borrow::const_borrow)) {
+      if constexpr (std::is_assignable_v<returned, const property_type&>)
+        ops.write = [](void*, void* owner, const void* value) {
+          std::invoke(Member, *static_cast<object_type*>(owner)) =
+              *static_cast<const property_type*>(value);
+          return error::success;
+        };
+    }
+    return add<property_type>(id, name, access, ops, borrow);
   }
   template <auto Getter, auto Setter>
   property_builder property(property_id id, std::string_view name,
-                            property_access access = property_access::read_write) {
-    using property_type =
-        std::remove_cvref_t<std::invoke_result_t<decltype(Getter), const object_type&>>;
+                            property_access access = property_access::read_write,
+                            property_borrow borrow = property_borrow::automatic) {
+    using returned = std::invoke_result_t<decltype(Getter), const object_type&>;
+    using property_type = std::remove_cvref_t<returned>;
     auto ops = getter_ops<Getter>();
-    ops.write = [](void*, void* owner, const void* input) -> error {
-      if constexpr (std::is_void_v<std::invoke_result_t<decltype(Setter), object_type&,
-                                                        const property_type&>>) {
-        std::invoke(Setter, *static_cast<object_type*>(owner),
-                    *static_cast<const property_type*>(input));
-        return error::success;
-      } else {
-        return std::invoke(Setter, *static_cast<object_type*>(owner),
-                           *static_cast<const property_type*>(input));
-      }
-    };
-    return add<property_type>(id, name, access, ops);
+    ops.write = &write_property<property_type, Setter>;
+    if constexpr (std::is_same_v<returned, property_type&>)
+      if (borrow == property_borrow::mutable_borrow)
+        ops.borrow = [](void*, void* owner) -> void* {
+          return std::addressof(std::invoke(Getter, *static_cast<const object_type*>(owner)));
+        };
+    return add<property_type>(id, name, access, ops, borrow);
   }
-  template <auto Getter> property_builder readonly(property_id id, std::string_view name) {
+  template <class Value, auto Setter>
+  property_builder writeonly(property_id id, std::string_view name) {
+    property_ops ops;
+    ops.write = &write_property<Value, Setter>;
+    return add<Value>(id, name, property_access::read_write, ops);
+  }
+  template <auto Getter>
+  property_builder readonly(property_id id, std::string_view name,
+                            property_borrow borrow = property_borrow::automatic) {
     using property_type =
         std::remove_cvref_t<std::invoke_result_t<decltype(Getter), const object_type&>>;
-    return add<property_type>(id, name, property_access::read_only, getter_ops<Getter>());
+    return add<property_type>(id, name, property_access::read_only, getter_ops<Getter>(), borrow);
   }
   /** 注册唯一直接基类；继承属性参与遍历，冻结时拒绝属性 ID 或名称冲突。 */
   template <class Base> type_builder& base() {
@@ -289,17 +309,19 @@ public:
   /** 随类型暂存能力及配置；校验失败由 commit 返回。 */
   template <cap::contract C, class Model = cap::model<C, object_type>>
   type_builder& capability(typename cap::binding_detail::binding_data<C>::type data = {}) {
-    static_assert(std::is_same_v<typename Model::value_type, object_type>);
-    static_assert(std::is_same_v<std::remove_cv_t<decltype(Model::ops)>, typename C::ops_type>);
-    if (committed_ || status_.failed())
-      return *this;
-    const auto query = detail::ops_of<object_type>().query_static_capability;
-    if (!Model::ops.valid() || (query && query(runtime_type_of<C>()))) {
-      status_ = error::invalid_argument;
-      return *this;
-    }
-    status_ = extensions_.insert(
-        typename meta::type::capability_extension<C>{{Model::ops, std::move(data)}});
+    if (!committed_ && status_.ok())
+      status_ = stage_capability<C, Model>(extensions_, std::move(data));
+    return *this;
+  }
+  /** 可信适配入口；Ops 的擦除函数必须接受该 builder 的实际对象类型。 */
+  template <cap::contract C>
+  type_builder& capability(typename C::ops_type ops,
+                           typename cap::binding_detail::binding_data<C>::type data = {})
+    requires(
+        !std::same_as<typename C::ops_type, typename cap::binding_detail::binding_data<C>::type>)
+  {
+    if (!committed_ && status_.ok())
+      status_ = stage_ops<C>(extensions_, std::move(ops), std::move(data));
     return *this;
   }
   /** 按注册对象类型生成扩展；生成错误记录到 commit，不引入消费模块依赖。 */
@@ -342,9 +364,24 @@ public:
   }
 
 private:
+  template <class Value, auto Setter>
+  static error write_property(void*, void* owner, const void* input) {
+    auto& object = *static_cast<object_type*>(owner);
+    auto& value = *static_cast<const Value*>(input);
+    using R = std::invoke_result_t<decltype(Setter), object_type&, const Value&>;
+    if constexpr (std::is_void_v<R>) {
+      std::invoke(Setter, object, value);
+      return error::success;
+    } else if constexpr (std::same_as<R, result<void>>) {
+      auto status = std::invoke(Setter, object, value);
+      return status ? error::success : status.error();
+    } else
+      return std::invoke(Setter, object, value);
+  }
   template <auto Getter> static property_ops getter_ops() {
     using returned = std::invoke_result_t<decltype(Getter), const object_type&>;
     using property_type = std::remove_cvref_t<returned>;
+    static_assert(!std::is_void_v<returned> && !std::is_rvalue_reference_v<returned>);
     property_ops ops;
     if constexpr (std::is_lvalue_reference_v<returned>)
       ops.const_borrow = [](void*, const void* owner) -> const void* {
@@ -364,6 +401,25 @@ private:
     }
     return ops;
   }
+  template <cap::contract C, class Model>
+  static error stage_capability(meta::metadata& staged,
+                                typename cap::binding_detail::binding_data<C>::type data) {
+    using adapter = std::conditional_t<requires { Model::ops; }, Model,
+                                       cap::binding_detail::traits_model<C, object_type, Model>>;
+    static_assert(std::is_same_v<typename adapter::value_type, object_type>);
+    static_assert(std::is_same_v<std::remove_cv_t<decltype(adapter::ops)>, typename C::ops_type>);
+    return stage_ops<C>(staged, adapter::ops, std::move(data));
+  }
+  template <cap::contract C>
+  static error stage_ops(meta::metadata& staged, typename C::ops_type ops,
+                         typename cap::binding_detail::binding_data<C>::type data) {
+    const auto query = detail::ops_of<object_type>().query_static_capability;
+    static_assert(cap::capability_ops<typename C::ops_type>);
+    if (!ops.valid() || (query && query(cap::capability_id<C>())))
+      return error::invalid_argument;
+    return staged.insert(
+        typename meta::type::capability_extension<C>{{std::move(ops), std::move(data)}});
+  }
   template <class Extension> void add_extension(std::size_t index, Extension value) {
     if (committed_ || status_.failed())
       return;
@@ -375,11 +431,23 @@ private:
   }
   template <class Property>
   property_builder add(property_id id, std::string_view name, property_access access,
-                       property_ops binding) {
+                       property_ops binding, property_borrow borrow = property_borrow::automatic) {
     const auto index = entries_.size();
     if (committed_ || status_.failed())
       return {*this, index};
 
+    if ((borrow == property_borrow::copy && !binding.read_construct) ||
+        (borrow == property_borrow::const_borrow && !binding.const_borrow) ||
+        (borrow == property_borrow::mutable_borrow &&
+         (!binding.borrow || access == property_access::read_only))) {
+      status_ = error::invalid_argument;
+      return {*this, index};
+    }
+    if (borrow == property_borrow::copy)
+      binding.const_borrow = nullptr;
+    if (borrow == property_borrow::copy || borrow == property_borrow::const_borrow)
+      binding.borrow = nullptr;
+    binding.allow_mutable_borrow = borrow == property_borrow::mutable_borrow;
     binding.access = &detail::ops_of<Property>();
     if (access == property_access::read_only) {
       binding.write = nullptr;
@@ -400,8 +468,46 @@ private:
   error status_ = error::success;
   bool committed_ = false;
 };
+GNEISS_META_API error extend_capabilities(const registry_ref&, type_id, const meta::metadata&);
+
+/** 独立模块只暂存能力；commit 在注册表写锁内原子增补已有类型。 */
+template <class T> class capability_builder {
+  registry_ref registry_;
+  meta::metadata staged_;
+  error status_ = error::success;
+  bool committed_ = false;
+
+public:
+  explicit capability_builder(registry_ref registry) : registry_(std::move(registry)) {}
+  template <cap::contract C, class Model = cap::model<C, T>>
+  capability_builder& capability(typename cap::binding_detail::binding_data<C>::type data = {}) {
+    if (!committed_ && status_.ok())
+      status_ = type_builder<T>::template stage_capability<C, Model>(staged_, std::move(data));
+    return *this;
+  }
+  template <cap::contract C>
+  capability_builder& capability(typename C::ops_type ops,
+                                 typename cap::binding_detail::binding_data<C>::type data = {})
+    requires(
+        !std::same_as<typename C::ops_type, typename cap::binding_detail::binding_data<C>::type>)
+  {
+    if (!committed_ && status_.ok())
+      status_ = type_builder<T>::template stage_ops<C>(staged_, std::move(ops), std::move(data));
+    return *this;
+  }
+  [[nodiscard]] error commit() {
+    if (std::exchange(committed_, true))
+      return error::invalid_state;
+    return status_.failed() ? status_
+                            : extend_capabilities(registry_, runtime_type_of<T>(), staged_);
+  }
+};
 } // namespace detail
 namespace registration {
+/** 对已登记的 C++ 类型追加模块能力；未登记、重复或已冻结均返回错误。 */
+template <class T> auto extend_type(registry_ref registry = default_registry()) {
+  return detail::capability_builder<std::remove_cvref_t<T>>{std::move(registry)};
+}
 /** 注册非枚举类型；借用显式注册表，省略时使用默认表。 */
 template <class T>
   requires(!std::is_enum_v<std::remove_cvref_t<T>>)

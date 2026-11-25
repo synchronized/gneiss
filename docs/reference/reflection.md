@@ -191,6 +191,9 @@ setter 应先校验再修改，Core 不回滚第三方回调已经产生的副�
 `clone()` 采用原生复制语义，返回拥有值。
 
 `any::access()` 从存储模式推导权限，空值及只读借用返回 `read_only`，拥有值及可写借用返回 `read_write`。
+`any::make<T>(registry, args...)` 原地构造，`generate<T>(registry, factory)` 接受精确返回 T 的工厂。
+拥有值在尺寸不超过 32 字节、对齐不超过 `max_align_t` 且可无异常迁移时内联；其余使用匹配对齐的堆存储。
+`storage_kind()` 对两种存储统一返回 `owned`。左值 `try_cast<T>()` 校验精确原生身份并传播权限。
 `any` 只支持移动。通过 `try_borrow()` 或 `try_borrow_const()` 可取得反射实例。
 空值或可写权限不足时返回空实例。借用的宿主由调用方保活；
 持有者移动、重置或销毁后，应重新取得借用。修改拥有的 getter 结果后，
@@ -203,6 +206,17 @@ setter 应先校验再修改，Core 不回滚第三方回调已经产生的副�
 返回拥有值。`set(const_instance)` 替换整个原生属性，`set(value)` 沿用数据值转换与校验。
 只读位置没有 `set()`。可写位置上的 `try_borrow()` 只在可以直接修改实际对象时成功，
 带 setter 的引用 getter 可以通过 `try_borrow_const()` 读取。
+
+可写宿主上的只读字段也可取得位置，`writable()` 返回 false。独立副本用 `copy()` 取得；
+`modify_copy(f)` 仅在 f 成功时提交，`modify(f)` 可直接修改稳定元素。跨非空 registry 的
+整值赋值返回 `invalid_argument`。属性句柄的 get、copy、set 与借用操作复用绑定后的位置。
+注册时 `property_borrow::copy` 强制独立读取，`const_borrow` 要求稳定只读地址；
+`mutable_borrow` 要求可写稳定左值，显式取得借用可以绕过 setter，整体 set 仍经 setter。
+`writeonly<Value, Setter>` 可单独登记只写位置。
+
+序列的 `element(index)` 返回逻辑位置，每次使用重新检查当前范围。普通 vector 的借用随容器重分配失效，
+位置可重新取得当前下标对应的对象。`vector<bool>` 的 get 返回拥有的 bool，set 写回该位，at 及直接借用均不提供位地址。
+越界返回 `not_found`，结构编辑后的下标定位不保证原元素身份。
 
 路径读写同样以值位置为访问单位。读取保活按值 getter 的结果直至子路径读取完成。
 写入沿用候选值与 setter 的逐层提交规则。`property.bind()` 和 `object_view.member()`
@@ -847,7 +861,11 @@ unsupported，类型或注册表不匹配返回 invalid_argument。已有 as_seq
 未注册类型支持 `resolve<T>().capability<C>()`；builtin 序列继续直接从原生类别取得操作表。
 
 随类型登记的 `registration::type<T>(registry).capability<C>(settings).commit()` 在冻结后
-通过同一查询入口读取。配置由该 registry 的类型记录持有。Facade 和 View 保活冻结元数据，
+通过同一查询入口读取。配置由该 registry 的类型记录持有。独立模块可用 `registration::extend_type<T>(registry).capability<C>(settings).commit()`
+向既有记录增补多项能力。提交在写锁内检查冻结、目标和已有键；重复冲突保留原记录。可信模型也可传入具体 Ops 与配置。
+`capability_list<C>` 选用 Contract 的默认 Traits，`capability_binding<C, Traits>` 指定适配；
+`provides<C, Model>` 可直接提供 Model。显式 sequence/representation Traits 直接生成相应的 builtin 表。
+Facade 和 View 保活冻结元数据，
 目标对象由调用方保活；跨目标的类型键遵循同工具链、同 ABI 及相同类型定义的约定。
 完整的双模块模板适配和实例调用见[跨目标夹具](../../tests/engine/meta/capability_fixture.hpp)
 与[能力测试](../../tests/engine/meta/type_ops_test.cpp)。
@@ -914,7 +932,7 @@ if (object) {
 ## 属性路径读写与内部候选
 
 type_ops 管理原生类型的构造、析构与复制；property_ops 管理宿主属性的 getter/setter。
-instance 保留属性定位所需的内部状态，但不拥有业务对象，不公开临时访问或候选提交回调。
+instance 借用实际对象，value_ref 保存宿主及属性或索引的定位信息。按值读取产生的对象由 any 持有。
 
 调用方直接表达操作：
 
@@ -926,9 +944,9 @@ auto status = meta::write_path(root, path, value{std::int64_t{7}});
 ~~~
 
 read_path 返回 value，支持的叶值范围与 read_value 相同；不引入任意 C++ 拥有型容器。
-write_path 穿过受约束属性时，内部复制当前候选；成功后逐层经 setter 写回，保留未修改字段。
+write_path 穿过受约束属性时直接编辑 getter 产生的拥有值，借用来源则先复制候选。成功后逐层经 setter 写回，保留未修改字段。
 路径错误、转换错误、getter/setter 失败沿调用链返回；内部修改失败不调用外层 setter。
-不可复制类型不支持穿过该属性局部修改，返回 unsupported；整项 `set()` 仍可使用原生值。
+受保护的借用值缺少复制能力时局部修改返回 unsupported；整项 `set()` 仍可使用原生值。
 persistent 参数沿用 resolve_path 规则，拒绝可变序列的位置索引。
 
 resolve_path 返回末端值位置。中间步骤要求稳定借用，穿过按值 getter 时可使用 read_path/write_path。

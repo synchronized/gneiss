@@ -10,6 +10,5 @@ struct instance_access {
                                     const std::function<error(const const_instance&)>&);
   static GNEISS_META_API error replace(const value_ref&,
                                        const std::function<error(const instance&)>&);
-  static error edit(const value_ref&, const std::function<error(const instance&)>&);
 };
 }

@@ -18,6 +18,18 @@ class metadata final {
   };
   std::vector<entry> entries_;
 
+  friend class type_registry_state;
+  /** 合并已暂存的元数据，重复键或分配失败时保留原集合。 */
+  error append(const metadata& other) {
+    for (const auto& item : other.entries_)
+      if (find(item.id))
+        return error::invalid_argument;
+    auto next = entries_;
+    next.insert(next.end(), other.entries_.begin(), other.entries_.end());
+    entries_.swap(next);
+    return error::success;
+  }
+
 public:
   [[nodiscard]] const void* find(gneiss::type_id id) const noexcept {
     for (const auto& item : entries_)

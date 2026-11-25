@@ -56,6 +56,10 @@ encode_representation(const write_context& ctx, const const_instance& source, wr
     return failure(status);
   return encoded;
 }
+static result<writer::node, diagnostic> encode_location(const write_context&, const registry_ref&,
+                                                        const const_value_ref&, writer*,
+                                                        std::size_t, const reference_policy*,
+                                                        bool enum_name = false);
 diagnostic decode_representation(const read_context& ctx, const value_ref& target,
                                  reader::node input) {
   if (context_access::depth(ctx) >= ctx.maximum_depth())
@@ -314,10 +318,10 @@ encode_nonobject(const write_context& ctx, const registry_ref& registry, const c
     if (!output)
       return failure(error::out_of_memory);
     for (std::size_t i = 0; i < count; ++i) {
-      auto child = v->at(i);
+      auto child = v->element(i);
       if (!child)
         return failure(child.error());
-      auto encoded = encode_view(ctx, registry, *child, doc, depth + 1);
+      auto encoded = encode_location(ctx, registry, *child, doc, depth + 1, nullptr);
       if (!encoded)
         return prefix(std::move(encoded).error(), "/" + std::to_string(i));
       if (!doc->append(output, *encoded))
@@ -377,9 +381,6 @@ serialization::diagnostic decode_enum_name(const read_context& ctx, const value_
   auto status = view.set(found->data);
   return status.failed() ? failure(status) : serialization::diagnostic{};
 }
-static result<writer::node, diagnostic>
-encode_location(const write_context&, const registry_ref&, const const_value_ref&, writer*,
-                std::size_t, const reference_policy*, bool enum_name = false);
 
 result<writer::node, serialization::diagnostic> encode_members(const write_context& ctx,
                                                                const registry_ref& registry,
@@ -500,10 +501,10 @@ static serialization::diagnostic validate_view_storage(const read_context& ctx,
       return failure(v.error());
     auto n = v->size();
     for (std::size_t i = 0; i < n; ++i) {
-      auto child = v->at(i);
+      auto child = v->element(i);
       if (!child)
         return failure(child.error());
-      auto status = validate_view(ctx, registry, *child, depth + 1);
+      auto status = validate_location(ctx, registry, *child, depth + 1);
       if (status.error.failed())
         return prefix(std::move(status), "/" + std::to_string(i));
     }
@@ -831,11 +832,11 @@ serialization::diagnostic decode_nonobject(const read_context& ctx, const regist
     std::size_t i = 0;
     auto it = context_access::input(ctx)->iterate(input);
     while (auto* item = context_access::input(ctx)->next_element(it)) {
-      auto child = v->at(i);
+      auto child = v->element(i);
       if (!child)
         return failure(child.error());
       path_scope element_path{ctx, "/" + std::to_string(i)};
-      auto decoded = decode_view(ctx, registry, *child, item, depth + 1);
+      auto decoded = decode_location(ctx, registry, *child, item, depth + 1, nullptr);
       if (decoded.error.failed())
         return prefix(std::move(decoded), "/" + std::to_string(i));
       ++i;

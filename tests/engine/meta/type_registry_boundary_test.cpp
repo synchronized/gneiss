@@ -211,7 +211,8 @@ int main() try {
     auto object = root->capability<gneiss::meta::cap::object>();
     auto field = object->member("candidate");
     auto readonly = root->as_const().capability<gneiss::meta::cap::object>()->member("value");
-    if (!field || !readonly || object->member("value").error() != gneiss::error::unsupported ||
+    if (!field || !readonly ||
+        object->member("value")->set(gneiss::value{true}) != gneiss::error::unsupported ||
         gneiss::meta::instance::from_object(info, nullptr).error() !=
             gneiss::error::invalid_argument ||
         field->set(proposed).failed() || candidate != 2 ||
