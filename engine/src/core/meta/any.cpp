@@ -10,15 +10,15 @@
 
 namespace gneiss::meta {
 any::any(any&& other) noexcept
-    : value_(std::exchange(other.value_, {})), owned_ops_(std::exchange(other.owned_ops_, nullptr)),
-      writable_(std::exchange(other.writable_, false)) {}
+    : type_(std::exchange(other.type_, {})), address_(std::exchange(other.address_, nullptr)),
+      mode_(std::exchange(other.mode_, mode::empty)) {}
 
 any& any::operator=(any&& other) noexcept {
   if (this != &other) {
     reset();
-    value_ = std::exchange(other.value_, {});
-    owned_ops_ = std::exchange(other.owned_ops_, nullptr);
-    writable_ = std::exchange(other.writable_, false);
+    type_ = std::exchange(other.type_, {});
+    address_ = std::exchange(other.address_, nullptr);
+    mode_ = std::exchange(other.mode_, mode::empty);
   }
   return *this;
 }
@@ -26,16 +26,11 @@ any& any::operator=(any&& other) noexcept {
 any::~any() { reset(); }
 
 any any::borrow(const const_instance& source) noexcept {
-  any out;
-  if (source.type_)
-    out.value_ = source;
-  return out;
+  return source.type_ ? any{source.type_, source.data_, mode::const_borrowed} : any{};
 }
 
 any any::borrow(const instance& source) noexcept {
-  auto out = borrow(source.as_const());
-  out.writable_ = bool(out);
-  return out;
+  return source.type_ ? any{source.type_, source.data_, mode::borrowed} : any{};
 }
 
 result<any> any::materialize(const const_instance& source) {
@@ -63,33 +58,26 @@ result<any> any::materialize(const const_value_ref& source, const const_instance
       return status;
   }
 
-  any out;
-  out.value_.type_ = source.type_;
-  out.value_.data_ = storage.release();
-  out.owned_ops_ = ops;
-  out.writable_ = true;
-  return out;
+  return any{source.type_, storage.release(), mode::heap_owned};
 }
 
-result<any> any::clone() const { return materialize(value_); }
+result<any> any::clone() const { return materialize(try_borrow_const()); }
 
 instance any::try_borrow() & noexcept {
-  if (!writable_)
+  if (mode_ != mode::heap_owned && mode_ != mode::borrowed)
     return {};
-  instance out;
-  out.type_ = value_.type_;
-  out.data_ = value_.data_;
-  return out;
+  return {type_, const_cast<void*>(address_)};
 }
 
 void any::reset() noexcept {
-  if (owned_ops_) {
-    auto* data = const_cast<void*>(value_.data_);
-    owned_ops_->destroy(data);
-    ::operator delete(data, std::align_val_t{owned_ops_->alignment});
+  if (owns_value()) {
+    const auto* ops = type_.access_;
+    auto* data = const_cast<void*>(address_);
+    ops->destroy(data);
+    ::operator delete(data, std::align_val_t{ops->alignment});
   }
-  owned_ops_ = nullptr;
-  writable_ = false;
-  value_ = {};
+  type_ = {};
+  address_ = nullptr;
+  mode_ = mode::empty;
 }
 }

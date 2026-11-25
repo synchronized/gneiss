@@ -1106,17 +1106,15 @@ bool native_any() {
   if (*owned || !address ||
       reinterpret_cast<std::uintptr_t>(*address) % alignof(immovable_getter_value) != 0)
     return false;
-  moved.reset();
-  if (immovable_getter_value::live != 0)
-    return false;
-
   int number = 7;
+  moved = m::any::borrow(m::view(registry, std::as_const(number)));
+  if (!moved || moved.owns_value() || moved.try_borrow().type() ||
+      immovable_getter_value::live != 0)
+    return false;
   auto borrowed = m::any::borrow(m::view(registry, number));
-  auto readonly = m::any::borrow(m::view(registry, std::as_const(number)));
-  auto snapshot = readonly.clone();
-  if (!borrowed || borrowed.owns_value() || !readonly || readonly.try_borrow().type() ||
-      !snapshot || !snapshot->owns_value() || borrowed.try_borrow().assign(9).failed() ||
-      number != 9)
+  auto snapshot = moved.clone();
+  if (!borrowed || borrowed.owns_value() || !snapshot || !snapshot->owns_value() ||
+      borrowed.try_borrow().assign(9).failed() || number != 9)
     return false;
   auto copied = snapshot->try_borrow_const().read_value();
   if (!copied || *copied != e::value{std::int64_t{7}})
