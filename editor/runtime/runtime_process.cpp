@@ -23,6 +23,7 @@
 #include <system_error>
 #include <thread>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace gneiss::host {
@@ -51,7 +52,8 @@ struct runtime_process::implementation final {
   bool forced_termination_reported = false;
   bool ipc_shutdown_complete = false;
   bool inspection_resync_pending = false;
-  std::map<std::string, ipc_asset_type> known_assets;
+  using asset_identity = std::variant<std::string, guid>;
+  std::map<asset_identity, ipc_asset_type> known_assets;
   struct asset_batch final {
     std::uint64_t revision = 0U;
     ipc_asset_operation operation{ipc_asset_operation::reload};
@@ -93,10 +95,11 @@ struct runtime_process::implementation final {
     for (const auto& batch : pending_asset_batches) {
       count += batch.assets.size();
       for (const auto& asset : batch.assets) {
-        if (asset.uri.size() > asset_queue_bytes - bytes) {
+        const auto size = asset.asset_id ? 36U : asset.uri.size();
+        if (size > asset_queue_bytes - bytes) {
           return false;
         }
-        bytes += asset.uri.size();
+        bytes += size;
       }
     }
     return count <= asset_queue_limit;
@@ -108,13 +111,13 @@ struct runtime_process::implementation final {
     }
     const auto revision = next_asset_revision();
     const bool render_batch = assets.front().type == ipc_asset_type::texture ||
-                              assets.front().type == ipc_asset_type::material ||
+                              assets.front().type == ipc_asset_type::render_material ||
                               assets.front().type == ipc_asset_type::static_mesh;
     if (operation == ipc_asset_operation::reload && render_batch &&
         !pending_asset_batches.empty() &&
         pending_asset_batches.back().operation == ipc_asset_operation::reload &&
         (pending_asset_batches.back().assets.front().type == ipc_asset_type::texture ||
-         pending_asset_batches.back().assets.front().type == ipc_asset_type::material ||
+         pending_asset_batches.back().assets.front().type == ipc_asset_type::render_material ||
          pending_asset_batches.back().assets.front().type == ipc_asset_type::static_mesh)) {
       auto& pending = pending_asset_batches.back();
       const auto texture_only = [](const auto& asset) {
@@ -146,18 +149,21 @@ struct runtime_process::implementation final {
     const auto textures = std::ranges::count_if(
         known_assets, [](const auto& item) { return item.second == ipc_asset_type::texture; });
     const auto mixed_render = std::ranges::any_of(known_assets, [](const auto& item) {
-      return item.second == ipc_asset_type::material || item.second == ipc_asset_type::static_mesh;
+      return item.second == ipc_asset_type::render_material ||
+             item.second == ipc_asset_type::static_mesh;
     });
     if (!mixed_render && textures > 16) {
       return false;
     }
     std::size_t bytes{};
-    for (const auto& [uri, type] : known_assets) {
+    for (const auto& [key, type] : known_assets) {
       (void)type;
-      if (uri.size() > asset_queue_bytes - bytes) {
+      const auto* uri = std::get_if<std::string>(&key);
+      const auto size = uri ? uri->size() : 36U;
+      if (size > asset_queue_bytes - bytes) {
         return false;
       }
-      bytes += uri.size();
+      bytes += size;
     }
     if (known_assets.size() > asset_queue_limit) {
       return false;
@@ -165,8 +171,13 @@ struct runtime_process::implementation final {
     pending_asset_batches.clear();
     std::vector<ipc_asset_revision> render_assets;
     std::vector<ipc_asset_revision> structural_assets;
-    for (const auto& [uri, type] : known_assets) {
-      if (type == ipc_asset_type::texture || type == ipc_asset_type::material ||
+    for (const auto& [key, type] : known_assets) {
+      if (const auto* id = std::get_if<guid>(&key)) {
+        structural_assets.push_back({.uri = {}, .type = type, .asset_id = *id});
+        continue;
+      }
+      const auto& uri = std::get<std::string>(key);
+      if (type == ipc_asset_type::texture || type == ipc_asset_type::render_material ||
           type == ipc_asset_type::static_mesh) {
         render_assets.push_back({.uri = uri, .type = type});
       } else {
@@ -316,6 +327,11 @@ struct runtime_process::implementation final {
           case ipc_asset_apply_status::stale:
             asset_reload.state = pending_asset_batches.empty()
                                      ? runtime_asset_reload_state::applied
+                                     : runtime_asset_reload_state::waiting;
+            break;
+          case ipc_asset_apply_status::cpu_ready:
+            asset_reload.state = pending_asset_batches.empty()
+                                     ? runtime_asset_reload_state::cpu_ready
                                      : runtime_asset_reload_state::waiting;
             break;
           case ipc_asset_apply_status::cancelled:
@@ -619,7 +635,7 @@ gneiss::error runtime_process::publish_asset_revision(std::span<const std::strin
         if (uri.ends_with(".texture.json")) {
           type = ipc_asset_type::texture;
         } else if (uri.ends_with(".material.json")) {
-          type = ipc_asset_type::material;
+          type = ipc_asset_type::render_material;
         } else if (uri.ends_with(".gneiss-mesh") || uri.ends_with(".mesh.json")) {
           type = ipc_asset_type::static_mesh;
         } else if (uri.ends_with(".scene.json")) {
@@ -662,6 +678,22 @@ gneiss::error runtime_process::publish_asset_revision(std::span<const std::strin
   return operation;
 }
 
+error runtime_process::publish_material_revision(guid id) {
+  if (!implementation_)
+    return error::invalid_argument;
+  if (!id)
+    return implementation_->asset_reload.publish_result = error::invalid_argument;
+  const auto key = id.string();
+  auto& state = *implementation_;
+  if (!state.asset_queue_fits(std::span{&key, 1U}))
+    return state.asset_reload.publish_result = error::not_ready;
+  state.known_assets.insert_or_assign(id, ipc_asset_type::material);
+  state.queue_asset_batch({{.uri = {}, .type = ipc_asset_type::material, .asset_id = id}},
+                          ipc_asset_operation::reload);
+  state.asset_reload.state = runtime_asset_reload_state::waiting;
+  state.asset_reload.message = "等待 Runtime 发布材质 CPU 版本";
+  return state.asset_reload.publish_result = error::success;
+}
 bool runtime_process::supports_scene_loading() const noexcept {
   return implementation_ && implementation_->ipc_session.is_authenticated() &&
          implementation_->ipc_session.supports_scene_loading();

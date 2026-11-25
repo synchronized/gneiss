@@ -116,11 +116,23 @@ result<guid, std::string> register_asset_source(const fs::path& source) {
   return id;
 }
 
-result<asset_source_map, std::string> scan_asset_sources(const fs::path& root) {
+result<guid, std::string> read_asset_identity(const fs::path& source) {
+  const auto encoding = encoding_for(source);
+  if (!encoding)
+    return std::string{"不支持的作者文件"};
+  return read_identity(source, *encoding);
+}
+result<asset_source_map, std::string> scan_asset_sources(const fs::path& root,
+                                                         source_selection selection) {
   asset_source_map output;
   std::vector<fs::path> sources;
   std::error_code ec;
   for (fs::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
+    if (selection == source_selection::registered &&
+        it->path() == root / asset::project_loose_directory) {
+      it.disable_recursion_pending();
+      continue;
+    }
     const auto status = it->symlink_status(ec);
     if (ec)
       break;
@@ -128,6 +140,11 @@ result<asset_source_map, std::string> scan_asset_sources(const fs::path& root) {
       continue;
     auto path = it->path();
     if (encoding_for(path)) {
+      if (selection == source_selection::registered && !fs::exists(sidecar_path(path), ec)) {
+        if (ec)
+          break;
+        continue;
+      }
       sources.push_back(std::move(path));
     } else if (path.extension() == ".meta") {
       path.replace_extension();

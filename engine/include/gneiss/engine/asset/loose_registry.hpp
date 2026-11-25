@@ -7,9 +7,12 @@
 #include <gneiss/engine/core/base/sha256.hpp>
 #include <gneiss/engine/export.hpp>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace gneiss::asset {
+/** Editor 开发构建位于工程的 asset:// 挂载下。 */
+inline constexpr std::string_view project_loose_directory = ".gneiss-loose";
 /** 单个不可变文件；相对定位符由完整内容摘要导出。 */
 struct loose_object {
   std::uint64_t size{};

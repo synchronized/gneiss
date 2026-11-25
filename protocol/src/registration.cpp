@@ -108,6 +108,7 @@ error register_types() {
                .name("gneiss.protocol.ipc_asset_type")
                .guid(guid::literal("a4af4397-04d0-4c88-8d9a-c2033e05fa36"))
                .value("texture", host::ipc_asset_type::texture)
+               .value("render_material", host::ipc_asset_type::render_material)
                .value("material", host::ipc_asset_type::material)
                .value("static_mesh", host::ipc_asset_type::static_mesh)
                .value("scene", host::ipc_asset_type::scene)
@@ -125,12 +126,13 @@ error register_types() {
                .value("preparing", host::ipc_asset_apply_status::preparing)
                .value("uploading", host::ipc_asset_apply_status::uploading)
                .value("cancelled", host::ipc_asset_apply_status::cancelled)
+               .value("cpu_ready", host::ipc_asset_apply_status::cpu_ready)
                .commit();
   if (status.failed())
     return status;
   status = meta::registration::type<host::ipc_asset_revision>()
-               .property<&host::ipc_asset_revision::uri>(gneiss::property_id{1}, "uri")(
-                   serialization::field_policy{.required = true})
+               .property<&host::ipc_asset_revision::uri>(gneiss::property_id{1}, "uri")
+               .property<&host::ipc_asset_revision::asset_id>(gneiss::property_id{3}, "asset_id")
                .property<&host::ipc_asset_revision::type>(gneiss::property_id{2}, "type")(
                    serialization::field_policy{.required = true, .enum_name = true})
                .commit();

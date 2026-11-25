@@ -14,7 +14,7 @@
 
 namespace gneiss::host {
 
-inline constexpr std::uint16_t ipc_asset_domain_version = 5U;
+inline constexpr std::uint16_t ipc_asset_domain_version = 6U;
 inline constexpr std::size_t ipc_asset_max_payload_size = 256U * 1024U;
 
 enum class ipc_asset_operation : std::uint16_t {
@@ -23,7 +23,14 @@ enum class ipc_asset_operation : std::uint16_t {
   cancel = 3U,
   progress = 4U
 };
-enum class ipc_asset_type : std::uint8_t { texture, material, static_mesh, scene, prefab };
+enum class ipc_asset_type : std::uint8_t {
+  texture,
+  render_material,
+  static_mesh,
+  scene,
+  prefab,
+  material
+};
 enum class ipc_asset_apply_status : std::uint8_t {
   applied,
   failed,
@@ -32,6 +39,7 @@ enum class ipc_asset_apply_status : std::uint8_t {
   preparing,
   uploading,
   cancelled,
+  cpu_ready,
 };
 
 struct ipc_asset_revision final {
@@ -40,6 +48,8 @@ struct ipc_asset_revision final {
 
   std::string uri;
   ipc_asset_type type{ipc_asset_type::texture};
+  guid asset_id{};
+  [[nodiscard]] std::string identity() const { return asset_id ? asset_id.string() : uri; }
 };
 
 /** Editor 发往 Runtime 的已提交资产修订；正文由 Runtime 通过工程文件服务读取。 */

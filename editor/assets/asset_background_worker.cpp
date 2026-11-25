@@ -4,6 +4,7 @@
 #include "assets/asset_background_worker.hpp"
 #include <gneiss/engine/core/base/error.hpp>
 #include <gneiss/engine/core/tasks/scheduler.hpp>
+#include <gneiss/tooling/build/loose_build.hpp>
 
 #include <deque>
 #include <mutex>
@@ -12,7 +13,7 @@
 namespace gneiss::editor {
 
 struct asset_background_worker::implementation {
-  enum class command_kind : std::uint8_t { notify, import, external, cancel };
+  enum class command_kind : std::uint8_t { notify, import, external, material, cancel };
   struct command {
     command_kind kind;
     std::filesystem::path path;
@@ -196,12 +197,28 @@ struct asset_background_worker::implementation {
     if (!manual.empty()) {
       auto item = std::move(manual.front());
       manual.pop_front();
-      auto report = import(project, assets, item.path, item.kind == command_kind::external);
-      const auto succeeded = report.result == editor_import_result::success;
-      completed.push_back(
-          {.state = succeeded ? asset_reimport_state::succeeded : asset_reimport_state::failed,
-           .relative_path = item.path,
-           .import = std::move(report)});
+      if (item.kind == command_kind::material) {
+        asset_reimport_event event{
+            .state = asset_reimport_state::failed, .relative_path = item.path, .import = {}};
+        event.import.source_path = assets / item.path;
+        auto published = tooling::build_project_material(assets, item.path);
+        if (published) {
+          event.state = asset_reimport_state::succeeded;
+          event.material_id = *published;
+          event.import.result = editor_import_result::success;
+        } else {
+          event.import.result = editor_import_result::import_failed;
+          event.import.diagnostic = published.error();
+        }
+        completed.push_back(std::move(event));
+      } else {
+        auto report = import(project, assets, item.path, item.kind == command_kind::external);
+        const auto succeeded = report.result == editor_import_result::success;
+        completed.push_back(
+            {.state = succeeded ? asset_reimport_state::succeeded : asset_reimport_state::failed,
+             .relative_path = item.path,
+             .import = std::move(report)});
+      }
       browser_dirty = true;
     } else {
       (void)queue->tick(project, assets);
@@ -320,6 +337,18 @@ bool asset_background_worker::import_asset(const std::filesystem::path& source, 
   impl_->commands.push_back(
       {external ? implementation::command_kind::external : implementation::command_kind::import,
        source});
+  impl_->advance();
+  return true;
+}
+bool asset_background_worker::build_material(const std::filesystem::path& relative) {
+  if (relative.empty() || relative.has_root_path() || relative != relative.lexically_normal() ||
+      *relative.begin() == ".." || !relative.filename().u8string().ends_with(u8".material.json"))
+    return false;
+  std::scoped_lock lock(impl_->mutex);
+  if (!impl_->started || impl_->state.stopping ||
+      impl_->commands.size() >= implementation::capacity)
+    return false;
+  impl_->commands.push_back({implementation::command_kind::material, relative});
   impl_->advance();
   return true;
 }

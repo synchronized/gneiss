@@ -64,16 +64,19 @@ dispatch 保留原域回调方式供未迁移消费者使用。协议规则表�
 
 ## Asset 类型化消息
 
-Asset v5 使用 `asset_reload`、`asset_resync`、`asset_cancel`、`asset_reload_result`、
+Asset v6 使用 `asset_reload`、`asset_resync`、`asset_cancel`、`asset_reload_result`、
 `asset_resync_result`、`asset_progress` 六个消息描述；方向表由描述生成。
 Runtime 类型化处理器接收已校验的请求，不读取 envelope。每类命令的队列上限仍为 8 条。
 请求上限 1024 项、结果上限 256 项，继续检查资源分组、重复 URI、进度范围和部分成功语义。
 取消仅传 session_id/revision，大小上限 256 字节；其他消息上限 256 KiB。
 
-结果 items 直接保存 `{asset: {uri, type}, operation, applied}`，operation 是有符号错误码。
+作者材质单项请求使用 `type="material"`、非空 `asset_id` 与空 URI。Runtime 从已发布的 loose 索引按 GUID 加载。
+成功的回执为 `cpu_ready`，逐项结果保留同一 GUID，`applied=false`。构建与加载错误分别由 Editor 和 Runtime 报告。
+现有场景和派生渲染资产继续以 URI 定位，其中旧渲染材质使用 `type="render_material"`。
+结果 items 包含资产身份、有符号错误码 operation 和渲染或结构变更标记 applied。
 枚举 type/status 按注册名称编码，error 通过字段 getter/setter 转换；不增加专用 JSON 编码器。
 preparing/uploading 只允许作为进度事件，其他有效状态作为结果响应；can_cancel 仅允许 preparing。
-取消不占用原请求响应，终态仍回到原 request_id。v4 与 v5 不兼容，同版本宿主需配套升级。
+取消不占用原请求响应，终态仍回到原 request_id。v5 与 v6 不兼容，同版本宿主需配套升级。
 旧 Asset 编解码函数及宿主转发发送包装已移除。
 
 ## 消息与业务入口的职责

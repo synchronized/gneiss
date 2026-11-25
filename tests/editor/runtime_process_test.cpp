@@ -16,6 +16,9 @@
 #include <gneiss/engine/core/base/rid.hpp>
 
 #include <algorithm>
+#if defined(GNEISS_TEST_MATERIAL_BUILD)
+#include "assets/asset_background_worker.hpp"
+#endif
 #include <array>
 #include <chrono>
 #include <cstdio>
@@ -389,6 +392,37 @@ int main() try {
       !process.is_running()) {
     return 25;
   }
+#if defined(GNEISS_TEST_MATERIAL_BUILD)
+  gneiss::guid published;
+  {
+    gneiss::editor::asset_background_worker builder;
+    builder.start(reload_project.root, reload_project.root / "assets");
+    if (!builder.build_material("authored/accent.material.json"))
+      return 31;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (!published && std::chrono::steady_clock::now() < deadline) {
+      process.update();
+      std::vector<gneiss::editor::asset_reimport_event> events;
+      builder.poll_events(events);
+      for (const auto& event : events) {
+        if (event.state == gneiss::editor::asset_reimport_state::failed) {
+          std::fprintf(stderr, "材质构建失败 %s\n", event.import.diagnostic.c_str());
+          return 31;
+        }
+        published = event.material_id;
+      }
+      std::this_thread::yield();
+    }
+    if (!published || process.publish_material_revision(published).failed() ||
+        !wait_for_reload(runtime_asset_reload_state::cpu_ready))
+      return 32;
+    const auto& response = process.asset_reload_status();
+    if (response.items.size() != 1 || response.items[0].asset.asset_id != published ||
+        !response.items[0].asset.uri.empty() || response.items[0].operation.failed() ||
+        response.items[0].applied || response.completed_assets != 1)
+      return 33;
+  }
+#endif
   gneiss::editor::runtime_property_key property_key{
       .object = {process.scene_mirror().nodes().front().id.value,
                  process.scene_mirror().nodes().front().id.generation},
@@ -501,18 +535,25 @@ int main() try {
     return 9;
   }
   const auto replay_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-  while (
-      std::chrono::steady_clock::now() < replay_deadline &&
-      (process.control_state() != gneiss::host::runtime_control_state::running ||
-       process.scene_mirror().nodes().empty() ||
-       process.scene_mirror().session_id() == first_inspection_session ||
-       process.asset_reload_status().state != gneiss::host::runtime_asset_reload_state::applied)) {
+  const auto replay_complete = [&] {
+    const auto& status = process.asset_reload_status();
+#if defined(GNEISS_TEST_MATERIAL_BUILD)
+    return status.state == gneiss::host::runtime_asset_reload_state::cpu_ready &&
+           status.items.size() == 1 && status.items.front().asset.asset_id == published &&
+           status.items.front().operation.ok() && !status.items.front().applied;
+#else
+    return status.state == gneiss::host::runtime_asset_reload_state::applied;
+#endif
+  };
+  while (std::chrono::steady_clock::now() < replay_deadline &&
+         (process.control_state() != gneiss::host::runtime_control_state::running ||
+          process.scene_mirror().nodes().empty() ||
+          process.scene_mirror().session_id() == first_inspection_session || !replay_complete())) {
     process.update();
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
   }
   if (!process.is_running() || process.scene_mirror().nodes().empty() ||
-      process.scene_mirror().session_id() == first_inspection_session ||
-      process.asset_reload_status().state != gneiss::host::runtime_asset_reload_state::applied ||
+      process.scene_mirror().session_id() == first_inspection_session || !replay_complete() ||
       process.request_stop() != gneiss::error::success) {
     return 9;
   }

@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #include "ui/panels/reflected_property_editor.hpp"
-#include <gneiss/engine/core/meta/cap/sequence.hpp>
-#include <gneiss/engine/core/meta/cap/variant.hpp>
-#include <gneiss/engine/core/meta/cap/reference.hpp>
+#include "assets/asset_browser_model.hpp"
 #include "ui/viewport/editor_rotation_math.hpp"
 #include <cstring>
+#include <gneiss/engine/asset/cap/reference.hpp>
+#include <gneiss/engine/asset/type_guids.hpp>
 #include <gneiss/engine/core/meta/cap/enumeration.hpp>
 #include <gneiss/engine/core/meta/cap/object.hpp>
+#include <gneiss/engine/core/meta/cap/reference.hpp>
+#include <gneiss/engine/core/meta/cap/sequence.hpp>
+#include <gneiss/engine/core/meta/cap/variant.hpp>
 #include <gneiss/engine/core/meta/resolve.hpp>
 #include <gneiss/engine/core/meta/resolve_path.hpp>
 #include <gneiss/engine/core/serialization/json.hpp>
@@ -63,6 +66,41 @@ void draw_value(const meta::const_instance& view, const std::string& name, prope
     return;
   }
   const auto value_type = view.type();
+  if (auto reference = view.capability<asset::cap::reference>()) {
+    auto current = reference->get();
+    if (!current) {
+      status = current.error();
+      return;
+    }
+    char buffer[64]{};
+    if (*current) {
+      const auto text = current->string();
+      std::copy(text.begin(), text.end(), buffer);
+    }
+    if (ImGui::InputTextWithHint(name.c_str(), "Asset GUID", buffer, sizeof(buffer),
+                                 ImGuiInputTextFlags_EnterReturnsTrue)) {
+      auto id = buffer[0] ? guid::parse(buffer) : std::optional<guid>{guid{}};
+      if (id) {
+        ++serial;
+        pending = property_edit{.path = path, .data = value{*id}};
+      } else {
+        status = error::invalid_argument;
+      }
+    }
+    if (value_type.capability<asset::cap::reference>().target_type().guid() ==
+            asset::texture_type_guid &&
+        ImGui::BeginDragDropTarget()) {
+      if (const auto* payload = ImGui::AcceptDragDropPayload(texture_guid_payload);
+          payload && payload->DataSize == sizeof(guid)) {
+        guid id;
+        std::memcpy(&id, payload->Data, sizeof(id));
+        ++serial;
+        pending = property_edit{.path = path, .data = value{id}};
+      }
+      ImGui::EndDragDropTarget();
+    }
+    return;
+  }
   auto held = view.read_value();
   if (value_type.kind() == meta::type_kind::reference ||
       (held && held->kind() == value_kind::object)) {
@@ -137,10 +175,11 @@ void draw_value(const meta::const_instance& view, const std::string& name, prope
       const auto prefix = "gneiss-object:" + value_type.guid().string() + "\n";
       if (ImGui::MenuItem("Copy Object")) {
         auto address = view.object_data();
-        auto bytes =
-            address ? gneiss::serialization::json::encode_object(value_type.id(), *address)
-                    : result<std::vector<std::byte>, serialization::diagnostic>{
-                          serialization::diagnostic{.error = address.error()}};
+        auto bytes = address ? gneiss::serialization::json::encode_object(
+                                   serialization::write_context{value_type.registry()},
+                                   value_type.id(), *address)
+                             : result<std::vector<std::byte>, serialization::diagnostic>{
+                                   serialization::diagnostic{.error = address.error()}};
         if (bytes) {
           auto text =
               prefix + std::string(reinterpret_cast<const char*>(bytes->data()), bytes->size());
@@ -155,7 +194,8 @@ void draw_value(const meta::const_instance& view, const std::string& name, prope
       if (paste || reset) {
         const auto content = reset ? std::string_view{"{}"} : text.substr(prefix.size());
         auto decoded = gneiss::serialization::json::decode_object(
-            value_type.id(), std::as_bytes(std::span{content.data(), content.size()}));
+            serialization::read_context{value_type.registry()}, value_type.id(),
+            std::as_bytes(std::span{content.data(), content.size()}));
         if (!decoded)
           status = decoded.error().error;
         else

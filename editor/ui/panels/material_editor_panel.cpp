@@ -11,7 +11,6 @@ void draw_material_editor(material_editor_model& model, gneiss::files::service& 
                           bool& visible, std::uint64_t& serial, gneiss::error& status,
                           bool& focused) {
   focused = false;
-  model.advance();
   if (!visible)
     return;
   bool open = true;
@@ -64,15 +63,14 @@ void draw_material_editor(material_editor_model& model, gneiss::files::service& 
         ImGui::TextUnformatted("Saving...");
       else if (model.save_status().failed())
         ImGui::TextWrapped("Save failed: %s", model.save_status().message().data());
-      ImGui::TextUnformatted("Texture URI: press Enter to apply. No live GPU preview.");
       std::optional<property_edit> pending;
-      auto root = gneiss::meta::view(std::as_const(model.description()));
+      auto root = gneiss::meta::view(model.registry(), model.description());
       pending = draw_reflected_properties(root, "Material", serial, status);
       // 遍历结束后修改，避免更换快照使借用视图失效。
       if (pending) {
         if (pending->object) {
           auto source = gneiss::meta::const_instance::from_object(
-              gneiss::meta::resolve(pending->object_type), pending->object.get());
+              gneiss::meta::resolve(model.registry(), pending->object_type), pending->object.get());
           status = source ? model.replace_object(pending->path, *source) : source.error();
         } else
           status = model.set_value(pending->path, pending->data, serial);

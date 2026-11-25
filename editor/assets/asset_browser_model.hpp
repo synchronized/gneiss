@@ -4,6 +4,7 @@
 #pragma once
 
 #include <filesystem>
+#include <gneiss/engine/core/base/guid.hpp>
 #include <string>
 #include <vector>
 
@@ -12,6 +13,7 @@ namespace gneiss::editor {
 enum class asset_browser_result { success, invalid_argument, invalid_index, io_error };
 enum class asset_browser_kind { source, authored_asset, imported_output };
 enum class asset_browser_status { untracked, ready, stale, missing };
+inline constexpr char texture_guid_payload[] = "GNEISS_TEXTURE_GUID";
 
 struct asset_browser_entry {
   std::string id;
@@ -20,6 +22,7 @@ struct asset_browser_entry {
   std::string asset_uri;
   asset_browser_kind kind{asset_browser_kind::source};
   asset_browser_status status{asset_browser_status::untracked};
+  guid asset_id{};
 };
 
 /** 资产类型与默认材质配对；返回条目借用，模型刷新后失效。 */

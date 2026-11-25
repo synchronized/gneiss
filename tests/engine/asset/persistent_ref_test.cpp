@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #include <gneiss/engine/asset/ref.hpp>
+#include <gneiss/engine/core/meta/cap/object.hpp>
+#include <gneiss/engine/core/meta/registration.hpp>
 #include <gneiss/engine/core/serialization/json.hpp>
 #include <gneiss/engine/resource/texture.hpp>
 
@@ -38,6 +40,31 @@ bool reference_roundtrip() {
   return restored && *restored == field && cleared && cleared->id().is_nil() &&
          !serialization::json::decode<slot>(reader, "\"bad-id\"");
 }
+struct computed_slot {
+  slot stored;
+  unsigned writes{};
+  slot get() const { return stored; }
+  void set(slot value) {
+    stored = value;
+    ++writes;
+  }
+};
+bool setter_writeback() {
+  auto registry = meta::create_registry();
+  if (meta::registration::type<computed_slot>(registry)
+          .name("computed_slot")
+          .property<&computed_slot::get, &computed_slot::set>(property_id{1}, "texture")
+          .commit()
+          .failed() ||
+      meta::freeze(registry).failed())
+    return false;
+  computed_slot owner;
+  auto field = meta::view(registry, owner).capability<meta::cap::object>()->member(property_id{1});
+  const auto id = guid::generate();
+  return field && asset::cap::set_reference_id(*field, id) && owner.stored.id() == id &&
+         owner.writes == 1 && asset::cap::set_reference_id(*field, {}) && !owner.stored.id() &&
+         owner.writes == 2;
+}
 }
 
-int main() { return reference_roundtrip() ? 0 : 1; }
+int main() { return reference_roundtrip() && setter_writeback() ? 0 : 1; }

@@ -222,6 +222,10 @@ if(BUILD_TESTING)
 
   add_executable(gneiss_editor_runtime_process_test "${PROJECT_SOURCE_DIR}/tests/editor/runtime_process_test.cpp")
     target_link_libraries(gneiss_editor_runtime_process_test PRIVATE gneiss_editor_host)
+    if(TARGET gneiss_editor_assets)
+      target_link_libraries(gneiss_editor_runtime_process_test PRIVATE gneiss_editor_assets)
+      target_compile_definitions(gneiss_editor_runtime_process_test PRIVATE GNEISS_TEST_MATERIAL_BUILD=1)
+    endif()
     target_compile_definitions(
       gneiss_editor_runtime_process_test
       PRIVATE

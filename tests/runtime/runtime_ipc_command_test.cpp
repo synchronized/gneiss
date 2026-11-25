@@ -105,6 +105,12 @@ int main() {
   if (!encoded_asset)
     return 4;
   envelope = std::move(*encoded_asset);
+  auto old_asset_domains = domains;
+  old_asset_domains.back().version = 5;
+  auto old_peer = dispatch_context;
+  old_peer.negotiated_domains = old_asset_domains;
+  if (router.dispatch(envelope, old_peer, context).accepted() || !actions.asset_reloads.empty())
+    return 4;
   if (!router.dispatch(envelope, dispatch_context, context).accepted() ||
       actions.asset_reloads.size() != 1U || actions.asset_reloads.front().request_id != 10U) {
     return 4;

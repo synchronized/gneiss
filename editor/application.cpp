@@ -213,6 +213,17 @@ struct editor_state {
 #endif
 };
 
+void advance_material_save(editor_state& state) {
+  if (!state.material_editor.advance())
+    return;
+#if defined(GNEISS_EDITOR_HAS_ASSET_BROWSER)
+  const auto relative = state.material_editor.uri().substr(8);
+  const std::filesystem::path path{std::u8string(relative.begin(), relative.end())};
+  if (!state.asset_reimports.build_material(path))
+    state.material_edit_status = gneiss::error::not_ready;
+#endif
+}
+
 #if defined(GNEISS_EDITOR_HAS_ASSET_BROWSER)
 void start_source_asset_watch(editor_state& state) {
   const auto now = std::chrono::steady_clock::now();
@@ -899,7 +910,7 @@ void request_runtime_launch(editor_state& state) {
 }
 
 bool begin_editor_exit(editor_state& state) {
-  state.material_editor.advance();
+  advance_material_save(state);
   if (state.material_editor.saving() || state.material_editor.is_dirty()) {
     state.material_editor_visible = true;
     state.material_edit_status = gneiss::error::invalid_state;
@@ -1202,7 +1213,7 @@ void execute_asset_browser_request(editor_state& state,
   };
   switch (request.action) {
   case action::edit_material:
-    if (entry != state.assets.entries().end() && is_material_asset(*entry) &&
+    if (entry != state.assets.entries().end() && entry->asset_id && is_material_asset(*entry) &&
         entry->kind == gneiss::editor::asset_browser_kind::authored_asset &&
         !state.material_editor.is_dirty() && !state.material_editor.saving() &&
         !state.pending_file_operation) {
@@ -1331,7 +1342,7 @@ void execute_asset_browser_request(editor_state& state,
     } else if (const auto selected = state.session->editing().document().selected_node())
       target.object_uuid = selected->uuid;
     if ((target.object_uuid || target.instance_uuid) && entry != state.assets.entries().end() &&
-        (is_mesh_asset(*entry) || is_material_asset(*entry))) {
+        (is_mesh_asset(*entry) || (is_material_asset(*entry) && !entry->asset_id))) {
       gneiss::editor::property_edit edit;
       edit.path.emplace_back(gneiss::property_id{is_mesh_asset(*entry) ? 1U : 2U});
       edit.data = gneiss::value{entry->asset_uri};
@@ -1415,7 +1426,8 @@ void draw_asset_browser(editor_state& state) {
   const auto& reload = state.runtime.asset_reload_status();
   view.reload.publish_result = reload.publish_result;
   view.reload.visible = reload.state != runtime_asset_reload_state::idle;
-  if (reload.state == runtime_asset_reload_state::applied) {
+  if (reload.state == runtime_asset_reload_state::applied ||
+      reload.state == runtime_asset_reload_state::cpu_ready) {
     view.reload.tone = gneiss::editor::asset_status_tone::success;
   } else if (reload.state == runtime_asset_reload_state::failed ||
              reload.state == runtime_asset_reload_state::restart_required) {
@@ -1426,7 +1438,9 @@ void draw_asset_browser(editor_state& state) {
   view.reload.completed = reload.completed_assets;
   view.reload.total = reload.total_assets;
   for (const auto& item : reload.items) {
-    view.reload.items.push_back({item.asset.uri, item.operation, item.applied});
+    view.reload.items.push_back(
+        {item.asset.identity(), item.operation, item.applied,
+         item.asset.type == ipc_asset_type::material && item.operation.ok()});
   }
   view.reload.can_cancel = reload.can_cancel;
   view.reload.can_retry = reload.state == runtime_asset_reload_state::failed;
@@ -1453,13 +1467,15 @@ void draw_asset_browser(editor_state& state) {
     view.can_add_mesh = is_mesh_asset(*selected) &&
                         find_material_for_mesh(state.assets.entries(), *selected) != nullptr;
     view.can_edit_material = selected->kind == gneiss::editor::asset_browser_kind::authored_asset &&
-                             is_material_asset(*selected) && !state.material_editor.is_dirty() &&
-                             !state.material_editor.saving() && !state.pending_file_operation;
+                             selected->asset_id && is_material_asset(*selected) &&
+                             !state.material_editor.is_dirty() && !state.material_editor.saving() &&
+                             !state.pending_file_operation;
     view.can_add_prefab = selected->kind == gneiss::editor::asset_browser_kind::authored_asset &&
                           is_prefab_asset(*selected);
-    view.can_apply = has_renderer && !state.session->editing().assets().active() &&
-                     !state.session->editing().history().is_pending() &&
-                     (is_mesh_asset(*selected) || is_material_asset(*selected));
+    view.can_apply =
+        has_renderer && !state.session->editing().assets().active() &&
+        !state.session->editing().history().is_pending() &&
+        (is_mesh_asset(*selected) || (is_material_asset(*selected) && !selected->asset_id));
   }
   view.scene_edit_attempted = state.asset_scene_attempted;
   view.scene_edit_result = state.asset_scene_result;
@@ -1901,7 +1917,10 @@ gneiss::error update_editor(const gneiss::frame_time* time, void* user_data) {
     (void)state.asset_reimports.poll_events(reimport_events);
     for (auto& event : reimport_events) {
       if (event.state == gneiss::editor::asset_reimport_state::succeeded) {
-        (void)state.runtime.publish_asset_revision(event.import.import.output_uris);
+        if (event.material_id)
+          state.material_edit_status = state.runtime.publish_material_revision(event.material_id);
+        else
+          (void)state.runtime.publish_asset_revision(event.import.import.output_uris);
       }
       if (event.state == gneiss::editor::asset_reimport_state::succeeded ||
           event.state == gneiss::editor::asset_reimport_state::failed) {
@@ -2100,6 +2119,7 @@ gneiss::error update_editor(const gneiss::frame_time* time, void* user_data) {
     }
     gneiss::editor::begin_editor_workspace();
     bool material_focus = false;
+    advance_material_save(state);
     gneiss::editor::draw_material_editor(state.material_editor, *state.application->async_files(),
                                          state.material_editor_visible, state.material_edit_serial,
                                          state.material_edit_status, material_focus);
@@ -2827,7 +2847,7 @@ void advance_close_confirmation(editor_state& state) {
     state.history_error = changed ? gneiss::error::success : changed.error();
     return;
   }
-  state.material_editor.advance();
+  advance_material_save(state);
   if (state.material_editor.is_dirty() || state.material_editor.saving()) {
     state.material_editor_visible = true;
     state.material_edit_status = gneiss::error::invalid_state;

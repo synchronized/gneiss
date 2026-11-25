@@ -21,9 +21,13 @@ struct asset_source {
   asset::loose_encoding encoding;
 };
 using asset_source_map = std::map<guid, asset_source>;
+enum class source_selection { all, registered };
+/** 读取单个作者文件已登记的身份，不创建 Sidecar。 */
+[[nodiscard]] result<guid, std::string> read_asset_identity(const std::filesystem::path& source);
 
 /** 扫描材质、纹理和相邻 Sidecar，遇到身份冲突、缺失或格式错误时返回诊断。 */
 [[nodiscard]] result<asset_source_map, std::string>
-scan_asset_sources(const std::filesystem::path& root);
+scan_asset_sources(const std::filesystem::path& root,
+                   source_selection selection = source_selection::all);
 
 } // namespace gneiss::tooling

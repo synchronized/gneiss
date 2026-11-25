@@ -4,6 +4,7 @@
 
 #include <gneiss/engine/core/meta/cap/type_capability.hpp>
 #include <gneiss/engine/core/meta/instance.hpp>
+#include <gneiss/engine/core/meta/value_ref.hpp>
 
 namespace gneiss::asset::cap {
 class reference_facade;
@@ -53,4 +54,14 @@ public:
     return {};
   }
 };
+
+/** 通过逻辑位置写入身份。按值 getter 的候选值经属性 setter 提交。 */
+inline result<void> set_reference_id(const meta::value_ref& location, guid id) {
+  return location.modify([id](const meta::instance& field) -> result<void> {
+    auto view = field.capability<reference>();
+    if (!view)
+      return view.error();
+    return view->set(id);
+  });
+}
 }

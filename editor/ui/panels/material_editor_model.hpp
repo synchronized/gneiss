@@ -3,9 +3,9 @@
 #pragma once
 #include "documents/commands/author_file_save.hpp"
 #include "documents/commands/editor_command_history.hpp"
-#include <gneiss/engine/core/meta/instance.hpp>
-#include <gneiss/engine/resource/material/material_description.hpp>
 #include "ui/panels/property_path.hpp"
+#include <gneiss/engine/asset/builtin_loaders.hpp>
+#include <gneiss/engine/core/meta/instance.hpp>
 namespace gneiss::editor {
 using material_property_path = property_path;
 /** 单个材质文件的主线程编辑状态；只拥有描述和快照，不修改资源缓存或 GPU。
@@ -17,8 +17,8 @@ public:
   material_editor_model& operator=(const material_editor_model&) = delete;
   gneiss::error open(std::string uri, std::string content);
   gneiss::error set_value(const material_property_path&, const gneiss::value&,
-                          std::uint64_t edit_serial = 0) noexcept;
-  gneiss::error replace_object(const property_path&, const gneiss::meta::const_instance&) noexcept;
+                          std::uint64_t edit_serial = 0);
+  gneiss::error replace_object(const property_path&, const gneiss::meta::const_instance&);
   gneiss::error undo() { return history_.undo(); }
   gneiss::error redo() { return history_.redo(); }
   bool can_undo() const noexcept { return history_.can_undo(); }
@@ -26,23 +26,26 @@ public:
   /** 丢弃未保存修改；保存期间不允许丢弃或切换文件。 */
   gneiss::error discard() noexcept;
   gneiss::error begin_save(gneiss::files::service&);
-  void advance();
+  /** 成功保存一次返回 true，宿主可据此安排构建。 */
+  bool advance();
   bool saving() const noexcept { return receipt_ != nullptr; }
   gneiss::error save_status() const noexcept { return save_status_; }
   bool is_dirty() const noexcept;
   bool is_open() const noexcept { return current_ != nullptr; }
   std::string_view uri() const noexcept { return uri_; }
   /** 借用至下一次修改；调用方不得跨刷新保存反射视图。 */
-  const gneiss::material_description& description() const noexcept { return current_->description; }
+  const asset::material_source& description() const noexcept { return current_->description; }
+  const meta::registry_ref& registry() const noexcept { return registry_; }
 
 private:
   gneiss::error apply(const property_path&, const gneiss::value*,
                       const gneiss::meta::const_instance*, std::uint64_t);
   struct snapshot {
-    gneiss::material_description description;
+    asset::material_source description;
     std::string encoded;
   };
   std::string uri_;
+  meta::registry_ref registry_;
   std::shared_ptr<const snapshot> current_, saved_, pending_;
   std::shared_ptr<const std::string> baseline_;
   std::shared_ptr<author_file_save> receipt_;

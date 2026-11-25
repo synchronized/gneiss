@@ -27,7 +27,7 @@
 ## 首版实施顺序
 
 步骤 1 已完成。步骤 2 已有类型化持久引用 `asset::ref<T>`，其引用能力在字段所属注册表中
-解析目标类型，JSON 以 GUID 或 null 往返。原有材质的贴图字段仍在步骤 4 切换。
+解析目标类型，JSON 以 GUID 或 null 往返。材质编辑器已在步骤 4 切换到同一作者 Schema。
 材质、PNG 与 KTX2 的作者身份已接入 [assetc 登记与扫描](../reference/render-asset-formats.md#作者文件的持久身份)。
 步骤 2 的[单块 loose 构建与发布](../reference/render-asset-formats.md#loose-构建与按版本读取)已接入 assetc。
 索引使用 Meta 登记的材质与纹理类型 GUID。Native 集成测试验证移动源文件、跨发布旧 Reader、构建失败、
@@ -39,7 +39,9 @@
 步骤 3 的 loose CPU 发布已覆盖类型化驻留、固定快照、显式驱逐和跨构建重载。Native 集成测试
 覆盖同一 Handle 读到新像素、旧材质固定旧纹理、失败保留当前版本，以及旧请求迟到和关闭排空。
 使用方式见[加载材质与切换构建](../reference/render-asset-formats.md#加载材质与切换构建)。
-下一步是步骤 4 的 Editor 保存、重开与 IPC GUID 迁移；步骤 5 接入 Runtime/Render。
+步骤 4 的注册材质已接通[编辑、保存与构建](../guides/material-editor.md)，Asset v6 通过 GUID 通知 Runtime，并回报 CPU 发布结果。
+工程开发构建按 Sidecar 选择输入。CLI 的全目录构建仍校验每个支持的源文件均已登记。
+步骤 5 接入场景与 Render 的新材质消费者。旧场景、派生材质和既有示例的渲染输入仍走 URI，待实际绘制切换后与旧 IPC 类型 `render_material` 一起移除。
 
 | 顺序 | 改动与消费者 | 退出条件 |
 | --- | --- | --- |

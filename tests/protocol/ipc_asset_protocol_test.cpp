@@ -33,6 +33,20 @@ int main() try {
     }
   }
   auto invalid = request;
+  auto authored = request;
+  const auto material_id = guid::literal("60734e2b-3ebd-4f32-baff-f25f1dd0803e");
+  authored.assets = {{.uri = {}, .type = ipc_asset_type::material, .asset_id = material_id}};
+  for (auto* descriptor : {&asset_reload, &asset_resync}) {
+    auto wire = protocol::encode(*descriptor, authored, 21);
+    check(wire.ok());
+    auto decoded = protocol::decode(*descriptor, *wire);
+    check(decoded && decoded->assets.front().asset_id == material_id &&
+          decoded->assets.front().uri.empty());
+  }
+  authored.assets.front().uri = "asset://old.material.json";
+  check(!protocol::encode(asset_reload, authored, 21));
+  authored.assets.front().asset_id = {};
+  check(!protocol::encode(asset_reload, authored, 21));
   invalid.assets.push_back(invalid.assets.front());
   check(!protocol::encode(asset_reload, invalid, 19));
   invalid = request;

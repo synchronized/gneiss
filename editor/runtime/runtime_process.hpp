@@ -40,6 +40,7 @@ enum class runtime_asset_reload_state : std::uint8_t {
   applied,
   failed,
   restart_required,
+  cpu_ready,
 };
 
 struct runtime_asset_reload_status final {
@@ -72,6 +73,8 @@ public:
                                                      gneiss::value value);
   /** 发布已提交的派生资产；Runtime 未连接时保留到下次全量重同步。 */
   [[nodiscard]] gneiss::error publish_asset_revision(std::span<const std::string> output_uris);
+  /** 已发布 loose 构建中的作者材质，重同步沿用同一 GUID。 */
+  [[nodiscard]] gneiss::error publish_material_revision(guid id);
   /** 失败后全量同步已知资产；执行中或未连接时返回 not_ready。 */
   [[nodiscard]] gneiss::error cancel_asset_reload() noexcept;
   [[nodiscard]] gneiss::error retry_asset_reload();
