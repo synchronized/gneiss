@@ -730,3 +730,4 @@
 - [ADR-131：宿主会话与业务状态归属](decisions/ADR-131-host-business-ownership.md)
 
 - [PLAN-129：下一轮架构重构与遗留验收](plans/PLAN-129-next-architecture-baseline.md)
+- [PLAN-130：Meta 开放能力系统 V1](plans/PLAN-130-meta-open-capabilities.md)
