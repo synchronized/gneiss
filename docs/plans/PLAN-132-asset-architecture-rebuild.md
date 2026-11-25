@@ -43,6 +43,13 @@
 
 ### C++20 Async 模块的首版交付
 
+当前 [task](../../engine/include/gneiss/engine/async/task.hpp) 已能惰性启动、移动和单次等待，
+首个 [范围读适配](../../engine/include/gneiss/engine/io/read_range.hpp) 在现有文件服务所属线程
+启动和恢复。Native 测试覆盖成功、越界、文件不存在及等待者提前销毁后的关闭排空。
+该适配在开始读取时按 URI 定位文件；要交付固定版本的 Reader，步骤 2/3 还需把打开的文件或
+不可变构建产物绑定到 Reader，并验证替换文件后旧 Reader 的行为。通用执行器恢复、根任务管理与
+共享操作按下述要求继续实施。
+
 - `task<T>` 惰性启动、只移动、单消费者。`async_runtime` 持有已启动的根任务，负责取消和排空；
   异步读取在返回惰性任务前保活文件状态，调用方随即释放文件句柄也能安全完成。
 - `completion_state<T>` 把后端完成事件转为一次结果。`executor` 负责投递恢复，

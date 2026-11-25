@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Gneiss contributors
-add_library(gneiss_files service.cpp read_stream.cpp backends/memory.cpp)
+add_library(gneiss_files service.cpp read_stream.cpp backends/memory.cpp ../../io/read_range.cpp)
 add_library(gneiss::files ALIAS gneiss_files)
 target_link_libraries(gneiss_files PUBLIC gneiss_base PRIVATE gneiss_libassert)
 target_include_directories(gneiss_files PRIVATE "${PROJECT_SOURCE_DIR}/engine/src")
