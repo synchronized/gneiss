@@ -21,8 +21,8 @@
   从 getter 取得的拥有值由调用方持有，setter 通过显式调用提交。能力 View 绑定实际对象。
 - `read_path/write_path` 为上层路径操作，组合相同的 getter、setter 和权限协议。
   若真实调用点反复持有根对象和路径，再增加转发到同一实现的便利句柄。
-- `gneiss::value` 继续表示面向编辑、持久化和交换的数据。SBO、`vector<bool>`、
-  共享 `access_mode` 全量迁移及通用事务单独评估。
+- `gneiss::value` 继续表示面向编辑、持久化和交换的数据。SBO、`vector<bool>`
+  和通用事务单独评估。共享权限签名纳入本版。
 
 ## 以两层按值 getter 验收写回
 
@@ -88,11 +88,11 @@ auto status = gneiss::meta::write_path(root, path, gneiss::value{std::int64_t{5}
 历史平台覆盖以[验收记录](../records/2026-11-25-plan131-meta-value-access.md)中的候选提交为准。
 后续修改模板签名时，应重建相关模块、运行这些回归，并在新候选上重新记录结果。
 
-## 对照两份草案后的推进建议
+## 两份草案的共同实施顺序
 
 [值访问草案 §2.2、§11](../design/meta-value-access-v1.md) 定义共享权限，
 [能力草案 §3、§13](../design/meta-capability-v1.md) 将其用于外部 Contract 的
-`view_type<Access>`。当前两侧使用 `bool Mutable`。按完整草案推进时，建议以下顺序；
+`view_type<Access>`。两侧共用 `access_mode`。本版按以下顺序实施；
 0.53.0 已选范围仍见[版本计划](VER-053-0.53.0-meta-access.md)。
 
 1. **先收敛共享的权限签名。** 从 `basic_instance`、`basic_value_ref` 到 builtin View、通用
@@ -100,7 +100,7 @@ auto status = gneiss::meta::write_path(root, path, gneiss::value{std::int64_t{5}
    等调用方别名。逐项核对旧模板参数的实际含义，尤其是表达只读的布尔参数。
    以一个独立 Contract 编译验证 `view_type<access_mode::read_only>`、可写到只读的单向转换、
    只读 View 无写接口，以及纯类型能力可以省略 View。`any` 的权限从已有模式推导。
-   该迁移改变 C++ 模板类型身份，需一致重编相关目标。纳入 0.53.0 需调整版本范围。
+   该迁移改变 C++ 模板类型身份，需一致重编相关目标。本步已完成，见[共享权限与跨模块验收](../records/2026-11-25-meta-capability-access.md)。
 2. **随后完成 PLAN-130 的模块验收。** 在同一适配声明下，让独立构建目标为同一模板族提供能力，
    从未注册类型解析到实际对象绑定并调用。分别检查 builtin 直接访问、静态能力以及两个冻结
    registry 的不同配置。再用已有资产快照消费者验证失败传播和资源寿命。
@@ -112,6 +112,3 @@ auto status = gneiss::meta::write_path(root, path, gneiss::value{std::int64_t{5}
 | `sequence.element(index)` 与 `vector<bool>` | 需要反射编辑代理元素时，从索引逻辑位置实现 get/set。用普通 vector、位代理和越界验证；代理每次访问重新检查索引，禁止借出代理地址。保留现有 `at()` 的真实借用语义。 |
 | 小对象优化（SBO） | 先测代表性属性遍历的分配次数、句柄大小与耗时，比较堆实现和内联候选。只有尺寸、对齐及无异常迁移条件都满足时才内联；验证移动、析构、过度对齐及不可移动类型回退。草案的 32 字节是实验参数。 |
 | 更多值构造、编辑与路径便利接口 | 目前按值 getter、`materialize`、显式 `set` 和路径入口覆盖上述用例。出现独立按参构造、消费式 setter 或反复持有同一路径的调用者时，分别验证所有权转移、错误传播和宿主寿命，再决定接口。 |
-
-若维持 0.53.0 当前范围，可以先完成 PLAN-130 现有签名的跨目标验证；
-该结果证明当前版本行为。将来接入共享权限后，仍需在新签名上复验。
