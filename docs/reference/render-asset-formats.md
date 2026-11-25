@@ -42,6 +42,31 @@ Runtime Mesh 优先使用二进制；Mesh、Material 与 Texture 描述使用严
 释放后启动。再次发布后，旧 Reader 继续定位原版本。对象被删除时返回 `not_found`，返回字节的大小
 或摘要不符时返回 `io`。完整读取受文件服务的单文件和缓冲预算约束。
 
+### 在同一构建中加载材质与依赖
+
+`asset::manager` 使用已经打开的 `loose_storage` 和 Meta 注册表。宿主为 CPU 类型登记与构建索引一致的
+类型 GUID，并用 `.metadata(asset::loader_ops{load_function})` 提供加载函数，随后冻结注册表。
+`load_function` 接收拥有 Reader 和依赖版本的 `asset::load_context`，返回
+`async::task<result<meta::any>>`。成功值必须拥有该注册表中对应类型的原生对象。
+
+```cpp
+asset::manager assets{std::move(storage), registry};
+auto version = co_await assets.load_async(material_id, stop_token);
+if (version) {
+  // 共享持有 *version 即可固定这次成功解码的值。
+  consume((*version)->value);
+}
+co_await assets.shutdown_async();
+```
+
+一次 Manager 生命周期内，同一 GUID 的并发请求共用一次加载，后续请求复用首次成功或失败的结果。
+材质 Loader 启动前可从 `context.required` 取得本次构建的纹理版本；需要保留它时，将其共享指针保存在
+材质 CPU 值中。必需依赖失败时，材质请求返回该错误。
+
+请求、请求取消及等待者析构均在文件服务所属线程执行。向单个等待者的 stop token 请求取消后，
+该等待以 `cancelled` 结束，其余等待者继续。关闭后拒绝新请求；宿主继续分发文件完成通知，直到
+`shutdown_async()` 返回，再关闭文件服务。已交付的版本可以独立存活。
+
 ## Mesh Binary v3
 
 建议扩展名为 `.gneiss-mesh`。只读写 v3；v1、v2 和未知版本返回 `unsupported_version`，

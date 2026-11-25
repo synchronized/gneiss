@@ -35,6 +35,7 @@ target_sources(
     "${PROJECT_SOURCE_DIR}/engine/src/core/version.cpp"
     "${PROJECT_SOURCE_DIR}/engine/src/asset/loose_registry.cpp"
     "${PROJECT_SOURCE_DIR}/engine/src/asset/loose_storage.cpp"
+    "${PROJECT_SOURCE_DIR}/engine/src/asset/manager.cpp"
 )
 
 set(granit_pbr_asset_dir "${GNEISS_GRANIT_RENDER_PIPELINE_ASSET_DIR}/libraries")

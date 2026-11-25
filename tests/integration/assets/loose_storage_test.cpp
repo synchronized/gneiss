@@ -6,7 +6,9 @@
 #include <fstream>
 #include <future>
 #include <gneiss/engine/asset/loose_storage.hpp>
+#include <gneiss/engine/asset/manager.hpp>
 #include <gneiss/engine/asset/type_guids.hpp>
+#include <gneiss/engine/core/meta/registration.hpp>
 #include <gneiss/engine/function/files/backends/native.hpp>
 #include <gneiss/engine/platform/io/executor.hpp>
 #include <gneiss/tooling/build/loose_build.hpp>
@@ -43,6 +45,102 @@ template <class T> T wait(async::task<T> task, files::service& files) {
 }
 bool matches(const result<files::bytes>& actual, std::string_view expected) {
   return actual && std::ranges::equal(*actual, std::as_bytes(std::span{expected}));
+}
+struct texture_value {
+  files::bytes bytes;
+};
+struct material_value {
+  files::bytes bytes;
+  asset::version_ref texture;
+};
+unsigned material_reads{}, texture_reads{};
+async::task<result<meta::any>> read_texture(asset::load_context context) {
+  ++texture_reads;
+  auto data = co_await context.reader.read_async();
+  if (!data)
+    co_return data.error();
+  co_return meta::any::make<texture_value>(context.type.registry(),
+                                           texture_value{std::move(*data)});
+}
+async::task<result<meta::any>> read_material(asset::load_context context) {
+  ++material_reads;
+  if (context.required.size() != 1 || !context.required.front()->value.try_cast<texture_value>())
+    co_return error::dependency_failed;
+  auto data = co_await context.reader.read_async();
+  if (!data)
+    co_return data.error();
+  co_return meta::any::make<material_value>(
+      context.type.registry(), material_value{std::move(*data), context.required.front()});
+}
+async::task<bool> stop_manager(asset::manager& manager) {
+  co_await manager.shutdown_async();
+  co_return true;
+}
+void shared_loading(asset::loose_storage storage, files::service& files, guid id, guid texture_id) {
+  const auto registry = meta::create_registry();
+  check(meta::registration::type<texture_value>(registry)
+            .name("test_texture")
+            .guid(asset::texture_type_guid)
+            .metadata(asset::loader_ops{read_texture})
+            .commit()
+            .ok(),
+        "登记纹理 Loader 失败");
+  check(meta::registration::type<material_value>(registry)
+            .name("test_material")
+            .guid(asset::material_type_guid)
+            .metadata(asset::loader_ops{read_material})
+            .commit()
+            .ok(),
+        "登记材质 Loader 失败");
+  check(meta::freeze(registry).ok(), "冻结类型表失败");
+  asset::manager manager{storage, registry};
+  std::stop_source stop;
+  using outcome = result<asset::version_ref>;
+  std::optional<outcome> first, second, third, abandoned;
+  auto cancelled = capture(manager.load_async(id, stop.get_token()), first);
+  auto survivor = capture(manager.load_async(id), second);
+  auto another = capture(manager.load_async(id), third);
+  {
+    auto released = capture(manager.load_async(id), abandoned);
+  }
+  stop.request_stop();
+  check(first && first->failed() && first->error() == error::cancelled && !second,
+        "等待者未独立取消");
+  while (!survivor.frame.done() || !another.frame.done())
+    check(files.dispatch_completions(16).ok(), "分发共享请求失败");
+  check(second && *second && third && *third && **second == **third && !abandoned &&
+            texture_reads == 1 && material_reads == 1,
+        "相同资产未共享一次读取和解码");
+  auto value = (**second)->value.try_cast<material_value>();
+  auto texture = wait(manager.load_async(texture_id), files);
+  check(value && texture && value->texture == *texture, "材质未固定依赖版本");
+  check(wait(stop_manager(manager), files) && value->texture->value.try_cast<texture_value>(),
+        "关闭破坏了已取得的版本");
+  check(wait(manager.load_async(id), files).error() == error::cancelled, "关闭后仍接受请求");
+  asset::manager draining{storage, registry};
+  std::optional<outcome> inflight;
+  auto active = capture(draining.load_async(id), inflight);
+  check(wait(stop_manager(draining), files) && active.frame.done() && inflight &&
+            inflight->error() == error::cancelled && material_reads == 1,
+        "关闭未排空依赖读取");
+  const auto incomplete = meta::create_registry();
+  asset::manager unavailable{std::move(storage), incomplete};
+  check(wait(unavailable.load_async(id), files).error() == error::invalid_state,
+        "接受了未冻结的注册表");
+  check(meta::registration::type<material_value>(incomplete)
+                .name("material_only")
+                .guid(asset::material_type_guid)
+                .metadata(asset::loader_ops{read_material})
+                .commit()
+                .ok() &&
+            meta::freeze(incomplete).ok(),
+        "缺失依赖夹具初始化失败");
+  check(wait(unavailable.load_async(id), files).error() == error::unsupported &&
+            material_reads == 1,
+        "依赖缺少 Loader 时启动了材质解码");
+  check(wait(unavailable.load_async(guid{}), files).error() == error::not_found,
+        "接受了未知资产身份");
+  check(wait(stop_manager(unavailable), files), "失败请求未排空");
 }
 void publication(const fs::path& root) {
   const auto source = root / "source";
@@ -116,6 +214,7 @@ void publication(const fs::path& root) {
   check(updated && updated->digest != original->digest, "索引未随内容更新");
   const auto latest = open_storage();
   check(latest.ok(), "打开新索引失败");
+  shared_loading(*latest, *files, *id, *texture);
   auto current = latest->open(*id);
   check(current.ok(), "新索引找不到材质");
   check(current->descriptor().required == std::vector<guid>{*texture},
