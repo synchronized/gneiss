@@ -3,7 +3,6 @@
 // Copyright (c) 2026 Gneiss contributors
 #include <gneiss/engine/core/base/type_id.hpp>
 #include <exception>
-#include <limits>
 #include <map>
 #include <mutex>
 #include <string>
@@ -28,9 +27,9 @@ type_id detail::intern_runtime_type(const char* name, std::size_t length) noexce
   const std::string_view key{name, length};
   if (const auto found = table.by_name.find(key); found != table.by_name.end())
     return found->second;
-  if (table.by_name.size() == std::numeric_limits<std::uint64_t>::max())
-    std::terminate();
   const type_id id{static_cast<std::uint64_t>(table.by_name.size()) + 1};
+  if (!id)
+    std::terminate();
   table.by_name.emplace(std::string{key}, id);
   return id;
 }

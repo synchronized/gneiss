@@ -374,6 +374,19 @@ Windows 的 Emscripten PowerShell 入口需要 `EMSDK_PYTHON` 指向 SDK 的 Pyt
 Editor 的 `--cooperative-tasks` 选项让资产服务由帧循环显式驱动，默认仍使用工作线程池。
 每次驱动最多执行 8 个任务、在任务之间检查 2 ms 时间预算；单个导入或解码不可被预算抢占。
 
+## Meta 的 WebAssembly 验证
+
+激活 Emscripten 5.0.6，使用 SDK 的 Node 运行生产 Meta、序列化代码与共享的实例、容器、能力用例。
+用例保留 C++ 异常、工作线程和栈边界检查。两条容器和实例用例会启动线程读取冻结后的对象元数据。
+
+```sh
+emcmake cmake -S tests/engine/meta_web -B build/meta-web -G Ninja -DCMAKE_BUILD_TYPE=Debug
+cmake --build build/meta-web
+ctest --test-dir build/meta-web --output-on-failure
+```
+
+Windows 也可以直接向 CMake 传入 SDK 的 Emscripten.cmake 和作为 CMAKE_CROSSCOMPILING_EMULATOR 的 node.exe。Web 平台断言保留表达式、源码位置与终止行为，由 libc 输出诊断。
+
 ## 真实大场景测量
 
 Sponza 是显式下载的外部测试资产，不随仓库和源码 Release 分发。先按
