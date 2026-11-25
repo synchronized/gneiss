@@ -40,9 +40,10 @@ V1 交付用户定义的能力契约、静态模板适配、多个模块对同�
 
 ## 存储、装配与所有权
 
-1. 在 `type_ops` 增加自定义静态能力条目。条目保存 Contract key 和静态绑定引用。
-   builtin 查询继续直接使用现有字段。查询自定义能力时先查静态条目，再查当前类型记录的注册绑定。
-   首版可用短数组线性查找，绑定后 view 直接使用选定的记录。
+1. 原生 `type_ops` 保留 builtin 字段，并提供自定义静态能力查询。优先原型验证附件的
+   `query_static_capability(type_id)`。该函数由模块贡献列表展开，在运行时逐项匹配 key，
+   直接返回静态绑定地址，原生描述只保存查询函数指针。builtin 查询继续直接使用现有字段。
+   自定义能力先查原生描述，再查当前冻结 `type_record` 上的注册绑定。
 2. 每个模块以 `capability_models<Module, T>` 声明适用于 `T` 的 `provides<C, Model>` 列表。
    一个模板偏特化可覆盖整个模板族。集成层一次性选定模块并汇总列表，`ops_of<T>()` 只装配可见贡献。
    同一个 `<C, T>` 由两个模块提供时编译失败。使用同一 Meta 类型体系的目标共享模块配置，
@@ -110,14 +111,15 @@ concept capability_contract = requires {
 };
 
 template<class C>
-struct capability_entry {
+struct capability_binding {
   typename C::ops_type ops;
   [[no_unique_address]] capability_data_t<C> data;
 };
 
-struct static_capability_entry {
-  gneiss::type_id contract;
-  const void* binding;
+// 归冻结 type_record 所有，以内部保留的扩展类型持有。
+template<class C>
+struct capability_extension {
+  capability_binding<C> binding;
 };
 ```
 
@@ -126,9 +128,10 @@ View 可以前置声明。查询实例化时检查 Facade 构造和返回签名�
 这样基类在实例化时无需访问尚未完成定义的派生类。Contract 的规范类型为 `remove_cvref_t<C>`。
 编译期按 Contract 类型去重；运行时验证现有类型身份机制在支持的模块间一致。
 
-能力表中的擦除指针只通过匹配 Contract 的内部入口还原。生命周期由类型或实例句柄保活。
-静态条目引用每个 `<C, Model>` 的不可变记录，注册条目持有记录及其 Data。配置按值移动到
-冻结记录，若确需引用外部状态，由能力作者显式选择所有权类型。
+查询得到的擦除指针只通过匹配 Contract 的内部入口还原。原生查询指向 Model 生成的静态绑定。
+注册查询指向所属 `type_record` 的 `capability_extension<C>::binding`。外层扩展用于区分
+注册载荷与普通元数据。Facade 和 View 缓存同一种只读绑定指针，并通过类型或实例句柄保活。
+配置按值移动到冻结记录，若确需引用外部状态，由能力作者显式选择所有权类型。
 
 ### 静态装配算法
 
@@ -137,8 +140,8 @@ View 可以前置声明。查询实例化时检查 Facade 构造和返回签名�
 2. `ops_of<T>()` 规范化 `T`，展开每个模块的列表并拼接。检查 Contract 类型唯一、
    Model 声明的目标类型准确、生成的 Ops 类型匹配且必须操作有效。
    模块用约束筛除不支持的类型，显式贡献但生成失败时给出编译诊断。
-3. 为启用项生成共享条目数组并附到原生描述。空列表使用空 span。原生类别和 representation
-   字段继续由现有生成逻辑初始化，保留其特化和错误语义。
+3. 为启用项生成查询函数，逐项匹配 key 并返回对应 Model 的静态绑定。空列表可省略查询入口。
+   原生类别和 representation 字段继续由现有生成逻辑初始化，保留其特化和错误语义。
 4. `resolve<T>()` 和 `view(T&)` 使用同一个描述。按 ID/GUID 查询已注册类型时，
    从冻结记录关联到构建该记录时选定的原生描述。原型须确认已有记录是否保存了该关联，
    以及仅有 schema 的记录应如何保持可查询。
@@ -201,9 +204,10 @@ struct reference_ops {
 };
 ```
 
-上例中的地址仅在 Meta 访问回调内部使用。Matrix Inspector 用一个共享 Ops 和两个不同 Data
-验证配置隔离。至少提供一个类型级配置读取和一个读取实例数据的操作，后者显式把绑定配置传给
-同一 Ops。使用可观测的配置析构和拒绝登记用例检查保活与失败路径。
+上例中的地址仅在 Meta 访问回调内部使用。Matrix Inspector 用同一组只读函数指针和两份
+分别归所属 `type_record` 持有的配置验证隔离。Facade 可读取绑定的配置，实例操作在访问回调内
+把同一份配置传给 Ops，例如 `binding.ops.inspect(object, binding.data)`。使用可观测的配置析构
+和拒绝登记用例检查保活与失败路径。
 
 ### 文件归属
 
@@ -245,7 +249,7 @@ struct reference_ops {
 
 - 模块配置接入点。优先验证能否由集成层提供统一候选集合，同时维持现有无显式配置的 `resolve<T>()`。
   如果构建边界要求把配置身份引入类型描述，先评审其对现有调用点和跨模块身份的影响。
-- 类型记录的存储方式。比较复用内部保留的 extension 机制与独立冻结存储，
-  以能强制校验、保持同一事实的唯一所有者和避免增加查找层数为准。
+- 类型记录内的载荷实现。优先复用现有 extension 容器，验证能否使能力载荷与写入接口保持内部私有、
+  强制执行登记校验。必要时使用 `type_record` 内的专用冻结存储。
 - Facade 和 View 的共享代码。先从 Asset Reference 与 Matrix inspector 提取实际重复逻辑，
   再决定是否需要公开基类，以及直接 Ops 登记是否仅作为内部扩展接口。
