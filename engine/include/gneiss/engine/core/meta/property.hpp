@@ -60,6 +60,9 @@ class type;
 template <bool Mutable> class basic_instance;
 using const_instance = basic_instance<false>;
 using instance = basic_instance<true>;
+template <bool Mutable> class basic_value_ref;
+using const_value_ref = basic_value_ref<false>;
+using value_ref = basic_value_ref<true>;
 class property_range;
 /** 冻结属性句柄；保活注册表，不持有被访问对象。 */
 class property final {
@@ -78,6 +81,9 @@ public:
   [[nodiscard]] GNEISS_META_API meta::type declaring_type() const noexcept;
   [[nodiscard]] GNEISS_META_API meta::type type() const;
   [[nodiscard]] GNEISS_META_API property_capabilities capabilities() const noexcept;
+  /** 绑定宿主上的逻辑位置。宿主必须属于同一注册表，继承字段按原规则调整地址。 */
+  [[nodiscard]] GNEISS_META_API result<const_value_ref> bind(const const_instance&) const;
+  [[nodiscard]] GNEISS_META_API result<value_ref> bind(const instance&) const;
   [[nodiscard]] GNEISS_META_API result<const_instance> get(const const_instance&) const;
   [[nodiscard]] GNEISS_META_API result<instance> get(const instance&) const;
 

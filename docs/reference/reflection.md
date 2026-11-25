@@ -193,6 +193,18 @@ setter 应先校验再修改，Core 不回滚第三方回调已经产生的副�
 持有者移动、重置或销毁后，应重新取得借用。修改拥有的 getter 结果后，
 调用原属性实例的 `assign()` 显式写回。容器子项依旧可以通过 `write_path()` 修改。
 
+### 属性位置
+
+包含 `meta/value_ref.hpp` 后，可以通过 `property.bind(instance)` 取得保留访问权限的属性位置。
+位置保活属性元数据，宿主对象由调用方保活。`get()` 对稳定地址返回只读借用，对按值 getter
+返回拥有值。`set(const_instance)` 替换整个原生属性，`set(value)` 沿用数据值转换与校验。
+只读位置没有 `set()`。可写位置上的 `try_borrow()` 只在可以直接修改实际对象时成功，
+带 setter 的引用 getter 可以通过 `try_borrow_const()` 读取。
+
+路径读写同样以值位置为访问单位。读取保活按值 getter 的结果直至子路径读取完成。
+写入沿用候选值与 setter 的逐层提交规则。`property.get(instance)` 和 `object_view.member()`
+仍提供原有实例接口，供迁移中的调用点使用。
+
 ## 内建组件与生命周期
 
 `serialization::register_builtin_types` 注册基础值以及 `math::transform`、`math::camera_settings`，

@@ -11,6 +11,7 @@
 #include <gneiss/engine/core/meta/instance.hpp>
 #include <gneiss/engine/core/meta/resolve.hpp>
 #include <gneiss/engine/core/meta/type_definition.hpp>
+#include <gneiss/engine/core/meta/value_ref.hpp>
 
 namespace gneiss::meta {
 cap::representation::representation(meta::type target)
@@ -373,6 +374,11 @@ error detail::instance_access::edit(const instance& target,
   });
 }
 
+error detail::instance_access::edit(const value_ref& target,
+                                    const std::function<error(const instance&)>& modify) {
+  return edit(target.target_, modify);
+}
+
 bool cap::capability_access::can_bind(const const_instance& source) noexcept {
   return source.data_ ||
          (source.parent_ && source.binding_ && source.binding_->read_construct && source.access());
@@ -494,6 +500,20 @@ template class basic_object_view<true>;
 
 template class basic_instance<false>;
 template class basic_instance<true>;
+result<const_value_ref> property::bind(const const_instance& object) const {
+  auto target = get(object);
+  if (!target)
+    return target.error();
+  return const_value_ref{std::move(*target)};
+}
+
+result<value_ref> property::bind(const instance& object) const {
+  auto target = get(object);
+  if (!target)
+    return target.error();
+  return value_ref{std::move(*target)};
+}
+
 result<const_instance> property::get(const const_instance& object) const {
   if (!record_)
     return error::invalid_state;

@@ -78,6 +78,7 @@ public:
 
 private:
   friend class any;
+  template <bool> friend class basic_value_ref;
   friend struct detail::instance_access;
   template <bool> friend class basic_instance;
   friend class cap::representation;
@@ -95,6 +96,15 @@ private:
   template <bool> friend class basic_reference_view;
   static GNEISS_META_API basic_instance from_access(registry_ref, const type_ops&, pointer);
   [[nodiscard]] const type_ops* access() const noexcept { return type_.access_; }
+  /** 仅保留对象地址与类型；受约束属性无法转为可写对象借用。 */
+  [[nodiscard]] basic_instance borrow_object() const noexcept {
+    if (!data_ || (Mutable && !writable_))
+      return {};
+    basic_instance out;
+    out.type_ = type_;
+    out.data_ = data_;
+    return out;
+  }
   [[nodiscard]] void* mutable_data() const noexcept
     requires(Mutable)
   {

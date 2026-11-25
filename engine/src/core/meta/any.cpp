@@ -28,10 +28,7 @@ any::~any() { reset(); }
 
 any any::borrow(const const_instance& source) noexcept {
   any out;
-  if (source.data_) {
-    out.value_.type_ = source.type_;
-    out.value_.data_ = source.data_;
-  }
+  out.value_ = source.borrow_object();
   return out;
 }
 

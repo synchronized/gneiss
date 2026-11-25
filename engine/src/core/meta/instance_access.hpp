@@ -6,6 +6,10 @@
 namespace gneiss::meta::detail {
 /** Meta 与序列化的私有协作协议；管理临时存储与候选提交，业务层仅表达读写意图。 */
 struct instance_access {
+  template <bool Mutable>
+  static basic_value_ref<Mutable> locate(basic_instance<Mutable> target) noexcept {
+    return basic_value_ref<Mutable>{std::move(target)};
+  }
   static bool can_construct_read(const const_instance&) noexcept;
   static error construct_read(const const_instance&, void*);
   static GNEISS_META_API error read(const const_instance&,
@@ -16,5 +20,6 @@ struct instance_access {
   static GNEISS_META_API error replace(const instance&,
                                        const std::function<error(const instance&)>&);
   static GNEISS_META_API error edit(const instance&, const std::function<error(const instance&)>&);
+  static error edit(const value_ref&, const std::function<error(const instance&)>&);
 };
 }

@@ -12,6 +12,7 @@
 #include <gneiss/engine/core/meta/registration.hpp>
 #include <gneiss/engine/core/meta/resolve.hpp>
 #include <gneiss/engine/core/meta/resolve_path.hpp>
+#include <gneiss/engine/core/meta/value_ref.hpp>
 #include <gneiss/engine/core/serialization/builtin_registration.hpp>
 #include <gneiss/engine/core/serialization/json.hpp>
 #include <gneiss/engine/core/serialization/policy.hpp>
@@ -832,6 +833,13 @@ bool bound_property_contract() {
       !values->as_const().as_sequence() ||
       !child->as_const().template capability<m::cap::object>()->member("number"))
     return false;
+  auto location = root.type().capability<m::cap::object>().find_property("values").bind(root);
+  if (!location || location->try_borrow().type() ||
+      !location->try_borrow_const().as_sequence())
+    return false;
+  auto stable = location->get();
+  if (!stable || stable->owns_value() || stable->try_borrow().type())
+    return false;
   auto decode = [&](const m::instance& target, std::string_view json) {
     return gneiss::serialization::json::read_into(
         gneiss::serialization::read_context{registry}, target,
@@ -853,10 +861,10 @@ bool bound_property_contract() {
     return false;
   std::vector<std::int64_t> next{5};
   auto source = m::view(registry, std::as_const(next));
-  if (values->assign(source).failed() || object.values != next)
+  if (location->set(source).failed() || object.values != next)
     return false;
   next[0] = -5;
-  if (values->assign(source) != e::error::invalid_argument || object.values[0] != 5)
+  if (location->set(source) != e::error::invalid_argument || object.values[0] != 5)
     return false;
   std::vector<float> wrong{1};
   if (values->assign(m::view(registry, std::as_const(wrong))) != e::error::invalid_argument)
@@ -914,8 +922,19 @@ bool property_handles() {
   {
     property_child child;
     auto derived = m::view(first, child);
-    auto inherited = field.get(derived);
-    if (!inherited || inherited->assign(e::value{std::int64_t{42}}).failed() || child.number != 42)
+    auto inherited = field.bind(derived);
+    auto readonly = field.bind(derived.as_const());
+    static_assert(std::is_same_v<decltype(readonly), e::result<m::const_value_ref>>);
+    if (!inherited || !readonly || !inherited->try_borrow().type() ||
+        inherited->set(e::value{std::int64_t{42}}).failed() || child.number != 42)
+      return false;
+    auto borrowed = readonly->get();
+    if (!borrowed || borrowed->owns_value() || borrowed->try_borrow().type())
+      return false;
+    auto current = borrowed->try_borrow_const().read_value();
+    auto wrong_registry = field.bind(foreign);
+    if (!current || *current != e::value{std::int64_t{42}} || wrong_registry ||
+        wrong_registry.error() != e::error::invalid_argument)
       return false;
     auto inherited_fields =
         derived.as_const().type().template capability<m::cap::object>().properties();
@@ -1190,24 +1209,30 @@ bool computed_properties() {
   auto outer = m::view(registry, envelope);
   const e::property_path nested{e::property_id{1}, e::property_id{1}, e::property_id{1}};
   {
-    auto outer_field = outer.capability<m::cap::object>()->member("data");
-    if (!outer_field)
+    const auto outer_property = outer.type().capability<m::cap::object>().find_property("data");
+    auto outer_field = outer_property.bind(outer);
+    if (!outer_field || outer_field->try_borrow().type() || outer_field->try_borrow_const().type())
       return false;
-    auto outer_candidate = m::any::materialize(outer_field->as_const());
-    if (!outer_candidate)
+    auto outer_candidate = outer_field->get();
+    if (!outer_candidate || !outer_candidate->owns_value())
       return false;
-    auto inner_field =
-        outer_candidate->try_borrow().capability<m::cap::object>()->member("data");
+    auto outer_object = outer_candidate->try_borrow();
+    const auto inner_property =
+        outer_object.type().capability<m::cap::object>().find_property("data");
+    auto inner_field = inner_property.bind(outer_object);
     if (!inner_field)
       return false;
-    auto inner_candidate = m::any::materialize(inner_field->as_const());
-    if (!inner_candidate)
+    auto inner_candidate = inner_field->get();
+    if (!inner_candidate || !inner_candidate->owns_value())
       return false;
-    auto first = inner_candidate->try_borrow().capability<m::cap::object>()->member("first");
-    if (!first || first->assign(5).failed() ||
-        inner_field->assign(inner_candidate->try_borrow_const()).failed() ||
+    auto inner_object = inner_candidate->try_borrow();
+    const auto first_property =
+        inner_object.type().capability<m::cap::object>().find_property("first");
+    auto first = first_property.bind(inner_object);
+    if (!first || first->set(e::value{std::int64_t{5}}).failed() ||
+        inner_field->set(inner_candidate->try_borrow_const()).failed() ||
         envelope.data.data.first == 5 ||
-        outer_field->assign(outer_candidate->try_borrow_const()).failed() ||
+        outer_field->set(outer_candidate->try_borrow_const()).failed() ||
         envelope.data.data.first != 5 || envelope.data.data.second != 61 || envelope.writes != 1)
       return false;
   }
