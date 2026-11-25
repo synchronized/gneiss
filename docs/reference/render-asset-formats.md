@@ -44,7 +44,7 @@ Loose 材质 JSON 的根对象接受 `parameters` 和 `textures`。两者均可�
 释放后启动。再次发布后，旧 Reader 继续定位原版本。对象被删除时返回 `not_found`，返回字节的大小
 或摘要不符时返回 `io`。完整读取受文件服务的单文件和缓冲预算约束。
 
-### 在同一构建中加载材质与依赖
+### 加载材质与切换构建
 
 `asset::manager` 使用已经打开的 `loose_storage` 和 Meta 注册表。宿主为 CPU 类型登记与构建索引一致的
 类型 GUID，并用 `.metadata(asset::loader_ops{load_function})` 提供加载函数，随后冻结注册表。
@@ -56,23 +56,34 @@ Loose 材质 JSON 的根对象接受 `parameters` 和 `textures`。两者均可�
 `asset::register_builtin_loaders(registry)`，完成其余登记后冻结。
 
 材质结果的原生类型为 `asset::material`，包含 PBR 参数和五个已固定的纹理版本。多个槽位引用
-同一纹理时共享同一个版本，空槽位保存空指针。纹理结果为 `asset::texture`。PNG 解码为单级 RGBA8，
+同一纹理时共享同一个版本，空槽位保存空快照。纹理结果为 `asset::texture`。PNG 解码为单级 RGBA8，
 存在显式 sRGB 块时记录 sRGB，其余 PNG 的传递函数留空。二维 RGBA8 KTX2 保留所有受支持的 Mip
 及容器声明的传递函数。解码失败的必需纹理会阻止材质发布。
 
 ```cpp
 asset::manager assets{std::move(storage), registry};
-auto version = co_await assets.load_async(material_id, stop_token);
-if (version) {
-  // 共享持有 *version 即可固定这次成功解码的值。
-  consume((*version)->value);
+auto material = co_await assets.load_async<asset::material>(material_id, stop_token);
+if (material) {
+  auto frame = material->acquire();
+  consume(frame->parameters, frame->textures);
+} else {
+  report(material.error());
 }
 co_await assets.shutdown_async();
 ```
 
-一次 Manager 生命周期内，同一 GUID 的并发请求共用一次加载，后续请求复用首次成功或失败的结果。
-材质 Loader 启动前可从 `context.required` 取得本次构建的纹理版本；需要保留它时，将其共享指针保存在
-材质 CPU 值中。必需依赖失败时，材质请求返回该错误。
+同一构建内，同一 GUID 的并发请求共用一次加载和解码。缓存保留该次尝试的成功值或错误。
+类型化加载返回可复制的 `asset::handle<T>`。任一副本存活时，资产保持驻留。
+`handle.acquire()` 取得当前成功版本的 `asset::snapshot<T>`，可跨线程只读使用。
+`collect_garbage()` 回收已结束且无驻留的缓存，先前取得的快照可继续读取。
+材质 Loader 从 `context.required` 取得同一构建中的依赖，材质的五个槽位各保存一个固定的纹理快照。
+
+在文件服务所属线程打开新索引并调用 `assets.apply_build(std::move(storage))`。
+不同索引会刷新仍驻留或仍在加载且存在于新索引的资产，其他资产在下一次请求时加载。
+相同索引摘要可重复提交。已缓存 GUID 改变类型时，整个切换返回 `invalid_argument`。
+切换成功表示 Manager 已接收该索引。各资产独立发布，已有 Handle 在新版解码成功后读到新版；
+解码失败时仍可取得上次成功版本。新请求及 `load_status(id)` 返回本次错误，删除的资产返回
+`not_found`。旧构建的在途请求返回 `cancelled`，关闭会等待这些 Loader 收尾。
 
 请求、请求取消及等待者析构均在文件服务所属线程执行。向单个等待者的 stop token 请求取消后，
 该等待以 `cancelled` 结束，其余等待者继续。关闭后拒绝新请求；宿主继续分发文件完成通知，直到

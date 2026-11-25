@@ -28,13 +28,16 @@ public:
   [[nodiscard]] static GNEISS_ENGINE_API async::task<result<loose_storage>>
   open_async(std::shared_ptr<files::service> files, std::string root_uri);
   [[nodiscard]] GNEISS_ENGINE_API result<loose_reader> open(guid id) const;
+  [[nodiscard]] const sha256_digest& revision() const noexcept { return revision_; }
 
 private:
   std::shared_ptr<files::service> files_;
   std::string root_;
   std::vector<loose_entry> entries_;
+  sha256_digest revision_;
   loose_storage(std::shared_ptr<files::service> files, std::string root,
-                std::vector<loose_entry> entries)
-      : files_(std::move(files)), root_(std::move(root)), entries_(std::move(entries)) {}
+                std::vector<loose_entry> entries, sha256_digest revision)
+      : files_(std::move(files)), root_(std::move(root)), entries_(std::move(entries)),
+        revision_(revision) {}
 };
 }

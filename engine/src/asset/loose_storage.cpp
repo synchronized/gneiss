@@ -34,7 +34,8 @@ async::task<result<loose_storage>> loose_storage::open_async(std::shared_ptr<fil
   auto entries = decode_loose_registry(*bytes);
   if (!entries)
     co_return entries.error();
-  co_return loose_storage{std::move(files), std::move(root_uri), std::move(*entries)};
+  co_return loose_storage{std::move(files), std::move(root_uri), std::move(*entries),
+                          registry->digest};
 }
 result<loose_reader> loose_storage::open(guid id) const {
   const auto found = std::ranges::lower_bound(entries_, id, {}, &loose_entry::id);

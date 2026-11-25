@@ -152,9 +152,9 @@ void builtin_loading(const fs::path& source, const fs::path& output,
   write(png_path,
         {reinterpret_cast<const char*>(tests::black_png.data()), tests::black_png.size()});
   const auto png = tooling::register_asset_source(png_path);
-  texture_ktx2 image{
-      texture_transfer::linear,
-      {{2, 2, files::bytes(16, std::byte{42})}, {1, 1, files::bytes(4, std::byte{19})}}};
+  texture_ktx2 image{texture_transfer::linear,
+                     {{2, 2, files::bytes(16, std::byte{42})},
+                      {1, 1, {std::byte{255}, std::byte{}, std::byte{}, std::byte{255}}}}};
   const auto ktx_bytes = encode_texture_ktx2(image);
   check(ktx_bytes.ok(), "无法建立 KTX2 输入");
   const auto ktx_path = source / "mips.ktx2";
@@ -204,21 +204,134 @@ void builtin_loading(const fs::path& source, const fs::path& output,
   auto reloaded = wait(manager.load_async<asset::texture>(*png), *files);
   check(reloaded && reloaded->acquire() != black && black->levels[0].pixels[3] == std::byte{255},
         "最后一个驻留释放后未驱逐，或破坏了固定快照");
-  check(wait(stop_manager(manager), *files), "生产 Loader 未排空");
+  auto tex_handle = wait(manager.load_async<asset::texture>(*ktx), *files);
+  check(tex_handle.ok(), "无法驻留 KTX2");
+  const auto red = tex_handle->acquire();
+  image.levels[1].pixels = {std::byte{}, std::byte{}, std::byte{255}, std::byte{255}};
+  const auto blue_bytes = encode_texture_ktx2(image);
+  check(blue_bytes.ok(), "无法生成蓝色纹理");
+  write(ktx_path, {reinterpret_cast<const char*>(blue_bytes->data()), blue_bytes->size()});
+  check(tooling::build_loose_assets(source, output).ok(), "无法发布蓝色纹理");
+  auto updated = wait(asset::loose_storage::open_async(files, "res://"), *files);
+  check(updated && manager.apply_build(*updated).ok(), "切换纹理构建失败");
+  const auto blue_material = wait(manager.load_async<asset::material>(*id), *files);
+  const auto blue = tex_handle->acquire();
+  auto frame_reader = std::async(std::launch::async, [view = *tex_handle, red, blue] {
+    return view.acquire() == blue && red->levels[1].pixels.front() == std::byte{255};
+  });
+  check(blue_material && resident->acquire() == blue_material->acquire() &&
+            resident->acquire()->textures[1] == blue &&
+            blue->levels[1].pixels == image.levels[1].pixels &&
+            red->levels[1].pixels[0] == std::byte{255} &&
+            mat->textures[1]->levels[1].pixels[2] == std::byte{} && frame_reader.get(),
+        "纹理依赖更新后，Handle 或旧材质快照读错版本");
+  check(manager.apply_build(*updated).ok() &&
+            wait(manager.load_async<asset::texture>(*ktx), *files)->acquire() == blue,
+        "重复提交同一构建重新加载了纹理");
   write(png_path, "invalid PNG");
   check(tooling::build_loose_assets(source, output).ok(), "无法发布损坏纹理夹具");
   auto broken = wait(asset::loose_storage::open_async(files, "res://"), *files);
   check(broken.ok(), "无法打开损坏载荷所在索引");
-  asset::manager failed{std::move(*broken), *registry};
-  const auto rejected = wait(failed.load_async(*id), *files);
+  const auto before_error = resident->acquire();
+  const auto before_png_error = reloaded->acquire();
+  check(manager.apply_build(std::move(*broken)).ok(), "未接受索引合法的候选构建");
+  const auto rejected = wait(manager.load_async<asset::material>(*id), *files);
   check(!rejected && rejected.error() == error::invalid_argument &&
-            wait(stop_manager(failed), *files),
-        "解码失败的依赖未阻止材质发布");
+            manager.load_status(*png) == error::invalid_argument &&
+            manager.load_status(*id) == error::invalid_argument &&
+            resident->acquire() == before_error && reloaded->acquire() == before_png_error,
+        "重载失败后未保留已发布版本或缺少诊断");
+  const auto reduced = source.parent_path() / "material-only";
+  fs::create_directories(reduced);
+  write(reduced / "plain.material.json", "{}");
+  auto sidecar = reduced / "plain.material.json.meta";
+  fs::copy_file(source / "paint.material.json.meta", sidecar);
+  check(tooling::build_loose_assets(reduced, output).ok(), "无法构建移除纹理的索引");
+  auto removed = wait(asset::loose_storage::open_async(files, "res://"), *files);
+  check(removed && manager.apply_build(*removed).ok() &&
+            wait(manager.load_async<asset::material>(*id), *files).ok() &&
+            manager.load_status(*png) == error::not_found &&
+            wait(manager.load_async<asset::texture>(*png), *files).error() == error::not_found &&
+            reloaded->acquire() == before_png_error,
+        "移除纹理后状态或驻留值错误");
+  {
+    std::ifstream input(sidecar, std::ios::binary);
+    std::string json(std::istreambuf_iterator<char>{input}, {});
+    input.close();
+    json.replace(json.find(id->string()), id->string().size(), png->string());
+    write(sidecar, json);
+  }
+  check(tooling::build_loose_assets(reduced, output).ok(), "无法构建同 GUID 改类型的索引");
+  auto conflict = wait(asset::loose_storage::open_async(files, "res://"), *files);
+  check(conflict && manager.apply_build(*conflict) == error::invalid_argument &&
+            manager.load_status(*id).ok() && reloaded->acquire() == before_png_error,
+        "类型冲突未完整保留上个构建");
+  check(wait(stop_manager(manager), *files) && manager.apply_build(*updated) == error::cancelled,
+        "生产 Loader 未排空或关闭后仍接受构建");
   check(black->levels[0].pixels[3] == std::byte{255}, "错误构建破坏旧纹理版本");
   write(material_path, R"({"parameters":{"roughness":2}})");
   const auto invalid = tooling::build_loose_assets(source, output);
   check(!invalid && invalid.error().find("/parameters/roughness") != std::string::npos,
         "构建未报告非法材质参数的位置");
+}
+// 让指定构建的解码停在最后一次 IO 之后，确定性地控制两个结果的发布顺序。
+struct decode_gate {
+  std::coroutine_handle<> suspended;
+  bool await_ready() const noexcept { return false; }
+  void await_suspend(std::coroutine_handle<> frame) noexcept { suspended = frame; }
+  void await_resume() const noexcept {}
+};
+struct gated_loader {
+  decode_gate* gate;
+};
+async::task<result<meta::any>> delayed_texture(asset::load_context context) {
+  auto bytes = co_await context.reader.read_async();
+  if (!bytes)
+    co_return bytes.error();
+  if (matches(bytes, "texture data"))
+    co_await *context.type.extension<gated_loader>()->gate;
+  co_return meta::any::make<texture_value>(context.type.registry(),
+                                           texture_value{std::move(*bytes)});
+}
+void superseded_loads(const asset::loose_storage& first, const asset::loose_storage& second,
+                      files::service& files, guid id) {
+  const auto registry = meta::create_registry();
+  decode_gate gate;
+  check(meta::registration::type<texture_value>(registry)
+                .name("gated_texture")
+                .guid(asset::texture_type_guid)
+                .metadata(gated_loader{&gate})
+                .metadata(asset::loader_ops{delayed_texture})
+                .commit()
+                .ok() &&
+            meta::freeze(registry).ok(),
+        "登记可暂停纹理 Loader 失败");
+  asset::manager manager{first, registry};
+  std::optional<result<asset::handle<texture_value>>> stale;
+  auto active = capture(manager.load_async<texture_value>(id), stale);
+  while (!gate.suspended)
+    check(files.dispatch_completions(16).ok(), "等待旧 Loader 失败");
+  check(manager.apply_build(second).ok(), "未接受新索引");
+  const auto current = wait(manager.load_async<texture_value>(id), files);
+  check(current && !active.frame.done(), "新版本被旧操作阻塞");
+  const auto saved = current->acquire();
+  std::exchange(gate.suspended, {}).resume();
+  check(active.frame.done() && stale && stale->error() == error::cancelled &&
+            manager.load_status(id).ok() && current->acquire() == saved &&
+            matches(saved->bytes, "updated tile"),
+        "迟到加载覆盖了新构建");
+
+  check(manager.apply_build(first).ok(), "无法切回先前构建");
+  while (!gate.suspended)
+    check(files.dispatch_completions(16).ok(), "等待重复加载失败");
+  check(manager.apply_build(second).ok(), "再次切换构建失败");
+  std::optional<bool> drained;
+  auto shutdown = capture(stop_manager(manager), drained);
+  check(!drained, "关闭漏等被淘汰的在途操作");
+  std::exchange(gate.suspended, {}).resume();
+  while (!shutdown.frame.done())
+    check(files.dispatch_completions(16).ok(), "关闭时分发结果失败");
+  check(drained && *drained && matches(saved->bytes, "updated tile"), "排空破坏了旧快照");
 }
 void publication(const fs::path& root) {
   const auto source = root / "source";
@@ -293,6 +406,7 @@ void publication(const fs::path& root) {
   const auto latest = open_storage();
   check(latest.ok(), "打开新索引失败");
   shared_loading(*latest, *files, *id, *texture);
+  superseded_loads(*pinned_storage, *latest, *files, *texture);
   auto current = latest->open(*id);
   check(current.ok(), "新索引找不到材质");
   check(current->descriptor().required == std::vector<guid>{*texture},

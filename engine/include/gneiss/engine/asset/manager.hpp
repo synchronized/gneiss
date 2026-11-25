@@ -81,7 +81,7 @@ struct loader_ops {
   async::task<result<meta::any>> (*load_async)(load_context){};
 };
 
-/** 在文件服务所属线程使用。一个 Manager 对应一个不可变构建及冻结的 Meta 注册表。 */
+/** 在文件服务所属线程使用。Manager 持有当前构建索引和冻结的 Meta 注册表。 */
 class manager final {
 public:
   GNEISS_ENGINE_API manager(loose_storage storage, meta::registry_ref registry);
@@ -99,6 +99,11 @@ public:
   }
   /** 仅在所属线程回收无驻留且加载已结束的缓存。已交付的快照继续有效。 */
   GNEISS_ENGINE_API void collect_garbage();
+  /** 切换已验证的构建，刷新驻留和在途的资产。成功发布前 Handle 继续读旧值。
+   * 同一索引可重复提交。已缓存 GUID 变更类型会拒绝整个构建。 */
+  [[nodiscard]] GNEISS_ENGINE_API error apply_build(loose_storage storage);
+  /** 查询当前构建的加载结果。正在加载返回 not_ready，尚未请求或已移除返回 not_found。 */
+  [[nodiscard]] GNEISS_ENGINE_API error load_status(guid id) const;
   /** 停止接收请求，等待已启动的 Loader 收尾并释放缓存。宿主继续分发文件完成通知。 */
   [[nodiscard]] GNEISS_ENGINE_API async::task<void> shutdown_async();
 

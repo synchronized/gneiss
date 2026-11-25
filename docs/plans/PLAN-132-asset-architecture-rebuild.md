@@ -36,7 +36,10 @@
 共享加载、等待者独立取消、解码前交付固定依赖版本及关闭排空。Native 集成测试用登记在独立 Meta 表中的
 测试 Loader 验证读取次数与版本身份；另通过[内置 Loader](../../engine/include/gneiss/engine/asset/builtin_loaders.hpp)
 验证材质参数、实际 PNG 像素、KTX2 Mip、槽位复用及坏纹理的错误传播。
-驻留 Handle、驱逐、跨构建热重载发布和 Editor/Render 的生产链路切换仍待实施。
+步骤 3 的 loose CPU 发布已覆盖类型化驻留、固定快照、显式驱逐和跨构建重载。Native 集成测试
+覆盖同一 Handle 读到新像素、旧材质固定旧纹理、失败保留当前版本，以及旧请求迟到和关闭排空。
+使用方式见[加载材质与切换构建](../reference/render-asset-formats.md#加载材质与切换构建)。
+下一步是步骤 4 的 Editor 保存、重开与 IPC GUID 迁移；步骤 5 接入 Runtime/Render。
 
 | 顺序 | 改动与消费者 | 退出条件 |
 | --- | --- | --- |

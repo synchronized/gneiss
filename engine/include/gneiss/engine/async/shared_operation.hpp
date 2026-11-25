@@ -83,6 +83,11 @@ template <std::copy_constructible T> class shared_operation {
 
 public:
   [[nodiscard]] bool ready() const noexcept { return state_->outcome.has_value(); }
+  [[nodiscard]] error status() const noexcept {
+    if (!ready())
+      return error::not_ready;
+    return *state_->outcome ? error::success : state_->outcome->error();
+  }
   /** 开始生产；重复启动返回 invalid_state。同步完成的任务同样保留其结果。 */
   [[nodiscard]] error start(task<result<T>> job) const {
     const auto owner = state_;
