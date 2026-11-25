@@ -5,6 +5,9 @@
 #include <gneiss/engine/core/meta/registry.hpp>
 #include <gneiss/engine/core/base/result.hpp>
 namespace gneiss {
+/** 在指定注册表登记材质参数、枚举与采样字段。 */
+[[nodiscard]] GNEISS_RESOURCE_API error
+register_material_parameter_types(const meta::registry_ref&);
 /** 内置资源注册的场景子步骤；由 register_builtin_resource_types 按依赖顺序调用。 */
 [[nodiscard]] error register_component_descriptions();
 /** 在未冻结的默认 Registry 按依赖顺序登记内置资源类型与 codec。

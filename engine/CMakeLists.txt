@@ -36,6 +36,8 @@ target_sources(
     "${PROJECT_SOURCE_DIR}/engine/src/asset/loose_registry.cpp"
     "${PROJECT_SOURCE_DIR}/engine/src/asset/loose_storage.cpp"
     "${PROJECT_SOURCE_DIR}/engine/src/asset/manager.cpp"
+    "${PROJECT_SOURCE_DIR}/engine/src/asset/builtin_loaders.cpp"
+    "${PROJECT_SOURCE_DIR}/engine/src/function/asset/loaders/loose_codecs.cpp"
 )
 
 set(granit_pbr_asset_dir "${GNEISS_GRANIT_RENDER_PIPELINE_ASSET_DIR}/libraries")

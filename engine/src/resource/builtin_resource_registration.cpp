@@ -17,6 +17,71 @@
 #include <gneiss/engine/resource/scene/scene_validation.hpp>
 #include <gneiss/engine/resource/texture.hpp>
 namespace gneiss {
+namespace {
+template <class... Registry> error register_parameter_fields(const Registry&... registry) {
+  auto status = meta::registration::enumeration<material_alpha_mode>(registry...)
+                    .value("opaque", material_alpha_mode::opaque)
+                    .value("mask", material_alpha_mode::mask)
+                    .value("blend", material_alpha_mode::blend)
+                    .commit();
+  if (status.failed())
+    return status;
+  status = meta::registration::enumeration<texture_filter>(registry...)
+               .value("nearest", texture_filter::nearest)
+               .value("linear", texture_filter::linear)
+               .commit();
+  if (status.failed())
+    return status;
+  status = meta::registration::enumeration<texture_mip_filter>(registry...)
+               .value("none", texture_mip_filter::none)
+               .value("nearest", texture_mip_filter::nearest)
+               .value("linear", texture_mip_filter::linear)
+               .commit();
+  if (status.failed())
+    return status;
+  status = meta::registration::enumeration<texture_address>(registry...)
+               .value("repeat", texture_address::repeat)
+               .value("clamp", texture_address::clamp)
+               .value("mirror", texture_address::mirror)
+               .commit();
+  if (status.failed())
+    return status;
+  status =
+      meta::registration::type<texture_sampling>(registry...)
+          .template property<&texture_sampling::uv_set>(gneiss::property_id{1}, "uv_set")
+          .template property<&texture_sampling::mag_filter>(gneiss::property_id{2}, "mag_filter")
+          .template property<&texture_sampling::min_filter>(gneiss::property_id{3}, "min_filter")
+          .template property<&texture_sampling::mip_filter>(gneiss::property_id{4}, "mip_filter")
+          .template property<&texture_sampling::address_u>(gneiss::property_id{5}, "address_u")
+          .template property<&texture_sampling::address_v>(gneiss::property_id{6}, "address_v")
+          .metadata(gneiss::serialization::object_policy{.reject_unknown_fields = true})
+          .commit();
+  if (status.failed())
+    return status;
+  status =
+      meta::registration::type<material_parameters>(registry...)
+          .template property<&material_parameters::color>(gneiss::property_id{1}, "color")
+          .template property<&material_parameters::metallic>(gneiss::property_id{2}, "metallic")
+          .template property<&material_parameters::roughness>(gneiss::property_id{3}, "roughness")
+          .template property<&material_parameters::normal_scale>(gneiss::property_id{4},
+                                                                 "normal_scale")
+          .template property<&material_parameters::occlusion_strength>(gneiss::property_id{5},
+                                                                       "occlusion_strength")
+          .template property<&material_parameters::emissive>(gneiss::property_id{6}, "emissive")
+          .template property<&material_parameters::alpha_mode>(gneiss::property_id{7}, "alpha_mode")
+          .template property<&material_parameters::double_sided>(gneiss::property_id{8},
+                                                                 "double_sided")
+          .template property<&material_parameters::alpha_cutoff>(gneiss::property_id{9},
+                                                                 "alpha_cutoff")
+          .template property<&material_parameters::sampling>(gneiss::property_id{10}, "sampling")
+          .metadata(gneiss::serialization::object_policy{.reject_unknown_fields = true})
+          .commit();
+  return status;
+}
+}
+error register_material_parameter_types(const meta::registry_ref& registry) {
+  return register_parameter_fields(registry);
+}
 error register_component_descriptions() {
   // 基类身份字段使用保留编号，派生组件业务字段从 1 开始。
   auto status = meta::registration::type<component_description_base>()
@@ -195,31 +260,7 @@ error register_builtin_resource_types() {
                .commit();
   if (status.failed())
     return status;
-  status = meta::registration::enumeration<material_alpha_mode>()
-               .value("opaque", material_alpha_mode::opaque)
-               .value("mask", material_alpha_mode::mask)
-               .value("blend", material_alpha_mode::blend)
-               .commit();
-  if (status.failed())
-    return status;
-  status = meta::registration::enumeration<texture_filter>()
-               .value("nearest", texture_filter::nearest)
-               .value("linear", texture_filter::linear)
-               .commit();
-  if (status.failed())
-    return status;
-  status = meta::registration::enumeration<texture_mip_filter>()
-               .value("none", texture_mip_filter::none)
-               .value("nearest", texture_mip_filter::nearest)
-               .value("linear", texture_mip_filter::linear)
-               .commit();
-  if (status.failed())
-    return status;
-  status = meta::registration::enumeration<texture_address>()
-               .value("repeat", texture_address::repeat)
-               .value("clamp", texture_address::clamp)
-               .value("mirror", texture_address::mirror)
-               .commit();
+  status = register_parameter_fields();
   if (status.failed())
     return status;
   status = meta::registration::enumeration<texture_color_space>()
@@ -241,33 +282,6 @@ error register_builtin_resource_types() {
                    gneiss::serialization::field_policy{.required = true, .enum_name = true})
                .property<&texture_description::usage>(gneiss::property_id{3}, "usage")(
                    gneiss::serialization::field_policy{.required = true, .enum_name = true})
-               .metadata(gneiss::serialization::object_policy{.reject_unknown_fields = true})
-               .commit();
-  if (status.failed())
-    return status;
-  status = meta::registration::type<texture_sampling>()
-               .property<&texture_sampling::uv_set>(gneiss::property_id{1}, "uv_set")
-               .property<&texture_sampling::mag_filter>(gneiss::property_id{2}, "mag_filter")
-               .property<&texture_sampling::min_filter>(gneiss::property_id{3}, "min_filter")
-               .property<&texture_sampling::mip_filter>(gneiss::property_id{4}, "mip_filter")
-               .property<&texture_sampling::address_u>(gneiss::property_id{5}, "address_u")
-               .property<&texture_sampling::address_v>(gneiss::property_id{6}, "address_v")
-               .metadata(gneiss::serialization::object_policy{.reject_unknown_fields = true})
-               .commit();
-  if (status.failed())
-    return status;
-  status = meta::registration::type<material_parameters>()
-               .property<&material_parameters::color>(gneiss::property_id{1}, "color")
-               .property<&material_parameters::metallic>(gneiss::property_id{2}, "metallic")
-               .property<&material_parameters::roughness>(gneiss::property_id{3}, "roughness")
-               .property<&material_parameters::normal_scale>(gneiss::property_id{4}, "normal_scale")
-               .property<&material_parameters::occlusion_strength>(gneiss::property_id{5},
-                                                                   "occlusion_strength")
-               .property<&material_parameters::emissive>(gneiss::property_id{6}, "emissive")
-               .property<&material_parameters::alpha_mode>(gneiss::property_id{7}, "alpha_mode")
-               .property<&material_parameters::double_sided>(gneiss::property_id{8}, "double_sided")
-               .property<&material_parameters::alpha_cutoff>(gneiss::property_id{9}, "alpha_cutoff")
-               .property<&material_parameters::sampling>(gneiss::property_id{10}, "sampling")
                .metadata(gneiss::serialization::object_policy{.reject_unknown_fields = true})
                .commit();
   if (status.failed())

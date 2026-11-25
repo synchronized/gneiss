@@ -19,6 +19,7 @@ struct decoded_png final {
   std::uint32_t width{};
   std::uint32_t height{};
   std::vector<std::byte> pixels;
+  bool has_srgb_chunk{};
 };
 
 /** CPU 解码并返回独立像素数据；失败仅返回诊断。

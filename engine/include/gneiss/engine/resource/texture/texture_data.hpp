@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #pragma once
+#include <gneiss/engine/asset/types/texture.hpp>
 
 #include <gneiss/engine/resource/texture/texture_description.hpp>
 
@@ -11,12 +12,6 @@
 #include <vector>
 
 namespace gneiss {
-
-struct texture_mip final {
-  std::uint32_t width{};
-  std::uint32_t height{};
-  std::vector<std::byte> pixels;
-};
 
 /** 调用方提供的不可变设备能力快照；位顺序为 RGBA8 linear/sRGB、BC7 linear/sRGB。
  * generation 是不透明身份；零值保留整包兼容路径，不携带后端对象。 */

@@ -19,6 +19,7 @@ add_executable(
 # 分配失败注入依赖可执行文件内的 operator new，保留本地编译的解码实现。
 target_compile_definitions(gneiss_png_decoder_test PRIVATE GNEISS_BUILDING_ENGINE GNEISS_RESOURCE_STATIC_DEFINE)
 target_link_libraries(gneiss_png_decoder_test PRIVATE gneiss::engine gneiss_png)
+target_include_directories(gneiss_png_decoder_test PRIVATE "${PROJECT_SOURCE_DIR}/tests")
 target_compile_features(gneiss_png_decoder_test PRIVATE cxx_std_20)
 gneiss_target_compile_warnings(gneiss_png_decoder_test)
 gneiss_target_output_directories(gneiss_png_decoder_test)

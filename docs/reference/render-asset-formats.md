@@ -20,7 +20,9 @@ Runtime Mesh 优先使用二进制；Mesh、Material 与 Texture 描述使用严
 
 运行 `gneiss_assetc build-loose <源目录> --output <构建目录>`。输出目录需支持同卷硬链接。
 每个非空源文件以原编码保存为一个完整载荷，材质 JSON、PNG、KTX2 分别记录各自的编码。
-材质 JSON 可省略 `textures` 表示无纹理，也可提供五个槽位，沿用材质纹理槽的既有顺序。例如
+Loose 材质 JSON 的根对象接受 `parameters` 和 `textures`。两者均可省略，分别采用默认材质参数与空槽位。
+构建和运行时使用同一份 Meta Schema，未知字段、重复字段和越界参数会导致解码失败。提供 `textures`
+时需写满五个槽位，沿用材质纹理槽的既有顺序。例如
 `"textures":["d37553e3-45c8-4a29-ae26-ada3069d81ec",null,null,null,null]`。
 每个非空引用必须指向同一构建中登记的纹理。旧材质的 `texture_uris` 需要先替换为对应 GUID。
 构建端只从有类型的纹理引用收集必需依赖，多槽共用同一纹理时索引只记录一次，载荷仍保留原槽位。
@@ -48,6 +50,15 @@ Runtime Mesh 优先使用二进制；Mesh、Material 与 Texture 描述使用严
 类型 GUID，并用 `.metadata(asset::loader_ops{load_function})` 提供加载函数，随后冻结注册表。
 `load_function` 接收拥有 Reader 和依赖版本的 `asset::load_context`，返回
 `async::task<result<meta::any>>`。成功值必须拥有该注册表中对应类型的原生对象。
+
+对于内置材质、PNG 和 KTX2，`asset::create_builtin_loader_registry()` 返回已冻结的注册表。
+宿主需要添加其他类型时，可在单独的可写表中先登记 Serialization 基础类型，再调用
+`asset::register_builtin_loaders(registry)`，完成其余登记后冻结。
+
+材质结果的原生类型为 `asset::material`，包含 PBR 参数和五个已固定的纹理版本。多个槽位引用
+同一纹理时共享同一个版本，空槽位保存空指针。纹理结果为 `asset::texture`。PNG 解码为单级 RGBA8，
+存在显式 sRGB 块时记录 sRGB，其余 PNG 的传递函数留空。二维 RGBA8 KTX2 保留所有受支持的 Mip
+及容器声明的传递函数。解码失败的必需纹理会阻止材质发布。
 
 ```cpp
 asset::manager assets{std::move(storage), registry};

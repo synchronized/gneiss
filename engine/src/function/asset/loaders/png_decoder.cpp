@@ -92,6 +92,8 @@ result<decoded_png, asset_diagnostic> decode_png(const std::vector<std::byte>& b
     clear_image(out_image);
     return failure(fail(result, out_message));
   }
+  std::uint8_t intent{};
+  out_image.has_srgb_chunk = spng_get_srgb(context.get(), &intent) == SPNG_OK;
   return out_image;
 }
 

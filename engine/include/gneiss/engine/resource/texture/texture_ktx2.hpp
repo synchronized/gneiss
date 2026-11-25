@@ -17,8 +17,6 @@
 
 namespace gneiss {
 
-enum class texture_transfer : std::uint8_t { linear, srgb };
-
 struct texture_ktx2 final {
   texture_transfer transfer{texture_transfer::srgb};
   std::vector<texture_mip> levels;

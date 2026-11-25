@@ -34,7 +34,9 @@
 错误 Schema 以及对象损坏和缺失。步骤 3 已将材质的必需纹理 GUID 写入索引，并验证重建后分别从新旧索引
 读取同一纹理的对应版本。[Manager](../../engine/include/gneiss/engine/asset/manager.hpp) 已支持单个不可变构建内的
 共享加载、等待者独立取消、解码前交付固定依赖版本及关闭排空。Native 集成测试用登记在独立 Meta 表中的
-测试 Loader 验证读取次数与版本身份。生产材质与纹理 Loader、驻留 Handle、驱逐、跨构建热重载发布仍待实施。
+测试 Loader 验证读取次数与版本身份；另通过[内置 Loader](../../engine/include/gneiss/engine/asset/builtin_loaders.hpp)
+验证材质参数、实际 PNG 像素、KTX2 Mip、槽位复用及坏纹理的错误传播。
+驻留 Handle、驱逐、跨构建热重载发布和 Editor/Render 的生产链路切换仍待实施。
 
 | 顺序 | 改动与消费者 | 退出条件 |
 | --- | --- | --- |

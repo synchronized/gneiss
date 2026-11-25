@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
+#include "support/black_png.hpp"
 #include "support/coroutine_root.hpp"
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <future>
+#include <gneiss/engine/asset/builtin_loaders.hpp>
 #include <gneiss/engine/asset/loose_storage.hpp>
 #include <gneiss/engine/asset/manager.hpp>
 #include <gneiss/engine/asset/type_guids.hpp>
 #include <gneiss/engine/core/meta/registration.hpp>
 #include <gneiss/engine/function/files/backends/native.hpp>
 #include <gneiss/engine/platform/io/executor.hpp>
+#include <gneiss/engine/resource/texture/texture_ktx2.hpp>
 #include <gneiss/tooling/build/loose_build.hpp>
 #include <gneiss/tooling/import/asset_sidecar.hpp>
 #include <iostream>
@@ -142,6 +145,66 @@ void shared_loading(asset::loose_storage storage, files::service& files, guid id
         "接受了未知资产身份");
   check(wait(stop_manager(unavailable), files), "失败请求未排空");
 }
+void builtin_loading(const fs::path& source, const fs::path& output,
+                     std::shared_ptr<files::service> files) {
+  fs::create_directories(source);
+  const auto png_path = source / "black.png";
+  write(png_path,
+        {reinterpret_cast<const char*>(tests::black_png.data()), tests::black_png.size()});
+  const auto png = tooling::register_asset_source(png_path);
+  texture_ktx2 image{
+      texture_transfer::linear,
+      {{2, 2, files::bytes(16, std::byte{42})}, {1, 1, files::bytes(4, std::byte{19})}}};
+  const auto ktx_bytes = encode_texture_ktx2(image);
+  check(ktx_bytes.ok(), "无法建立 KTX2 输入");
+  const auto ktx_path = source / "mips.ktx2";
+  write(ktx_path, {reinterpret_cast<const char*>(ktx_bytes->data()), ktx_bytes->size()});
+  const auto ktx = tooling::register_asset_source(ktx_path);
+  check(png && ktx, "无法登记纹理");
+  const auto material_path = source / "paint.material.json";
+  write(material_path, R"({"parameters":{"metallic":0.25,"color":[1,0,0,1]},"textures":[")" +
+                           png->string() + R"(",")" + ktx->string() + R"(",null,")" +
+                           png->string() + R"(",null]})");
+  const auto id = tooling::register_asset_source(material_path);
+  check(id && tooling::build_loose_assets(source, output), "无法构建生产材质");
+  auto storage = wait(asset::loose_storage::open_async(files, "res://"), *files);
+  auto registry = asset::create_builtin_loader_registry();
+  check(storage && registry, "生产资产注册失败");
+  asset::manager manager{std::move(*storage), *registry};
+  const auto version = wait(manager.load_async(*id), *files);
+  check(version.ok(), "生产材质解码失败");
+  check(wait(stop_manager(manager), *files), "生产 Loader 未排空");
+  const auto* mat = (*version)->value.try_cast<asset::material>();
+  check(mat && mat->parameters.metallic == 0.25F && mat->parameters.color[1] == 0 &&
+            mat->parameters.roughness == 1 && mat->textures[0] && mat->textures[1] &&
+            !mat->textures[2] && mat->textures[0] == mat->textures[3] && !mat->textures[4],
+        "材质参数、空槽或重复槽绑定错误");
+  const auto* black = mat->textures[0]->value.try_cast<asset::texture>();
+  const auto* mips = mat->textures[1]->value.try_cast<asset::texture>();
+  check(black && !black->transfer && black->levels.size() == 1 && black->levels[0].width == 1 &&
+            black->levels[0].height == 1 &&
+            black->levels[0].pixels ==
+                files::bytes{std::byte{}, std::byte{}, std::byte{}, std::byte{255}},
+        "PNG RGBA 像素错误");
+  check(mips && mips->transfer == texture_transfer::linear && mips->levels.size() == 2 &&
+            mips->levels[0].width == 2 && mips->levels[0].pixels == image.levels[0].pixels &&
+            mips->levels[1].pixels == image.levels[1].pixels,
+        "KTX2 Mip 或传递函数错误");
+  write(png_path, "invalid PNG");
+  check(tooling::build_loose_assets(source, output).ok(), "无法发布损坏纹理夹具");
+  auto broken = wait(asset::loose_storage::open_async(files, "res://"), *files);
+  check(broken.ok(), "无法打开损坏载荷所在索引");
+  asset::manager failed{std::move(*broken), *registry};
+  const auto rejected = wait(failed.load_async(*id), *files);
+  check(!rejected && rejected.error() == error::invalid_argument &&
+            wait(stop_manager(failed), *files),
+        "解码失败的依赖未阻止材质发布");
+  check(black->levels[0].pixels[3] == std::byte{255}, "错误构建破坏旧纹理版本");
+  write(material_path, R"({"parameters":{"roughness":2}})");
+  const auto invalid = tooling::build_loose_assets(source, output);
+  check(!invalid && invalid.error().find("/parameters/roughness") != std::string::npos,
+        "构建未报告非法材质参数的位置");
+}
 void publication(const fs::path& root) {
   const auto source = root / "source";
   const auto output = root / "build";
@@ -155,8 +218,8 @@ void publication(const fs::path& root) {
   check(texture.ok(), "登记纹理失败");
   const auto material = [](guid target, int revision) {
     const auto ref = "\"" + target.string() + "\"";
-    return "{\"revision\":" + std::to_string(revision) + ",\"textures\":[" + ref + ",null," + ref +
-           ",null,null]}";
+    return "{\"parameters\":{\"roughness\":0." + std::to_string(revision) + "},\"textures\":[" +
+           ref + ",null," + ref + ",null,null]}";
   };
   const std::string first = material(*texture, 1);
   const std::string second = material(*texture, 2);
@@ -250,6 +313,7 @@ void publication(const fs::path& root) {
   check(matches(wait(std::move(detached), *files), second), "释放 Reader 后任务失效");
   write(output / updated->path(), "damaged index");
   check(open_storage().error() == error::io, "未拒绝损坏索引");
+  builtin_loading(root / "builtin-source", output, files);
   lifecycle(true);
   check(worker.stop().ok(), "停止 IO 失败");
 }
