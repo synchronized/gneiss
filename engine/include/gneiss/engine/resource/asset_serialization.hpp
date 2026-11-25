@@ -8,9 +8,9 @@
 #include <gneiss/engine/resource/asset.hpp>
 #include <gneiss/engine/resource/asset_uri.hpp>
 namespace gneiss::meta::cap {
-template <std::derived_from<asset> T> struct model<serialization::reference_snapshot, T> {
+template <std::derived_from<asset> T> struct model<serialization::cap::reference_snapshot, T> {
   using value_type = T;
-  inline static constexpr serialization::reference_snapshot::ops_type ops{
+  inline static constexpr serialization::cap::reference_snapshot::ops_type ops{
       [](guid type, const void* pointer) -> result<asset_reference_value> {
         const auto& uri = static_cast<const T*>(pointer)->source().uri;
         if (gneiss::validate_uri(uri).failed())

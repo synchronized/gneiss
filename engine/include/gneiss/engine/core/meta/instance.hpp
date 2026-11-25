@@ -15,9 +15,6 @@ namespace gneiss::meta {
 namespace detail {
 struct instance_access;
 }
-template <access_mode Access> class basic_sequence_view;
-using const_sequence_view = basic_sequence_view<access_mode::read_only>;
-using sequence_view = basic_sequence_view<access_mode::read_write>;
 template <access_mode Access> class basic_associative_view;
 using const_associative_view = basic_associative_view<access_mode::read_only>;
 using associative_view = basic_associative_view<access_mode::read_write>;
@@ -75,7 +72,8 @@ public:
   [[nodiscard]] auto capability() const {
     return type_.template capability<Capability>().bind(*this);
   }
-  [[nodiscard]] GNEISS_META_API result<basic_sequence_view<Access>> as_sequence() const noexcept;
+  [[nodiscard]] GNEISS_META_API result<cap::basic_sequence_view<Access>>
+  as_sequence() const noexcept;
   [[nodiscard]] GNEISS_META_API result<basic_associative_view<Access>>
   as_associative() const noexcept;
   [[nodiscard]] GNEISS_META_API result<basic_optional_view<Access>> as_optional() const noexcept;
@@ -102,7 +100,7 @@ private:
   template <access_mode> friend class basic_value_ref;
   friend struct detail::instance_access;
   template <access_mode> friend class basic_instance;
-  friend class cap::representation;
+  friend class cap::representation_facade;
   friend class cap::object;
   template <access_mode> friend class basic_object_view;
   template <type_kind, template <access_mode> class> friend class cap::container;
@@ -110,7 +108,7 @@ private:
   template <class T>
     requires(!std::is_const_v<T>)
   friend instance view(const registry_ref&, T&);
-  template <access_mode> friend class basic_sequence_view;
+  template <access_mode> friend class cap::basic_sequence_view;
   template <access_mode> friend class basic_associative_view;
   template <access_mode> friend class basic_optional_view;
   template <access_mode> friend class basic_variant_view;

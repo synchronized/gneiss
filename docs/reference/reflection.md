@@ -257,7 +257,7 @@ Registry 使用原生共享引用管理，不经全局句柄表。独立表在�
 但至少具备一个方向。同一 builder 不允许重复设置。
 每个类型当前只登记一组编解码函数，自定义文件格式标识及版本由 codec 自行校验。
 
-资源引用的默认快照通过目标类型的 `serialization::reference_snapshot` 能力捕获。
+资源引用的默认快照通过目标类型的 `serialization::cap::reference_snapshot` 能力捕获。
 该能力在已绑定的资源对象上读取外部引用描述。恢复快照仍经读取上下文的解析器校验并绑定强引用。
 显式字段引用策略覆盖类型级策略，自定义 `reference_policy::capture` 继续支持独立的捕获行为。
 
@@ -801,7 +801,7 @@ value 分支；本能力不等于任意 C++ 类型均可存入 value。
 
 ## 静态类型表示
 
-representation_traits<T> 与 value_traits<T> 分别提供原生表示转换和整体 value 转换，
+cap::representation_traits<T> 与 value_traits<T> 分别提供原生表示转换和整体 value 转换，
 都是独立于注册数据的可选能力。type::capability<cap::representation>() 返回可判空的能力；
 其 encode(source, consume) 与 decode(read, consume) 同步访问表示和候选临时值，
 借用只在回调中有效。具体约束及用法见[序列化参考](serialization.md#值类型的文件表示适配)。
@@ -850,10 +850,26 @@ auto same_elements = source.capability<meta::cap::sequence>();
 unsupported，类型或注册表不匹配返回 invalid_argument。已有 as_sequence 等
 实例便捷入口复用该绑定规则；可读借用不会自动升级为可写访问。
 
-容器能力共享 cap::container 绑定实现，不增加注册表、能力 key 或独立状态。
+sequence 的类型和实例绑定共用开放 Contract 的 Facade/View 基类；associative、optional、reference 和 variant 继续使用 cap::container。
 视图继续遵循实例借用及容器结构修改后的失效规则，持有 capability 不保活被绑定的对象。
 
 ### 模板能力与注册配置
+
+Meta 定义的序列和表示能力分别使用 `cap::sequence` 和 `cap::representation` 作为 Contract。类型查询返回相应的 Facade；sequence 的 bind 返回保留访问权限的 `cap::basic_sequence_view<Access>`。序列化模块定义 `serialization::cap::reference_snapshot`，资源模块负责其适配。
+
+```cpp
+template <gneiss::meta::cap::contract C>
+auto query(gneiss::meta::type t) {
+  return t.capability<C>();
+}
+
+std::vector<int> values{1, 2};
+auto source = gneiss::meta::view(gneiss::meta::registry_ref{}, values);
+auto sequence = query<gneiss::meta::cap::sequence>(source.type());
+auto view = sequence.bind(source);
+```
+
+原生序列类别和表示槽各指向一份静态绑定，查询直接取得其 Ops。通用静态能力使用 Contract 身份查询，注册能力从当前类型记录取得配置。结构类别和固定表示的来源在编译期确定。移动能力命名空间后，各模块须用相同头文件重新编译；自定义序列及表示 Traits 需在 `meta::cap` 命名空间特化，并声明 `using value_type = 被适配类型`。
 
 类型所有者通过 `static_capability_traits<T>` 提供能力，其他模块可通过
 `capability_models<Module, T>` 为同一类型族提供不同 Contract。集成头用

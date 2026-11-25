@@ -73,7 +73,7 @@ template <> struct type_identity<prefab_component_override> {
 } // namespace gneiss
 
 namespace gneiss::meta {
-template <> struct sequence_identity_traits<std::vector<game_object_description>> {
+template <> struct cap::sequence_identity_traits<std::vector<game_object_description>> {
   static constexpr bool enabled = true;
   static guid identity(const game_object_description& object) noexcept { return object.uuid; }
 };

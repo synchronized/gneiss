@@ -19,13 +19,13 @@
 冻结时沿元素操作表检查对象叶子的 GUID 与运行期 ID，漏注册返回 not_found。
 递归对象（如 vector<Node>）只检查叶子身份，不在冻结阶段展开无限对象树。
 
-const_sequence_view 与 const_associative_view 的只读和可写版本都支持 size；顺序视图通过 element(index) 返回逻辑位置，at(index) 可借用有地址的元素。两个入口越界均返回 not_found。
+cap::const_sequence_view 与 const_associative_view 的只读和可写版本都支持 size；顺序视图通过 element(index) 返回逻辑位置，at(index) 可借用有地址的元素。两个入口越界均返回 not_found。
 序列和关联视图的 `size()` 直接返回 `std::size_t`，空容器返回零；
 查询不提供错误分支，调用方仍需保证借用有效并同步访问。
 `at`、`find` 和 `keys` 保留越界、缺失或非法键等诊断。
 
 可写顺序视图提供 resize。vector 保留原有前缀、新元素默认构造，缩小时销毁尾部。
-array 的 cap::sequence::is_resizable() 为 false，resize 仅接受原长度；JSON 长度必须恰好为 N，包含 N=0。
+array 的 cap::sequence_facade::is_resizable() 为 false，resize 仅接受原长度；JSON 长度必须恰好为 N，包含 N=0。
 关联视图通过 keys() 获取排序后的自有键列表，通过 find(key) 获取值实例；键不可通过视图修改。
 可写关联视图提供 insert、erase、clear，insert 已存在键时保留原值。
 
@@ -67,13 +67,13 @@ auto snapshot = element->read_value(); // 仅当元素为标量时成功
 ref 表保留共享引用保活和赋值语义；目前只内置适配引擎 `ref<T>`，
 不自动接管裸指针、shared_ptr 或 unique_ptr，也不新增动态操作注册中心。
 
-在第一次生成该类型的反射操作表前专门化 `meta::sequence_traits<T>` 或
+在第一次生成该类型的反射操作表前专门化 `meta::cap::sequence_traits<T>` 或
 `meta::associative_traits<T>`；特化应放在所有使用该类型反射的翻译单元可见的同一头文件中。
 类型不能同时声明为序列和映射。对象属性、名称与 GUID 仍由 registration 注册。
 
 | traits | 必需成员 | 可选成员 |
 | --- | --- | --- |
-| sequence_traits | enabled=true、element、size(const T&)、只读 at 或按值 get | 可写 at 或 set、resize(T&, size_t)、fixed_size=true、replace(T&, const vector<element>&) |
+| cap::sequence_traits | enabled=true、value_type、element、size(const T&)、只读 at 或按值 get | 可写 at 或 set、resize(T&, size_t)、fixed_size=true、replace(T&, const vector<element>&) |
 | associative_traits | enabled=true、element、size(const T&)、keys(const T&)、find(const T&, string_view) | find(T&, string_view)、insert、erase、clear |
 
 size 返回 size_t；keys 返回自有 vector<string>，操作表统一按键排序。at/find 返回 const element*，
@@ -81,14 +81,15 @@ size 返回 size_t；keys 返回自有 vector<string>，操作表统一按键排
 resize/clear 返回 void。at/find 须返回真实元素地址。序列代理通过 get(const T&, size_t) 返回精确的 element 值，可写代理通过 set(T&, size_t, const element&) 或相容的按值签名赋值。set 可返回 void、error 或 result<void>；位置写入向上传播拒绝原因。
 可选 replace 返回 error：先在临时 vector 中完成解码，再由回调整组校验并替换。
 回调必须保证失败不改变原集合。存在 replace 时 JSON 解码优先使用该入口；
-类型能力通过 cap::sequence::supports_replacement() 查询，实际替换使用可写序列视图的 replace()，无需开放可写 at 重载或 resize。
+类型能力通过 cap::sequence_facade::supports_replacement() 查询，实际替换使用可写序列视图的 replace()，无需开放可写 at 重载或 resize。
 component_descriptions 使用此方式拒绝空组件和重复类型，保留多态引用的通用数组格式。
 缺少可写回调时，对应可写视图操作返回 unsupported。固定长度序列改变长度返回 invalid_argument；
 其他不支持 resize 的序列改变长度返回 unsupported。保持原长度允许作为无操作成功。
 
 ```cpp
-namespace gneiss::meta {
+namespace gneiss::meta::cap {
 template<> struct sequence_traits<my_numbers> {
+  using value_type = my_numbers;
   static constexpr bool enabled = true;
   using element = float;
   static std::size_t size(const my_numbers& v) { return v.values.size(); }
@@ -106,7 +107,7 @@ sequence_traits 可提供 max_size；resize 在调用适配器前拒绝超过此
 
 ## 稳定元素地址
 
-`sequence_identity_traits<Sequence>` 是独立的可选适配，提供 `enabled=true` 与
+`cap::sequence_identity_traits<Sequence>` 是独立的可选适配，提供 `enabled=true` 与
 `static guid identity(const element&)`。不会根据成员名自动推测身份，也不为普通 vector 生成 ID。
 现有 `vector<game_object_description>` 使用对象 UUID；声明须在首次生成操作表前可见。
 

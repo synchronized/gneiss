@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "capability_fixture.hpp"
+#include <gneiss/engine/core/meta/instance.hpp>
 
 namespace capability_test {
 m::type sequence_type_from_module() {

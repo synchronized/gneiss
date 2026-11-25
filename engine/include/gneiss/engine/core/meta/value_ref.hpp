@@ -10,7 +10,7 @@ namespace gneiss::meta {
 template <access_mode Access> class basic_value_ref {
   friend class property;
   friend class any;
-  template <access_mode> friend class basic_sequence_view;
+  template <access_mode> friend class cap::basic_sequence_view;
   template <access_mode> friend class basic_value_ref;
   template <access_mode> friend class basic_object_view;
   friend struct detail::instance_access;
@@ -21,13 +21,14 @@ template <access_mode Access> class basic_value_ref {
   basic_value_ref(meta::type type, const void* address, const property_ops* binding) noexcept
       : type_(std::move(type)), address_(address), binding_(binding) {}
 
-  basic_value_ref(meta::type type, const void* host, const sequence_ops* ops, std::size_t index)
+  basic_value_ref(meta::type type, const void* host, const cap::sequence_ops* ops,
+                  std::size_t index)
       : type_(std::move(type)), address_(host), sequence_(ops), index_(index) {}
 
   meta::type type_;
   const void* address_{};
   const property_ops* binding_{};
-  const sequence_ops* sequence_{};
+  const cap::sequence_ops* sequence_{};
   std::size_t index_{};
   bool in_range() const { return !sequence_ || index_ < sequence_->size(address_); }
   error read_construct(void* destination) const {

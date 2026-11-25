@@ -3,8 +3,9 @@
 #pragma once
 
 #include <gneiss/engine/core/meta/capabilities/type_capability.hpp>
+#include <gneiss/engine/core/meta/instance.hpp>
 
-namespace gneiss::serialization {
+namespace gneiss::serialization::cap {
 class reference_snapshot_facade;
 template <meta::access_mode Access> class basic_reference_snapshot_view;
 

@@ -26,7 +26,7 @@ struct waypoint {
 };
 }
 namespace gneiss::meta {
-template <> struct sequence_identity_traits<std::vector<gneiss::test_support::waypoint>> {
+template <> struct cap::sequence_identity_traits<std::vector<gneiss::test_support::waypoint>> {
   static constexpr bool enabled = true;
   static guid identity(const gneiss::test_support::waypoint& v) { return v.uuid; }
 };

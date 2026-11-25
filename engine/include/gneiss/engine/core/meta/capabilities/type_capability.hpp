@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 #pragma once
 
-#include <gneiss/engine/core/meta/instance.hpp>
+#include <gneiss/engine/core/meta/detail/type_definition.hpp>
 
 namespace gneiss::meta::cap {
 template <contract C> class type_capability_base;

@@ -6,54 +6,34 @@
 
 #include <unordered_set>
 
-namespace gneiss::meta {
-/** 借用视图；不延长目标寿命，结构修改后需重新获取元素视图。 */
-template <access_mode Access> class basic_sequence_view {
-  template <access_mode> friend class basic_sequence_view;
+namespace gneiss::meta::cap {
+/** 借用容器并持有已选的序列绑定，结构修改后按索引重新获取元素。 */
+template <access_mode Access>
+class basic_sequence_view final : public type_capability_view_base<sequence, Access> {
+  using base = type_capability_view_base<sequence, Access>;
   using target_type = basic_instance<Access>;
-  template <access_mode> friend class basic_instance;
-  template <type_kind, template <access_mode> class> friend class cap::container;
-  explicit basic_sequence_view(target_type target) : target_(std::move(target)) {}
-  const_instance readonly() const noexcept {
-    if constexpr (is_mutable_v<Access>)
-      return target_.as_const();
-    else
-      return target_;
-  }
-  const sequence_ops* ops() const noexcept {
-    return readonly().native_ops()->template get<sequence_ops>();
-  }
-  target_type target_;
+  using base::ops;
 
 public:
-  static_assert(is_const_v<Access> || is_mutable_v<Access>);
-  static constexpr access_mode access = Access;
-  static constexpr bool is_mutable = is_mutable_v<Access>;
-  /** 借用同一目标并移除写入能力，不复制目标数据。 */
-  [[nodiscard]] basic_sequence_view<access_mode::read_only> as_const() const noexcept {
-    return basic_sequence_view<access_mode::read_only>{target_.as_const()};
-  }
-  [[nodiscard]] std::size_t size() const {
-    auto v = readonly();
-    return ops()->size(v.data_);
-  }
+  explicit basic_sequence_view(const base& selected) noexcept : base(selected) {}
+  [[nodiscard]] const_sequence_view as_const() const noexcept { return base::as_const(); }
+  [[nodiscard]] std::size_t size() const { return ops()->size(this->data()); }
   /** 取得当前索引的位置。每次访问重新检查范围，容器须由调用方保活。 */
   [[nodiscard]] GNEISS_META_API result<basic_value_ref<Access>> element(std::size_t index) const;
   [[nodiscard]] result<target_type> at(std::size_t index) const {
-    auto v = readonly();
     auto count = size();
     if (index >= count)
       return error::not_found;
     if constexpr (is_mutable_v<Access>) {
       if (!ops()->at)
         return error::unsupported;
-      return instance::from_access(v.registry(), ops()->element(),
-                                   ops()->at(target_.mutable_data(), index));
+      return instance::from_access(this->source().registry(), ops()->element(),
+                                   ops()->at(this->data(), index));
     } else {
       if (!ops()->const_at)
         return error::unsupported;
-      return const_instance::from_access(v.registry(), ops()->element(),
-                                         ops()->const_at(v.data_, index));
+      return const_instance::from_access(this->source().registry(), ops()->element(),
+                                         ops()->const_at(this->data(), index));
     }
   }
   [[nodiscard]] result<guid> identity(std::size_t index) const {
@@ -62,7 +42,7 @@ public:
     auto count = size();
     if (index >= count)
       return error::not_found;
-    auto id = ops()->identity(readonly().data_, index);
+    auto id = ops()->identity(this->data(), index);
     return id ? result<guid>{id} : result<guid>{error::invalid_argument};
   }
   /** 拒绝空身份或重号；查找失败不回退下标。 */
@@ -93,22 +73,21 @@ public:
       return error::unsupported;
     if (!initialize)
       return error::invalid_argument;
-    return ops()->replace(target_.mutable_data(), [&](void* data, const type_ops& native) {
-      auto candidate = instance::from_access(readonly().registry(), native, data);
+    return ops()->replace(this->data(), [&](void* data, const type_ops& native) {
+      auto candidate = instance::from_access(this->source().registry(), native, data);
       return initialize(candidate);
     });
   }
   [[nodiscard]] error resize(std::size_t count) const
     requires(mutable_access<Access>)
   {
-    auto v = readonly();
     if (!ops()->resize)
-      return count == ops()->size(v.data_)
+      return count == ops()->size(this->data())
                  ? error::success
                  : (ops()->fixed_size ? error::invalid_argument : error::unsupported);
-    if (ops()->max_size && count > ops()->max_size(v.data_))
+    if (ops()->max_size && count > ops()->max_size(this->data()))
       return error::invalid_argument;
-    ops()->resize(target_.mutable_data(), count);
+    ops()->resize(this->data(), count);
     return error::success;
   }
 };

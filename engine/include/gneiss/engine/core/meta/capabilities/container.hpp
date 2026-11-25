@@ -7,7 +7,6 @@
 #include <utility>
 
 namespace gneiss::meta {
-template <access_mode> class basic_sequence_view;
 template <access_mode> class basic_associative_view;
 template <access_mode> class basic_optional_view;
 template <access_mode> class basic_reference_view;
@@ -23,6 +22,7 @@ private:
   [[nodiscard]] GNEISS_META_API meta::type element_type_impl() const;
 
 public:
+  using facade_type = container;
   container() = default;
   explicit container(meta::type target)
       : type_(target.kind() == Kind ? std::move(target) : meta::type{}) {}

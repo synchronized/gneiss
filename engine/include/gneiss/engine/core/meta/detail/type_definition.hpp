@@ -16,8 +16,7 @@
 namespace gneiss::meta {
 namespace cap {
 struct capability_access;
-class representation;
-class sequence;
+class representation_facade;
 class variant;
 class enumeration;
 class object;
@@ -56,10 +55,7 @@ public:
   /** 查询静态能力；不支持时返回空 capability，不要求已有对象或已注册字段。 */
   template <class Capability> [[nodiscard]] auto capability() const {
     using C = std::remove_cvref_t<Capability>;
-    if constexpr (cap::contract<C>)
-      return typename C::facade_type{*this};
-    else
-      return C{*this};
+    return typename C::facade_type{*this};
   }
 
   /** 同注册表内按类型身份比较；跨表比较身份时显式使用 id/guid。 */
@@ -77,8 +73,6 @@ private:
   friend class any;
   friend struct detail::instance_access;
   friend struct detail::type_factory;
-  friend class cap::representation;
-  friend class cap::sequence;
   friend class cap::variant;
   friend class cap::enumeration;
   friend class cap::object;
@@ -98,12 +92,22 @@ struct capability_access {
       return source.data_;
   }
 
+  [[nodiscard]] static GNEISS_META_API const binding<sequence>*
+  native_sequence(const meta::type&) noexcept;
+  [[nodiscard]] static GNEISS_META_API const binding<representation>*
+  native_representation(const meta::type&) noexcept;
   template <contract C>
   [[nodiscard]] static const binding<C>* find(const meta::type& type) noexcept {
-    if (const auto* native = type.native_capability(runtime_type_of<C>()))
-      return static_cast<const binding<C>*>(native);
-    const auto* extension = type.extension<meta::type::capability_extension<C>>();
-    return extension ? &extension->binding : nullptr;
+    if constexpr (std::is_same_v<C, sequence>)
+      return native_sequence(type);
+    else if constexpr (std::is_same_v<C, representation>)
+      return native_representation(type);
+    else {
+      if (const auto* native = type.native_capability(runtime_type_of<C>()))
+        return static_cast<const binding<C>*>(native);
+      const auto* extension = type.extension<meta::type::capability_extension<C>>();
+      return extension ? &extension->binding : nullptr;
+    }
   }
 };
 }

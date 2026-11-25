@@ -8,6 +8,7 @@ namespace gneiss::meta::cap {
 /** 不依赖实例的分支类型与标签查询。 */
 class variant : public container<type_kind::variant, basic_variant_view> {
 public:
+  using facade_type = variant;
   using container::container;
   [[nodiscard]] GNEISS_META_API std::size_t alternative_count() const noexcept;
   [[nodiscard]] GNEISS_META_API std::span<const std::string_view> names() const noexcept;

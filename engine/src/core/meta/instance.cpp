@@ -14,49 +14,62 @@
 #include <gneiss/engine/core/meta/value_ref.hpp>
 
 namespace gneiss::meta {
-cap::representation::representation(meta::type target)
-    : type_(target.access_ && target.access_->representation ? std::move(target) : meta::type{}) {}
-error cap::representation::decode(const std::function<error(const instance&)>& read,
-                                  const std::function<error(const instance&)>& consume) const {
+const cap::binding<cap::sequence>*
+cap::capability_access::native_sequence(const meta::type& t) noexcept {
+  if (!t.access_)
+    return nullptr;
+  const auto* slot = std::get_if<const binding<sequence>*>(&t.access_->category);
+  return slot ? *slot : nullptr;
+}
+const cap::binding<cap::representation>*
+cap::capability_access::native_representation(const meta::type& t) noexcept {
+  return t.access_ ? t.access_->representation : nullptr;
+}
+error cap::representation_facade::decode(
+    const std::function<error(const instance&)>& read,
+    const std::function<error(const instance&)>& consume) const {
   GNEISS_ASSERT(*this && read && consume, "表示转换要求有效能力与回调");
-  return type_.access_->representation->decode(
+  return ops()->decode(
       [&](void* p, const type_ops& ops) {
-        auto view = instance::from_access(type_.registry_, ops, p);
+        auto view = instance::from_access(registry(), ops, p);
         return read(view);
       },
       [&](void* p, const type_ops& ops) {
-        auto view = instance::from_access(type_.registry_, ops, p);
+        auto view = instance::from_access(registry(), ops, p);
         return consume(view);
       });
 }
-error cap::representation::encode(
+error cap::representation_facade::encode(
     const const_instance& source,
     const std::function<error(const const_instance&)>& consume) const {
   GNEISS_ASSERT(*this && consume, "表示读取要求有效能力与回调");
-  if (source.type() != type_)
+  if (source.type() != type())
     return error::invalid_argument;
-  const auto* ops = type_.access_->representation;
   auto visit = [&](const void* p, const type_ops& representation) {
-    auto view = const_instance::from_access(type_.registry_, representation, p);
+    auto view = const_instance::from_access(registry(), representation, p);
     return consume(view);
   };
-  return ops->encode(source.data_, visit);
+  return ops()->encode(source.data_, visit);
 }
-bool cap::sequence::is_fixed_size() const noexcept {
+bool cap::sequence_facade::is_fixed_size() const noexcept {
   GNEISS_ASSERT(*this, "序列类型查询要求有效视图");
-  return type_.access_->get<sequence_ops>()->fixed_size;
+  return ops()->fixed_size;
 }
-bool cap::sequence::has_identity() const noexcept {
+bool cap::sequence_facade::has_identity() const noexcept {
   GNEISS_ASSERT(*this, "序列类型查询要求有效视图");
-  return type_.access_->get<sequence_ops>()->identity != nullptr;
+  return ops()->identity != nullptr;
 }
-bool cap::sequence::is_resizable() const noexcept {
+bool cap::sequence_facade::is_resizable() const noexcept {
   GNEISS_ASSERT(*this, "序列类型查询要求有效能力");
-  return type_.access_->get<sequence_ops>()->resize != nullptr;
+  return ops()->resize != nullptr;
 }
-bool cap::sequence::supports_replacement() const noexcept {
+bool cap::sequence_facade::supports_replacement() const noexcept {
   GNEISS_ASSERT(*this, "序列类型查询要求有效能力");
-  return type_.access_->get<sequence_ops>()->replace != nullptr;
+  return ops()->replace != nullptr;
+}
+meta::type cap::sequence_facade::element_type() const {
+  GNEISS_ASSERT(*this, "元素类型查询要求有效能力");
+  return meta::detail::resolve_type(registry(), ops()->element());
 }
 std::size_t cap::variant::alternative_count() const noexcept {
   GNEISS_ASSERT(*this, "分支查询要求有效能力");
@@ -78,8 +91,6 @@ meta::type cap::container<Kind, View>::element_type_impl() const {
   GNEISS_ASSERT(*this, "元素类型查询要求有效能力");
   return detail::resolve_type(type_.registry_, type_.access_->element());
 }
-template GNEISS_META_API meta::type
-cap::container<type_kind::sequence, basic_sequence_view>::element_type_impl() const;
 template GNEISS_META_API meta::type
 cap::container<type_kind::associative, basic_associative_view>::element_type_impl() const;
 template GNEISS_META_API meta::type
@@ -337,15 +348,9 @@ result<View<Access>> cap::container<Kind, View>::bind(const basic_instance<Acces
   return View<Access>{source};
 }
 template <access_mode Access>
-result<basic_sequence_view<Access>> basic_instance<Access>::as_sequence() const noexcept {
+result<cap::basic_sequence_view<Access>> basic_instance<Access>::as_sequence() const noexcept {
   return capability<cap::sequence>();
 }
-template GNEISS_META_API result<basic_sequence_view<access_mode::read_only>>
-cap::container<type_kind::sequence, basic_sequence_view>::bind(
-    const basic_instance<access_mode::read_only>&) const;
-template GNEISS_META_API result<basic_sequence_view<access_mode::read_write>>
-cap::container<type_kind::sequence, basic_sequence_view>::bind(
-    const basic_instance<access_mode::read_write>&) const;
 template <access_mode Access>
 result<basic_associative_view<Access>> basic_instance<Access>::as_associative() const noexcept {
   return capability<cap::associative>();
@@ -436,15 +441,17 @@ result<value_ref> property::bind(const instance& object) const {
 }
 
 template <access_mode Access>
-result<basic_value_ref<Access>> basic_sequence_view<Access>::element(std::size_t index) const {
+result<basic_value_ref<Access>> cap::basic_sequence_view<Access>::element(std::size_t index) const {
   if (index >= size())
     return error::not_found;
   const auto* table = ops();
-  return basic_value_ref<Access>{detail::resolve_type(target_.registry(), table->element()),
-                                 target_.data_, table, index};
+  return basic_value_ref<Access>{
+      meta::detail::resolve_type(this->source().registry(), table->element()), this->data(), table,
+      index};
 }
-template GNEISS_META_API result<const_value_ref> const_sequence_view::element(std::size_t) const;
-template GNEISS_META_API result<value_ref> sequence_view::element(std::size_t) const;
+template GNEISS_META_API result<const_value_ref>
+cap::const_sequence_view::element(std::size_t) const;
+template GNEISS_META_API result<value_ref> cap::sequence_view::element(std::size_t) const;
 
 bool property::supports_borrow(access_mode access) const noexcept {
   auto* ops = binding();

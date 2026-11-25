@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
-#include <gneiss/engine/core/meta/resolve.hpp>
-#include <gneiss/engine/core/meta/value_ref.hpp>
 #include <gneiss/engine/core/meta/type.hpp>
 
 // 在其他 Meta 头之前检查汇总入口，防止依赖间接 include 才能取得完整能力类型。
 static_assert(sizeof(gneiss::meta::cap::object) + sizeof(gneiss::meta::cap::enumeration) +
-                  sizeof(gneiss::meta::cap::representation) + sizeof(gneiss::meta::cap::sequence) +
+                  sizeof(gneiss::meta::cap::representation_facade) +
+                  sizeof(gneiss::meta::cap::sequence_facade) +
                   sizeof(gneiss::meta::cap::associative) + sizeof(gneiss::meta::cap::optional) +
                   sizeof(gneiss::meta::cap::reference) + sizeof(gneiss::meta::cap::variant) >
               0);
@@ -16,12 +15,23 @@ static_assert(sizeof(gneiss::meta::cap::object) + sizeof(gneiss::meta::cap::enum
 #include <cstdio>
 #include <gneiss/engine/core/meta/instance.hpp>
 #include <gneiss/engine/core/meta/registration.hpp>
+#include <gneiss/engine/core/meta/resolve.hpp>
+#include <gneiss/engine/core/meta/value_ref.hpp>
 #include <gneiss/engine/core/serialization/json.hpp>
 #include <gneiss/engine/core/serialization/policy.hpp>
+#include <gneiss/engine/core/serialization/reference_snapshot.hpp>
 #include <stdexcept>
 
 namespace e = gneiss;
 namespace m = e::meta;
+template <m::cap::contract C> auto query(m::type type) { return type.capability<C>(); }
+static_assert(std::same_as<decltype(query<m::cap::sequence>({})), m::cap::sequence_facade>);
+static_assert(
+    std::same_as<decltype(query<m::cap::representation>({})), m::cap::representation_facade>);
+static_assert(std::same_as<decltype(query<e::serialization::cap::reference_snapshot>({})),
+                           e::serialization::cap::reference_snapshot_facade>);
+static_assert(!m::cap::extension_contract<m::cap::sequence> &&
+              !m::cap::extension_contract<m::cap::representation>);
 #define CHECK(expression)                                                                          \
   do {                                                                                             \
     if (!(expression)) {                                                                           \
@@ -34,13 +44,14 @@ struct projected_sequence {
   std::array<int, 2> values{4, 7};
 };
 namespace gneiss::meta {
-template <> struct sequence_traits<projected_sequence> {
+template <> struct cap::sequence_traits<projected_sequence> {
+  using value_type = projected_sequence;
   using element = int;
   static constexpr bool enabled = true;
   static std::size_t size(const projected_sequence& s) { return s.values.size(); }
   static const int* at(const projected_sequence& s, std::size_t i) { return &s.values[i]; }
 };
-struct projected_tail : sequence_traits<projected_sequence> {
+struct projected_tail : cap::sequence_traits<projected_sequence> {
   using value_type = projected_sequence;
   static std::size_t size(const value_type&) { return 1; }
   static const int* at(const value_type& s, std::size_t) { return &s.values.back(); }
@@ -99,7 +110,8 @@ template <> struct value_traits<mapped_value> {
   }
 };
 
-template <> struct sequence_traits<numbers> {
+template <> struct cap::sequence_traits<numbers> {
+  using value_type = numbers;
   static constexpr bool enabled = true;
   using element = float;
   static std::size_t size(const numbers& v) { return v.values.size(); }
@@ -113,7 +125,8 @@ template <> struct sequence_traits<numbers> {
     v.values.resize(n);
   }
 };
-template <> struct sequence_traits<readonly_numbers> {
+template <> struct cap::sequence_traits<readonly_numbers> {
+  using value_type = readonly_numbers;
   static constexpr bool enabled = true;
   using element = float;
   static std::size_t size(const readonly_numbers& v) { return v.values.size(); }
@@ -157,7 +170,8 @@ struct represented_value {
   std::int64_t number;
 };
 namespace gneiss::meta {
-template <> struct representation_traits<represented_value> {
+struct represented_traits {
+  using value_type = represented_value;
   static constexpr bool enabled = true;
   using representation_type = std::int64_t;
   static result<representation_type> encode(const represented_value& source) {
@@ -166,6 +180,10 @@ template <> struct representation_traits<represented_value> {
   static result<represented_value> decode(const representation_type& source) {
     return represented_value{source};
   }
+};
+template <> struct cap::static_capability_traits<represented_value> {
+  using type =
+      cap::capability_list<cap::capability_binding<cap::representation, represented_traits>>;
 };
 }
 
@@ -257,7 +275,7 @@ static int cross_module_capabilities() {
   const auto multiple_before = readonly.get();
   CHECK(empty_before && *empty_before == 0 && multiple_before && *multiple_before == 1);
   CHECK(multiple->set(0) == e::error::unsupported);
-  auto sequence = remote.capability<m::cap::sequence>().bind(local);
+  auto sequence = query<m::cap::sequence>(remote).bind(local);
   CHECK(sequence && sequence->size() == 2 && sequence->resize(0).ok());
   const auto empty_after = empty->get();
   const auto multiple_after = readonly.get();
@@ -351,6 +369,11 @@ int main() {
   CHECK(!native.capability<probe_contract<3>>().binding);
   CHECK(native.capability<probe_contract<4>>().binding->data == 4);
   CHECK(cross_module_capabilities() == 0);
+  std::vector<int> plain{2, 3};
+  const auto native_vector = m::view(m::registry_ref{}, plain);
+  auto plain_view = query<m::cap::sequence>(native_vector.type()).bind(native_vector);
+  CHECK(plain_view && plain_view->size() == 2 && !native_vector.type().registered());
+  CHECK(!m::detail::ops_of<std::vector<int>>().query_static_capability);
   projected_sequence projected;
   auto tail = m::view(std::as_const(projected)).as_sequence();
   CHECK(tail && tail->size() == 1 && *tail->at(0)->try_cast<int>() == 7);
@@ -508,6 +531,10 @@ int main() {
   CHECK(native_registry && m::freeze(native_registry).ok());
   e::serialization::write_context adapted_write{native_registry};
   e::serialization::read_context adapted_read{native_registry};
+  auto represented = m::resolve<represented_value>(native_registry);
+  CHECK(query<m::cap::representation>(represented));
+  CHECK(!query<e::serialization::cap::reference_snapshot>(represented));
+  CHECK(!m::detail::ops_of<represented_value>().query_static_capability);
   auto adapted_bytes = e::serialization::json::encode_bytes(adapted_write, represented_value{9});
   CHECK(adapted_bytes);
   CHECK(std::string(reinterpret_cast<const char*>(adapted_bytes->data()), adapted_bytes->size()) ==

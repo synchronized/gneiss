@@ -12,6 +12,7 @@ class enumeration {
   meta::type type_;
 
 public:
+  using facade_type = enumeration;
   enumeration() = default;
   explicit enumeration(meta::type target)
       : type_(target.is_enum() ? std::move(target) : meta::type{}) {}

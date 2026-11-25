@@ -4,17 +4,13 @@
 #include <gneiss/engine/core/meta/export.hpp>
 
 #include <functional>
-#include <gneiss/engine/core/meta/detail/type_definition.hpp>
+#include <gneiss/engine/core/meta/capabilities/type_capability.hpp>
 
 namespace gneiss::meta::cap {
 /** 类型能力视图，持有类型上下文，不持有实例；转换回调只允许同步借用。 */
-class representation {
-  meta::type type_;
-
+class representation_facade final : public type_capability_base<representation> {
 public:
-  representation() = default;
-  explicit GNEISS_META_API representation(meta::type target);
-  [[nodiscard]] explicit operator bool() const noexcept { return bool(type_); }
+  using type_capability_base::type_capability_base;
   /** 要求有效能力与回调；源实例类型/注册表不匹配返回 invalid_argument。 */
   [[nodiscard]] GNEISS_META_API error
   encode(const const_instance& source,

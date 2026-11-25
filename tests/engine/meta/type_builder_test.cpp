@@ -35,7 +35,8 @@ struct external_model {
   custom_sequence items;
 };
 namespace gneiss::meta {
-template <> struct sequence_traits<custom_sequence> {
+template <> struct cap::sequence_traits<custom_sequence> {
+  using value_type = custom_sequence;
   static constexpr bool enabled = true;
   using element = float;
   static std::size_t size(const custom_sequence& value) { return value.values.size(); }

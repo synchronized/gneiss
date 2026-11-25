@@ -20,8 +20,9 @@
 namespace gneiss::serialization {
 namespace {
 using namespace meta;
-reference_snapshot_facade snapshot_for(const meta::type& type, const reference_policy* override) {
-  return override ? reference_snapshot_facade{} : type.capability<reference_snapshot>();
+cap::reference_snapshot_facade snapshot_for(const meta::type& type,
+                                            const reference_policy* override) {
+  return override ? cap::reference_snapshot_facade{} : type.capability<cap::reference_snapshot>();
 }
 
 // 自定义 codec 的派生对象不能仅因继承身份字段就被当作完整字段快照。
@@ -94,7 +95,7 @@ struct capture_state {
       return gneiss::value{record_value{record}};
     }
     case type_kind::sequence: {
-      const auto sequence_type = source.type().capability<cap::sequence>();
+      const auto sequence_type = source.type().capability<meta::cap::sequence>();
       auto view = source.as_sequence();
       if (!view)
         return view.error();
@@ -160,7 +161,7 @@ struct capture_state {
       return gneiss::value{optional_value{data}};
     }
     case type_kind::variant: {
-      const auto variant_type = source.type().capability<cap::variant>();
+      const auto variant_type = source.type().capability<meta::cap::variant>();
       auto view = source.as_variant();
       if (!view)
         return view.error();
@@ -318,7 +319,7 @@ struct restore_state {
       return error::success;
     }
     case type_kind::sequence: {
-      const auto sequence_type = target.type().capability<cap::sequence>();
+      const auto sequence_type = target.type().capability<meta::cap::sequence>();
       auto data_view = std::get_if<sequence_value>(&data.payload);
       if (!data_view)
         return error::invalid_argument;
@@ -402,7 +403,7 @@ struct restore_state {
       return child ? write(*child, *item->get().content, depth + 1) : child.error();
     }
     case type_kind::variant: {
-      const auto variant_type = target.type().capability<cap::variant>();
+      const auto variant_type = target.type().capability<meta::cap::variant>();
       auto item = std::get_if<variant_value>(&data.payload);
       if (!item)
         return error::invalid_argument;

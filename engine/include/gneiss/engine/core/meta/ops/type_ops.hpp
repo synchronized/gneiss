@@ -21,9 +21,9 @@
 namespace gneiss::meta {
 /** 每个 C++ 类型共享的静态只读表；不持有实例，类别由 variant 唯一确定。 */
 struct type_ops {
-  using category_ops =
-      std::variant<std::monostate, const scalar_ops*, const sequence_ops*, const associative_ops*,
-                   const optional_ops*, const reference_ops*, const variant_ops*>;
+  using category_ops = std::variant<std::monostate, const scalar_ops*,
+                                    const cap::binding<cap::sequence>*, const associative_ops*,
+                                    const optional_ops*, const reference_ops*, const variant_ops*>;
 
   bool enumeration = false;
   bool empty = false;
@@ -38,14 +38,17 @@ struct type_ops {
   void (*move_assign)(void*, void*){};
   void (*copy_assign)(void*, const void*){};
   const value_ops* values{};
-  const representation_ops* representation{};
+  const cap::binding<cap::representation>* representation{};
   cap::binding_detail::query_function query_static_capability{};
   category_ops category;
   template <class Ops> const Ops* get() const noexcept {
     if constexpr (std::is_same_v<Ops, value_ops>) {
       return values;
-    } else if constexpr (std::is_same_v<Ops, representation_ops>) {
-      return representation;
+    } else if constexpr (std::is_same_v<Ops, cap::representation_ops>) {
+      return representation ? &representation->ops : nullptr;
+    } else if constexpr (std::is_same_v<Ops, cap::sequence_ops>) {
+      const auto* slot = std::get_if<const cap::binding<cap::sequence>*>(&category);
+      return slot && *slot ? &(*slot)->ops : nullptr;
     } else {
       const auto* p = std::get_if<const Ops*>(&category);
       return p ? *p : nullptr;
@@ -61,7 +64,7 @@ struct type_ops {
             return type_kind::object;
           else if constexpr (std::is_same_v<P, const scalar_ops*>)
             return type_kind::scalar;
-          else if constexpr (std::is_same_v<P, const sequence_ops*>)
+          else if constexpr (std::is_same_v<P, const cap::binding<cap::sequence>*>)
             return type_kind::sequence;
           else if constexpr (std::is_same_v<P, const associative_ops*>)
             return type_kind::associative;
@@ -85,6 +88,8 @@ struct type_ops {
           if constexpr (std::is_same_v<P, std::monostate> || std::is_same_v<P, const scalar_ops*> ||
                         std::is_same_v<P, const variant_ops*>)
             return nullptr;
+          else if constexpr (std::is_same_v<P, const cap::binding<cap::sequence>*>)
+            return &p->ops.element();
           else
             return &p->element();
         },
@@ -112,23 +117,11 @@ error visit_type_leaves(const type_ops& access, const F& check, std::size_t dept
 }
 
 template <class T> const type_ops& ops_of() {
-  using sequence_adapter =
-      cap::binding_detail::builtin_traits_t<T, cap::sequence, sequence_traits<T>>;
-  using representation_adapter =
-      cap::binding_detail::builtin_traits_t<T, cap::representation, representation_traits<T>>;
   using entries =
       decltype(cap::binding_detail::normalize<T>(cap::binding_detail::declared_entries<T>{}));
-  static_assert(!cap::binding_detail::declares<cap::sequence>(entries{}) ||
-                sequence_adapter::enabled);
-  static_assert(!cap::binding_detail::declares<cap::representation>(entries{}) ||
-                representation_adapter::enabled);
-  if constexpr (!std::is_same_v<sequence_adapter, sequence_traits<T>>)
-    static_assert(sequence_adapter::enabled &&
-                  std::is_same_v<T, typename sequence_adapter::value_type>);
-  if constexpr (!std::is_same_v<representation_adapter, representation_traits<T>>)
-    static_assert(representation_adapter::enabled &&
-                  std::is_same_v<T, typename representation_adapter::value_type>);
-  static_assert(int(sequence_adapter::enabled) + int(associative_traits<T>::enabled) +
+  using sequence_model = cap::binding_detail::native_model_t<T, cap::sequence, entries>;
+  using representation_model = cap::binding_detail::native_model_t<T, cap::representation, entries>;
+  static_assert(int(!std::is_void_v<sequence_model>) + int(associative_traits<T>::enabled) +
                         int(optional_traits<T>::enabled) + int(reference_traits<T>::enabled) +
                         int(variant_traits<T>::enabled) <=
                     1,
@@ -157,8 +150,9 @@ template <class T> const type_ops& ops_of() {
     }
     ops.guid = type_identity<scalar_storage<T>>::guid();
     ops.enumeration = std::is_enum_v<T>;
-    if constexpr (representation_adapter::enabled)
-      ops.representation = &representation_ops_of<T, representation_adapter>();
+    if constexpr (!std::is_void_v<representation_model>)
+      ops.representation =
+          &cap::binding_detail::checked_binding<T, cap::representation, representation_model>();
     if constexpr (value_traits<T>::enabled)
       ops.values = &value_ops_of<T>();
     if constexpr (std::is_copy_assignable_v<T>)
@@ -173,8 +167,8 @@ template <class T> const type_ops& ops_of() {
       ops.category = &scalar_ops_of<T>();
     else if constexpr (variant_traits<T>::enabled)
       ops.category = &variant_ops_of<T>();
-    else if constexpr (sequence_adapter::enabled)
-      ops.category = &sequence_ops_of<T, sequence_adapter>();
+    else if constexpr (!std::is_void_v<sequence_model>)
+      ops.category = &cap::binding_detail::checked_binding<T, cap::sequence, sequence_model>();
     else if constexpr (associative_traits<T>::enabled)
       ops.category = &associative_ops_of<T>();
     else if constexpr (optional_traits<T>::enabled)

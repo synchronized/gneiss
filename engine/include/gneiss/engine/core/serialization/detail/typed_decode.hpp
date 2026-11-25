@@ -16,9 +16,10 @@ result<T, diagnostic> decode_typed(const read_context& ctx, DecodeView&& decode_
   auto registry = ctx.registry();
   if (!registry)
     return diagnostic{.error = registry.error()};
+  const auto type = meta::resolve<T>(*registry);
   if constexpr (std::is_default_constructible_v<T>) {
-    if (meta::detail::ops_of<T>().kind() != meta::type_kind::object ||
-        (meta::representation_traits<T>::enabled && !meta::resolve<T>(*registry).registered())) {
+    if (type.kind() != meta::type_kind::object ||
+        (!type.registered() && type.template capability<meta::cap::representation>())) {
       T object{};
       auto view = meta::view(*registry, object);
       auto status = decode_view(view);
@@ -26,13 +27,11 @@ result<T, diagnostic> decode_typed(const read_context& ctx, DecodeView&& decode_
         return std::move(status).error();
       return object;
     }
-  }
-  if constexpr (meta::representation_traits<T>::enabled && !std::is_default_constructible_v<T>) {
-    const auto type = meta::resolve<T>(*registry);
-    if (!type.registered()) {
+  } else if (!type.registered()) {
+    if (const auto facade = type.template capability<meta::cap::representation>()) {
       std::optional<T> candidate;
       diagnostic issue;
-      auto status = type.template capability<gneiss::meta::cap::representation>().decode(
+      auto status = facade.decode(
           [&](const meta::instance& representation) {
             auto decoded = decode_view(representation);
             if (!decoded)

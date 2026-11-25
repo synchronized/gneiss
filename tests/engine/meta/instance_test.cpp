@@ -972,7 +972,7 @@ bool capability_binding() {
     return false;
   auto mutable_view = capability.bind(source);
   auto readonly_view = capability.bind(source.as_const());
-  static_assert(std::is_same_v<decltype(readonly_view), e::result<m::const_sequence_view>>);
+  static_assert(std::is_same_v<decltype(readonly_view), e::result<m::cap::const_sequence_view>>);
   if (!mutable_view || !readonly_view || mutable_view->resize(3).failed() ||
       readonly_view->size() != 3)
     return false;

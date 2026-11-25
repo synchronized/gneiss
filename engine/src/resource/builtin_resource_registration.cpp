@@ -137,7 +137,7 @@ error register_builtin_resource_types() {
                .metadata(serialization::reference_policy{
                    .encode = detail::encode_asset_reference<gneiss::texture>,
                    .decode = detail::decode_asset_reference<gneiss::texture>})
-               .capability<serialization::reference_snapshot>()
+               .capability<serialization::cap::reference_snapshot>()
                .commit();
   if (status.failed())
     return status;
@@ -147,7 +147,7 @@ error register_builtin_resource_types() {
                .metadata(serialization::reference_policy{
                    .encode = detail::encode_asset_reference<gneiss::mesh>,
                    .decode = detail::decode_asset_reference<gneiss::mesh>})
-               .capability<serialization::reference_snapshot>()
+               .capability<serialization::cap::reference_snapshot>()
                .commit();
   if (status.failed())
     return status;
@@ -157,7 +157,7 @@ error register_builtin_resource_types() {
                .metadata(serialization::reference_policy{
                    .encode = detail::encode_asset_reference<gneiss::material>,
                    .decode = detail::decode_asset_reference<gneiss::material>})
-               .capability<serialization::reference_snapshot>()
+               .capability<serialization::cap::reference_snapshot>()
                .commit();
   if (status.failed())
     return status;
@@ -167,7 +167,7 @@ error register_builtin_resource_types() {
                .metadata(serialization::reference_policy{
                    .encode = detail::encode_asset_reference<gneiss::scene>,
                    .decode = detail::decode_asset_reference<gneiss::scene>})
-               .capability<serialization::reference_snapshot>()
+               .capability<serialization::cap::reference_snapshot>()
                .commit();
   if (status.failed())
     return status;
@@ -177,7 +177,7 @@ error register_builtin_resource_types() {
                .metadata(serialization::reference_policy{
                    .encode = detail::encode_asset_reference<gneiss::prefab>,
                    .decode = detail::decode_asset_reference<gneiss::prefab>})
-               .capability<serialization::reference_snapshot>()
+               .capability<serialization::cap::reference_snapshot>()
                .commit();
   if (status.failed())
     return status;

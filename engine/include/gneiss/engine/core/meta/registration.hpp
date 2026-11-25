@@ -307,14 +307,14 @@ public:
     return *this;
   }
   /** 随类型暂存能力及配置；校验失败由 commit 返回。 */
-  template <cap::contract C, class Model = cap::model<C, object_type>>
+  template <cap::extension_contract C, class Model = cap::model<C, object_type>>
   type_builder& capability(typename cap::binding_detail::binding_data<C>::type data = {}) {
     if (!committed_ && status_.ok())
       status_ = stage_capability<C, Model>(extensions_, std::move(data));
     return *this;
   }
   /** 可信适配入口；Ops 的擦除函数必须接受该 builder 的实际对象类型。 */
-  template <cap::contract C>
+  template <cap::extension_contract C>
   type_builder& capability(typename C::ops_type ops,
                            typename cap::binding_detail::binding_data<C>::type data = {})
     requires(
@@ -401,7 +401,7 @@ private:
     }
     return ops;
   }
-  template <cap::contract C, class Model>
+  template <cap::extension_contract C, class Model>
   static error stage_capability(meta::metadata& staged,
                                 typename cap::binding_detail::binding_data<C>::type data) {
     using adapter = std::conditional_t<requires { Model::ops; }, Model,
@@ -410,7 +410,7 @@ private:
     static_assert(std::is_same_v<std::remove_cv_t<decltype(adapter::ops)>, typename C::ops_type>);
     return stage_ops<C>(staged, adapter::ops, std::move(data));
   }
-  template <cap::contract C>
+  template <cap::extension_contract C>
   static error stage_ops(meta::metadata& staged, typename C::ops_type ops,
                          typename cap::binding_detail::binding_data<C>::type data) {
     const auto query = detail::ops_of<object_type>().query_static_capability;
@@ -479,13 +479,13 @@ template <class T> class capability_builder {
 
 public:
   explicit capability_builder(registry_ref registry) : registry_(std::move(registry)) {}
-  template <cap::contract C, class Model = cap::model<C, T>>
+  template <cap::extension_contract C, class Model = cap::model<C, T>>
   capability_builder& capability(typename cap::binding_detail::binding_data<C>::type data = {}) {
     if (!committed_ && status_.ok())
       status_ = type_builder<T>::template stage_capability<C, Model>(staged_, std::move(data));
     return *this;
   }
-  template <cap::contract C>
+  template <cap::extension_contract C>
   capability_builder& capability(typename C::ops_type ops,
                                  typename cap::binding_detail::binding_data<C>::type data = {})
     requires(

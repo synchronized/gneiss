@@ -31,8 +31,7 @@ V1 交付用户定义的能力契约、静态模板适配、多个模块对同�
 | Meta 内部访问层 | 负责按 Contract 查询、检查类型和上下文，以及接入实例读取、编辑和写回。 |
 
 自定义 Contract 提供 `C::ops_type` 和 `C::facade_type`。需要绑定实例时再声明
-`C::view_type<Access>`，需要配置时声明 `C::data_type`。保留现有 builtin facade 作为查询模板参数，
-由查询模板根据关联类型选择返回 facade 或沿用现有构造。实例便捷入口复用类型查询和绑定。
+`C::view_type<Access>`，需要配置时声明 `C::data_type`。sequence、representation 与领域 Contract 统一通过关联类型返回 Facade，固定槽直接返回静态绑定。其余 builtin 保留既有 Facade 作为查询参数。实例便捷入口复用类型查询和绑定。
 必要操作须在静态生成或注册时验证，可选操作缺失时返回 `unsupported`。
 
 运行时键基于 Contract 的进程内类型身份。具体类型身份与能力身份分别参与匹配。
@@ -297,7 +296,7 @@ struct reference_ops {
 
 ## 资产引用快照接入
 
-序列化公开 `reference_snapshot` Contract，资源模块通过模板 model 为五类内建资产随类型登记。
+序列化公开 `serialization::cap::reference_snapshot` Contract，资源模块通过模板 model 为五类内建资产随类型登记。
 快照能力绑定实际资源对象，资源模块从该对象读取 URI。引用槽保留强引用和解析后的写入职责。
 序列化依赖 Contract 本身，资源模块提供 Ops。字段策略优先级、空引用和 URI 错误沿用原约定。
 [反射参考](../reference/reflection.md#类型编解码)记录当前消费方式。

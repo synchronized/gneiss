@@ -159,7 +159,8 @@ struct external_holder {
   }
 };
 namespace gneiss::meta {
-template <> struct representation_traits<represented_derived> {
+template <> struct cap::representation_traits<represented_derived> {
+  using value_type = represented_derived;
   static constexpr bool enabled = true;
   using representation_type = std::int64_t;
   static representation_type encode(const represented_derived& source) { return source.number; }
@@ -169,7 +170,8 @@ template <> struct representation_traits<represented_derived> {
     return output;
   }
 };
-template <> struct representation_traits<external_id> {
+template <> struct cap::representation_traits<external_id> {
+  using value_type = external_id;
   static constexpr bool enabled = true;
   using representation_type = std::optional<std::int64_t>;
   static representation_type encode(const external_id& source) {
@@ -190,7 +192,8 @@ struct recursive_id {
   std::int64_t number{};
 };
 namespace gneiss::meta {
-template <> struct representation_traits<recursive_id> {
+template <> struct cap::representation_traits<recursive_id> {
+  using value_type = recursive_id;
   static constexpr bool enabled = true;
   using representation_type = std::optional<recursive_id>;
   static result<representation_type> encode(const recursive_id& id) {

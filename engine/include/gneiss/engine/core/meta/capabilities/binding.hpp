@@ -4,18 +4,24 @@
 
 #include <gneiss/engine/core/base/type_id.hpp>
 
+#include <gneiss/engine/core/meta/capabilities/builtin_contracts.hpp>
+
 #include <concepts>
 #include <type_traits>
 
 namespace gneiss::meta::cap {
-class sequence;
-class representation;
+template <class C>
+inline constexpr bool has_native_slot =
+    std::is_same_v<C, sequence> || std::is_same_v<C, representation>;
 /** 能力身份由 Contract 确定，多个能力可以共享同一操作表布局。 */
 template <class C>
 concept contract = requires {
   typename C::ops_type;
   typename C::facade_type;
 };
+
+template <class C>
+concept extension_contract = contract<C> && !has_native_slot<C>;
 
 namespace binding_detail {
 struct no_data {};
@@ -113,38 +119,41 @@ template <class C, class M> constexpr const binding<C>& static_binding() {
 template <class T>
 using declared_entries = decltype(models_for<T>(typename capability_modules<T>::type{}));
 
-template <class C, class Default, class Entry> struct builtin_entry {
-  using type = Default;
+// 显式声明经过同一套 entry_for 归一化，再按 Contract 选 Model。
+template <class C, class List> struct declared_model;
+template <class C> struct declared_model<C, capability_list<>> {
+  using type = void;
 };
-template <class C, class Default, class Traits>
-struct builtin_entry<C, Default, capability_binding<C, Traits>> {
-  using type = Traits;
+template <class C, class M, class... Rest>
+struct declared_model<C, capability_list<provides<C, M>, Rest...>> {
+  using type = M;
 };
-template <class C, class Default, class M> struct builtin_entry<C, Default, provides<C, M>> {
-  using type = typename M::traits_type;
-};
-template <class C, class Default>
-auto builtin_traits(capability_list<>) -> std::type_identity<Default>;
-template <class C, class Default, class First, class... Rest>
-constexpr auto builtin_traits(capability_list<First, Rest...>) {
-  using next = typename builtin_entry<C, Default, First>::type;
-  return decltype(builtin_traits<C, next>(capability_list<Rest...>{})){};
+template <class C, class First, class... Rest>
+struct declared_model<C, capability_list<First, Rest...>>
+    : declared_model<C, capability_list<Rest...>> {};
+
+template <class T, class C, class Entries>
+using native_model_t =
+    std::conditional_t<!std::is_void_v<typename declared_model<C, Entries>::type>,
+                       typename declared_model<C, Entries>::type,
+                       std::conditional_t<default_traits_t<C, T>::enabled, model<C, T>, void>>;
+
+template <class T, class C, class M> constexpr const binding<C>& checked_binding() {
+  static_assert(std::is_same_v<typename M::value_type, T>, "Capability model type mismatch");
+  static_assert(capability_ops<typename C::ops_type>);
+  constexpr auto& selected = static_binding<C, M>();
+  static_assert(selected.ops.valid());
+  return selected;
 }
-template <class T, class C, class Default>
-using builtin_traits_t = typename decltype(builtin_traits<C, Default>(declared_entries<T>{}))::type;
 
 template <class E>
-using custom_entry = std::conditional_t<std::is_same_v<typename E::capability, sequence> ||
-                                            std::is_same_v<typename E::capability, representation>,
-                                        capability_list<>, capability_list<E>>;
+using custom_entry = std::conditional_t<has_native_slot<typename E::capability>, capability_list<>,
+                                        capability_list<E>>;
 
 template <class T, class Entry> const void* query_binding(gneiss::type_id id) noexcept {
   using C = typename Entry::capability;
   using Model = typename Entry::model;
-  static_assert(std::is_same_v<typename Model::value_type, T>);
-  static_assert(capability_ops<typename C::ops_type>);
-  constexpr auto& selected = static_binding<C, Model>();
-  static_assert(selected.ops.valid());
+  constexpr auto& selected = checked_binding<T, C, Model>();
   return id == capability_id<C>() ? &selected : nullptr;
 }
 
@@ -157,10 +166,6 @@ const void* query_list(gneiss::type_id id, capability_list<Entries...>) noexcept
 
 template <class C, class... Entries>
 inline constexpr int count = (0 + ... + int(std::is_same_v<C, typename Entries::capability>));
-
-template <class C, class... E> constexpr bool declares(capability_list<E...>) noexcept {
-  return count<C, E...> != 0;
-}
 
 using query_function = const void* (*)(gneiss::type_id) noexcept;
 template <class T, class... Entries>

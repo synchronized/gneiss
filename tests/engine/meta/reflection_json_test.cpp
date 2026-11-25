@@ -279,7 +279,7 @@ bool asymmetric_reference_snapshot_contract() {
 }
 struct sample_snapshot_model {
   using value_type = sample;
-  inline static constexpr e::serialization::reference_snapshot::ops_type ops{
+  inline static constexpr e::serialization::cap::reference_snapshot::ops_type ops{
       [](e::guid type, const void*) -> e::result<e::asset_reference_value> {
         return e::asset_reference_value{type, "asset://sample"};
       }};
@@ -308,7 +308,7 @@ bool external_field_contract() {
     if (external_default) {
       auto policy = external;
       policy.capture = nullptr;
-      builder.metadata(policy).capability<ser::reference_snapshot, sample_snapshot_model>();
+      builder.metadata(policy).capability<ser::cap::reference_snapshot, sample_snapshot_model>();
     }
     if (builder.commit().failed() ||
         m::registration::type<reference_fields>(registry)

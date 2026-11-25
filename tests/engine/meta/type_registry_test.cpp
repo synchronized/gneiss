@@ -188,14 +188,14 @@ bool freeze_exception_contract() {
   if (!registry)
     return false;
   static bool fail = true;
-  static const m::sequence_ops sequence{
-      .element = []() -> const m::type_ops& {
-        if (fail)
-          throw std::runtime_error{"type capability"};
-        return m::detail::ops_of<float>();
-      },
-      .size = [](const void*) -> std::size_t { return 0; },
-      .const_at = [](const void*, std::size_t) -> const void* { return nullptr; }};
+  static const m::cap::binding<m::cap::sequence> sequence{
+      {.element = []() -> const m::type_ops& {
+         if (fail)
+           throw std::runtime_error{"type capability"};
+         return m::detail::ops_of<float>();
+       },
+       .size = [](const void*) -> std::size_t { return 0; },
+       .const_at = [](const void*, std::size_t) -> const void* { return nullptr; }}};
   static const m::type_ops access{.id = e::runtime_type_of<std::vector<float>>(),
                                   .category = &sequence};
   const m::property_definition field{.id = gneiss::property_id{1}, .name = "values"};

@@ -170,14 +170,15 @@ private:
 };
 }
 namespace gneiss::meta {
-template <> struct sequence_identity_traits<component_descriptions> {
+template <> struct cap::sequence_identity_traits<component_descriptions> {
   static constexpr bool enabled = true;
   static guid identity(const component_description& entry) noexcept {
     return entry ? entry->uuid : guid{};
   }
 };
 /** 只读序列访问；解码整组校验后替换，禁止绕过集合约束修改元素。 */
-template <> struct sequence_traits<component_descriptions> {
+template <> struct cap::sequence_traits<component_descriptions> {
+  using value_type = component_descriptions;
   static constexpr bool enabled = true;
   using element = component_description;
   static std::size_t size(const component_descriptions& value) { return value.size(); }

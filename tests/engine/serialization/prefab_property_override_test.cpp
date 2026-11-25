@@ -39,7 +39,7 @@ bool prefab_asset_snapshot() {
       bound->owner().get() != resource.get())
     return false;
   const auto type = meta::resolve<prefab>();
-  if (!type.capability<serialization::reference_snapshot>())
+  if (!type.capability<serialization::cap::reference_snapshot>())
     return false;
 
   auto snapshot = serialization::capture_value(resource);

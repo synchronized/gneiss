@@ -15,6 +15,7 @@ class object {
   [[nodiscard]] GNEISS_META_API result<const void*> cast_address(meta::type, const void*) const;
 
 public:
+  using facade_type = object;
   object() = default;
   explicit object(meta::type target)
       : type_(target.kind() == type_kind::object ? std::move(target) : meta::type{}) {}

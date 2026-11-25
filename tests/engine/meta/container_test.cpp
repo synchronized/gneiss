@@ -106,9 +106,10 @@ std::span<const std::byte> bytes(std::string_view s) {
 }
 template <class T>
 concept writable_sequence = requires(T v) { v.resize(1); };
-static_assert(!writable_sequence<m::const_sequence_view> && writable_sequence<m::sequence_view>);
-static_assert(std::is_same_v<decltype(std::declval<const m::sequence_view&>().as_const()),
-                             m::const_sequence_view>);
+static_assert(!writable_sequence<m::cap::const_sequence_view> &&
+              writable_sequence<m::cap::sequence_view>);
+static_assert(std::is_same_v<decltype(std::declval<const m::cap::sequence_view&>().as_const()),
+                             m::cap::const_sequence_view>);
 static_assert(std::is_same_v<decltype(std::declval<const m::associative_view&>().as_const()),
                              m::const_associative_view>);
 static_assert(std::is_same_v<decltype(std::declval<const m::optional_view&>().as_const()),
@@ -119,7 +120,7 @@ static_assert(std::is_same_v<decltype(std::declval<const m::variant_view&>().as_
                              m::const_variant_view>);
 static_assert(std::is_same_v<decltype(std::declval<const m::object_view&>().as_const()),
                              m::const_object_view>);
-static_assert(writable_sequence<const m::sequence_view>);
+static_assert(writable_sequence<const m::cap::sequence_view>);
 int main() try {
   auto r = m::create_registry();
   CHECK(r);
