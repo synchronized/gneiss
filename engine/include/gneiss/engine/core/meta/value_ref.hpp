@@ -145,7 +145,7 @@ public:
     return set(detail::scalar_value(value));
   }
 
-  /** 权限不足或缺少真实地址时返回空借用。可写借用不会绕过 setter。 */
+  /** 权限不足或缺少真实地址时返回空借用。带 setter 的属性只有显式允许可写借用时才能就地修改。 */
   [[nodiscard]] target_type try_borrow() const {
     if constexpr (!is_mutable_v<Access>)
       return try_borrow_const();

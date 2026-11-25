@@ -3,9 +3,9 @@
 
 # PLAN-130 Meta 开放能力系统 V1
 
-2026-11-25，Windows 实施与本地验收完成，平台覆盖见[验收记录](../records/2026-11-25-meta-capability-access.md)。基于用户提供的《Gneiss Meta — Open Capability System V1》和后续设计讨论，属于
+2026-11-25，本轮实现与平台覆盖见[两份草案实施验收](../records/2026-11-25-meta-v1-design-acceptance.md)。基于用户提供的《Gneiss Meta — Open Capability System V1》和后续设计讨论，属于
 [下一轮架构重构](PLAN-129-next-architecture-baseline.md)。已接入类型级查询、静态模块贡献与
-随类型登记的配置绑定。业务使用资产引用快照；下文的 Matrix Inspector 和增量 builder 为扩展示例。
+随类型登记的配置绑定。业务使用资产引用快照；下文以 Matrix Inspector 示范增量登记。
 
 ## 基线与交付范围
 
@@ -194,10 +194,10 @@ Contract 和原生冲突，按现有错误传播规则保留首个错误。绑�
 分配失败和错误传播，并验证重复扩展后的记录内容。显式 Ops 入口能绕过强类型 Model 的签名检查，
 因此实现先限制在可信内部接口，由真正的外部用例决定是否公开。
 
-若实际接入需要 Math 先声明 Matrix，再由 Editor 模块独立补 inspector，则增加只扩展能力的入口。
+独立模块通过 `registration::extend_type<T>(registry)` 扩展已有类型；以下示意将配置交给同一冻结记录。
 
 ```cpp
-auto status = builder.extend_type<Matrix>()
+auto status = meta::registration::extend_type<Matrix>(registry)
     .capability<editor::cap::inspector>(settings)
     .commit();
 if (status.failed())
@@ -271,7 +271,7 @@ struct reference_ops {
 - [x] 覆盖独立 registry 配置、已注册类型的各解析入口、重复与原生冲突、冻结保护和配置析构。
   验证 Facade、View 复制和移动后的元数据保活。
 - [x] 多编译单元共享能力配置和类型身份。对已有支持的动态链接目标验证跨模块查询。
-- [ ] 按 [构建指南](../guides/building.md)与[测试维护指南](../guides/testing.md)运行 Meta、Asset、
+- [x] 按 [构建指南](../guides/building.md)与[测试维护指南](../guides/testing.md)运行 Meta、Asset、
   序列化和相关编辑用例。验证 Windows Clang Debug、MSVC 及 Emscripten 的适用范围，并记录实际覆盖项。
 
 ## 实施决策与保留项
@@ -280,7 +280,7 @@ struct reference_ops {
   测试库由 `view` 创建类型句柄，测试程序在本地实例上绑定并调用两个独立 Contract。
   [模板模块贡献](../../tests/engine/meta/capability_fixture.hpp)与[跨目标验收](../../tests/engine/meta/type_ops_test.cpp)给出完整入口。
 - 配置在注册 builder 内暂存，通过私有扩展载荷随 `type_record` 发布。现有资产注册可以在
-  同一个 builder 完成。需要对已经声明的类型独立增补能力时，再评审 `extend_type<T>()`。
+  同一个 builder 完成。模块也可通过 `extend_type<T>()` 对已登记记录原子增补能力，遵循“注册与失败原子性”一节。
 - `asset_ref<T>` 是 `ref<T>` 的别名。业务读取 URI、恢复强引用的责任见下文资产快照接入。
   拟议调用流程中的 Asset GUID 写入与 Matrix 名称只用于说明领域接口。
 
@@ -303,3 +303,5 @@ struct reference_ops {
 [反射参考](../reference/reflection.md#类型编解码)记录当前消费方式。
 Clang Debug 已验证实际 Prefab 强引用的快照往返、缺失解析器、空引用和无效 URI，
 以及字段策略覆盖类型能力。跨平台与版本候选验收仍由 DEV-053 跟踪。
+
+完整草案差异与平台证据见[两份草案实施验收](../records/2026-11-25-meta-v1-design-acceptance.md)。

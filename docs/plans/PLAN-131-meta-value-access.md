@@ -21,8 +21,7 @@
   从 getter 取得的拥有值由调用方持有，setter 通过显式调用提交。能力 View 绑定实际对象。
 - `read_path/write_path` 为上层路径操作，组合相同的 getter、setter 和权限协议。
   若真实调用点反复持有根对象和路径，再增加转发到同一实现的便利句柄。
-- `gneiss::value` 继续表示面向编辑、持久化和交换的数据。SBO、`vector<bool>`
-  和通用事务单独评估。共享权限签名纳入本版。
+- `gneiss::value` 继续表示面向编辑、持久化和交换的数据。SBO、代理序列和位置操作均列入本轮验收，通用事务单独评估。共享权限签名纳入本版。
 
 ## 以两层按值 getter 验收写回
 
@@ -67,8 +66,8 @@ auto status = gneiss::meta::write_path(root, path, gneiss::value{std::int64_t{5}
 | 步骤 | 实施入口和责任 | 退出条件 |
 | --- | --- | --- |
 | 1. 原生值的构造与释放 | [any 实现](../../engine/src/core/meta/any.cpp)通过原生类型表取得大小、对齐、复制和析构操作。按值 getter 直接在目标内存构造；已有对象通过 `materialize` 或 `clone` 复制。 | 过度对齐且不可移动的 getter 结果可以读取；复制缺失返回 `unsupported`；移动赋值先释放旧拥有值，移出的持有者为空。 |
-| 2. 属性绑定与权限 | [value_ref](../../engine/include/gneiss/engine/core/meta/value_ref.hpp)保存类型、地址和可选属性操作表。`property.bind` 与 `object_view.member` 都在绑定时确定宿主。 | 可寻址成员能直接编辑；带 setter 的引用 getter 只允许只读借用；按值 getter 产生独立拥有值；只读位置在编译期无 `set`。 |
-| 3. 路径求值与提交 | [路径实现](../../engine/src/core/meta/resolve_path.cpp)逐层读取并保活候选；写入时沿可写借用直接下降，受 setter 约束的中间层复制当前值，子项成功后再整体提交。 | 显式操作与 `write_path` 的宿主结果一致；被拒绝的内层写入停止外层提交；缺少复制能力的中间候选返回 `unsupported`。 |
+| 2. 属性绑定与权限 | [value_ref](../../engine/include/gneiss/engine/core/meta/value_ref.hpp)保存类型、地址和可选属性操作表。`property.bind` 与 `object_view.member` 都在绑定时确定宿主。 | 可寻址成员能直接编辑；带 setter 的引用 getter 默认只读借用，显式可写策略须返回稳定可写左值；按值 getter 产生独立拥有值；只读位置在编译期无 `set`。 |
+| 3. 路径求值与提交 | [路径实现](../../engine/src/core/meta/resolve_path.cpp)逐层读取并保活候选；写入时沿可写借用直接下降，受 setter 约束的中间层复用 getter 的拥有值或复制借用值，子项成功后再整体提交。 | 显式操作与 `write_path` 的宿主结果一致；被拒绝的内层写入停止外层提交；需要从借用值复制独立候选且缺少复制能力时返回 `unsupported`。 |
 | 4. 切换实际消费者 | JSON 与快照读取时保活 getter 返回值；解码整值使用替换语义。Prefab 路径覆盖保留未修改字段。编辑器按操作选择稳定位置或路径写入。 | 验证整值解码与局部路径写入各自的兄弟字段行为；运行编辑器和 Prefab 回归后，移除 `instance` 的父对象、属性回调及能力 View 的公开 `read/edit`。 |
 
 步骤 1 至 4 已在本地完成。存储后来收敛为 `type_`、`address_` 和单一模式。
@@ -105,10 +104,12 @@ auto status = gneiss::meta::write_path(root, path, gneiss::value{std::int64_t{5}
    从未注册类型解析到实际对象绑定并调用。分别检查 builtin 直接访问、静态能力以及两个冻结
    registry 的不同配置。再用已有资产快照消费者验证失败传播和资源寿命。
    能力发现、类型记录与 Ops 查询的验收清单由 [PLAN-130](PLAN-130-meta-open-capabilities.md)维护。
-3. **分别安排其余值访问工作。** 下表给出进入开发和验收的条件，便于决定哪些进入后续版本。
+3. **按完整值访问草案验收。** 本轮覆盖下表中的内联存储、代理元素和显式原生值操作。
 
 | 草案项 | 实施入口与通过条件 |
 | --- | --- |
 | `sequence.element(index)` 与 `vector<bool>` | 需要反射编辑代理元素时，从索引逻辑位置实现 get/set。用普通 vector、位代理和越界验证；代理每次访问重新检查索引，禁止借出代理地址。保留现有 `at()` 的真实借用语义。 |
 | 小对象优化（SBO） | 先测代表性属性遍历的分配次数、句柄大小与耗时，比较堆实现和内联候选。只有尺寸、对齐及无异常迁移条件都满足时才内联；验证移动、析构、过度对齐及不可移动类型回退。草案的 32 字节是实验参数。 |
-| 更多值构造、编辑与路径便利接口 | 目前按值 getter、`materialize`、显式 `set` 和路径入口覆盖上述用例。出现独立按参构造、消费式 setter 或反复持有同一路径的调用者时，分别验证所有权转移、错误传播和宿主寿命，再决定接口。 |
+| 更多值构造、编辑与路径便利接口 | make/generate 构造原生拥有值，modify/modify_copy 复用位置写回规则，read_path/write_path 提供嵌套调用。消费式 setter 和额外持有路径的句柄保留原边界。 |
+
+逐项实现、性能和平台证据见[两份草案实施验收](../records/2026-11-25-meta-v1-design-acceptance.md)。
