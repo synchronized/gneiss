@@ -13,7 +13,7 @@
 namespace gneiss::asset {
 namespace {
 constexpr std::uint32_t magic = 0x524c4e47; // GNLR
-constexpr std::size_t entry_bytes = 16 + 16 + 4 + 4 + 8 + 32;
+constexpr std::size_t entry_bytes = 16 + 16 + 4 + 4 + 8 + 32 + 4;
 error validate(const loose_entry& entry, guid previous) {
   if (entry.id <= previous || entry.payload.size == 0)
     return error::invalid_argument;
@@ -43,6 +43,25 @@ std::string hex(const sha256_digest& digest) {
   }
   return text;
 }
+// 当前唯一必需边为材质到纹理。目标类型和叶节点约束也排除了环。
+error validate_dependencies(std::span<const loose_entry> entries) {
+  for (const auto& entry : entries) {
+    if (entry.required.size() > 5 || (!entry.required.empty() && entry.type != material_type_guid))
+      return error::invalid_argument;
+    guid previous;
+    for (const auto id : entry.required) {
+      if (id <= previous)
+        return error::invalid_argument;
+      previous = id;
+      const auto target = std::ranges::lower_bound(entries, id, {}, &loose_entry::id);
+      if (target == entries.end() || target->id != id)
+        return error::not_found;
+      if (target->type != texture_type_guid)
+        return error::invalid_argument;
+    }
+  }
+  return error::success;
+}
 std::string_view json_string(yyjson_val* value) {
   if (!yyjson_is_str(value))
     return {};
@@ -57,7 +76,7 @@ result<std::vector<std::byte>> encode_loose_registry(std::span<const loose_entry
   std::vector<std::byte> bytes;
   binary_writer out{bytes};
   out.write_u32_le(magic);
-  out.write_u32_le(1);
+  out.write_u32_le(2);
   out.write_u32_le(static_cast<std::uint32_t>(entries.size()));
   guid previous;
   for (const auto& entry : entries) {
@@ -70,7 +89,14 @@ result<std::vector<std::byte>> encode_loose_registry(std::span<const loose_entry
     out.write_u32_le(static_cast<std::uint32_t>(entry.encoding));
     out.write_u64_le(entry.payload.size);
     out.write_bytes(entry.payload.digest);
+    if (entry.required.size() > 5)
+      return error::invalid_argument;
+    out.write_u32_le(static_cast<std::uint32_t>(entry.required.size()));
+    for (auto id : entry.required)
+      out.write_bytes(std::as_bytes(std::span{id.bytes()}));
   }
+  if (auto status = validate_dependencies(entries); status.failed())
+    return status;
   return bytes;
 }
 result<std::vector<loose_entry>> decode_loose_registry(std::span<const std::byte> bytes) {
@@ -80,9 +106,9 @@ result<std::vector<loose_entry>> decode_loose_registry(std::span<const std::byte
   auto count = in.read_u32_le();
   if (!count || *signature != magic)
     return error::invalid_argument;
-  if (*version != 1)
+  if (*version != 2)
     return error::unsupported;
-  if (in.remaining() % entry_bytes || in.remaining() / entry_bytes != *count)
+  if (in.remaining() / entry_bytes < *count)
     return error::invalid_argument;
   std::vector<loose_entry> entries;
   entries.reserve(*count);
@@ -93,6 +119,8 @@ result<std::vector<loose_entry>> decode_loose_registry(std::span<const std::byte
   };
   guid previous;
   for (std::uint32_t i = 0; i < *count; ++i) {
+    if (in.remaining() < entry_bytes)
+      return error::invalid_argument;
     loose_entry entry{read_guid(),
                       read_guid(),
                       *in.read_u32_le(),
@@ -101,11 +129,20 @@ result<std::vector<loose_entry>> decode_loose_registry(std::span<const std::byte
     entry.payload.size = *in.read_u64_le();
     auto digest = *in.read_bytes(entry.payload.digest.size());
     std::ranges::copy(digest, entry.payload.digest.begin());
+    const auto edges = *in.read_u32_le();
+    if (edges > 5 || edges > in.remaining() / 16)
+      return error::invalid_argument;
+    for (std::uint32_t edge = 0; edge < edges; ++edge)
+      entry.required.push_back(read_guid());
     if (auto status = validate(entry, previous); status.failed())
       return status;
     previous = entry.id;
-    entries.push_back(entry);
+    entries.push_back(std::move(entry));
   }
+  if (in.remaining() != 0)
+    return error::invalid_argument;
+  if (auto status = validate_dependencies(entries); status.failed())
+    return status;
   return entries;
 }
 std::string encode_loose_manifest(const loose_object& registry) {

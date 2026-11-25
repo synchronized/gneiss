@@ -20,16 +20,21 @@ Runtime Mesh 优先使用二进制；Mesh、Material 与 Texture 描述使用严
 
 运行 `gneiss_assetc build-loose <源目录> --output <构建目录>`。输出目录需支持同卷硬链接。
 每个非空源文件以原编码保存为一个完整载荷，材质 JSON、PNG、KTX2 分别记录各自的编码。
-这一步校验 Sidecar 和存储格式，材质解释与纹理解码由后续消费者负责。
+材质 JSON 可省略 `textures` 表示无纹理，也可提供五个槽位，沿用材质纹理槽的既有顺序。例如
+`"textures":["d37553e3-45c8-4a29-ae26-ada3069d81ec",null,null,null,null]`。
+每个非空引用必须指向同一构建中登记的纹理。旧材质的 `texture_uris` 需要先替换为对应 GUID。
+构建端只从有类型的纹理引用收集必需依赖，多槽共用同一纹理时索引只记录一次，载荷仍保留原槽位。
 
 工具按资产 GUID 排序生成二进制索引。索引和载荷都位于 `objects/<小写 SHA-256>`。
 已有同名对象先验证长度和摘要。最后一次同卷重命名替换 `manifest.json`；此前失败时仍可打开上一次构建。
 并行发布的可见版本由最后一次成功替换决定。历史对象留在磁盘，失败构建也可能留下无索引引用的对象。
 
-磁盘索引以四字节 `GNLR`、32 位版本 1 和 32 位记录数开头。每条记录依次写入资产 GUID、稳定类型 GUID、
-32 位 Schema、32 位编码、64 位载荷字节数与 32 字节 SHA-256。整数按小端编码，GUID 按标准字节顺序保存。
+磁盘索引以四字节 `GNLR`、32 位版本 2 和 32 位记录数开头。每条记录依次写入资产 GUID、稳定类型 GUID、
+32 位 Schema、32 位编码、64 位载荷字节数、32 字节 SHA-256、32 位必需依赖数及对应的升序 GUID。
+整数按小端编码，GUID 按标准字节顺序保存。版本 1 的构建目录需重新运行 `build-loose`。
 当前 Schema 为 1，编码 1、2、3 依次对应材质 JSON、PNG、KTX2。重复或无序的身份、未知类型或 Schema、
-错误长度均会使打开索引失败。
+错误长度、缺失的依赖和错误的依赖类型均会使打开索引失败。材质 Reader 的 `descriptor().required`
+可在读取载荷前取得。通过同一份 `loose_storage` 打开其中的 GUID 即可固定到该构建的纹理版本。
 
 将构建目录挂载到文件服务后，`co_await asset::loose_storage::open_async(files, "res://")`
 读取 Manifest 并校验索引。`storage.open(id)` 按 GUID 取得 Reader，`co_await reader.read_async()`

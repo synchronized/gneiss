@@ -1,10 +1,16 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
+#include <algorithm>
 #include <array>
+#include <cstdlib>
 #include <fstream>
+#include <gneiss/engine/asset/ref.hpp>
 #include <gneiss/engine/asset/type_guids.hpp>
+#include <gneiss/engine/core/serialization/json.hpp>
+#include <gneiss/engine/resource/texture.hpp>
 #include <gneiss/tooling/build/loose_build.hpp>
 #include <gneiss/tooling/import/asset_sidecar.hpp>
+#include <yyjson.h>
 
 namespace gneiss::tooling {
 namespace {
@@ -70,6 +76,60 @@ bool write_file(const fs::path& path, std::span<const std::byte> bytes) {
   stream.close();
   return stream.good();
 }
+
+// 从已暂存的同一版本解码有类型的槽位，再通过引用能力读取。参数等其他字段归材质解码器。
+result<std::vector<guid>, std::string> material_dependencies(const fs::path& staged) {
+  std::ifstream stream(staged, std::ios::binary);
+  std::string text(std::istreambuf_iterator<char>{stream}, {});
+  if (!stream.is_open() || stream.bad())
+    return std::string{"无法读取已暂存材质"};
+  std::unique_ptr<yyjson_doc, decltype(&yyjson_doc_free)> document{
+      yyjson_read(text.data(), text.size(), 0), yyjson_doc_free};
+  auto* root = yyjson_doc_get_root(document.get());
+  if (!yyjson_is_obj(root))
+    return std::string{"材质必须是 JSON 对象"};
+  if (yyjson_obj_get(root, "texture_uris"))
+    return std::string{"loose 材质需要 textures 中的纹理 GUID，不能使用 texture_uris"};
+  yyjson_val* slots = nullptr;
+  auto iter = yyjson_obj_iter_with(root);
+  while (auto* key = yyjson_obj_iter_next(&iter)) {
+    if (std::string_view{yyjson_get_str(key), yyjson_get_len(key)} == "textures") {
+      if (slots)
+        return std::string{"重复的 textures 字段"};
+      slots = yyjson_obj_iter_get_val(key);
+    }
+  }
+  if (!slots)
+    return std::vector<guid>{};
+  using slot = asset::ref<texture>;
+  using slots_type = std::array<slot, 5>;
+  if (!yyjson_is_arr(slots) || yyjson_arr_size(slots) != std::tuple_size_v<slots_type>)
+    return std::string{"textures 必须包含五个纹理槽位"};
+  std::size_t length{};
+  std::unique_ptr<char, decltype(&std::free)> serialized{yyjson_val_write(slots, 0, &length),
+                                                         std::free};
+  if (!serialized)
+    return std::string{"读取 textures 失败"};
+  const auto values =
+      serialization::json::decode<slots_type>(std::string_view{serialized.get(), length});
+  if (!values)
+    return std::string{"textures 槽位必须为 GUID 或 null"};
+  std::vector<guid> dependencies;
+  const auto facade = meta::resolve<slot>().capability<asset::cap::reference>();
+  for (const auto& field : *values) {
+    const auto bound = facade.bind(meta::view(field));
+    if (!bound)
+      return std::string{"无法访问纹理引用"};
+    const auto id = bound->get();
+    if (!id)
+      return std::string{"无法读取纹理引用"};
+    if (!id->is_nil())
+      dependencies.push_back(*id);
+  }
+  std::ranges::sort(dependencies);
+  dependencies.erase(std::unique(dependencies.begin(), dependencies.end()), dependencies.end());
+  return dependencies;
+}
 }
 
 result<asset::loose_object, std::string> build_loose_assets(const fs::path& source,
@@ -101,13 +161,27 @@ result<asset::loose_object, std::string> build_loose_assets(const fs::path& sour
       return object.error();
     if (!staged || object->size == 0)
       return diagnostic(item.path, "空源文件或暂存写入失败");
+    std::vector<guid> required;
+    if (item.encoding == asset::loose_encoding::material_json) {
+      auto refs = material_dependencies(staging.file);
+      if (!refs)
+        return diagnostic(item.path, refs.error());
+      required = std::move(*refs);
+      for (const auto target : required) {
+        const auto found = sources->find(target);
+        if (found == sources->end())
+          return diagnostic(item.path, "纹理身份未登记：" + target.string());
+        if (found->second.encoding == asset::loose_encoding::material_json)
+          return diagnostic(item.path, "引用目标不是纹理：" + target.string());
+      }
+    }
     const auto published = publish_object(output, staging.file, *object);
     if (!published)
       return published.error();
     const auto type = item.encoding == asset::loose_encoding::material_json
                           ? asset::material_type_guid
                           : asset::texture_type_guid;
-    entries.push_back({id, type, 1, item.encoding, *object});
+    entries.push_back({id, type, 1, item.encoding, *object, std::move(required)});
   }
   const auto bytes = asset::encode_loose_registry(entries);
   if (!bytes || !write_file(staging.file, *bytes))

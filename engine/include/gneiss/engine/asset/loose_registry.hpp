@@ -23,6 +23,8 @@ struct loose_entry {
   std::uint32_t schema{1};
   loose_encoding encoding{};
   loose_object payload;
+  /** 解码前必须就绪的资产，按 GUID 升序去重。 */
+  std::vector<guid> required{};
 };
 
 /** 编码与解码均要求资产 ID 非空且严格升序，返回的缓冲或记录独立拥有数据。 */

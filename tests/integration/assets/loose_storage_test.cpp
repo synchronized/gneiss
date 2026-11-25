@@ -49,14 +49,20 @@ void publication(const fs::path& root) {
   const auto output = root / "build";
   fs::create_directories(source);
   const auto path = source / "paint.material.json";
-  const std::string first = R"({"revision":1})";
-  const std::string second = R"({"revision":2})";
-  write(path, first);
+  write(path, "{}");
   const auto id = tooling::register_asset_source(path);
   check(id.ok(), "登记材质失败");
   write(source / "tile.png", "texture data");
   const auto texture = tooling::register_asset_source(source / "tile.png");
   check(texture.ok(), "登记纹理失败");
+  const auto material = [](guid target, int revision) {
+    const auto ref = "\"" + target.string() + "\"";
+    return "{\"revision\":" + std::to_string(revision) + ",\"textures\":[" + ref + ",null," + ref +
+           ",null,null]}";
+  };
+  const std::string first = material(*texture, 1);
+  const std::string second = material(*texture, 2);
+  write(path, first);
   std::latch start{2};
   const auto build = [&] {
     start.arrive_and_wait();
@@ -101,16 +107,36 @@ void publication(const fs::path& root) {
   }();
   check(old && old->descriptor().type == asset::material_type_guid, "材质身份错误");
   const auto old_object = output / old->descriptor().payload.path();
+  const auto pinned_storage = open_storage();
+  check(pinned_storage.ok(), "无法固定旧构建");
   auto pending = old->read_async();
   write(source / "moved.material.json", second);
+  write(source / "tile.png", "updated tile");
   const auto updated = tooling::build_loose_assets(source, output);
   check(updated && updated->digest != original->digest, "索引未随内容更新");
   const auto latest = open_storage();
   check(latest.ok(), "打开新索引失败");
   auto current = latest->open(*id);
   check(current.ok(), "新索引找不到材质");
+  check(current->descriptor().required == std::vector<guid>{*texture},
+        "重复槽位没有合并为唯一纹理依赖");
   check(matches(wait(std::move(pending), *files), first), "延迟启动的读取混用了新版本");
   check(matches(wait(current->read_async(), *files), second), "新 Reader 未读取更新");
+  const auto dependency = current->descriptor().required.front();
+  check(matches(wait(pinned_storage->open(dependency)->read_async(), *files), "texture data") &&
+            matches(wait(latest->open(dependency)->read_async(), *files), "updated tile"),
+        "同一纹理 GUID 在两个构建中应解析到各自的版本");
+  for (auto target : {*id, guid::generate()}) {
+    write(source / "moved.material.json", material(target, 3));
+    const auto rejected = tooling::build_loose_assets(source, output);
+    check(!rejected && rejected.error().find(target.string()) != std::string::npos,
+          "缺少错误依赖的身份诊断");
+  }
+  for (auto malformed : {R"({"textures":[null]})", R"({"textures":[false,null,null,null,null]})",
+                         R"({"textures":null,"textures":[]})", R"({"texture_uris":[]})"}) {
+    write(source / "moved.material.json", malformed);
+    check(!tooling::build_loose_assets(source, output), "接受了非法纹理槽位");
+  }
   write(source / "moved.material.json", "");
   check(!tooling::build_loose_assets(source, output), "空载荷错误发布");
   auto preserved = open_storage();
@@ -146,6 +172,14 @@ void registry_errors() {
   bytes[28] ^= std::byte{1};
   check(asset::decode_loose_registry(bytes).error() == error::unsupported, "接受未知类型");
   check(!asset::encode_loose_registry(std::array{entry, entry}), "接受重复身份");
+  bytes = *good;
+  bytes.back() = std::byte{255};
+  check(!asset::decode_loose_registry(bytes), "接受了越界的依赖计数");
+  bytes = *good;
+  bytes[bytes.size() - 4] = std::byte{1};
+  const auto self = std::as_bytes(std::span{entry.id.bytes()});
+  bytes.insert(bytes.end(), self.begin(), self.end());
+  check(!asset::decode_loose_registry(bytes), "接受了磁盘索引中的材质自引用");
   auto manifest = asset::encode_loose_manifest({good->size(), sha256(*good)});
   manifest.replace(manifest.find("objects/"), 8, "../path/");
   check(!asset::decode_loose_manifest(std::as_bytes(std::span{manifest})),
