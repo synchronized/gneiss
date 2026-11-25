@@ -3,6 +3,7 @@
 
 #pragma once
 #include <gneiss/engine/core/meta/export.hpp>
+#include <gneiss/engine/core/meta/capabilities/binding.hpp>
 
 #include <gneiss/engine/core/meta/property.hpp>
 #include <gneiss/engine/core/meta/registry_fwd.hpp>
@@ -13,6 +14,7 @@
 
 namespace gneiss::meta {
 namespace cap {
+struct capability_access;
 class representation;
 class sequence;
 class variant;
@@ -21,6 +23,7 @@ class object;
 template <type_kind, template <bool> class> class container;
 }
 namespace detail {
+template <class T> class type_builder;
 struct type_factory;
 struct type_record;
 }
@@ -46,14 +49,23 @@ public:
   /** 未登记版本的类型返回零。 */
   [[nodiscard]] GNEISS_META_API std::uint32_t schema_version() const noexcept;
   /** 查询静态能力；不支持时返回空 capability，不要求已有对象或已注册字段。 */
-  template <class Capability> [[nodiscard]] Capability capability() const {
-    return Capability{*this};
+  template <class Capability> [[nodiscard]] auto capability() const {
+    if constexpr (cap::contract<Capability>)
+      return typename Capability::facade_type{*this};
+    else
+      return Capability{*this};
   }
 
   /** 同注册表内按类型身份比较；跨表比较身份时显式使用 id/guid。 */
   friend GNEISS_META_API bool operator==(const type&, const type&) noexcept;
 
 private:
+  template <cap::contract C> struct capability_extension {
+    cap::binding<C> binding;
+  };
+  template <class T> friend class detail::type_builder;
+  friend struct cap::capability_access;
+  [[nodiscard]] GNEISS_META_API const void* native_capability(gneiss::type_id) const noexcept;
   template <bool> friend class basic_instance;
   friend struct detail::type_factory;
   friend class cap::representation;
@@ -66,6 +78,18 @@ private:
   const type_ops* access_{};
   const detail::type_record* record_{};
 };
+namespace cap {
+/** 返回由类型句柄保活的绑定，调用者须保留该句柄。 */
+struct capability_access {
+  template <contract C>
+  [[nodiscard]] static const binding<C>* find(const meta::type& type) noexcept {
+    if (const auto* native = type.native_capability(runtime_type_of<C>()))
+      return static_cast<const binding<C>*>(native);
+    const auto* extension = type.extension<meta::type::capability_extension<C>>();
+    return extension ? &extension->binding : nullptr;
+  }
+};
+}
 namespace detail {
 GNEISS_META_API meta::type resolve_type(const registry_ref&, const type_ops&);
 }

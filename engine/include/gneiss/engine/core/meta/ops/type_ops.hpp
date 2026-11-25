@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <gneiss/engine/core/meta/capabilities/binding.hpp>
 #include <gneiss/engine/core/meta/object.hpp>
 #include <gneiss/engine/core/meta/ops/associative_ops.hpp>
 #include <gneiss/engine/core/meta/ops/optional_ops.hpp>
@@ -37,6 +38,7 @@ struct type_ops {
   void (*copy_assign)(void*, const void*){};
   const value_ops* values{};
   const representation_ops* representation{};
+  cap::binding_detail::query_function query_static_capability{};
   category_ops category;
   template <class Ops> const Ops* get() const noexcept {
     if constexpr (std::is_same_v<Ops, value_ops>) {
@@ -118,6 +120,7 @@ template <class T> const type_ops& ops_of() {
     type_ops ops;
     ops.empty = std::is_same_v<T, std::monostate>;
     ops.id = runtime_type_of<T>();
+    ops.query_static_capability = cap::binding_detail::query_for<T>;
     if constexpr (!std::is_void_v<T> && std::is_destructible_v<T>) {
       ops.size = sizeof(T);
       ops.alignment = alignof(T);

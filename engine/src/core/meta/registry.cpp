@@ -557,6 +557,10 @@ bool operator==(const type& left, const type& right) noexcept {
 const void* type::extension(gneiss::type_id key) const noexcept {
   return record_ ? record_->extensions.find(key) : nullptr;
 }
+const void* type::native_capability(gneiss::type_id key) const noexcept {
+  return access_ && access_->query_static_capability ? access_->query_static_capability(key)
+                                                    : nullptr;
+}
 const void* property::extension(gneiss::type_id key) const noexcept {
   return record_ ? record_->extensions.find(key) : nullptr;
 }

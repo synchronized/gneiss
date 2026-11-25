@@ -184,7 +184,92 @@ struct variant_document {
   std::optional<choice> selected;
 };
 
+namespace {
+struct capability_subject {};
+struct first_module {};
+struct second_module {};
+template <int I> struct probe_contract {
+  struct ops_type {
+    constexpr bool valid() const noexcept { return true; }
+  };
+  using data_type = int;
+  struct facade_type {
+    m::type owner;
+    const m::cap::binding<probe_contract>* binding =
+        m::cap::capability_access::find<probe_contract>(owner);
+  };
+};
+template <int I> struct probe_model {
+  using value_type = capability_subject;
+  inline static constexpr typename probe_contract<I>::ops_type ops{};
+  inline static constexpr m::cap::binding<probe_contract<I>> binding{ops, I};
+};
+}
+
+template <> struct m::cap::capability_modules<capability_subject> {
+  using type = capability_list<first_module, second_module>;
+};
+template <> struct m::cap::capability_models<first_module, capability_subject> {
+  using type = capability_list<provides<probe_contract<1>, probe_model<1>>>;
+};
+template <> struct m::cap::capability_models<second_module, capability_subject> {
+  using type = capability_list<provides<probe_contract<2>, probe_model<2>>>;
+};
+template <int I> struct m::cap::model<probe_contract<I>, capability_subject> : probe_model<I> {};
+
 int main() {
+  auto native = m::resolve<capability_subject>({});
+  CHECK(native.capability<probe_contract<1>>().binding->data == 1);
+  CHECK(native.capability<probe_contract<2>>().binding->data == 2);
+  CHECK(!native.capability<probe_contract<3>>().binding);
+
+  auto configured = m::create_registry();
+  constexpr auto subject_guid = e::guid::from_bytes({130, 1});
+  CHECK((m::registration::type<capability_subject>(configured)
+             .name("capability_subject")
+             .guid(subject_guid)
+             .capability<probe_contract<3>>(17)
+             .commit())
+            .ok());
+  CHECK(m::freeze(configured).ok());
+  const auto registered = m::resolve(configured, subject_guid);
+  CHECK(registered.capability<probe_contract<1>>().binding->data == 1);
+  CHECK(registered.capability<probe_contract<3>>().binding->data == 17);
+  CHECK(m::resolve(configured, registered.id()).capability<probe_contract<3>>().binding->data ==
+        17);
+
+  auto separate = m::create_registry();
+  CHECK(m::registration::type<capability_subject>(separate)
+            .name("capability_subject")
+            .guid(subject_guid)
+            .capability<probe_contract<3>>(29)
+            .commit()
+            .ok());
+  CHECK(m::freeze(separate).ok());
+  CHECK(m::resolve<capability_subject>(separate).capability<probe_contract<3>>().binding->data ==
+        29);
+  CHECK(registered.capability<probe_contract<3>>().binding->data == 17);
+
+  auto duplicate = m::create_registry();
+  CHECK(m::registration::type<capability_subject>(duplicate)
+            .name("capability_subject")
+            .guid(subject_guid)
+            .capability<probe_contract<3>>(17)
+            .capability<probe_contract<3>>(29)
+            .commit() == e::error::invalid_argument);
+  CHECK(m::freeze(duplicate).ok());
+  CHECK(!m::resolve(duplicate, subject_guid));
+
+  auto rejected = m::create_registry();
+  CHECK(m::registration::type<capability_subject>(rejected)
+            .name("capability_subject")
+            .guid(subject_guid)
+            .capability<probe_contract<3>>(42)
+            .capability<probe_contract<1>>(0)
+            .commit() == e::error::invalid_argument);
+  CHECK(m::freeze(rejected).ok());
+  CHECK(!m::resolve(rejected, subject_guid));
+
   auto registry = m::create_registry();
   CHECK(registry);
   CHECK(m::registration::type<document>(registry)

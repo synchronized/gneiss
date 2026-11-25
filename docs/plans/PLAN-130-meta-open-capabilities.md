@@ -3,8 +3,9 @@
 
 # PLAN-130 Meta 开放能力系统 V1
 
-2026-11-25，设计草案。基于用户提供的《Gneiss Meta — Open Capability System V1》和后续设计讨论，属于
-[下一轮架构重构](PLAN-129-next-architecture-baseline.md)的候选工作。本文接口、示例和验收均为计划。
+2026-11-25，实施中。基于用户提供的《Gneiss Meta — Open Capability System V1》和后续设计讨论，属于
+[下一轮架构重构](PLAN-129-next-architecture-baseline.md)。已接入类型级查询、静态模块贡献与
+随类型登记的配置绑定。下文完整 API 和领域适配仍为计划。
 
 ## 基线与交付范围
 
@@ -271,3 +272,12 @@ struct reference_ops {
   强制执行登记校验。必要时使用 `type_record` 内的专用冻结存储。
 - Facade 和 View 的共享代码。先从 Asset Reference 与 Matrix inspector 提取实际重复逻辑，
   再决定是否需要公开基类，以及直接 Ops 登记是否仅作为内部扩展接口。
+
+## 首个实施切片
+
+- 两个模块在同一类型的适配头约定下贡献静态能力。类型描述只保存生成的查询函数。
+  目前用单个测试目标验证，跨编译单元的配置可见性仍需验证。
+- 随类型登记复用现有冻结元数据容器。能力载荷是类型内部保留的扩展类型，
+  能力侧通过只读绑定访问，builder 在暂存阶段拒绝重复与原生冲突。
+- 当前实际 `asset_ref<T>` 是 `ref<T>` 的别名。附件中的 GUID 读写形状仅作为协议示例。
+  领域接入应先核对实际强引用、URI 与资产解析流程，再决定 Contract 的方法和写回行为。

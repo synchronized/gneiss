@@ -286,6 +286,22 @@ public:
     };
     return *this;
   }
+  /** 随类型暂存能力及配置；校验失败由 commit 返回。 */
+  template <cap::contract C, class Model = cap::model<C, object_type>>
+  type_builder& capability(typename cap::binding_detail::binding_data<C>::type data = {}) {
+    static_assert(std::is_same_v<typename Model::value_type, object_type>);
+    static_assert(std::is_same_v<std::remove_cv_t<decltype(Model::ops)>, typename C::ops_type>);
+    if (committed_ || status_.failed())
+      return *this;
+    const auto query = detail::ops_of<object_type>().query_static_capability;
+    if (!Model::ops.valid() || (query && query(runtime_type_of<C>()))) {
+      status_ = error::invalid_argument;
+      return *this;
+    }
+    status_ = extensions_.insert(
+        typename meta::type::capability_extension<C>{{Model::ops, std::move(data)}});
+    return *this;
+  }
   /** 按注册对象类型生成扩展；生成错误记录到 commit，不引入消费模块依赖。 */
   template <class Factory> type_builder& extend(Factory factory) {
     if (committed_ || status_.failed())

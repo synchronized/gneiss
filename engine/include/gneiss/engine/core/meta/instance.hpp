@@ -48,7 +48,11 @@ public:
   [[nodiscard]] GNEISS_META_API result<value> read_value() const;
   [[nodiscard]] GNEISS_META_API result<pointer> object_data() const noexcept;
   /** 查询能力并绑定本实例；返回类型保留当前只读/可写属性。 */
-  template <class Capability> [[nodiscard]] auto capability() const {
+  template <class Capability>
+    requires requires(const basic_instance& source) {
+      source.type().template capability<Capability>().bind(source);
+    }
+  [[nodiscard]] auto capability() const {
     return type_.template capability<Capability>().bind(*this);
   }
   [[nodiscard]] GNEISS_META_API result<basic_sequence_view<Mutable>> as_sequence() const noexcept;
