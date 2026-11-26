@@ -72,6 +72,7 @@
 ## 架构与原理
 
 - [Meta 核心对象与实现设计](design/meta-core-design.md)
+- [序列化核心对象与实现设计](design/serialization-core-design.md)
 
 - [项目目标、核心边界与非目标](concepts/project-scope.md)
 - [总体架构、模块边界与核心技术](concepts/architecture.md)
