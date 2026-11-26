@@ -2686,7 +2686,8 @@ gneiss::error update_editor(const gneiss::frame_time* time, void* user_data) {
         bool(runtime_selected)) {
       state.inspector_error = gneiss::error::success;
       gneiss::editor::draw_runtime_inspector(
-          *runtime_selected, make_runtime_inspector_actions(state, *runtime_selected));
+          state.application->registry(), *runtime_selected,
+          make_runtime_inspector_actions(state, *runtime_selected));
     } else if (const auto prefab = state.session->editing().document().selected_prefab_node();
                bool(prefab)) {
       state.inspector_error = gneiss::error::success;

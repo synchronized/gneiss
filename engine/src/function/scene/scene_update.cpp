@@ -132,20 +132,24 @@ result<bool> apply_scene(scene_instance destination,
     const auto& components = object.effective.components;
     const auto node = previous_object == old.end() ? entity_id{} : nodes.at(object.address).node;
     for (const auto& previous_component : previous_components) {
-      const auto* replacement = components.find(previous_component->guid());
+      const auto* replacement =
+          components.find(world.registry(), previous_component->guid(world.registry()));
       if (!replacement || (*replacement)->uuid != previous_component->uuid)
-        updates.push_back({object.address, previous_component->guid(), {}, true, false});
+        updates.push_back(
+            {object.address, previous_component->guid(world.registry()), {}, true, false});
     }
     for (const auto& component : components) {
-      const auto* previous_component = previous_components.find(component->guid());
+      const auto* previous_component =
+          previous_components.find(world.registry(), component->guid(world.registry()));
       const bool add = !previous_component || (*previous_component)->uuid != component->uuid;
-      if (!add && equal_components({*previous_component}, {component}))
+      if (!add && equal_components(world.registry(), {*previous_component}, {component}))
         continue;
       auto value = add || !prepare ? result<component_description>{component}
                                    : prepare(object, node, component);
       if (!value)
         return value.error();
-      updates.push_back({object.address, component->guid(), std::move(*value), false, add});
+      updates.push_back(
+          {object.address, component->guid(world.registry()), std::move(*value), false, add});
     }
   }
   // 先拆开所有变化的父关系，避免合法的父子反转被旧树误判为循环。

@@ -19,7 +19,11 @@ struct observations final {
 
 int main() try {
   using namespace gneiss::editor;
-  if (gneiss::serialization::register_builtin_types().failed() || gneiss::meta::freeze().failed())
+  gneiss::meta::registry_builder builder;
+  if (gneiss::serialization::register_builtin_types(builder).failed())
+    return 1;
+  auto registry = builder.freeze();
+  if (!registry)
     return 1;
   runtime_scene_mirror mirror;
   runtime_scene_change change;
@@ -84,7 +88,7 @@ int main() try {
   ImGui::SetNextWindowSize({800.0F, 600.0F});
   ImGui::Begin("Runtime");
   draw_runtime_hierarchy(mirror, selection);
-  draw_runtime_inspector(*node, actions);
+  draw_runtime_inspector(*registry, *node, actions);
   ImGui::End();
   ImGui::Render();
   const bool drew = ImGui::GetDrawData()->TotalVtxCount > 0;

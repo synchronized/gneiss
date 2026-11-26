@@ -29,11 +29,13 @@ template <> struct component_policy<camera_component> {
 namespace gneiss {
 namespace {
 // 独立候选按反射内容恢复，不让内嵌 ref 的浅拷贝改写来源描述。
-result<component_description> copy_candidate(const component_description& source) {
-  auto content = serialization::capture_value(source);
+result<component_description> copy_candidate(const meta::registry_ref& registry,
+                                             const component_description& source) {
+  auto content = serialization::capture_value(serialization::write_context{registry}, source);
   if (!content)
     return content.error().error;
-  auto copied = serialization::restore_value<component_description>(*content);
+  auto copied = serialization::restore_value<component_description>(
+      serialization::read_context{registry}, *content);
   if (!copied)
     return copied.error().error;
   return std::move(*copied);
@@ -196,7 +198,7 @@ error resolve_component_references(component_context context,
   for (const auto& value : values) {
     if (!value)
       return error::invalid_argument;
-    const auto* adapter = find(value->guid());
+    const auto* adapter = find(value->guid(context.target.owner()->registry()));
     if (!adapter)
       return error::unsupported;
     if (adapter->resolve_references) {
@@ -226,19 +228,23 @@ error register_scene_component(component_adapter adapter) {
   state.values.push_back(std::move(adapter));
   return error::success;
 }
-result<component_description> modify_component(const component_description& source,
+result<component_description> modify_component(const meta::registry_ref& registry,
+                                               const component_description& source,
                                                const std::function<error(meta::instance)>& change) {
   if (!source)
     return error::invalid_argument;
-  const auto* adapter = find(source->guid());
+  const auto* adapter = find(source->guid(registry));
   if (!adapter)
     return error::unsupported;
   if (!change)
     return error::invalid_argument;
   if (!adapter->properties.modify)
     return error::unsupported;
-  auto candidate = copy_candidate(source);
-  return candidate ? adapter->properties.modify(*candidate, change) : candidate.error();
+  auto candidate = copy_candidate(registry, source);
+  if (!candidate)
+    return candidate.error();
+  auto changed = adapter->properties.modify(registry, *candidate, change);
+  return changed ? with_component_identity(registry, *changed, source->uuid) : changed.error();
 }
 std::vector<guid> component_types() {
   std::vector<guid> output;
@@ -256,7 +262,7 @@ error update_component(component_context context, const component_description& v
     return status;
   if (!value)
     return error::invalid_argument;
-  const auto* adapter = find(value->guid());
+  const auto* adapter = find(value->guid(context.target.owner()->registry()));
   if (!adapter)
     return error::unsupported;
   status = adapter->validate(value);
@@ -275,7 +281,7 @@ error add_component(component_context context, const component_description& valu
     return status;
   if (!value)
     return error::invalid_argument;
-  const auto* adapter = find(value->guid());
+  const auto* adapter = find(value->guid(context.target.owner()->registry()));
   if (!adapter)
     return error::unsupported;
   auto current = adapter->capture(context.target);
@@ -293,7 +299,7 @@ error add_component(component_context context, const component_description& valu
   if (!identity)
     return error::invalid_argument;
   // 先预留身份存储，安装失败不留下可观察的新组件。
-  auto [entry, inserted] = ids.try_emplace(value->guid(), identity);
+  auto [entry, inserted] = ids.try_emplace(adapter->type, identity);
   status = adapter->install(context, value);
   if (status.ok())
     entry->second = identity;
@@ -319,12 +325,13 @@ error remove_component(component_context context, guid type) {
         .values.erase(type);
   return status;
 }
-error validate_components(const component_descriptions& values) {
+error validate_components(const meta::registry_ref& registry,
+                          const component_descriptions& values) {
   (void)adapters();
   for (const auto& value : values) {
     if (!value)
       return error::invalid_argument;
-    const auto* adapter = find(value->guid());
+    const auto* adapter = find(value->guid(registry));
     if (!adapter)
       return error::unsupported;
     auto status = adapter->validate(value);
@@ -348,7 +355,7 @@ result<component_descriptions> capture_components(world& owner, entity_id node) 
       auto found = ids.find(adapter.type);
       if (found == ids.end())
         found = ids.emplace(adapter.type, guid::generate()).first;
-      auto identified = with_component_identity(**value, found->second);
+      auto identified = with_component_identity(owner.registry(), **value, found->second);
       if (!identified)
         return identified.error();
       entries.push_back(std::move(*identified));
@@ -362,8 +369,10 @@ result<component_descriptions> capture_components(world& owner, entity_id node) 
 }
 error replace_components(component_context context, const component_descriptions& values) {
   auto status = valid_target(context);
-  if (status.ok())
-    status = validate_components(values);
+  if (status.failed())
+    return status;
+  const auto& registry = context.target.owner()->registry();
+  status = validate_components(registry, values);
   if (status.failed())
     return status;
   auto current =
@@ -371,17 +380,17 @@ error replace_components(component_context context, const component_descriptions
   if (!current)
     return current.error();
   for (const auto& previous : *current) {
-    const auto* next = values.find(previous->guid());
+    const auto* next = values.find(registry, previous->guid(registry));
     if (next && (*next)->uuid == previous->uuid)
       continue;
-    status = remove_component(context, previous->guid());
+    status = remove_component(context, previous->guid(registry));
     if (status.failed())
       return status;
   }
   for (const auto& next : values) {
-    const auto* previous = current->find(next->guid());
+    const auto* previous = current->find(registry, next->guid(registry));
     const bool surviving = previous && (*previous)->uuid == next->uuid;
-    if (surviving && equal_components({*previous}, {next}))
+    if (surviving && equal_components(registry, {*previous}, {next}))
       continue;
     status = surviving ? update_component(context, next) : add_component(context, next, next->uuid);
     if (status.failed())
@@ -389,27 +398,28 @@ error replace_components(component_context context, const component_descriptions
   }
   return error::success;
 }
-bool equal_components(const component_descriptions& a, const component_descriptions& b) {
+bool equal_components(const meta::registry_ref& registry, const component_descriptions& a,
+                      const component_descriptions& b) {
   if (a.size() != b.size())
     return false;
   for (const auto& value : a) {
     if (!value)
       return false;
-    const auto* other = b.find(value->guid());
-    const auto* adapter = find(value->guid());
+    const auto* other = b.find(registry, value->guid(registry));
+    const auto* adapter = find(value->guid(registry));
     if (!other || !adapter || !adapter->equal(value, *other))
       return false;
   }
   return true;
 }
 result<std::vector<render_resource_source>>
-component_dependencies(const component_descriptions& values) {
-  auto status = validate_components(values);
+component_dependencies(const meta::registry_ref& registry, const component_descriptions& values) {
+  auto status = validate_components(registry, values);
   if (status.failed())
     return status;
   std::vector<render_resource_source> result;
   for (const auto& value : values) {
-    const auto* adapter = find(value->guid());
+    const auto* adapter = find(value->guid(registry));
     if (!adapter->dependencies)
       continue;
     auto next = adapter->dependencies(value);
@@ -418,23 +428,26 @@ component_dependencies(const component_descriptions& values) {
   }
   return result;
 }
-error edit_component(component_descriptions& values, guid type, gneiss::property_id property,
-                     const value& input) {
+error edit_component(const meta::registry_ref& registry, component_descriptions& values, guid type,
+                     gneiss::property_id property, const value& input) {
   const auto* adapter = find(type, true);
   if (!adapter)
     return error::unsupported;
   if (!adapter->properties.edit)
     return error::unsupported;
-  const auto* source = values.find(adapter->type);
+  const auto* source = values.find(registry, adapter->type);
   if (!source)
     return error::not_found;
-  auto candidate = copy_candidate(*source);
+  auto candidate = copy_candidate(registry, *source);
   if (!candidate)
     return candidate.error();
-  auto edited = adapter->properties.edit(*candidate, type, property, input);
+  auto edited = adapter->properties.edit(registry, *candidate, type, property, input);
   if (!edited)
     return edited.error();
-  values.set(std::move(*edited));
+  auto identified = with_component_identity(registry, *edited, (*source)->uuid);
+  if (!identified)
+    return identified.error();
+  values.set(std::move(*identified));
   return error::success;
 }
 result<value> read_runtime_component(world& owner, entity_id node, guid type,
@@ -452,7 +465,7 @@ result<value> read_runtime_component(world& owner, entity_id node, guid type,
     return captured.error();
   if (!*captured)
     return error::not_found;
-  return adapter->properties.read(**captured, type, property);
+  return adapter->properties.read(owner.registry(), **captured, type, property);
 }
 error edit_runtime_component(component_context context, guid type, gneiss::property_id property,
                              const value& input) {
@@ -469,7 +482,8 @@ error edit_runtime_component(component_context context, guid type, gneiss::prope
     return current.error();
   if (!*current)
     return error::not_found;
-  auto reflected = meta::resolve(adapter->type);
+  const auto& registry = context.target.owner()->registry();
+  auto reflected = meta::resolve(registry, adapter->type);
   if (!reflected)
     return gneiss::error{gneiss::error::not_found};
   auto properties = reflected.template capability<gneiss::meta::cap::object>().properties();
@@ -479,10 +493,10 @@ error edit_runtime_component(component_context context, guid type, gneiss::prope
     if (field.id() == property && gneiss::is_edit_read_only(field))
       return error::unsupported;
   }
-  auto candidate = copy_candidate(**current);
+  auto candidate = copy_candidate(registry, **current);
   if (!candidate)
     return candidate.error();
-  auto edited = adapter->properties.edit(*candidate, type, property, input);
+  auto edited = adapter->properties.edit(registry, *candidate, type, property, input);
   return edited ? update_component(context, *edited) : edited.error();
 }
 }
@@ -496,7 +510,7 @@ result<value> read_component_property(world& world, std::uint64_t entity, guid t
   if (!target)
     return target.error();
   auto object = target->local_transform();
-  auto root = meta::view(std::as_const(object));
+  auto root = meta::view(world.registry(), std::as_const(object));
   auto bound = root.capability<meta::cap::object>();
   if (!bound)
     return bound.error();
@@ -511,7 +525,7 @@ error write_component_property(world& world, std::uint64_t entity, guid type,
   if (type != math::transform::type_guid)
     return edit_runtime_component({*target}, type, field, value);
   auto transform = target->local_transform();
-  auto root = meta::view(transform);
+  auto root = meta::view(world.registry(), transform);
   auto bound = root.capability<meta::cap::object>();
   if (!bound)
     return bound.error();

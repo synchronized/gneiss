@@ -24,6 +24,9 @@ Application 头文件不再间接提供 World、输入服务和资产管理器�
 原生配置中的字符串在创建期间复制，注册的系统由 Application 保存；回调捕获的借用对象必须
 存活至关闭结束。不要让回调强捕获自身 Application，避免引用环。
 
+`application::create(config, registry)` 接收已发布的类型表。应用通过 `registry()` 借出句柄的常量引用，
+宿主可以用它创建 World，使异步资产解码和随后实例化使用相同的字段定义。
+
 创建配置的 `executor` 借用宿主任务执行器，必须覆盖 Application 关闭。提供执行器时在启动过程中
 完成资产服务装配；省略时不启用资产任务。协作执行器由宿主的 completions 系统执行 run_ready。
 不提供创建后 attach；是否装配资产执行器在创建时确定。

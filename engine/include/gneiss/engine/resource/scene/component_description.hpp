@@ -23,10 +23,16 @@ public:
       gneiss::guid::literal("8bbd9682-e941-46a2-936a-b4ad959b2546");
   /** 组件实例身份；新建生成，编辑与文件恢复保持。 */
   gneiss::guid uuid = gneiss::guid::generate();
+  [[nodiscard]] gneiss::guid guid(const meta::registry_ref& registry) const {
+    return dynamic_type(registry).guid();
+  }
   [[nodiscard]] gneiss::guid guid() const { return dynamic_type().guid(); }
   template <class T> const T* get() const {
     return dynamic_type({}).id() == runtime_type_of<T>() ? static_cast<const T*>(dynamic_address())
                                                          : nullptr;
+  }
+  result<meta::const_instance> view(const meta::registry_ref& registry) const {
+    return meta::const_instance::from_object(dynamic_type(registry), dynamic_address());
   }
   result<meta::const_instance> view() const {
     return meta::const_instance::from_object(dynamic_type(), dynamic_address());
@@ -41,22 +47,32 @@ component_description make_component_description(T value) {
   return make_ref<const T>(std::move(value));
 }
 /** 在独立对象上指定身份，不修改调用方持有的不可变描述。 */
-inline result<component_description> with_component_identity(const component_description& source,
+inline result<component_description> with_component_identity(const meta::registry_ref& registry,
+                                                             const component_description& source,
                                                              guid identity) {
   if (!source || !identity)
     return error::invalid_argument;
   if (source->uuid == identity)
     return source;
-  auto encoded = serialization::json::encode_bytes(source);
+  auto encoded = serialization::json::encode_bytes(serialization::write_context{registry}, source);
   if (!encoded)
     return encoded.error().error;
-  auto copied = serialization::json::decode<ref<component_description_base>>(*encoded);
+  auto copied = serialization::json::decode<ref<component_description_base>>(
+      serialization::read_context{registry}, *encoded);
   if (!copied)
     return copied.error().error;
   if (!*copied)
     return error::invalid_argument;
   (*copied)->uuid = identity;
   return component_description{std::move(*copied)};
+}
+inline result<component_description> with_component_identity(const component_description& source,
+                                                             guid identity) {
+  if (!source || !identity)
+    return error::invalid_argument;
+  if (source->uuid == identity)
+    return source;
+  return with_component_identity(source->dynamic_type().registry(), source, identity);
 }
 /** 每个描述类型至多一项；替换保留实例身份，删除后新增生成新身份。 */
 class component_descriptions final {
@@ -69,9 +85,18 @@ public:
       set(value);
     }
   }
+  [[nodiscard]] const component_description* find(const meta::registry_ref& registry,
+                                                  guid type) const {
+    auto found = std::ranges::find(values_, type, [&](const auto& v) { return v->guid(registry); });
+    return found == values_.end() ? nullptr : &*found;
+  }
   [[nodiscard]] const component_description* find(guid type) const {
     auto found = std::ranges::find(values_, type, [](const auto& v) { return v->guid(); });
     return found == values_.end() ? nullptr : &*found;
+  }
+  [[nodiscard]] guid identity(const meta::registry_ref& registry, guid type) const {
+    const auto* value = find(registry, type);
+    return value ? (*value)->uuid : guid{};
   }
   [[nodiscard]] guid identity(guid type) const {
     auto found = std::ranges::find(values_, type, [](const auto& v) { return v->guid(); });
@@ -144,6 +169,9 @@ public:
       return validation.error;
     set(std::move(committed));
     return error::success;
+  }
+  void erase(const meta::registry_ref& registry, guid type) {
+    std::erase_if(values_, [&](const auto& v) { return v->guid(registry) == type; });
   }
   void erase(guid type) {
     std::erase_if(values_, [type](const auto& v) { return v->guid() == type; });

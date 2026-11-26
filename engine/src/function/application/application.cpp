@@ -412,6 +412,8 @@ gneiss::result<std::shared_ptr<application>> application::create(const configura
   return instance;
 }
 
+const meta::registry_ref& application::registry() const noexcept { return storage_->registry_; }
+
 application::application(const app::configuration& config, meta::registry_ref registry)
     : storage_(std::make_unique<storage>(config, std::move(registry))) {}
 

@@ -91,10 +91,11 @@ gneiss::error runtime_scene_loader::activate(::gneiss::host::scene_open_result& 
   std::map<std::string, const gneiss::prefab_description*, std::less<>> sources;
   for (const auto& [uri, source] : completion.content->prefabs)
     sources.emplace(uri, source.description.get());
-  auto composed = gneiss::compose_scene(*completion.content->description, sources);
+  auto composed =
+      gneiss::compose_scene(world_.registry(), *completion.content->description, sources);
   if (!composed)
     return composed.error();
-  auto dependencies = gneiss::scene_dependencies(*composed);
+  auto dependencies = gneiss::scene_dependencies(world_.registry(), *composed);
   if (!dependencies)
     return dependencies.error();
   auto visual_request = application_.assets().load_batch(*dependencies);
@@ -239,11 +240,11 @@ gneiss::error runtime_scene_loader::apply_source(scene_reload_state& source,
   if (!source.synchronized || !content || !content->description ||
       content->description->uuid != source.content->description->uuid)
     return gneiss::error::invalid_state;
-  const auto compose = [](const gneiss::scene_content& source) {
+  const auto compose = [this](const gneiss::scene_content& source) {
     std::map<std::string, const gneiss::prefab_description*, std::less<>> prefabs;
     for (const auto& [uri, dependency] : source.prefabs)
       prefabs.emplace(uri, dependency.description.get());
-    return gneiss::compose_scene(*source.description, prefabs);
+    return gneiss::compose_scene(world_.registry(), *source.description, prefabs);
   };
   auto previous = compose(*source.content);
   auto next = compose(*content);
@@ -254,7 +255,7 @@ gneiss::error runtime_scene_loader::apply_source(scene_reload_state& source,
   auto rebased = gneiss::rebase_scene_update(world_, source.objects, *previous, *next);
   if (!rebased)
     return rebased.error();
-  auto dependencies = gneiss::scene_dependencies(*next);
+  auto dependencies = gneiss::scene_dependencies(world_.registry(), *next);
   if (!dependencies)
     return dependencies.error();
   auto visual_request = application_.assets().load_batch(*dependencies);

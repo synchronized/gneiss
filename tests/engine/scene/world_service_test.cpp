@@ -131,7 +131,10 @@ int main(int argc, char** argv) {
     _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
 #endif
     std::signal(SIGABRT, [](int) { std::_Exit(86); });
-    auto owner = gneiss::create_native();
+    auto registry = gneiss::create_engine_registry();
+    if (!registry)
+      return 1;
+    auto owner = gneiss::create_native(*registry);
     if (!owner)
       return 1;
     const std::string_view mode{argv[1]};

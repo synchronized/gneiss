@@ -6,7 +6,7 @@
 #include <algorithm>
 namespace gneiss {
 result<composed_scene>
-compose_scene(const scene_description& description,
+compose_scene(const meta::registry_ref& registry, const scene_description& description,
               const std::map<std::string, const prefab_description*, std::less<>>& sources) {
   auto hierarchy = inspect_object_hierarchy(description.objects, std::nullopt, 1024, {});
   if (!hierarchy)
@@ -42,7 +42,7 @@ compose_scene(const scene_description& description,
       continue;
     }
     const auto& source = *sources.at(object.prefab->uri);
-    auto replayed = replay_prefab_reference(source, *object.prefab);
+    auto replayed = replay_prefab_reference(registry, source, *object.prefab);
     if (!replayed)
       return replayed.error();
     if (!replayed->conflicts.empty())
@@ -82,10 +82,11 @@ compose_scene(const scene_description& description,
   }
   return result;
 }
-result<std::vector<render_resource_source>> scene_dependencies(const composed_scene& scene) {
+result<std::vector<render_resource_source>> scene_dependencies(const meta::registry_ref& registry,
+                                                               const composed_scene& scene) {
   std::map<std::string, render_resource_kind, std::less<>> unique;
   for (const auto& object : scene.objects) {
-    auto dependencies = component_dependencies(object.effective.components);
+    auto dependencies = component_dependencies(registry, object.effective.components);
     if (!dependencies)
       return dependencies.error();
     for (const auto& dependency : *dependencies) {

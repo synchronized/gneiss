@@ -35,7 +35,7 @@ inline result<scene_instantiation_result> instantiate_scene(world& owner,
                                                             const scene_resource_bindings& assets) {
   if (!owner.is_owner_thread())
     return error::invalid_state;
-  auto composed = gneiss::test_support::compose(prepared);
+  auto composed = gneiss::test_support::compose(prepared, owner.registry());
   if (!composed)
     return composed.error();
   return instantiate_effective(owner, *composed, assets);
@@ -48,10 +48,10 @@ instantiate_scene(world& owner, asset_manager& assets, ref<const scene> source) 
   if (!source || !source->content())
     return scene_diagnostic{error::invalid_argument, 0, {}, {}};
   auto prepared = source->content();
-  auto composed = gneiss::test_support::compose(*prepared);
+  auto composed = gneiss::test_support::compose(*prepared, owner.registry());
   if (!composed)
     return scene_diagnostic{composed.error(), 0, {}, {}};
-  auto dependencies = scene_dependencies(*composed);
+  auto dependencies = scene_dependencies(owner.registry(), *composed);
   if (!dependencies)
     return scene_diagnostic{dependencies.error(), 0, {}, {}};
   scene_resource_bindings bindings;

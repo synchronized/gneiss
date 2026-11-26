@@ -27,16 +27,13 @@ gneiss_target_output_directories(gneiss_prefab_description_test)
 set_target_properties(gneiss_prefab_description_test PROPERTIES FOLDER "Tests")
 add_test(NAME gneiss.prefab_description COMMAND gneiss_prefab_description_test)
 
-# 覆盖准备/校验未导出；当前与编辑器静态库混链会产生导出定义冲突，保留白盒组合待专项收敛。
+# 覆盖准备和校验通过引擎入口测试，测试组件仍使用内部 World 夹具。
 add_executable(
   gneiss_prefab_property_override_test
   prefab_property_override_test.cpp
   "${PROJECT_SOURCE_DIR}/editor/documents/prefab_edit.cpp"
-  "${PROJECT_SOURCE_DIR}/engine/src/resource/scene/prefab_property_data.cpp"
-  "${PROJECT_SOURCE_DIR}/engine/src/function/scene/prefab_property_override.cpp"
 )
 target_include_directories(gneiss_prefab_property_override_test PRIVATE "${PROJECT_SOURCE_DIR}/editor" "${PROJECT_SOURCE_DIR}/engine/src")
-target_compile_definitions(gneiss_prefab_property_override_test PRIVATE GNEISS_BUILDING_ENGINE GNEISS_RESOURCE_STATIC_DEFINE)
 target_link_libraries(gneiss_prefab_property_override_test PRIVATE gneiss::engine gneiss_yyjson EnTT::EnTT)
 target_compile_features(gneiss_prefab_property_override_test PRIVATE cxx_std_20)
 gneiss_target_compile_warnings(gneiss_prefab_property_override_test)

@@ -23,10 +23,10 @@ inline gneiss::result<scene_activation> activate_scene(gneiss::app::application&
   std::map<std::string, const prefab_description*, std::less<>> sources;
   for (const auto& [uri, dependency] : content.prefabs)
     sources.emplace(uri, dependency.description.get());
-  auto composed = compose_scene(*content.description, sources);
+  auto composed = compose_scene(world.registry(), *content.description, sources);
   if (!composed)
     return composed.error();
-  auto dependencies = scene_dependencies(*composed);
+  auto dependencies = scene_dependencies(world.registry(), *composed);
   if (!dependencies)
     return dependencies.error();
   scene_activation output;

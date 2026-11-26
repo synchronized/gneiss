@@ -266,7 +266,7 @@ int run_sample(std::string_view executable_path, bool smoke, bool measure, bool 
                       app->request_exit();
                   });
   app->on_start("create_world", [&]() -> gneiss::result<void> {
-    auto world = gneiss::create_native();
+    auto world = gneiss::create_native(app->registry());
     if (!world)
       return world.error();
     world_owner = std::move(*world);

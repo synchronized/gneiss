@@ -115,7 +115,8 @@ void draw_runtime_hierarchy(const runtime_scene_mirror& mirror,
   }
 }
 
-void draw_runtime_inspector(const runtime_scene_node& node,
+void draw_runtime_inspector(const gneiss::meta::registry_ref& registry,
+                            const runtime_scene_node& node,
                             const runtime_inspector_actions& actions) {
   ImGui::Text("Name: %s", node.name.empty() ? node.uuid.string().c_str() : node.name.c_str());
   ImGui::Text("UUID: %s", node.uuid.string().c_str());
@@ -132,8 +133,8 @@ void draw_runtime_inspector(const runtime_scene_node& node,
   }
   ImGui::Separator();
   if (ImGui::CollapsingHeader("Transform", ImGuiTreeNodeFlags_DefaultOpen)) {
-    const auto properties =
-        gneiss::meta::resolve<gneiss::math::transform>().capability<gneiss::meta::cap::object>();
+    const auto properties = gneiss::meta::resolve<gneiss::math::transform>(registry)
+                                .capability<gneiss::meta::cap::object>();
     const auto translation_property = properties.find_property("translation");
     const auto rotation_property = properties.find_property("rotation");
     const auto scale_property = properties.find_property("scale");
@@ -202,14 +203,14 @@ void draw_runtime_inspector(const runtime_scene_node& node,
       draw_vec3("Scale", scale_property.id().get(), scale, 0.05F);
   }
   for (const auto& component : node.components) {
-    auto view = component->view();
+    auto view = component->view(registry);
     if (!view)
       continue;
-    auto properties = view->type().template capability<gneiss::meta::cap::object>().properties();
-    auto type = gneiss::meta::resolve(component->guid());
-    if (!type)
+    const auto type = view->type();
+    auto properties = type.template capability<gneiss::meta::cap::object>().properties();
+    if (!type.registered())
       continue;
-    ImGui::PushID(component->guid().string().c_str());
+    ImGui::PushID(type.guid().string().c_str());
     if (ImGui::CollapsingHeader(std::string(type.name()).c_str())) {
       for (const auto& property : properties) {
         auto child = property.bind(*view);
@@ -222,9 +223,8 @@ void draw_runtime_inspector(const runtime_scene_node& node,
         auto value = field_view.read_value();
         const bool supported = value && value->kind() != gneiss::value_kind::invalid;
         const auto observed = value ? *value : gneiss::value{};
-        runtime_property_key key{.object = node.id,
-                                 .type_id = component->guid().bytes(),
-                                 .field_id = property.id().get()};
+        runtime_property_key key{
+            .object = node.id, .type_id = type.guid().bytes(), .field_id = property.id().get()};
         const auto* pending = actions.find_edit ? actions.find_edit(actions.context, key) : nullptr;
         const bool readonly =
             gneiss::is_edit_read_only(property) ||

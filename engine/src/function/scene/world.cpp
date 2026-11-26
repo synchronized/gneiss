@@ -7,7 +7,6 @@
 #include <gneiss/engine/core/base/error.hpp>
 #include <gneiss/engine/core/base/rid.hpp>
 #include <gneiss/engine/core/logging/logger.hpp>
-#include <gneiss/engine/core/meta/registry.hpp>
 #include <gneiss/engine/function/scene/world.hpp>
 namespace gneiss {
 world_state& state_of(world& owner) noexcept {
@@ -64,8 +63,7 @@ void world::flush_changes() {
 result<scene_instance> world::create_scene() {
   if (!is_owner_thread())
     return error::invalid_state;
-  const auto frozen = meta::is_frozen();
-  if (!frozen || state_of(*this).scene_domain == 0U)
+  if (state_of(*this).scene_domain == 0U)
     return error::invalid_state;
   auto created =
       state_of(*this).scene_slots.create(resource_type::scene_instance, scene_instance_id{});
@@ -74,6 +72,8 @@ result<scene_instance> world::create_scene() {
   *state_of(*this).scene_slots.get(*created, resource_type::scene_instance) = *created;
   return scene_instance::borrow(*this, *created);
 }
+const meta::registry_ref& world::registry() const noexcept { return state_of(*this).types_; }
+
 bool world::is_owner_thread() const noexcept {
   return static_cast<const world_state&>(*this).is_owner_thread();
 }

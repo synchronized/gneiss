@@ -105,6 +105,8 @@ public:
   application(application&&) = delete;
   application& operator=(application&&) = delete;
 
+  /** 借用宿主已发布的类型表，句柄引用有效期与本对象相同。 */
+  [[nodiscard]] GNEISS_ENGINE_API const meta::registry_ref& registry() const noexcept;
   /** 驱动完整生命周期至停止；失败也先完成受控关闭。 */
   [[nodiscard]] GNEISS_ENGINE_API result<void> run();
   /** 推进一轮，不等待全部 GPU 帧；stopped 或失败为终态。所属线程，不可重入。 */

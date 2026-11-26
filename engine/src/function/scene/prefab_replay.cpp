@@ -20,7 +20,7 @@ scene_diagnostic location(error status, guid object, guid type, std::string path
 }
 }
 result<prefab_replay_result>
-replay_prefab_reference(const prefab_description& source,
+replay_prefab_reference(const meta::registry_ref& registry, const prefab_description& source,
                         const prefab_reference_description& reference) {
   prefab_replay_result output{source, {}};
   using target_key = std::pair<guid, guid>;
@@ -37,7 +37,8 @@ replay_prefab_reference(const prefab_description& source,
       prefab_reference_description single;
       single.component_overrides.push_back(change);
       prefab_description candidate;
-      status = prepare_prefab_reference(output.description, single, candidate, &diagnostic);
+      status =
+          prepare_prefab_reference(registry, output.description, single, candidate, &diagnostic);
       if (status.ok()) {
         output.description = std::move(candidate);
         structural.push_back(key);
@@ -52,7 +53,7 @@ replay_prefab_reference(const prefab_description& source,
   for (std::size_t i = 0; i < reference.overrides.size(); ++i) {
     const auto& entry = reference.overrides[i];
     const auto& target = entry.key.target;
-    auto status = validate_prefab_property_override(entry);
+    auto status = validate_prefab_property_override(registry, entry);
     auto object = std::ranges::find(output.description.objects, target.source_node_uuid,
                                     &game_object_description::uuid);
     if (status.ok() && object == output.description.objects.end())
@@ -62,10 +63,12 @@ replay_prefab_reference(const prefab_description& source,
     if (status.ok() && std::ranges::find(structural, key) != structural.end())
       status = error::invalid_argument;
     if (status.ok() && target.target_type_guid != math::transform::type_guid &&
-        (!target.component_uuid || object->components.identity(component_description_type(
-                                       target.target_type_guid)) != target.component_uuid))
+        (!target.component_uuid ||
+         object->components.identity(registry,
+                                     component_description_type(target.target_type_guid)) !=
+             target.component_uuid))
       status = error::not_found;
-    if (status.ok() && object->components.find(target.target_type_guid)) {
+    if (status.ok() && object->components.find(registry, target.target_type_guid)) {
       groups[{target.source_node_uuid, target.target_type_guid}].push_back(i);
       continue;
     }
@@ -75,7 +78,8 @@ replay_prefab_reference(const prefab_description& source,
       prefab_reference_description single;
       single.overrides.push_back(entry);
       prefab_description candidate;
-      status = prepare_prefab_reference(output.description, single, candidate, &diagnostic);
+      status =
+          prepare_prefab_reference(registry, output.description, single, candidate, &diagnostic);
       if (status.ok())
         output.description = std::move(candidate);
     }
@@ -91,8 +95,8 @@ replay_prefab_reference(const prefab_description& source,
   for (const auto& [key, indices] : groups) {
     auto object =
         std::ranges::find(output.description.objects, key.first, &game_object_description::uuid);
-    const auto component = *object->components.find(key.second);
-    auto view = component->view();
+    const auto component = *object->components.find(registry, key.second);
+    auto view = component->view(registry);
     if (!view)
       return view.error();
     auto captured = serialization::capture_value(*view);
@@ -115,7 +119,7 @@ replay_prefab_reference(const prefab_description& source,
                     gneiss::property_path_text(edits[conflict.operation].path),
                     "覆盖路径、元素或锚点已失效")});
     }
-    auto changed = modify_component(component, [&](meta::instance candidate) {
+    auto changed = modify_component(registry, component, [&](meta::instance candidate) {
       return serialization::apply_value(candidate, replayed->root).error;
     });
     if (changed)

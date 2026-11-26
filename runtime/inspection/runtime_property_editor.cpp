@@ -26,9 +26,6 @@ gneiss::error runtime_property_editor::initialize(gneiss::world& world,
   if (session_id == 0U || initialized_) {
     return gneiss::error::invalid_argument;
   }
-  auto frozen = gneiss::meta::is_frozen();
-  if (!frozen)
-    return gneiss::error::not_ready;
   world_ = &world;
   inspection_ = &inspection;
   session_id_ = session_id;
@@ -84,7 +81,7 @@ gneiss::error runtime_property_editor::execute(const ipc_property_write& command
 
   const gneiss::guid property_type{gneiss::guid::from_bytes(key.type_id)};
   const gneiss::property_id property_field{command.field_id};
-  auto description = gneiss::meta::resolve(property_type);
+  auto description = gneiss::meta::resolve(world_->registry(), property_type);
   if (!description) {
     response.code = gneiss::error{gneiss::error::not_found}.code();
     response.message = "属性不存在或不可写";

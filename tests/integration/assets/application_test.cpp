@@ -13,6 +13,9 @@
 #include <gneiss/engine/function/asset/asset_manager.hpp>
 #include <gneiss/engine/function/input/service.hpp>
 #include <gneiss/engine/function/meta_registration.hpp>
+#include <gneiss/engine/function/scene/instantiation.hpp>
+#include <gneiss/engine/function/scene/component_registration.hpp>
+#include <gneiss/engine/function/scene/components.hpp>
 #include <gneiss/engine/resource/environment.hpp>
 #include <gneiss/engine/resource/input/action_map.hpp>
 #include <gneiss/engine/resource/scene.hpp>
@@ -126,6 +129,8 @@ void check_application_registries(const gneiss::app::configuration& config,
                                   const std::filesystem::path& root) {
   using namespace gneiss;
   const auto was_frozen = meta::is_frozen();
+  check(create_native({}).failed() && create_native(meta::create_registry()).failed(),
+        "world requires a published registry");
   check(app::application::create(config, {}).failed() &&
             app::application::create(config, meta::create_registry()).failed(),
         "reject unpublished registry");
@@ -151,6 +156,11 @@ void check_application_registries(const gneiss::app::configuration& config,
       auto& node = prefab.objects.emplace_back();
       node.uuid = prefab.root_uuid;
       node.components.set(camera_description{{1.0F, 0.1F, 100.0F}});
+      instance.prefab->overrides.push_back(
+          {.key = {.target = {node.uuid, camera_description::type_guid,
+                              node.components.get<camera_description>()->uuid},
+                   .path = {property_id{1}, property_id{2}}},
+           .operation = value{0.25F}});
       auto scene_file = asset_file::serialize(context, source);
       auto prefab_file = asset_file::serialize(context, prefab);
       check(scene_file && prefab_file, "serialize scene fixtures");
@@ -195,6 +205,46 @@ void check_application_registries(const gneiss::app::configuration& config,
               dependency->second.description->objects.size() == 1 &&
               dependency->second.description->objects[0].components.get<camera_description>(),
           "nested prefab retains registered component");
+    auto owner = create_native(apps[i]->registry());
+    check(owner && (*owner)->registry() == apps[i]->registry(), "world retains host registry");
+    auto& world = **owner;
+    const auto& content = *(*loaded)->content();
+    auto composed = compose_scene(world.registry(), *content.description,
+                                  {{dependency->first, dependency->second.description.get()}});
+    check(composed && composed->conflicts.empty(), "replay host prefab overrides");
+    meta::registry_builder empty_builder;
+    auto empty = empty_builder.freeze();
+    check(empty.ok(), "publish empty host registry");
+    auto missing = compose_scene(*empty, *content.description,
+                                 {{dependency->first, dependency->second.description.get()}});
+    check(missing && missing->conflicts.size() == 1 &&
+              missing->conflicts.begin()->second.front().diagnostic.error == error::not_found,
+          "registry missing the camera field reports an override conflict");
+    auto instance = world.create_scene();
+    check(instance.ok(), "create isolated runtime scene");
+    auto built = instantiate(*instance, *composed, {});
+    check(built && built->objects.size() == 1, "instantiate host scene");
+    const auto entity = built->objects.front().entity;
+    auto camera = world.find(entity).try_component<camera_component>();
+    check(camera && camera->settings.near_plane == 0.25F &&
+              dependency->second.description->objects[0]
+                      .components.get<camera_description>()
+                      ->settings.near_plane == 0.1F,
+          "override changes instance and preserves prefab source");
+    const auto position = value{math::vector3{2, 3, 4}};
+    check(write_component_property(world, entity.get(), math::transform::type_guid, property_id{1},
+                                   position)
+              .ok(),
+          "write host transform");
+    auto read =
+        read_component_property(world, entity.get(), math::transform::type_guid, property_id{1});
+    check(read && *read == position, "read host transform");
+    auto primary =
+        read_component_property(world, entity.get(), camera_description::type_guid, property_id{4});
+    check(primary && write_component_property(world, entity.get(), camera_description::type_guid,
+                                              property_id{4}, *primary) == error::unsupported,
+          "inspect host camera and enforce field policy");
+    instance->unload();
     apps[i]->request_exit();
     check(apps[i]->run().ok(), "close isolated application");
   }

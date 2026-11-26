@@ -12,12 +12,14 @@ associations(std::span<const gneiss::scene_object_binding> objects) {
                    gneiss::scene_object_association{object.entity});
   return output;
 }
-inline gneiss::result<gneiss::composed_scene> compose(const gneiss::scene_content& input) {
+inline gneiss::result<gneiss::composed_scene>
+compose(const gneiss::scene_content& input,
+        const gneiss::meta::registry_ref& registry = gneiss::meta::default_registry()) {
   std::map<std::string, const gneiss::prefab_description*, std::less<>> sources;
   for (const auto& [uri, prefab] : input.prefabs)
     sources.emplace(uri, prefab.description.get());
   if (!input.description)
     return gneiss::error::invalid_argument;
-  return gneiss::compose_scene(*input.description, sources);
+  return gneiss::compose_scene(registry, *input.description, sources);
 }
 } // namespace gneiss::test_support

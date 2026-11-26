@@ -98,10 +98,10 @@ gneiss::error editor_scene_loader::advance(app::application& application, docume
   std::map<std::string, const gneiss::prefab_description*, std::less<>> sources;
   for (const auto& [uri, source] : content->prefabs)
     sources.emplace(uri, source.description.get());
-  auto composed = gneiss::compose_scene(*content->description, sources);
+  auto composed = gneiss::compose_scene(world.registry(), *content->description, sources);
   if (!composed)
     return fail(composed.error());
-  auto dependencies = gneiss::scene_dependencies(*composed);
+  auto dependencies = gneiss::scene_dependencies(world.registry(), *composed);
   if (!dependencies)
     return fail(dependencies.error());
   auto visual_request = application.assets().load_batch(*dependencies);

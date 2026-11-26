@@ -17,7 +17,7 @@ int main() try {
   auto* app = created->get();
   auto owner = std::move(*created);
   app->on_start("create_world", [&]() -> gneiss::result<void> {
-    auto created_world = gneiss::create_native();
+    auto created_world = gneiss::create_native(app->registry());
     if (!created_world)
       return created_world.error();
     world = std::move(*created_world);
