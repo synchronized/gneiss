@@ -365,12 +365,16 @@ getter 显式失败或数值/文本内容非法时返回错误；成功却返回
 `resolve<T>()`、属性访问和 `serialization::json::encode(object)` / `serialization::json::decode<T>(bytes)` 使用默认表；
 显式 registry 重载保持原行为。
 
-业务模块不得直接调用 `meta::default_registry()`；默认表获取集中在 Meta 内部，
-普通调用使用无 registry 的查询、注册、序列化及视图入口。
+业务模块需要已登记字段或策略时，可将宿主发布的表传给查询、序列化及视图入口。
+迁移期间旧的无参入口仍在 Meta 或 Serialization 内部取得默认表。
 `const_instance::from_object(type, address)` 和可写版本接收已解析的 `meta::type`，错误按 result 返回。
 `serialization::json::encode_instance(view)`、`serialization::json::read_into(view, bytes)` 使用
 视图自身绑定的注册表，不重新获取默认表，因此独立表的字段与 codec 语义保持不变。
 Meta 内部递归与 codec 回调仍保留显式上下文；注册表机制测试允许直接验证默认表。
+
+独立宿主用 `create_engine_registry(register_project)` 取得含序列化内置类型、资源及场景组件的冻结表。
+可选回调签名为 `error(meta::registry_builder&)`，在内置类型登记后同步执行。每次调用构建一张新表，
+失败时只丢弃本次构建。资产导入与 cook 将该句柄传入文件写出与纹理设置读取；每个读写上下文只在本次操作内复用。
 
 `engine/function/meta_registration.hpp` 的 `gneiss::initialize_meta(callback = nullptr)` 在启动阶段
 串行登记内置 World 属性、资源 codec、项目类型，再冻结。callback 不带参数，

@@ -25,8 +25,8 @@ public:
   gneiss::guid uuid = gneiss::guid::generate();
   [[nodiscard]] gneiss::guid guid() const { return dynamic_type().guid(); }
   template <class T> const T* get() const {
-    return dynamic_type().id() == runtime_type_of<T>() ? static_cast<const T*>(dynamic_address())
-                                                       : nullptr;
+    return dynamic_type({}).id() == runtime_type_of<T>() ? static_cast<const T*>(dynamic_address())
+                                                         : nullptr;
   }
   result<meta::const_instance> view() const {
     return meta::const_instance::from_object(dynamic_type(), dynamic_address());
@@ -64,7 +64,7 @@ public:
   component_descriptions() = default;
   component_descriptions(std::initializer_list<component_description> values) {
     for (const auto& value : values) {
-      if (!value || find(value->guid()))
+      if (!value || std::ranges::find(values_, native_type(value), native_type) != values_.end())
         throw std::invalid_argument("重复组件描述类型");
       set(value);
     }
@@ -82,26 +82,29 @@ public:
     return found == values_.end() ? nullptr : &*found;
   }
   template <class T> [[nodiscard]] const T* get() const {
-    const auto* value = find(type_identity<T>::guid());
-    return value ? (*value)->template get<T>() : nullptr;
+    for (const auto& value : values_)
+      if (const auto* typed = value->template get<T>())
+        return typed;
+    return nullptr;
   }
   template <class T>
     requires std::derived_from<T, component_description_base>
   void set(T value) {
-    if (auto existing = identity(value.guid()))
-      value.uuid = existing;
+    if (const auto* existing = get<T>())
+      value.uuid = existing->uuid;
     set(make_component_description(std::move(value)));
   }
   void set(component_description value) {
     if (!value)
       throw std::invalid_argument("组件描述不能为空");
-    auto found = std::ranges::find(values_, value->guid(), [](const auto& v) { return v->guid(); });
+    const auto type = native_type(value);
+    auto found = std::ranges::find(values_, type, native_type);
     const auto identity = found == values_.end() ? value->uuid : (*found)->uuid;
     auto accepted = with_component_identity(value, identity ? identity : guid::generate());
     if (!accepted)
       throw std::runtime_error("无法复制组件描述身份");
     if (std::ranges::any_of(values_, [&](const auto& existing) {
-          return existing->guid() != value->guid() && existing->uuid == (*accepted)->uuid;
+          return native_type(existing) != type && existing->uuid == (*accepted)->uuid;
         }))
       throw std::invalid_argument("重复组件实例身份");
     if (found == values_.end())
@@ -154,7 +157,8 @@ public:
       if (!values[i] || !values[i]->uuid)
         return error::invalid_argument;
       for (std::size_t j = 0; j < i; ++j)
-        if (values[j]->uuid == values[i]->uuid || values[j]->guid() == values[i]->guid())
+        if (values[j]->uuid == values[i]->uuid ||
+            native_type(values[j]) == native_type(values[i]))
           return error::invalid_argument;
     }
     auto candidate = values;
@@ -167,6 +171,9 @@ public:
   auto end() const noexcept { return values_.end(); }
 
 private:
+  static type_id native_type(const component_description& value) {
+    return value->dynamic_type({}).id();
+  }
   std::vector<component_description> values_;
 };
 }

@@ -3,10 +3,11 @@
 
 #pragma once
 
-#include <gneiss/engine/core/base/error.hpp>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/engine/core/meta/registry_fwd.hpp>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -87,12 +88,13 @@ struct build_report final {
 };
 
 /**
- * 构建运行资产并事务式提交 output_root。
+ * 使用宿主冻结的类型表读取纹理设置，构建运行资产并事务式提交 output_root。
  *
  * Development 构建全部源资产；Shipping 只构建 root_uris 可达的资产。缓存写入使用临时文件提交，
  * 调用者不得同时修改 source_root。函数不覆盖既有 output_root。
  */
 [[nodiscard]] build_report build_assets(const build_request& request,
-                                        const processor_registry& registry);
+                                        const processor_registry& processors,
+                                        const meta::registry_ref& types);
 
 } // namespace gneiss::tooling

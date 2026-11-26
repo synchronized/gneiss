@@ -7,6 +7,18 @@
 #include <mutex>
 #include <new>
 namespace gneiss {
+result<meta::registry_ref>
+create_engine_registry(error (*register_project)(meta::registry_builder&)) {
+  meta::registry_builder builder;
+  auto status = serialization::register_builtin_types(builder);
+  if (status.ok())
+    status = register_builtin_resource_types(builder);
+  if (status.ok() && register_project)
+    status = register_project(builder);
+  if (status.failed())
+    return status;
+  return builder.freeze();
+}
 error initialize_meta(meta_registration_callback callback) {
   static std::mutex mutex;
   static bool attempted = false;

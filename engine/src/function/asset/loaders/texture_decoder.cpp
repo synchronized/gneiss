@@ -23,13 +23,6 @@ result<texture_description, asset_diagnostic> parse_texture(const std::vector<st
   return std::move(*decoded);
 }
 
-result<std::vector<std::byte>, asset_diagnostic> encode_texture(const texture_description& source) {
-  auto encoded = asset_file::serialize_bytes(source);
-  if (!encoded)
-    return convert(std::move(encoded).error());
-  return std::move(*encoded);
-}
-
 result<texture_data, asset_diagnostic>
 decode_texture_payload(const texture_description& source, const std::vector<std::byte>& image_bytes,
                        texture_prepare_profile profile) {

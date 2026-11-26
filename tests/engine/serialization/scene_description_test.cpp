@@ -55,6 +55,20 @@ bool format_node_contract() {
   e::serialization::write_context ctx{registry};
   e::serialization::read_context read_ctx{registry};
 
+  // 输入视图属于另一张表时，在执行文件的领域校验前拒绝。
+  auto other = e::create_engine_registry();
+  if (!other)
+    return false;
+  format_probe sample{"foreign"};
+  auto foreign = m::view(*other, std::as_const(sample));
+  auto format = probe_format;
+  format.validate = [](const m::const_instance&) -> e::serialization::diagnostic {
+    return {.error = e::error::unsupported};
+  };
+  auto rejected = e::asset_file::serialize_instance(ctx, format, foreign);
+  if (rejected || rejected.error().error != e::error::invalid_argument)
+    return false;
+
   const auto encode = [&](const format_probe& object) {
     auto view = m::view(registry, std::as_const(object));
     return e::asset_file::serialize_instance(ctx, probe_format, view);

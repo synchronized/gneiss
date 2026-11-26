@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
+#include <gneiss/engine/function/meta_registration.hpp>
 #include <gneiss/tooling/import/asset_import_sdk.hpp>
 
 #include <gneiss/tooling/import/asset_index.hpp>
@@ -137,7 +138,10 @@ import_asset_report import_project_asset(const import_asset_request& request) {
       return report;
     }
     const auto asset_uri_prefix = std::string{"asset://imported/"} + source_key + '/';
-    auto written = write_assets(inspected.data, output_directory, asset_uri_prefix);
+    auto types = create_engine_registry();
+    if (!types)
+      return failure(import_asset_result::write_failed, "初始化资产类型失败");
+    auto written = write_assets(*types, inspected.data, output_directory, asset_uri_prefix);
     if (!written.success) {
       auto report = failure(import_asset_result::write_failed, std::move(written.diagnostic));
       report.summary = inspected.summary;

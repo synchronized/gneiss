@@ -86,6 +86,31 @@ int main(int argc, char** argv) {
       return 2;
     return 0;
   }
+  // 两个宿主可独立扩展同一原生类型。较早的失败不污染成功发布的表或默认表。
+  auto failed = e::create_engine_registry([](m::registry_builder& builder) {
+    auto status = m::registration::type<sample>(builder).commit();
+    return status.ok() ? e::error::unsupported : status;
+  });
+  auto left = e::create_engine_registry([](m::registry_builder& builder) {
+    return m::registration::type<sample>(builder)
+        .property<&sample::speed>(e::property_id{1}, "speed")
+        .commit();
+  });
+  auto right = e::create_engine_registry([](m::registry_builder& builder) {
+    return m::registration::type<sample>(builder)
+        .property<&sample::speed>(e::property_id{1}, "velocity")
+        .commit();
+  });
+  if (failed || failed.error() != e::error::unsupported || !left || !right || *left == *right ||
+      m::is_frozen() || !m::is_frozen(*left) || !m::is_frozen(*right))
+    return 13;
+  sample shared;
+  auto first_view = m::view(*left, shared).capability<m::cap::object>();
+  auto second_view = m::view(*right, shared).capability<m::cap::object>();
+  if (!first_view || !second_view || !first_view->member("speed") ||
+      first_view->member("velocity") || !second_view->member("velocity") ||
+      second_view->member("speed"))
+    return 14;
   if (e::initialize_meta(register_project).failed() || calls != 1 || !m::is_frozen() ||
       e::initialize_meta().failed() ||
       e::initialize_meta(register_project) != e::error::invalid_state || calls != 1)

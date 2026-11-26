@@ -8,8 +8,8 @@ namespace gneiss {
 /** 在指定注册表登记材质参数、枚举与采样字段。 */
 [[nodiscard]] GNEISS_RESOURCE_API error
 register_material_parameter_types(meta::registry_builder&);
-/** 内置资源注册的场景子步骤；由 register_builtin_resource_types 按依赖顺序调用。 */
-[[nodiscard]] error register_component_descriptions();
+/** 向宿主的构建环境登记内置资源及场景组件，失败时保留先前成功的登记。 */
+[[nodiscard]] GNEISS_RESOURCE_API error register_builtin_resource_types(meta::registry_builder&);
 /** 在未冻结的默认 Registry 按依赖顺序登记内置资源类型与 codec。
  * 冻结前须由宿主先注册 World 基础值；initialize_meta 已按此顺序装配。
  * 首个失败立即返回，不回滚已注册类型；重复调用或冻结后调用失败。不创建运行资源。 */

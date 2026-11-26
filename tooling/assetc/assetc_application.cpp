@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "assetc_application.hpp"
+#include <gneiss/engine/function/meta_registration.hpp>
 #include <gneiss/tooling/build/asset_build.hpp>
 #include <gneiss/tooling/build/ktx2_probe.hpp>
 #include <gneiss/tooling/build/loose_build.hpp>
@@ -134,6 +135,11 @@ int gneiss::host::run(int argc, char** argv) { // NOLINT(bugprone-exception-esca
 
   const auto source = std::filesystem::path{argv[2]};
   if (cook) {
+    auto types = gneiss::create_engine_registry();
+    if (!types) {
+      std::cerr << "初始化资产类型失败\n";
+      return 1;
+    }
     const auto registry = gneiss::tooling::make_default_registry();
     const auto report =
         gneiss::tooling::build_assets({.source_root = source,
@@ -156,7 +162,7 @@ int gneiss::host::run(int argc, char** argv) { // NOLINT(bugprone-exception-esca
 #endif
                                        .profile = gneiss::tooling::build_profile::development,
                                        .progress = {}},
-                                      registry);
+                                      registry, *types);
     if (report.result != gneiss::tooling::build_result::success) {
       std::cerr << report.diagnostic << '\n';
       return 1;
@@ -191,7 +197,13 @@ int gneiss::host::run(int argc, char** argv) { // NOLINT(bugprone-exception-esca
   if (!report.diagnostic.empty())
     std::cerr << report.diagnostic << '\n';
   if (import) {
-    const auto written = gneiss::tooling::write_assets(report.data, std::filesystem::path{argv[4]});
+    auto types = gneiss::create_engine_registry();
+    if (!types) {
+      std::cerr << "初始化资产类型失败\n";
+      return 1;
+    }
+    const auto written =
+        gneiss::tooling::write_assets(*types, report.data, std::filesystem::path{argv[4]});
     if (!written.success) {
       std::cerr << written.diagnostic << '\n';
       return 1;

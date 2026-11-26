@@ -28,7 +28,7 @@ foreach(source IN LISTS sources)
   string(REGEX REPLACE [=[([<"])(core|resource|function|platform)/]=] [=[\1engine/\2/]=] content "${content}")
   if(NOT source MATCHES "/engine/core/(meta|serialization)/" AND
       content MATCHES "(^|[^A-Za-z0-9_])default_registry[ \t\r\n]*[(]")
-    message(FATAL_ERROR "Meta/Serialization 基础设施外部必须使用无 registry 入口，不能直接取得默认表：${source_file}")
+    message(FATAL_ERROR "Meta/Serialization 基础设施外部不能直接取得默认表；需要注册信息时传入宿主的冻结表：${source_file}")
   endif()
   if(source MATCHES "/engine/core/serialization/(traversal|serialization|reader|writer|policy|diagnostic)[.](hpp|cpp)$" AND
       content MATCHES "yyjson|serialization/(json[.]hpp|detail/json_adapter[.]hpp)|[.]json[.]")

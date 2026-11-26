@@ -3,6 +3,7 @@
 
 #include "project/project_workspace.hpp"
 #include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/engine/function/meta_registration.hpp>
 
 #include "project/package_archive.hpp"
 
@@ -485,8 +486,14 @@ gneiss::error export_editor_project(const editor_project& project,
                                progress.cache_hit);
       };
     }
-    const auto asset_report =
-        gneiss::tooling::build_assets(asset_request, gneiss::tooling::make_default_registry());
+    auto types = gneiss::create_engine_registry();
+    if (!types) {
+      report.operation = types.error();
+      std::filesystem::remove_all(temporary, error);
+      return report.operation;
+    }
+    const auto asset_report = gneiss::tooling::build_assets(
+        asset_request, gneiss::tooling::make_default_registry(), *types);
     report.asset_source_count = asset_report.source_count;
     report.asset_built_count = asset_report.built_count;
     report.asset_cache_hit_count = asset_report.cache_hit_count;
