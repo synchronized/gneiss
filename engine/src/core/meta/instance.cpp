@@ -326,7 +326,7 @@ error basic_value_ref<Access>::set(const const_instance& input) const
   if (sequence_ && sequence_->write)
     return sequence_->write(const_cast<void*>(address_), index_, input.data_);
   if (binding_ && binding_->write)
-    return binding_->write(binding_->state, const_cast<void*>(address_), input.data_);
+    return binding_->write(const_cast<void*>(address_), input.data_);
   auto direct = try_borrow();
   return direct.type() ? direct.assign(input) : error::unsupported;
 }

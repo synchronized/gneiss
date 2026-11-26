@@ -251,13 +251,13 @@ public:
     using property_type = std::remove_cvref_t<returned>;
     auto ops = getter_ops<Member>();
     if constexpr (!std::is_const_v<std::remove_reference_t<returned>>)
-      ops.borrow = [](void*, void* owner) -> void* {
+      ops.borrow = [](void* owner) -> void* {
         return std::addressof(std::invoke(Member, *static_cast<object_type*>(owner)));
       };
     if (access == property_access::read_write &&
         (borrow == property_borrow::copy || borrow == property_borrow::const_borrow)) {
       if constexpr (std::is_assignable_v<returned, const property_type&>)
-        ops.write = [](void*, void* owner, const void* value) {
+        ops.write = [](void* owner, const void* value) {
           std::invoke(Member, *static_cast<object_type*>(owner)) =
               *static_cast<const property_type*>(value);
           return error::success;
@@ -275,7 +275,7 @@ public:
     ops.write = &write_property<property_type, Setter>;
     if constexpr (std::is_same_v<returned, property_type&>)
       if (borrow == property_borrow::mutable_borrow)
-        ops.borrow = [](void*, void* owner) -> void* {
+        ops.borrow = [](void* owner) -> void* {
           return std::addressof(std::invoke(Getter, *static_cast<const object_type*>(owner)));
         };
     return add<property_type>(id, name, access, ops, borrow);
@@ -365,7 +365,7 @@ public:
 
 private:
   template <class Value, auto Setter>
-  static error write_property(void*, void* owner, const void* input) {
+  static error write_property(void* owner, const void* input) {
     auto& object = *static_cast<object_type*>(owner);
     auto& value = *static_cast<const Value*>(input);
     using R = std::invoke_result_t<decltype(Setter), object_type&, const Value&>;
@@ -384,16 +384,16 @@ private:
     static_assert(!std::is_void_v<returned> && !std::is_rvalue_reference_v<returned>);
     property_ops ops;
     if constexpr (std::is_lvalue_reference_v<returned>)
-      ops.const_borrow = [](void*, const void* owner) -> const void* {
+      ops.const_borrow = [](const void* owner) -> const void* {
         return std::addressof(std::invoke(Getter, *static_cast<const object_type*>(owner)));
       };
     if constexpr (!std::is_reference_v<returned> && !std::is_void_v<property_type>) {
-      ops.read_construct = [](void*, const void* owner, void* destination) -> error {
+      ops.read_construct = [](const void* owner, void* destination) -> error {
         ::new (destination) property_type(std::invoke(Getter, *static_cast<const object_type*>(owner)));
         return error::success;
       };
     } else if constexpr (std::is_constructible_v<property_type, returned>) {
-      ops.read_construct = [](void*, const void* owner, void* destination) -> error {
+      ops.read_construct = [](const void* owner, void* destination) -> error {
         std::construct_at(static_cast<property_type*>(destination),
                           std::invoke(Getter, *static_cast<const object_type*>(owner)));
         return error::success;

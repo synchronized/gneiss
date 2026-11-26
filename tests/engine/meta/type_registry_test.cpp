@@ -204,7 +204,7 @@ bool freeze_exception_contract() {
                                       .name = "freeze_failure",
                                       .properties = {&field, 1}};
   const m::property_ops binding{.access = &access,
-                                .const_borrow = [](void*, const void* p) { return p; }};
+                                .const_borrow = [](const void* p) { return p; }};
   if (m::register_type(registry, definition, {&binding, 1}).failed())
     return false;
   if (!gneiss::test_support::throws<std::runtime_error>([&] { (void)m::freeze(registry); }))
@@ -269,12 +269,12 @@ int main() {
   std::int64_t stored = 2;
   const gneiss::meta::property_ops binding{
       .access = &gneiss::meta::detail::ops_of<std::int64_t>(),
-      .read_construct = [](void*, const void* object, void* output) -> error {
+      .read_construct = [](const void* object, void* output) -> error {
         std::construct_at(static_cast<std::int64_t*>(output),
                           *static_cast<const std::int64_t*>(object));
         return error::success;
       },
-      .write = [](void*, void* object, const void* value) -> error {
+      .write = [](void* object, const void* value) -> error {
         const auto next = *static_cast<const std::int64_t*>(value);
         if (next < -10 || next > 10)
           return error::invalid_argument;

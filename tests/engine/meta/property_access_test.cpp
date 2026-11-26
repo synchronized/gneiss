@@ -33,7 +33,7 @@ struct camera_fixture {
   bool fail_allocate = false;
   bool fail_set = false;
 };
-error get_field_of_view(void*, const void* object, void* output) {
+error get_field_of_view(const void* object, void* output) {
   const auto& camera = *static_cast<const camera_fixture*>(object);
   if (camera.read_error.failed())
     return camera.read_error;
@@ -44,7 +44,7 @@ error get_field_of_view(void*, const void* object, void* output) {
   std::construct_at(static_cast<float*>(output), camera.field_of_view);
   return error::success;
 }
-error set_field_of_view(void*, void* object, const void* input) {
+error set_field_of_view(void* object, const void* input) {
   const auto value = *static_cast<const float*>(input);
   if (value < 1 || value > 179)
     return error::invalid_argument;
@@ -56,12 +56,12 @@ error set_field_of_view(void*, void* object, const void* input) {
   camera.field_of_view = value;
   return error::success;
 }
-error get_label(void*, const void* object, void* output) {
+error get_label(const void* object, void* output) {
   std::construct_at(static_cast<std::string*>(output),
                     static_cast<const camera_fixture*>(object)->label);
   return error::success;
 }
-error get_malformed(void*, const void*, void* output) {
+error get_malformed(const void*, void* output) {
   std::construct_at(static_cast<float*>(output), std::numeric_limits<float>::infinity());
   return error::success;
 }

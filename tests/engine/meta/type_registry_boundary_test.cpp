@@ -15,7 +15,7 @@
 #include <thread>
 
 namespace {
-gneiss::error set_object(void*, void* target, const void* value) {
+gneiss::error set_object(void* target, const void* value) {
   if (*static_cast<const float*>(value) < 0) {
     return gneiss::error::invalid_argument;
   }
@@ -25,7 +25,7 @@ gneiss::error set_object(void*, void* target, const void* value) {
   *static_cast<float*>(target) = *static_cast<const float*>(value);
   return gneiss::error::success;
 }
-gneiss::error throwing_getter(void* /*context*/, const void* /*object*/, void* /*output*/) {
+gneiss::error throwing_getter(const void* /*object*/, void* /*output*/) {
   throw std::runtime_error("test callback failure");
 }
 } // namespace
@@ -45,13 +45,13 @@ bool native_values() {
   const gneiss::meta::property_ops binding{
       .access = &gneiss::meta::detail::ops_of<std::string>(),
       .read_construct =
-          [](void*, const void* object, void* output) {
+          [](const void* object, void* output) {
             const auto& value = *static_cast<const std::string*>(object);
             std::construct_at(static_cast<std::string*>(output), value);
             return gneiss::error::success;
           },
       .write =
-          [](void*, void* object, const void* value) {
+          [](void* object, const void* value) {
             static_cast<std::string*>(object)->assign(*static_cast<const std::string*>(value));
             return gneiss::error::success;
           }};

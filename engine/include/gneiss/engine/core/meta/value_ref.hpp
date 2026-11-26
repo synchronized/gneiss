@@ -39,7 +39,7 @@ template <access_mode Access> class basic_value_ref {
       return error::success;
     }
     if (binding_ && binding_->read_construct)
-      return binding_->read_construct(binding_->state, address_, destination);
+      return binding_->read_construct(address_, destination);
     return error::unsupported;
   }
 
@@ -160,7 +160,7 @@ public:
         auto* data = sequence_->at(host, index_);
         return data ? target_type{type_, data} : target_type{};
       }
-      auto* data = binding_ ? binding_->borrow(binding_->state, host) : host;
+      auto* data = binding_ ? binding_->borrow(host) : host;
       return data ? target_type{type_, data} : target_type{};
     }
   }
@@ -173,7 +173,7 @@ public:
       const auto* data = sequence_->const_at(address_, index_);
       return data ? const_instance{type_, data} : const_instance{};
     }
-    const auto* data = binding_ ? binding_->const_borrow(binding_->state, address_) : address_;
+    const auto* data = binding_ ? binding_->const_borrow(address_) : address_;
     return data ? const_instance{type_, data} : const_instance{};
   }
 

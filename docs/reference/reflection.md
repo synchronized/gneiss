@@ -165,8 +165,8 @@ resolve(id/guid)/find_property 返回可判空句柄，resolve<T> 提供未注�
 `value_ref::read_value()` 和 `value_ref::set(value)` 负责属性转换及 setter 调用。
 `value` 具有固定的数据类型范围。
 
-property_ops 包含静态 type_ops 指针、借用上下文 state，以及 const_borrow、borrow、
-read_construct、write 四个可选回调。注册表复制访问表；上下文、类型表与模块代码须覆盖使用期。
+property_ops 保存静态 type_ops 指针、可写借用许可和四个可选回调：const_borrow、borrow、
+read_construct、write。回调的首个参数是宿主地址。注册表复制访问表，类型表与模块代码须覆盖使用期。
 直接成员提供借用；getter 返回稳定左值时提供只读借用，返回值时在临时存储构造结果。
 read_construct 成功必须构造正确类型，失败或抛异常不得留下活对象；这是类型擦除适配器契约，
 不能通过运行期检查任意 void* 自动验证。write 不得保存输入引用。

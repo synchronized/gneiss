@@ -351,7 +351,7 @@ struct property_record {
     guid type_guid;                       // 字段值类型的持久身份
     property_access access;
     string_name name;
-    property_ops accessor;                // 按值保存访问函数，state 借用
+    property_ops accessor;                // 按值保存字段访问表
     guid declaring_type;                  // 声明者的持久身份
     type_id declaring_id;                 // 声明者的原生身份
     metadata extensions;
@@ -434,11 +434,10 @@ struct object_ops {
 
 struct property_ops {
     const type_ops* access;               // 字段值的原生类型
-    void* state;                          // 外部上下文须覆盖访问期
-    const void* (*const_borrow)(void* state, const void* host);
-    void* (*borrow)(void* state, void* host);
-    error (*read_construct)(void* state, const void* host, void* dst);
-    error (*write)(void* state, void* host, const void* src);
+    const void* (*const_borrow)(const void* host);
+    void* (*borrow)(void* host);
+    error (*read_construct)(const void* host, void* dst);
+    error (*write)(void* host, const void* src);
     bool allow_mutable_borrow;
 };
 ```

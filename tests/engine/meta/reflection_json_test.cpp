@@ -108,8 +108,8 @@ bool enum_getter_failure_contract() {
                                      m::property_access::read_write, "named", std::move(policy)};
   const m::property_ops binding{
       .access = &m::detail::ops_of<named_number>(),
-      .read_construct = [](void*, const void*, void*) { return e::error::not_ready; },
-      .write = [](void*, void*, const void*) { return e::error::success; }};
+      .read_construct = [](const void*, void*) { return e::error::not_ready; },
+      .write = [](void*, const void*) { return e::error::success; }};
   if (m::register_type(registry,
                        {enum_sample::type_guid,
                         e::runtime_type_of<enum_sample>(),
