@@ -10,7 +10,7 @@
 #include <type_traits>
 
 namespace gneiss::meta {
-/** 查询冻结注册表；未发布或未找到返回空句柄，基础值不需重复登记。 */
+/** 按身份查询冻结索引；未发布、空键或未知类型返回空句柄。 */
 GNEISS_META_API meta::type resolve(const registry_ref&, gneiss::type_id);
 GNEISS_META_API meta::type resolve(const registry_ref&, gneiss::guid);
 /** 按 C++ 类型解析原生能力和已发布注册信息；不隐式注册或修改注册表。 */

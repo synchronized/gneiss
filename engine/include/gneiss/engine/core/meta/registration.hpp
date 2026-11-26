@@ -79,6 +79,7 @@ template <class T>
   return register_type<T>(default_registry(), definition, bindings);
 }
 namespace detail {
+GNEISS_META_API error register_native(const registry_ref&, const type_ops&);
 /** 迁移期间旧显式入口保持共享所有权；宿主构建入口只弱关联写入目标。 */
 class registration_target {
   template <class E>
@@ -547,6 +548,12 @@ public:
 };
 } // namespace detail
 namespace registration {
+/** 显式加入原生身份索引；重复调用幂等，正式记录及其扩展保留。 */
+template <class T>
+  requires(!std::is_void_v<std::remove_cvref_t<T>>)
+[[nodiscard]] error native_type(registry_builder& builder) {
+  return detail::register_native(builder, detail::ops_of<std::remove_cvref_t<T>>());
+}
 template <class T> auto extend_type(registry_builder& builder) {
   return detail::capability_builder<std::remove_cvref_t<T>>{builder};
 }

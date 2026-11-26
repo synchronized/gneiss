@@ -4,6 +4,9 @@
 #include "../../support/value_result.hpp"
 #include <array>
 #include <cstdint>
+#if defined(_MSC_VER) && defined(_DEBUG) && defined(_DLL)
+#include <crtdbg.h>
+#endif
 #include <gneiss/engine/core/math/camera.hpp>
 #include <gneiss/engine/core/meta/cap/object.hpp>
 #include <gneiss/engine/core/meta/value_ref.hpp>
@@ -12,6 +15,7 @@
 #include <gneiss/engine/core/meta/resolve.hpp>
 #include <gneiss/engine/core/serialization/builtin_registration.hpp>
 #include <gneiss/engine/core/serialization/json.hpp>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -32,6 +36,138 @@ static_assert(!noexcept(gneiss::meta::resolve<reflected_object>()));
 static_assert(!noexcept(gneiss::meta::registration::type<reflected_object>()));
 static_assert(noexcept(gneiss::meta::type{}.id()));
 static_assert(noexcept(gneiss::meta::type{}.name()));
+
+struct indexed_object {
+  static constexpr auto type_guid = gneiss::guid::from_bytes({0x72, 1});
+  std::vector<std::optional<double>> values;
+  std::int16_t narrow{};
+};
+enum class indexed_mode { active };
+
+bool identity_indexes() {
+  namespace e = gneiss;
+  namespace m = e::meta;
+  constexpr auto object_id = indexed_object::type_guid;
+  constexpr auto enum_id = e::guid::from_bytes({0x72, 2});
+  m::registry_builder builder;
+  if (m::registration::native_type<const indexed_object&>(builder).failed() ||
+      m::registration::native_type<indexed_object>(builder).failed() ||
+      builder.contains(object_id) || builder.contains<indexed_object>())
+    return false;
+  // GUID 已由原生类型占用；失败不得占用另一个运行时 ID。
+  auto other = m::registration::type<other_object>(builder);
+  if (other.name("other").guid(object_id).commit() != e::error::invalid_argument ||
+      builder.contains<other_object>() ||
+      m::register_type(builder, {.guid = object_id, .schema_version = 1, .name = "dynamic"}) !=
+          e::error::invalid_argument)
+    return false;
+  if (m::registration::type<indexed_object>(builder)
+          .name("indexed")
+          .property<&indexed_object::values>(e::property_id{1}, "values")
+          .property<&indexed_object::narrow>(e::property_id{2}, "narrow")
+          .commit()
+          .failed() ||
+      !builder.contains(object_id) || !builder.contains<indexed_object>() ||
+      m::registration::native_type<indexed_object>(builder).failed() ||
+      m::registration::native_type<indexed_mode>(builder).failed() ||
+      m::registration::enumeration<indexed_mode>(builder)
+          .guid(enum_id)
+          .name("mode")
+          .value("active", indexed_mode::active)
+          .commit()
+          .failed() ||
+      m::registration::native_type<indexed_mode>(builder).failed() ||
+      m::registration::native_type<std::int64_t>(builder).failed() ||
+      m::registration::native_type<float>(builder).failed())
+    return false;
+  auto published = builder.freeze();
+  if (!published)
+    return false;
+  const auto& r = *published;
+  auto types = m::registered_types(r);
+  if (!types || types->size() != 2)
+    return false;
+  bool saw_object = false, saw_enum = false;
+  for (auto type : *types) {
+    if (type != m::resolve(r, type.id()) || type != m::resolve(r, type.guid()))
+      return false;
+    saw_object |= type.guid() == object_id && type.name() == "indexed";
+    saw_enum |= type.guid() == enum_id && type.is_enum();
+  }
+  auto only_native = m::resolve(r, e::type_identity<float>::guid());
+  auto direct = m::resolve(r, e::runtime_type_of<decltype(indexed_object::values)>());
+  auto narrow = m::resolve(r, e::runtime_type_of<std::int16_t>());
+  return saw_object && saw_enum && only_native && !only_native.registered() &&
+         only_native == m::resolve<float>(r) && direct && !direct.registered() && narrow &&
+         !narrow.guid() &&
+         m::resolve(r, e::type_identity<std::int64_t>::guid()).id() ==
+             e::runtime_type_of<std::int64_t>() &&
+         !m::resolve(r, e::guid{}) && !m::resolve(r, e::runtime_type_of<std::optional<double>>()) &&
+         !m::resolve(r, e::runtime_type_of<double>()) &&
+         !m::resolve(r, e::runtime_type_of<other_object>());
+}
+
+#if defined(_MSC_VER) && defined(_DEBUG) && defined(_DLL)
+namespace {
+// 共享调试 CRT 可拦截 Meta DLL 的真实容器分配；仅让当前线程的一次分配失败。
+thread_local int allocations_left = -1;
+_CRT_ALLOC_HOOK previous_hook{};
+int __cdecl fail_allocation(int operation, void* data, size_t bytes, int block, long request,
+                            const unsigned char* file, int line) {
+  if (operation == _HOOK_ALLOC && block == _NORMAL_BLOCK && allocations_left >= 0 &&
+      allocations_left-- == 0)
+    return false;
+  return !previous_hook || previous_hook(operation, data, bytes, block, request, file, line);
+}
+struct allocation_failure {
+  explicit allocation_failure(int skip) {
+    previous_hook = _CrtSetAllocHook(fail_allocation);
+    allocations_left = skip;
+  }
+  ~allocation_failure() {
+    allocations_left = -1;
+    _CrtSetAllocHook(previous_hook);
+  }
+};
+}
+
+bool allocation_rollback(bool formal) {
+  namespace e = gneiss;
+  namespace m = e::meta;
+  constexpr auto guid = indexed_object::type_guid;
+  const auto id = e::runtime_type_of<indexed_object>();
+  const m::type_definition def{.guid = guid, .type_id = id, .schema_version = 1, .name = "indexed"};
+  auto submit = [&](m::registry_builder& builder) {
+    return formal ? m::register_type(builder, def)
+                  : m::registration::native_type<indexed_object>(builder);
+  };
+  // 类型 ID、字符串驻留和原生描述的首次初始化不属于注册表事务。
+  m::registry_builder warmup;
+  if (submit(warmup).failed())
+    return false;
+  for (int skip = 0;; ++skip) {
+    m::registry_builder builder;
+    try {
+      allocation_failure fail(skip);
+      if (submit(builder).failed())
+        return false;
+    } catch (const std::bad_alloc&) {
+      if (builder.contains(id) || builder.contains(guid) ||
+          m::registration::type<other_object>(builder).name("other").guid(guid).commit().failed())
+        return false;
+      auto r = builder.freeze();
+      if (!r || m::resolve(*r, id) ||
+          m::resolve(*r, guid).id() != e::runtime_type_of<other_object>() ||
+          m::registered_types(*r)->size() != 1)
+        return false;
+      continue;
+    }
+    auto r = builder.freeze();
+    return skip >= 2 && r && m::resolve(*r, guid).id() == id &&
+           m::resolve(*r, id).registered() == formal;
+  }
+}
+#endif
 
 bool typed_registration() {
   namespace e = gneiss;
@@ -77,7 +213,7 @@ bool typed_registration() {
       !info.registered() || info.guid() != object_guid ||
       !(info = gneiss::meta::resolve(registry, object_guid)) || info.name() != "Object" ||
       !(info = gneiss::meta::resolve<other_object>(registry)) || info.guid() != other_guid ||
-      !(info = (*types)[1]) || !info.registered() || info.guid() != data_guid)
+      !(info = gneiss::meta::resolve(registry, data_guid)) || !info.registered() || info.guid() != data_guid)
     return false;
   if (gneiss::meta::resolve(registry, e::type_id{}) || info.guid() != data_guid ||
       !(info = gneiss::meta::resolve<unregistered_object>(registry)) ||
@@ -222,8 +358,7 @@ bool freeze_exception_contract() {
   if (!property || !gneiss::test_support::throws<std::runtime_error>([&] {
         (void)property.type().capability<m::cap::sequence>().element_type();
       }) ||
-      !gneiss::test_support::throws<std::runtime_error>(
-          [&] { (void)m::resolve(registry, e::runtime_type_of<unregistered_object>()); }))
+      m::resolve(registry, e::runtime_type_of<unregistered_object>()))
     return false;
   fail = false;
   return property.type().capability<m::cap::sequence>().element_type() &&
@@ -236,6 +371,12 @@ __declspec(dllimport)
 gneiss::meta::registry_ref module_default_registry();
 #endif
 int main() {
+#if defined(_MSC_VER) && defined(_DEBUG) && defined(_DLL)
+  if (!allocation_rollback(false) || !allocation_rollback(true))
+    return 35;
+#endif
+  if (!identity_indexes())
+    return 34;
 #if defined(GNEISS_IDENTITY_TEST_MODULE)
   if (module_default_registry() != gneiss::meta::default_registry())
     return 99;
@@ -311,7 +452,7 @@ int main() {
     return 6;
   gneiss::meta::type info;
   gneiss::meta::property metadata;
-  if (!(info = (*gneiss::meta::registered_types(registry))[0]) || info.guid() != scalar_type ||
+  if (!(info = gneiss::meta::resolve(registry, scalar_type)) || info.guid() != scalar_type ||
       !(info = gneiss::meta::resolve(registry, object_type)) || info.name() != "Object" ||
       info.schema_version() != 1 ||
       info.template capability<gneiss::meta::cap::object>().properties().size() != 1 ||

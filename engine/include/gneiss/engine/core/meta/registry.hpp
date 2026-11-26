@@ -11,8 +11,10 @@
 #include <memory>
 
 namespace gneiss::meta {
+class registry_builder;
 namespace detail {
 class registration_target;
+GNEISS_META_API error register_native(registry_builder&, const type_ops&);
 }
 struct type_definition;
 struct property_ops;
@@ -20,6 +22,7 @@ struct enum_definition;
 /** 独占注册环境；调用方串行构建，成功冻结后将共享读句柄交给消费者。 */
 class registry_builder {
   friend class detail::registration_target;
+  friend error detail::register_native(registry_builder&, const type_ops&);
   friend GNEISS_META_API error register_type(registry_builder&, const type_definition&,
                                              std::span<const property_ops>);
   friend GNEISS_META_API error register_enum(registry_builder&, const enum_definition&);
@@ -50,7 +53,7 @@ public:
 [[nodiscard]] GNEISS_META_API error freeze(const registry_ref& state);
 /** 查询冻结状态；注册表必须有效，空表属于契约错误。 */
 [[nodiscard]] GNEISS_META_API bool is_frozen(const registry_ref& state);
-/** 冻结注册对象的只读范围；保活注册表，不复制类型列表，不包含枚举注册项。 */
+/** 冻结注册对象的只读范围；保活注册表，不复制类型列表，包含已登记枚举。 */
 class type_range {
   friend class type_registry_state;
   registry_ref registry_;
@@ -95,7 +98,7 @@ public:
   /** 下标必须小于 size()；越界属于调用契约错误。 */
   [[nodiscard]] GNEISS_META_API meta::type operator[](std::size_t) const noexcept;
 };
-/** 按 GUID 字节顺序借用注册对象；未冻结返回 not_ready。 */
+/** 借用全部正式记录，遍历顺序未指定；未冻结返回 not_ready。 */
 [[nodiscard]] GNEISS_META_API result<type_range> registered_types(const registry_ref&);
 [[nodiscard]] inline error freeze() { return freeze(default_registry()); }
 [[nodiscard]] inline bool is_frozen() { return is_frozen(default_registry()); }

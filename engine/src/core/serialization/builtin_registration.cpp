@@ -20,8 +20,21 @@ template <class T, class D> error write_content(T& object, const D& data) {
 
 namespace {
 template <class Registry> error register_builtin_types_impl(Registry& registry) {
-  auto status =
-      registration::type<object>(registry).metadata(reference_policy{.polymorphic = true}).commit();
+  // 注册可持久化的基础标量，独立空表保持为空。
+  auto status = error::success;
+  [&]<std::size_t... I>(std::index_sequence<I...>) {
+    auto add = [&]<std::size_t N>() {
+      if constexpr (is_scalar_value_kind(value::kind_index[N])) {
+        using scalar = std::variant_alternative_t<N, value::storage_type>;
+        if (status.ok())
+          status = meta::detail::register_native(registry, meta::detail::ops_of<scalar>());
+      }
+    };
+    (add.template operator()<I>(), ...);
+  }(std::make_index_sequence<std::variant_size_v<value::storage_type>>{});
+  if (status.failed())
+    return status;
+  status = registration::type<object>(registry).metadata(reference_policy{.polymorphic = true}).commit();
   if (status.failed())
     return status;
   status = registration::type<asset_reference_value>(registry)

@@ -26,6 +26,7 @@
 #include <shared_mutex>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -43,6 +44,10 @@ struct property_record {
 };
 
 struct type_record {
+  // MSVC 调试 STL 在空 vector 上也分配迭代器代理。计数构造允许该分配抛出。
+  explicit type_record(const meta::metadata& metadata)
+      : properties(0), property_names(0), extensions(metadata), entries(0) {}
+
   gneiss::guid guid{};
   gneiss::type_id type_id{};
   std::uint32_t schema_version = 0;
@@ -158,19 +163,84 @@ bool valid_binding(const property_ops& ops) noexcept {
   return resolve(registry, property.type_guid);
 }
 
+struct type_entry {
+  const type_ops* native{};
+  type_record* record{};
+  gneiss::type_id id() const noexcept { return native ? native->id : record->type_id; }
+  gneiss::guid guid() const noexcept {
+    return record && record->guid ? record->guid : native ? native->guid : gneiss::guid{};
+  }
+};
+
+struct type_indexes {
+  std::map<type_id, type_entry> by_id;
+  std::map<guid, type_entry> by_guid;
+
+  template <class Key>
+  static type_entry lookup(const std::map<Key, type_entry>& index, Key key) noexcept {
+    const auto it = index.find(key);
+    return it == index.end() ? type_entry{} : it->second;
+  }
+  type_entry find(type_id key) const noexcept { return lookup(by_id, key); }
+  type_entry find(guid key) const noexcept { return lookup(by_guid, key); }
+
+  // 两个键均完成分配后才替换旧值。任何异常只需撤销新建的 ID 槽。
+  error include(type_entry entry) {
+    const auto id = entry.id();
+    if (!id && entry.native)
+      return error::invalid_argument;
+    const auto existing = find(id);
+    if (existing.record && entry.record)
+      return error::invalid_argument;
+    if (!entry.record)
+      entry.record = existing.record;
+    if (entry.native && existing.native && entry.native->guid != existing.native->guid)
+      return error::invalid_argument;
+    if (entry.record && entry.record->native)
+      entry.native = entry.record->native;
+    else if (existing.native)
+      entry.native = existing.native;
+    if (entry.native && entry.record &&
+        ((entry.native->guid && entry.record->guid && entry.native->guid != entry.record->guid) ||
+         entry.native->enumeration != entry.record->enumeration ||
+         (entry.record->enumeration && entry.native->scalar_kind() != entry.record->scalar)))
+      return error::invalid_argument;
+    const auto guid = entry.guid();
+    auto guid_slot = by_guid.find(guid);
+    if (guid_slot != by_guid.end() && (!id || guid_slot->second.id() != id))
+      return error::invalid_argument;
+    auto id_slot = by_id.end();
+    bool inserted = false;
+    if (id)
+      std::tie(id_slot, inserted) = by_id.try_emplace(id);
+    try {
+      if (guid && guid_slot == by_guid.end())
+        guid_slot = by_guid.try_emplace(guid).first;
+    } catch (...) {
+      if (inserted)
+        by_id.erase(id_slot);
+      throw;
+    }
+    if (id)
+      id_slot->second = entry;
+    if (guid)
+      guid_slot->second = entry;
+    return error::success;
+  }
+};
 } // namespace
 
 bool valid_scalar(const value& input) noexcept { return is_valid_property_value(input); }
 
 class type_registry_state final : public std::enable_shared_from_this<type_registry_state> {
 public:
-  bool contains(gneiss::type_id id) const {
+  template <class Key> bool contains(Key key) const {
     std::shared_lock lock(mutex_);
-    return by_cpp_type_.contains(id) || enums_.contains(id);
+    return indexes_.find(key).record != nullptr;
   }
-  bool contains(gneiss::guid id) const {
-    std::shared_lock lock(mutex_);
-    return id && (find_type_unlocked(id) || find_enum_unlocked(id));
+  error register_native(const type_ops& native) {
+    std::unique_lock lock(mutex_);
+    return is_frozen_ ? error::invalid_state : indexes_.include({&native, nullptr});
   }
   error register_enum(const enum_definition& definition) {
     const auto id = definition.type_id;
@@ -193,24 +263,18 @@ public:
     std::unique_lock lock(mutex_);
     if (is_frozen_)
       return error::invalid_state;
-    if (enums_.contains(id) || by_cpp_type_.contains(id) ||
-        (definition.guid &&
-         (find_type_unlocked(definition.guid) || find_enum_unlocked(definition.guid))))
-      return error::invalid_argument;
-    type_record record;
-    record.type_id = id;
-    record.native = native;
-    record.guid = definition.guid;
-    record.name = string_name{definition.name};
-    record.schema_version = definition.schema_version;
-    record.extensions = definition.extensions;
-    record.enumeration = true;
-    record.scalar = kind;
-    record.entries.reserve(entries.size());
+    auto record = std::make_unique<type_record>(definition.extensions);
+    record->type_id = id;
+    record->native = native;
+    record->guid = definition.guid;
+    record->name = string_name{definition.name};
+    record->schema_version = definition.schema_version;
+    record->enumeration = true;
+    record->scalar = kind;
+    record->entries.reserve(entries.size());
     for (const auto& entry : entries)
-      record.entries.push_back({string_name{entry.name}.view(), entry.data});
-    enums_.emplace(id, std::move(record));
-    return error::success;
+      record->entries.push_back({string_name{entry.name}.view(), entry.data});
+    return add_record(std::move(record));
   }
 
   [[nodiscard]] error register_type(const type_definition& desc,
@@ -244,19 +308,13 @@ public:
     if (is_frozen_) {
       return error::invalid_state;
     }
-    if ((desc.guid && (find_type_unlocked(desc.guid) || find_enum_unlocked(desc.guid))) ||
-        (desc.type_id && (by_cpp_type_.contains(desc.type_id) || enums_.contains(desc.type_id)))) {
-      return error::invalid_argument;
-    }
-
-    auto record = std::make_unique<type_record>();
+    auto record = std::make_unique<type_record>(desc.extensions);
     record->guid = desc.guid;
     record->type_id = desc.type_id;
     record->native = desc.native;
     record->schema_version = desc.schema_version;
     record->name = string_name{desc.name};
     record->object = desc.object;
-    record->extensions = desc.extensions;
     record->properties.reserve(desc.properties.size());
     for (const auto& property : desc.properties) {
       record->properties.push_back({.id = property.id.get(),
@@ -272,30 +330,22 @@ public:
       const auto& binding = bindings[i];
       record->properties[i].accessor = binding;
     }
-    // 先预留所有者数组容量，索引插入成功后移动所有权不再分配；失败不会留下半条记录。
-    types_.reserve(types_.size() + 1);
-    if (desc.type_id)
-      by_cpp_type_.emplace(desc.type_id, record.get());
-    types_.push_back(std::move(record));
-    return error::success;
+    return add_record(std::move(record));
   }
 
   error extend_capabilities(type_id id, const meta::metadata& staged) {
     std::unique_lock lock(mutex_);
     if (is_frozen_)
       return error::invalid_state;
-    auto record = by_cpp_type_.find(id);
-    if (record != by_cpp_type_.end())
-      return record->second->extensions.append(staged);
-    auto enumeration = enums_.find(id);
-    return enumeration == enums_.end() ? error::not_found
-                                       : enumeration->second.extensions.append(staged);
+    auto* record = indexes_.find(id).record;
+    return record ? record->extensions.append(staged) : error::not_found;
   }
   [[nodiscard]] error freeze() {
     std::unique_lock lock(mutex_);
     if (is_frozen_) {
       return error::success;
     }
+    auto prepared = indexes_;
     // 在临时表中合并属性；冻结失败时保留原始注册内容，可补注册后重试。
     std::vector<std::vector<property_record>> inherited;
     inherited.reserve(types_.size());
@@ -306,10 +356,10 @@ public:
       while (current->object.base_type) {
         if (!chain.insert(current->type_id).second || !current->object.upcast)
           return error::invalid_argument;
-        auto base = by_cpp_type_.find(current->object.base_type);
-        if (base == by_cpp_type_.end())
+        auto* base = indexes_.find(current->object.base_type).record;
+        if (!base || base->enumeration)
           return error::not_found;
-        current = base->second;
+        current = base;
         for (const auto& property : current->properties) {
           if (std::ranges::any_of(properties, [&](const auto& existing) {
                 return existing.id == property.id || existing.name == property.name;
@@ -325,19 +375,21 @@ public:
           continue;
         if (access->kind() != type_kind::scalar && access->guid != property.type_guid)
           return error::invalid_argument;
-        auto status = detail::visit_type_leaves(*access, [&](const type_ops& leaf) {
-          if (leaf.enumeration) {
-            const auto found = enums_.find(leaf.id);
-            return found == enums_.end() || found->second.scalar == leaf.scalar_kind()
+        auto status = prepared.include({access, nullptr});
+        if (status.failed())
+          return status;
+        status = detail::visit_type_leaves(*access, [&](const type_ops& leaf) {
+          const auto* record = indexes_.find(leaf.id).record;
+          if (leaf.enumeration)
+            return !record || (record->enumeration && record->scalar == leaf.scalar_kind())
                        ? error::success
                        : error::invalid_argument;
-          }
           if (leaf.kind() != type_kind::object)
             return error::success;
-          const auto found = by_cpp_type_.find(leaf.id);
-          if (found == by_cpp_type_.end())
+          if (!record)
             return leaf.representation ? error::success : error::not_found;
-          return found->second->guid == leaf.guid ? error::success : error::invalid_argument;
+          return !record->enumeration && record->guid == leaf.guid ? error::success
+                                                                   : error::invalid_argument;
         });
         if (status.failed())
           return status;
@@ -360,11 +412,15 @@ public:
       types_[i]->properties.swap(inherited[i]);
       types_[i]->property_names.swap(names[i]);
     }
-    std::ranges::sort(types_, [](const auto& left, const auto& right) {
-      if (left->guid != right->guid)
-        return left->guid.bytes() < right->guid.bytes();
-      return left->type_id < right->type_id;
-    });
+    indexes_.by_id.swap(prepared.by_id);
+    indexes_.by_guid.swap(prepared.by_guid);
+    for (const auto& record : types_) {
+      if (record->type_id) {
+        const auto entry = indexes_.find(record->type_id);
+        record->native = entry.native;
+        record->guid = entry.guid();
+      }
+    }
     is_frozen_ = true;
     return error::success;
   }
@@ -383,118 +439,43 @@ public:
 
   meta::type resolve_access(const type_ops& access) const {
     std::shared_lock lock(mutex_);
-    const type_record* record = nullptr;
-    if (is_frozen_) {
-      if (access.enumeration) {
-        const auto found = enums_.find(access.id);
-        if (found != enums_.end())
-          record = &found->second;
-      } else {
-        const auto found = by_cpp_type_.find(access.id);
-        if (found != by_cpp_type_.end())
-          record = found->second;
-      }
-    }
-    return detail::type_factory::make(owner(), &access, record);
+    const auto* record = is_frozen_ ? indexes_.find(access.id).record : nullptr;
+    return detail::type_factory::make(
+        owner(), &access, record && record->enumeration == access.enumeration ? record : nullptr);
   }
 
   template <class Key> meta::type lookup_type(Key key) const {
     std::shared_lock lock(mutex_);
     if (!is_frozen_)
       return {};
-    if (!key)
-      return {};
-    const type_record* record = nullptr;
-    if constexpr (std::is_same_v<Key, gneiss::guid>) {
-      record = find_type_unlocked(key);
-      if (!record)
-        record = find_enum_unlocked(key);
-    } else {
-      const auto found = by_cpp_type_.find(key);
-      if (found != by_cpp_type_.end())
-        record = found->second;
-    }
-    if (record)
-      return detail::type_factory::make(owner(), nullptr, record);
-    if constexpr (std::is_same_v<Key, gneiss::type_id>) {
-      auto entry = enums_.find(key);
-      if (entry != enums_.end())
-        return detail::type_factory::make(owner(), nullptr, &entry->second);
-    }
-    const type_ops* found = nullptr;
-    auto match = [&](const type_ops& access) {
-      if constexpr (std::is_same_v<Key, gneiss::guid>)
-        return !access.enumeration && access.guid == key;
-      else
-        return access.id == key;
-    };
-    // 基础值使用既有 value 类型集合，不另建可变注册表。
-    [&]<std::size_t... I>(std::index_sequence<I...>) {
-      (([&] {
-         if constexpr (is_scalar_value_kind(value::kind_index[I + 1])) {
-           const auto& access =
-               detail::ops_of<std::variant_alternative_t<I + 1, value::storage_type>>();
-           if (match(access))
-             found = &access;
-         }
-       }()),
-       ...);
-    }(std::make_index_sequence<std::variant_size_v<value::storage_type> - 1>{});
-    if (found)
-      return detail::type_factory::make(owner(), found);
-    for (const auto& registered_type : types_) {
-      for (const auto& property : registered_type->properties) {
-        const auto* access = property.accessor.access;
-        for (std::size_t depth = 0; access && depth <= 64; ++depth) {
-          if (match(*access)) {
-            if (access->enumeration && !enums_.contains(access->id))
-              return {};
-            return detail::type_factory::make(owner(), access);
-          }
-          access = access->element_ops() ? &access->element() : nullptr;
-        }
-      }
-    }
-    return {};
+    const auto entry = indexes_.find(key);
+    return entry.native || entry.record
+               ? detail::type_factory::make(owner(), entry.native, entry.record)
+               : meta::type{};
   }
 
 private:
   registry_ref owner() const {
     return std::const_pointer_cast<type_registry_state>(shared_from_this());
   }
-  [[nodiscard]] const type_record* find_enum_unlocked(guid id) const noexcept {
-    if (!id)
-      return nullptr;
-    for (const auto& [key, record] : enums_) {
-      if (record.guid == id)
-        return &record;
+  error add_record(std::unique_ptr<type_record> record) {
+    // 先转交所有权；索引插入失败时撤回记录。
+    auto* added = record.get();
+    types_.push_back(std::move(record));
+    try {
+      auto status = indexes_.include({added->native, added});
+      if (status.failed())
+        types_.pop_back();
+      return status;
+    } catch (...) {
+      types_.pop_back();
+      throw;
     }
-    return nullptr;
-  }
-  [[nodiscard]] const type_record* find_type_unlocked(gneiss::type_id id) const noexcept {
-    const auto found = by_cpp_type_.find(id);
-    return found == by_cpp_type_.end() ? nullptr : found->second;
-  }
-  [[nodiscard]] type_record* find_type_unlocked(guid id) noexcept {
-    return const_cast<type_record*>(std::as_const(*this).find_type_unlocked(id));
-  }
-  [[nodiscard]] const type_record* find_type_unlocked(guid id) const noexcept {
-    if (!id)
-      return nullptr;
-    if (is_frozen_) {
-      const auto found = std::ranges::lower_bound(
-          types_, id.bytes(), {}, [](const auto& type) { return type->guid.bytes(); });
-      return found != types_.end() && (*found)->guid == id ? found->get() : nullptr;
-    }
-    const auto found =
-        std::ranges::find_if(types_, [id](const auto& type) { return type->guid == id; });
-    return found == types_.end() ? nullptr : found->get();
   }
 
   mutable std::shared_mutex mutex_;
   std::vector<std::unique_ptr<type_record>> types_;
-  std::map<gneiss::type_id, type_record*> by_cpp_type_;
-  std::map<gneiss::type_id, type_record> enums_;
+  type_indexes indexes_;
   bool is_frozen_ = false;
 };
 
@@ -515,10 +496,7 @@ gneiss::type_id type::id() const noexcept {
   return access_ ? access_->id : record_ ? record_->type_id : gneiss::type_id{};
 }
 gneiss::guid type::guid() const noexcept {
-  return record_     ? record_->guid
-         : is_enum() ? gneiss::guid{}
-         : access_   ? access_->guid
-                     : gneiss::guid{};
+  return record_ ? record_->guid : access_ ? access_->guid : gneiss::guid{};
 }
 value_kind type::scalar_kind() const noexcept {
   return access_ ? access_->scalar_kind() : record_ ? record_->scalar : value_kind::invalid;
@@ -599,6 +577,12 @@ namespace detail {
 meta::type resolve_type(const registry_ref& registry, const type_ops& access) {
   return registry ? registry->resolve_access(access) : type_factory::make({}, &access);
 }
+}
+error detail::register_native(const registry_ref& registry, const type_ops& native) {
+  return registry ? registry->register_native(native) : error::invalid_handle;
+}
+error detail::register_native(registry_builder& builder, const type_ops& native) {
+  return builder.state_ ? builder.state_->register_native(native) : error::invalid_state;
 }
 registry_builder::registry_builder() : state_(create_registry()) {}
 bool registry_builder::contains(gneiss::type_id id) const { return state_ && state_->contains(id); }

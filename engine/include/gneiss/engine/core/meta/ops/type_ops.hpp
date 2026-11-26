@@ -152,7 +152,7 @@ template <class T> const type_ops& ops_of() {
           std::construct_at(static_cast<T*>(p), *static_cast<const T*>(source));
         };
     }
-    ops.guid = type_identity<scalar_storage<T>>::guid();
+    ops.guid = type_identity<T>::guid();
     ops.enumeration = std::is_enum_v<T>;
     if constexpr (!std::is_void_v<representation_model>)
       ops.representation =

@@ -381,8 +381,8 @@ bool type_queries() {
   if (m::freeze().failed())
     return false;
   auto default_float = m::resolve<float>();
-  if (!default_float || !m::resolve(e::runtime_type_of<float>()) ||
-      !m::resolve(default_float.guid()))
+  if (!default_float || m::resolve(e::runtime_type_of<float>()) ||
+      m::resolve(default_float.guid()))
     return false;
   auto typed = m::resolve<const query_model&>(registry);
   auto by_id = m::resolve(registry, e::runtime_type_of<query_model>());
@@ -413,7 +413,7 @@ bool type_queries() {
           enumeration.capability<m::cap::enumeration>().entries().data())
     return false;
   auto scalar = m::resolve<float>(registry);
-  if (!scalar || !m::resolve(registry, scalar.guid()) || !m::resolve<settings>(registry) ||
+  if (!scalar || m::resolve(registry, scalar.guid()) || !m::resolve<settings>(registry) ||
       m::resolve(registry, e::runtime_type_of<settings>()) || m::resolve(registry, e::guid{}) ||
       m::resolve(m::registry_ref{}, e::runtime_type_of<float>()))
     return false;

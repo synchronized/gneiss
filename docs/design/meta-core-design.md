@@ -3,7 +3,7 @@
 
 # Meta 核心对象与实现设计
 
-本文描述 Gneiss 引擎内部 C++20 反射系统在 `1bf61bd7` 的实现。先按对象说明可调用的 API，再展开注册表、记录和操作表的组成，最后以嵌套属性编辑说明它们怎样协作。下列伪 C++ 声明按职责排列成员，省略部分命名空间、模板约束与修饰符。注释标明所有权与写入条件。
+本文描述 Gneiss 引擎内部 C++20 反射系统的实现，以 `1bf61bd7` 为基线；注册表一节已更新至 PLAN-133 阶段 B。先按对象说明可调用的 API，再展开注册表、记录和操作表的组成，最后以嵌套属性编辑说明它们怎样协作。下列伪 C++ 声明按职责排列成员，省略部分命名空间、模板约束与修饰符。注释标明所有权与写入条件。
 
 ## 1. 对象之间传递什么
 
@@ -328,20 +328,19 @@ using registry_ref = std::shared_ptr<type_registry_state>;
 
 class type_registry_state {
     mutable std::shared_mutex mutex_;                 // 仅保护元数据
-    std::vector<std::unique_ptr<type_record>> types_; // 拥有非枚举记录
-    std::map<type_id, type_record*> by_cpp_type_;     // 借用 types_ 的记录
-    std::map<type_id, type_record> enums_;            // 直接拥有枚举记录
+    std::vector<std::unique_ptr<type_record>> types_; // 拥有对象及枚举的正式记录
+    type_indexes indexes_;                           // by_id 和 by_guid 各自保存 type_entry
     bool is_frozen_ = false;
 };
 ```
 
-类型数组排序时移动的是拥有指针，记录地址保持稳定。登记、增补、冻结持写锁，查询入口持读锁。业务对象的并发访问由其宿主协调。
+每个 type_entry 保存原生操作表指针和正式记录指针。仅登记原生能力时只有前者，仅由 GUID 描述的动态类型可以只有后者。所有者数组扩容时记录地址保持稳定。登记、增补、冻结持写锁，查询入口持读锁。业务对象的并发访问由其宿主协调。
 
-`create_registry()` 建立共享所有者 `registry_ref`；省略上下文的入口使用 `default_registry()`。初始化分三步。
+新宿主通过 `registry_builder` 构建并发布表。旧宿主仍可用 `create_registry()` 建表，省略上下文的旧入口使用 `default_registry()`。
 
-1. **登记。** `registration::type<T>(r)` 描述类型、基类和属性，`registration::enumeration<E>(r)` 描述名称和值。字段可登记成员、getter/setter 对、readonly getter 或 writeonly setter。`commit()` 校验后写入；其他模块可以用 `registration::extend_type<T>(r).capability<C>(data).commit()` 为已有类型增加能力。
-2. **冻结。** `freeze(r)` 在临时集合里合并基类属性，检查继承链、名称/ID 冲突及关联类型。字段按 ID 排序，另建按名称排序的槽位索引。全部成功后替换属性数组，按 GUID、类型 ID 排列类型记录并置冻结标志。失败保留登记数据，可在可修复条件满足后重试。重复冻结成功，发布后增补返回 invalid_state。
-3. **读取。** `registered_types(r) → result<type_range>` 在冻结前返回 not_ready，成功时遍历 types_，枚举另由 enums_ 管理。冻结后的非枚举 GUID 查询可二分查找。按运行期身份查询还可识别内置标量和已登记字段可达的部分原生类型；已知模板参数时直接走 `resolve<T>`。
+1. **登记。** `registration::type<T>(r)` 描述类型、基类和属性，`registration::enumeration<E>(r)` 描述名称和值。字段可登记成员、getter/setter 对、readonly getter 或 writeonly setter。`commit()` 校验后写入；其他模块可以用 `registration::extend_type<T>(r).capability<C>(data).commit()` 为已有类型增加能力。新宿主也可用 `registration::native_type<T>(builder)` 显式加入原生类型，后续可升级为正式记录。
+2. **冻结。** `freeze(r)` 在临时集合里合并基类属性，检查继承链、名称/ID 冲突及关联类型。字段按 ID 排序，另建按名称排序的槽位索引。同时收集每个声明字段直接绑定的原生类型。全部成功后替换字段数组和身份索引；失败保留登记数据，允许补充后重试。新入口 `builder.freeze()` 成功时交出共享句柄并消费写权限。旧入口 `freeze(r)` 仍支持重复调用。
+3. **读取。** `registered_types(r) → result<type_range>` 在冻结前返回 not_ready，成功时遍历所有正式记录（含枚举），顺序未指定。仅原生登记的类型可通过 ID 或自身非空 GUID 查询。空表的身份索引为空；序列化模块显式添加内置标量。按身份查询只读对应索引，模板查询 `resolve<T>(r)` 本身就可取得原生能力。
 
 ### 类型记录与字段记录
 
