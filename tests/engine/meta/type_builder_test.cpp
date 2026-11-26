@@ -47,6 +47,26 @@ template <> struct cap::sequence_traits<custom_sequence> {
   static void resize(custom_sequence& value, std::size_t n) { value.values.resize(n); }
 };
 }
+bool retry_registration() {
+  namespace m = e::meta;
+  enum class mode { edit };
+  constexpr auto id = e::guid::from_bytes({0xbd, 0x18});
+  m::registry_builder owner;
+  auto type = m::registration::type<sample>(owner);
+  auto enumeration = m::registration::enumeration<mode>(owner);
+  if (type.name("conflict").commit() != e::error::invalid_argument ||
+      enumeration.name("mode").guid(id).commit() != e::error::invalid_argument ||
+      owner.contains<sample>() || owner.contains(id))
+    return false;
+  if (type.name("sample").commit().failed() ||
+      enumeration.value("edit", mode::edit).commit().failed() ||
+      enumeration.commit() != e::error::invalid_state || !owner.contains<mode>() ||
+      !owner.contains(id))
+    return false;
+  auto published = owner.freeze();
+  return published && m::resolve(*published, id).is_enum() &&
+         m::resolve<sample>(*published).registered();
+}
 bool explicit_registration() {
   namespace m = e::meta;
   auto registry = m::create_registry();
@@ -272,6 +292,8 @@ bool pooled_enum_names() {
 }
 
 int main() {
+  if (!retry_registration())
+    return 70;
   if (!pooled_enum_names())
     return 16;
   if (!registration_exception_contract())

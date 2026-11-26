@@ -4,13 +4,45 @@
 #pragma once
 #include <gneiss/engine/core/meta/export.hpp>
 
+#include <gneiss/engine/core/base/result.hpp>
 #include <gneiss/engine/core/meta/registry_fwd.hpp>
 #include <gneiss/engine/core/meta/type.hpp>
-#include <gneiss/engine/core/base/result.hpp>
 
 #include <memory>
 
 namespace gneiss::meta {
+namespace detail {
+class registration_target;
+}
+struct type_definition;
+struct property_ops;
+struct enum_definition;
+/** 独占注册环境；调用方串行构建，成功冻结后将共享读句柄交给消费者。 */
+class registry_builder {
+  friend class detail::registration_target;
+  friend GNEISS_META_API error register_type(registry_builder&, const type_definition&,
+                                             std::span<const property_ops>);
+  friend GNEISS_META_API error register_enum(registry_builder&, const enum_definition&);
+  registry_ref state_;
+
+public:
+  GNEISS_META_API registry_builder();
+  registry_builder(const registry_builder&) = delete;
+  registry_builder& operator=(const registry_builder&) = delete;
+  registry_builder(registry_builder&&) noexcept = default;
+  registry_builder& operator=(registry_builder&&) noexcept = default;
+  [[nodiscard]] bool valid() const noexcept { return static_cast<bool>(state_); }
+  [[nodiscard]] explicit operator bool() const noexcept { return valid(); }
+  /** 查询已正式提交的类型或枚举；已消费的环境返回 false。 */
+  [[nodiscard]] GNEISS_META_API bool contains(gneiss::type_id) const;
+  [[nodiscard]] GNEISS_META_API bool contains(gneiss::guid) const;
+  template <class T> [[nodiscard]] bool contains() const {
+    return contains(runtime_type_of<std::remove_cvref_t<T>>());
+  }
+  /** 成功后消费写权限；失败时保留注册内容，允许补充声明再试。 */
+  [[nodiscard]] GNEISS_META_API result<registry_ref> freeze() &;
+};
+
 /** 创建独立注册表并返回共享所有者；分配异常传播到异常边界。 */
 [[nodiscard]] GNEISS_META_API registry_ref create_registry();
 /** 进程共享的默认注册表；仅创建，不自动注册或冻结，由引擎模块持有至退出。 */

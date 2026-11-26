@@ -164,6 +164,14 @@ bool valid_scalar(const value& input) noexcept { return is_valid_property_value(
 
 class type_registry_state final : public std::enable_shared_from_this<type_registry_state> {
 public:
+  bool contains(gneiss::type_id id) const {
+    std::shared_lock lock(mutex_);
+    return by_cpp_type_.contains(id) || enums_.contains(id);
+  }
+  bool contains(gneiss::guid id) const {
+    std::shared_lock lock(mutex_);
+    return id && (find_type_unlocked(id) || find_enum_unlocked(id));
+  }
   error register_enum(const enum_definition& definition) {
     const auto id = definition.type_id;
     const auto kind = definition.kind;
@@ -592,6 +600,27 @@ meta::type resolve_type(const registry_ref& registry, const type_ops& access) {
   return registry ? registry->resolve_access(access) : type_factory::make({}, &access);
 }
 }
+registry_builder::registry_builder() : state_(create_registry()) {}
+bool registry_builder::contains(gneiss::type_id id) const { return state_ && state_->contains(id); }
+bool registry_builder::contains(gneiss::guid id) const { return state_ && state_->contains(id); }
+result<registry_ref> registry_builder::freeze() & {
+  static_assert(std::is_nothrow_constructible_v<result<registry_ref>, registry_ref&&>);
+  if (!state_)
+    return error::invalid_state;
+  auto status = state_->freeze();
+  if (status.failed())
+    return status;
+  return std::move(state_);
+}
+error register_type(registry_builder& builder, const type_definition& definition,
+                    std::span<const property_ops> bindings) {
+  return builder.state_ ? builder.state_->register_type(definition, bindings)
+                        : error::invalid_state;
+}
+error register_enum(registry_builder& builder, const enum_definition& definition) {
+  return builder.state_ ? builder.state_->register_enum(definition) : error::invalid_state;
+}
+
 registry_ref create_registry() { return std::make_shared<type_registry_state>(); }
 error register_enum(const registry_ref& state, const enum_definition& definition) {
   return state ? state->register_enum(definition) : error::invalid_handle;

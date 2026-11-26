@@ -184,9 +184,7 @@ bool frozen_lookup() {
 bool freeze_exception_contract() {
   namespace e = gneiss;
   namespace m = e::meta;
-  auto registry = m::create_registry();
-  if (!registry)
-    return false;
+  m::registry_builder builder;
   static bool fail = true;
   static const m::cap::binding<m::cap::sequence> sequence{
       {.element = []() -> const m::type_ops& {
@@ -205,15 +203,17 @@ bool freeze_exception_contract() {
                                       .properties = {&field, 1}};
   const m::property_ops binding{.access = &access,
                                 .const_borrow = [](const void* p) { return p; }};
-  if (m::register_type(registry, definition, {&binding, 1}).failed())
+  if (m::register_type(builder, definition, {&binding, 1}).failed())
     return false;
-  if (!gneiss::test_support::throws<std::runtime_error>([&] { (void)m::freeze(registry); }))
+  if (!gneiss::test_support::throws<std::runtime_error>([&] { (void)builder.freeze(); }))
     return false;
-  if (m::is_frozen(registry))
+  if (!builder.contains(definition.guid))
     return false;
   fail = false;
-  if (m::freeze(registry).failed() || !m::is_frozen(registry))
+  auto published = builder.freeze();
+  if (!published || builder.valid())
     return false;
+  const auto& registry = *published;
   fail = true;
   // 查询自定义元素能力时抛异常不能变成“未找到”，也不能在视图 noexcept 内终止。
   auto property = m::resolve(registry, definition.guid)

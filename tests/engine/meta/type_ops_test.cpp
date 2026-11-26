@@ -351,39 +351,72 @@ static int configured_binding_lifetime() {
 }
 
 int main() {
-  auto plugins = m::create_registry();
-  CHECK(m::registration::extend_type<capability_subject>(plugins)
-            .capability<probe_contract<3>>(7)
-            .commit() == e::error::not_found);
-  CHECK(m::registration::type<capability_subject>(plugins)
+  static_assert(!std::is_copy_constructible_v<m::registry_builder>);
+  static_assert(std::is_nothrow_move_constructible_v<m::registry_builder>);
+  m::registry_builder initial;
+  auto extension = m::registration::extend_type<capability_subject>(initial);
+  extension.capability<probe_contract<3>>(7);
+  CHECK(extension.commit() == e::error::not_found);
+  m::registry_builder builder = std::move(initial);
+  CHECK(!initial && initial.freeze().error() == e::error::invalid_state);
+  CHECK(!builder.contains<capability_subject>());
+  CHECK((m::registration::type<capability_property_owner>(builder)
+             .name("capability_property_owner")
+             .property<&capability_property_owner::get, &capability_property_owner::set>(
+                 e::property_id{1}, "subject")
+             .commit()
+             .ok()));
+  CHECK(builder.freeze().error() == e::error::not_found && builder.valid());
+  CHECK(m::registration::type<capability_subject>(builder)
             .name("capability_subject")
             .guid(capability_subject::type_guid)
+            .property<&capability_subject::value>(e::property_id{1}, "value")
             .commit()
             .ok());
-  CHECK(m::registration::extend_type<capability_subject>(plugins)
-            .capability<probe_contract<3>>(7)
-            .commit()
-            .ok());
-  auto conflicting = m::registration::extend_type<capability_subject>(plugins);
+  CHECK(builder.contains<capability_subject>() && builder.contains(capability_subject::type_guid));
+  CHECK(extension.commit().ok() && extension.commit() == e::error::invalid_state);
+  auto conflicting = m::registration::extend_type<capability_subject>(builder);
   CHECK(conflicting.capability<probe_contract<5>>(9).capability<probe_contract<3>>(8).commit() ==
         e::error::invalid_argument);
-  CHECK(conflicting.commit() == e::error::invalid_state);
-  CHECK(m::registration::extend_type<capability_subject>(plugins)
+  CHECK(conflicting.commit() == e::error::invalid_argument);
+  CHECK(m::registration::extend_type<capability_subject>(builder)
             .capability<probe_contract<1>>()
             .commit() == e::error::invalid_argument);
-  CHECK(m::registration::extend_type<capability_subject>(plugins)
+  CHECK(m::registration::extend_type<capability_subject>(builder)
             .capability<probe_contract<6>>(probe_contract<6>::ops_type{}, 10)
             .commit() == e::error::invalid_argument);
-  CHECK(m::registration::extend_type<capability_subject>(plugins)
+  CHECK(m::registration::extend_type<capability_subject>(builder)
             .capability<probe_contract<6>>(capability_test::probe_model<6>::ops, 10)
             .commit()
             .ok());
-  CHECK(m::freeze(plugins).ok());
+  auto pending = m::registration::type<int>(builder);
+  auto published = builder.freeze();
+  CHECK(published && !builder && builder.freeze().error() == e::error::invalid_state);
+  CHECK(pending.commit() == e::error::invalid_state);
+  auto orphan = [] {
+    m::registry_builder owner;
+    return m::registration::type<int>(owner);
+  }();
+  CHECK(orphan.commit() == e::error::invalid_state);
+  m::registry_builder replaced;
+  auto detached = m::registration::type<int>(replaced);
+  replaced = m::registry_builder{};
+  CHECK(detached.commit() == e::error::invalid_state && replaced.freeze());
+  const auto& plugins = *published;
+  const auto fields =
+      m::resolve<capability_subject>(plugins).capability<m::cap::object>().properties();
+  CHECK(fields.size() == 1 && (*fields.begin()).name() == "value");
+  auto json = e::serialization::json::encode(e::serialization::write_context{plugins},
+                                             capability_subject{42});
+  CHECK(json && json->find("value") != std::string::npos);
+  auto copy = e::serialization::json::decode<capability_subject>(
+      e::serialization::read_context{plugins}, *json);
+  CHECK(copy && copy->value == 42);
   auto plugin_type = m::resolve<capability_subject>(plugins);
   CHECK(plugin_type.capability<probe_contract<3>>().binding->data == 7);
   CHECK(plugin_type.capability<probe_contract<6>>().binding->data == 10);
   CHECK(!plugin_type.capability<probe_contract<5>>());
-  CHECK(m::registration::extend_type<capability_subject>(plugins)
+  CHECK(m::registration::extend_type<capability_subject>(builder)
             .capability<probe_contract<5>>()
             .commit() == e::error::invalid_state);
   CHECK(configured_binding_lifetime() == 0);

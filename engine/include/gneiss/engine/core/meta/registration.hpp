@@ -13,6 +13,7 @@
 #include <new>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace gneiss::meta {
@@ -24,6 +25,10 @@ namespace gneiss::meta {
 /** 同时登记全部字段绑定；bindings 与 properties 顺序对应，失败不登记类型。 */
 [[nodiscard]] GNEISS_META_API error register_type(const registry_ref&, const type_definition&,
                                                   std::span<const property_ops>);
+/** 在宿主构建环境中提交低层定义；纯动态类型可仅提供 GUID。 */
+[[nodiscard]] GNEISS_META_API error register_type(registry_builder&, const type_definition&,
+                                                  std::span<const property_ops> = {});
+[[nodiscard]] GNEISS_META_API error register_enum(registry_builder&, const enum_definition&);
 inline error register_enum(const enum_definition& definition) {
   return register_enum(default_registry(), definition);
 }
@@ -74,12 +79,33 @@ template <class T>
   return register_type<T>(default_registry(), definition, bindings);
 }
 namespace detail {
+/** 迁移期间旧显式入口保持共享所有权；宿主构建入口只弱关联写入目标。 */
+class registration_target {
+  template <class E>
+    requires std::is_enum_v<E>
+  friend class enum_builder;
+  template <class T> friend class type_builder;
+  template <class T> friend class capability_builder;
+  std::variant<registry_ref, std::weak_ptr<type_registry_state>> state_;
+  explicit registration_target(registry_ref state) noexcept : state_(std::move(state)) {}
+  explicit registration_target(registry_builder& builder) noexcept
+      : state_(std::weak_ptr{builder.state_}) {}
+  [[nodiscard]] result<registry_ref> acquire() const {
+    if (const auto* legacy = std::get_if<registry_ref>(&state_))
+      return *legacy;
+    auto state = std::get<std::weak_ptr<type_registry_state>>(state_).lock();
+    if (!state || is_frozen(state))
+      return error::invalid_state;
+    return state;
+  }
+};
 /** C++ 枚举的类型安全注册；保存类型身份、扩展及显示项，不自动约束枚举业务值域。 */
 template <class E>
   requires std::is_enum_v<E>
 class enum_builder {
 public:
-  enum_builder() { registry_ = default_registry(); }
+  enum_builder() : registry_(default_registry()) {}
+  explicit enum_builder(registry_builder& builder) noexcept : registry_(builder) {}
   explicit enum_builder(registry_ref registry) noexcept : registry_(std::move(registry)) {}
   /** 显式补充身份；与已有 traits 冲突时由 commit 拒绝。名称在注册期间自有。 */
   enum_builder& name(std::string_view name) {
@@ -125,7 +151,9 @@ public:
   error commit() {
     if (committed_)
       return error::invalid_state;
-    committed_ = true;
+    auto registry = registry_.acquire();
+    if (!registry)
+      return registry.error();
     if (status_.failed())
       return status_;
     std::vector<enum_entry> entries;
@@ -139,11 +167,14 @@ public:
                                .entries = entries,
                                .extensions = extensions_};
     auto status = detail::complete_identity<E>(definition);
-    return status.failed() ? status : register_enum(registry_, definition);
+    if (status.ok())
+      status = register_enum(*registry, definition);
+    committed_ = status.ok();
+    return status;
   }
 
 private:
-  registry_ref registry_;
+  registration_target registry_;
   struct entry {
     std::string name;
     gneiss::value data;
@@ -156,7 +187,7 @@ private:
   error status_ = error::success;
   bool committed_ = false;
 };
-/** 注册期间拥有字段名称；不持有实例。需外部同步，commit 后不可复用。
+/** 注册期间拥有字段名称；不持有实例。需外部同步，commit 成功后不可复用。
  * 访问器只在调用期间借用对象，setter 须先校验再修改，失败保持原对象。
  * 预期错误返回结果码，分配或用户扩展异常向调用方传播。 */
 template <class T> class capability_builder;
@@ -216,7 +247,8 @@ public:
     type_builder* owner_;
     std::size_t index_;
   };
-  type_builder() { registry_ = default_registry(); }
+  type_builder() : registry_(default_registry()) {}
+  explicit type_builder(registry_builder& builder) noexcept : registry_(builder) {}
   explicit type_builder(registry_ref registry) noexcept : registry_(std::move(registry)) {}
   /** 显式补充身份；与已有 traits 冲突时由 commit 拒绝。名称在注册期间自有。 */
   type_builder& name(std::string_view name) {
@@ -338,7 +370,9 @@ public:
   [[nodiscard]] error commit() {
     if (committed_)
       return error::invalid_state;
-    committed_ = true;
+    auto registry = registry_.acquire();
+    if (!registry)
+      return registry.error();
     if (status_.failed())
       return status_;
     std::vector<property_definition> properties;
@@ -353,19 +387,20 @@ public:
       object_.as_object = [](void* p) -> meta::object* { return static_cast<object_type*>(p); };
     if constexpr (std::is_default_constructible_v<object_type>)
       object_.construct = []() -> ref<void> { return make_ref<object_type>(); };
-    return register_type<object_type>(registry_,
-                                      {.guid = guid_,
-                                       .schema_version = version_,
-                                       .name = name_,
-                                       .properties = properties,
-                                       .object = object_,
-                                       .extensions = extensions_},
-                                      bindings);
+    auto status = register_type<object_type>(*registry,
+                                             {.guid = guid_,
+                                              .schema_version = version_,
+                                              .name = name_,
+                                              .properties = properties,
+                                              .object = object_,
+                                              .extensions = extensions_},
+                                             bindings);
+    committed_ = status.ok();
+    return status;
   }
 
 private:
-  template <class Value, auto Setter>
-  static error write_property(void* owner, const void* input) {
+  template <class Value, auto Setter> static error write_property(void* owner, const void* input) {
     auto& object = *static_cast<object_type*>(owner);
     auto& value = *static_cast<const Value*>(input);
     using R = std::invoke_result_t<decltype(Setter), object_type&, const Value&>;
@@ -389,7 +424,8 @@ private:
       };
     if constexpr (!std::is_reference_v<returned> && !std::is_void_v<property_type>) {
       ops.read_construct = [](const void* owner, void* destination) -> error {
-        ::new (destination) property_type(std::invoke(Getter, *static_cast<const object_type*>(owner)));
+        ::new (destination)
+            property_type(std::invoke(Getter, *static_cast<const object_type*>(owner)));
         return error::success;
       };
     } else if constexpr (std::is_constructible_v<property_type, returned>) {
@@ -460,7 +496,7 @@ private:
   }
   object_ops object_{};
   meta::metadata extensions_{};
-  registry_ref registry_;
+  registration_target registry_;
   std::vector<entry> entries_;
   std::string name_;
   gneiss::guid guid_{};
@@ -472,12 +508,13 @@ GNEISS_META_API error extend_capabilities(const registry_ref&, type_id, const me
 
 /** 独立模块只暂存能力；commit 在注册表写锁内原子增补已有类型。 */
 template <class T> class capability_builder {
-  registry_ref registry_;
+  registration_target registry_;
   meta::metadata staged_;
   error status_ = error::success;
   bool committed_ = false;
 
 public:
+  explicit capability_builder(registry_builder& builder) noexcept : registry_(builder) {}
   explicit capability_builder(registry_ref registry) : registry_(std::move(registry)) {}
   template <cap::extension_contract C, class Model = cap::model<C, T>>
   capability_builder& capability(typename cap::binding_detail::binding_data<C>::type data = {}) {
@@ -496,14 +533,33 @@ public:
     return *this;
   }
   [[nodiscard]] error commit() {
-    if (std::exchange(committed_, true))
+    if (committed_)
       return error::invalid_state;
-    return status_.failed() ? status_
-                            : extend_capabilities(registry_, runtime_type_of<T>(), staged_);
+    auto registry = registry_.acquire();
+    if (!registry)
+      return registry.error();
+    if (status_.failed())
+      return status_;
+    auto status = extend_capabilities(*registry, runtime_type_of<T>(), staged_);
+    committed_ = status.ok();
+    return status;
   }
 };
 } // namespace detail
 namespace registration {
+template <class T> auto extend_type(registry_builder& builder) {
+  return detail::capability_builder<std::remove_cvref_t<T>>{builder};
+}
+template <class T>
+  requires(!std::is_enum_v<std::remove_cvref_t<T>>)
+auto type(registry_builder& builder) noexcept {
+  return detail::type_builder<T>{builder};
+}
+template <class E>
+  requires std::is_enum_v<std::remove_cvref_t<E>>
+auto enumeration(registry_builder& builder) noexcept {
+  return detail::enum_builder<std::remove_cvref_t<E>>{builder};
+}
 /** 对已登记的 C++ 类型追加模块能力；未登记、重复或已冻结均返回错误。 */
 template <class T> auto extend_type(registry_ref registry = default_registry()) {
   return detail::capability_builder<std::remove_cvref_t<T>>{std::move(registry)};
