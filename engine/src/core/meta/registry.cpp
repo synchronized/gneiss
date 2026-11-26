@@ -22,7 +22,7 @@
 #include <memory>
 #include <mutex>
 #include <new>
-#include <set>
+#include <numeric>
 #include <shared_mutex>
 #include <string>
 #include <string_view>
@@ -43,17 +43,45 @@ struct property_record {
   meta::metadata extensions{};
 };
 
+struct property_index {
+  property_index() : properties(0), names(0) {}
+  std::vector<const property_record*> properties;
+  std::vector<std::size_t> names;
+
+  error build(const std::vector<property_record>& declared, const property_index* base) {
+    properties.reserve(declared.size() + (base ? base->properties.size() : 0));
+    if (base)
+      properties.insert(properties.end(), base->properties.begin(), base->properties.end());
+    for (const auto& property : declared)
+      properties.push_back(&property);
+    std::ranges::sort(properties, {}, &property_record::id);
+    if (std::ranges::adjacent_find(properties, {}, &property_record::id) != properties.end())
+      return error::invalid_argument;
+    names.resize(properties.size());
+    std::iota(names.begin(), names.end(), std::size_t{0});
+    auto name = [&](std::size_t index) { return properties[index]->name.view(); };
+    std::ranges::sort(names, {}, name);
+    return std::ranges::adjacent_find(names, {}, name) == names.end() ? error::success
+                                                                      : error::invalid_argument;
+  }
+  void swap(property_index& other) noexcept {
+    static_assert(noexcept(properties.swap(other.properties)) && noexcept(names.swap(other.names)));
+    properties.swap(other.properties);
+    names.swap(other.names);
+  }
+};
+
 struct type_record {
   // MSVC 调试 STL 在空 vector 上也分配迭代器代理。计数构造允许该分配抛出。
   explicit type_record(const meta::metadata& metadata)
-      : properties(0), property_names(0), extensions(metadata), entries(0) {}
+      : declared_properties(0), extensions(metadata), entries(0) {}
 
   gneiss::guid guid{};
   gneiss::type_id type_id{};
   std::uint32_t schema_version = 0;
   string_name name;
-  std::vector<property_record> properties;
-  std::vector<std::size_t> property_names;
+  std::vector<property_record> declared_properties;
+  property_index index;
   object_ops object{};
   meta::metadata extensions{};
   bool enumeration = false;
@@ -228,6 +256,16 @@ struct type_indexes {
     return error::success;
   }
 };
+struct prepared_type {
+  detail::property_index index;
+  bool ready = false;
+};
+
+struct freeze_plan {
+  explicit freeze_plan(const type_indexes& source) : identities(source) {}
+  type_indexes identities;
+  std::map<type_record*, prepared_type> types;
+};
 } // namespace
 
 bool valid_scalar(const value& input) noexcept { return is_valid_property_value(input); }
@@ -315,20 +353,20 @@ public:
     record->schema_version = desc.schema_version;
     record->name = string_name{desc.name};
     record->object = desc.object;
-    record->properties.reserve(desc.properties.size());
+    record->declared_properties.reserve(desc.properties.size());
     for (const auto& property : desc.properties) {
-      record->properties.push_back({.id = property.id.get(),
-                                    .type_guid = property.type_guid,
-                                    .access = property.access,
-                                    .name = string_name{property.name},
-                                    .accessor = {},
-                                    .declaring_type = desc.guid,
-                                    .declaring_id = desc.type_id,
-                                    .extensions = property.extensions});
+      record->declared_properties.push_back({.id = property.id.get(),
+                                             .type_guid = property.type_guid,
+                                             .access = property.access,
+                                             .name = string_name{property.name},
+                                             .accessor = {},
+                                             .declaring_type = desc.guid,
+                                             .declaring_id = desc.type_id,
+                                             .extensions = property.extensions});
     }
     for (std::size_t i = 0; i < bindings.size(); ++i) {
       const auto& binding = bindings[i];
-      record->properties[i].accessor = binding;
+      record->declared_properties[i].accessor = binding;
     }
     return add_record(std::move(record));
   }
@@ -345,82 +383,11 @@ public:
     if (is_frozen_) {
       return error::success;
     }
-    auto prepared = indexes_;
-    // 在临时表中合并属性；冻结失败时保留原始注册内容，可补注册后重试。
-    std::vector<std::vector<property_record>> inherited;
-    inherited.reserve(types_.size());
-    for (const auto& type : types_) {
-      auto properties = type->properties;
-      auto current = type.get();
-      std::set<gneiss::type_id> chain;
-      while (current->object.base_type) {
-        if (!chain.insert(current->type_id).second || !current->object.upcast)
-          return error::invalid_argument;
-        auto* base = indexes_.find(current->object.base_type).record;
-        if (!base || base->enumeration)
-          return error::not_found;
-        current = base;
-        for (const auto& property : current->properties) {
-          if (std::ranges::any_of(properties, [&](const auto& existing) {
-                return existing.id == property.id || existing.name == property.name;
-              }))
-            return error::invalid_argument;
-          properties.push_back(property);
-        }
-      }
-      inherited.push_back(std::move(properties));
-      for (const auto& property : type->properties) {
-        const auto* access = property.accessor.access;
-        if (!access)
-          continue;
-        if (access->kind() != type_kind::scalar && access->guid != property.type_guid)
-          return error::invalid_argument;
-        auto status = prepared.include({access, nullptr});
-        if (status.failed())
-          return status;
-        status = detail::visit_type_leaves(*access, [&](const type_ops& leaf) {
-          const auto* record = indexes_.find(leaf.id).record;
-          if (leaf.enumeration)
-            return !record || (record->enumeration && record->scalar == leaf.scalar_kind())
-                       ? error::success
-                       : error::invalid_argument;
-          if (leaf.kind() != type_kind::object)
-            return error::success;
-          if (!record)
-            return leaf.representation ? error::success : error::not_found;
-          return !record->enumeration && record->guid == leaf.guid ? error::success
-                                                                   : error::invalid_argument;
-        });
-        if (status.failed())
-          return status;
-      }
-    }
-    // 名称索引使用排序后的槽位；所有分配均在提交冻结状态前完成。
-    std::vector<std::vector<std::size_t>> names;
-    names.reserve(inherited.size());
-    for (auto& properties : inherited) {
-      std::ranges::sort(properties, {}, &property_record::id);
-      std::vector<std::size_t> indices(properties.size());
-      for (std::size_t i = 0; i < indices.size(); ++i)
-        indices[i] = i;
-      std::ranges::sort(indices, [&](std::size_t left, std::size_t right) {
-        return properties[left].name.view() < properties[right].name.view();
-      });
-      names.push_back(std::move(indices));
-    }
-    for (std::size_t i = 0; i < types_.size(); ++i) {
-      types_[i]->properties.swap(inherited[i]);
-      types_[i]->property_names.swap(names[i]);
-    }
-    indexes_.by_id.swap(prepared.by_id);
-    indexes_.by_guid.swap(prepared.by_guid);
-    for (const auto& record : types_) {
-      if (record->type_id) {
-        const auto entry = indexes_.find(record->type_id);
-        record->native = entry.native;
-        record->guid = entry.guid();
-      }
-    }
+    freeze_plan prepared{indexes_};
+    auto status = prepare_freeze(prepared);
+    if (status.failed())
+      return status;
+    commit_freeze(prepared);
     is_frozen_ = true;
     return error::success;
   }
@@ -455,6 +422,82 @@ public:
   }
 
 private:
+  error prepare_freeze(freeze_plan& prepared) const {
+    // 链上的条目已建槽但尚未完成；再次遇到它即为环。完成的基类索引可由多个派生类共享读取。
+    std::vector<decltype(prepared.types)::iterator> chain(0);
+    for (const auto& type : types_) {
+      const detail::property_index* base_index = nullptr;
+      auto* current = type.get();
+      for (;;) {
+        auto [slot, inserted] = prepared.types.try_emplace(current);
+        if (!inserted) {
+          if (!slot->second.ready)
+            return error::invalid_argument;
+          base_index = &slot->second.index;
+          break;
+        }
+        chain.push_back(slot);
+        if (!current->object.base_type)
+          break;
+        if (!current->object.upcast)
+          return error::invalid_argument;
+        current = indexes_.find(current->object.base_type).record;
+        if (!current || current->enumeration)
+          return error::not_found;
+      }
+      while (!chain.empty()) {
+        auto& [record, item] = *chain.back();
+        chain.pop_back();
+        auto status = item.index.build(record->declared_properties, base_index);
+        if (status.failed())
+          return status;
+        item.ready = true;
+        base_index = &item.index;
+      }
+      for (const auto& property : type->declared_properties) {
+        const auto* access = property.accessor.access;
+        if (!access)
+          continue;
+        if (access->kind() != type_kind::scalar && access->guid != property.type_guid)
+          return error::invalid_argument;
+        auto status = prepared.identities.include({access, nullptr});
+        if (status.failed())
+          return status;
+        status = detail::visit_type_leaves(*access, [&](const type_ops& leaf) {
+          const auto* record = indexes_.find(leaf.id).record;
+          if (leaf.enumeration)
+            return !record || (record->enumeration && record->scalar == leaf.scalar_kind())
+                       ? error::success
+                       : error::invalid_argument;
+          if (leaf.kind() != type_kind::object)
+            return error::success;
+          if (!record)
+            return leaf.representation ? error::success : error::not_found;
+          return !record->enumeration && record->guid == leaf.guid ? error::success
+                                                                   : error::invalid_argument;
+        });
+        if (status.failed())
+          return status;
+      }
+    }
+    return error::success;
+  }
+
+  void commit_freeze(freeze_plan& prepared) noexcept {
+    for (auto& [record, item] : prepared.types) {
+      record->index.swap(item.index);
+      if (record->type_id) {
+        const auto entry = prepared.identities.find(record->type_id);
+        record->native = entry.native;
+        record->guid = entry.guid();
+      }
+    }
+    static_assert(noexcept(indexes_.by_id.swap(prepared.identities.by_id)) &&
+                  noexcept(indexes_.by_guid.swap(prepared.identities.by_guid)));
+    indexes_.by_id.swap(prepared.identities.by_id);
+    indexes_.by_guid.swap(prepared.identities.by_guid);
+  }
+
   registry_ref owner() const {
     return std::const_pointer_cast<type_registry_state>(shared_from_this());
   }
@@ -515,11 +558,11 @@ property cap::object_metadata_ops::find_property(const meta::type& description,
     return {};
   if (!description.record_)
     return {};
-  const auto found = std::ranges::lower_bound(description.record_->properties, property.get(), {},
-                                              &property_record::id);
-  if (found == description.record_->properties.end() || found->id != property.get())
+  const auto found = std::ranges::lower_bound(description.record_->index.properties, property.get(),
+                                              {}, &property_record::id);
+  if (found == description.record_->index.properties.end() || (*found)->id != property.get())
     return {};
-  return meta::property{description.registry_, &*found};
+  return meta::property{description.registry_, *found};
 }
 property cap::object_metadata_ops::find_property(const meta::type& description,
                                                  std::string_view name) noexcept {
@@ -528,19 +571,19 @@ property cap::object_metadata_ops::find_property(const meta::type& description,
   if (!description.record_)
     return {};
   const auto found = std::ranges::lower_bound(
-      description.record_->property_names, name, {}, [&](std::size_t index) -> std::string_view {
-        return description.record_->properties[index].name.view();
+      description.record_->index.names, name, {}, [&](std::size_t index) -> std::string_view {
+        return description.record_->index.properties[index]->name.view();
       });
-  if (found == description.record_->property_names.end() ||
-      description.record_->properties[*found].name != name)
+  if (found == description.record_->index.names.end() ||
+      description.record_->index.properties[*found]->name != name)
     return {};
-  return meta::property{description.registry_, &description.record_->properties[*found]};
+  return meta::property{description.registry_, description.record_->index.properties[*found]};
 }
 property_range cap::object_metadata_ops::properties(const meta::type& description) noexcept {
   if (description.kind() != type_kind::object || !description.record_)
     return {};
-  return property_range{description.registry_, description.record_->properties.data(),
-                        description.record_->properties.size()};
+  return property_range{description.registry_, description.record_->index.properties.data(),
+                        description.record_->index.properties.size()};
 }
 bool operator==(const type& left, const type& right) noexcept {
   if (!left || !right)
@@ -628,7 +671,7 @@ bool is_frozen(const registry_ref& state) {
 }
 
 property property_range::iterator::operator*() const noexcept {
-  return property{registry_, records_ + index_};
+  return property{registry_, records_[index_]};
 }
 property_id property::id() const noexcept {
   return record_ ? property_id{record_->id} : property_id{};
@@ -653,7 +696,7 @@ property_capabilities property::capabilities() const noexcept {
 
 namespace gneiss::meta {
 property property_range::operator[](std::size_t index) const noexcept {
-  return property{registry_, records_ + index};
+  return property{registry_, records_[index]};
 }
 }
 

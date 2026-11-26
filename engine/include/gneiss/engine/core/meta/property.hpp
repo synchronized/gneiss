@@ -123,7 +123,7 @@ private:
   registry_ref registry_;
   const detail::property_record* record_{};
 };
-/** 借用冻结属性数组并保活注册表；遍历不分配、不复制属性列表。 */
+/** 借用冻结字段指针索引并保活注册表；遍历不分配、不复制属性列表。 */
 class property_range final {
 public:
   class iterator {
@@ -151,10 +151,11 @@ public:
 
   private:
     friend class property_range;
-    iterator(registry_ref registry, const detail::property_record* records, std::size_t index)
+    iterator(registry_ref registry, const detail::property_record* const* records,
+             std::size_t index)
         : registry_(std::move(registry)), records_(records), index_(index) {}
     registry_ref registry_;
-    const detail::property_record* records_{};
+    const detail::property_record* const* records_{};
     std::size_t index_{};
   };
   property_range() = default;
@@ -167,10 +168,11 @@ public:
 private:
   friend class type_registry_state;
   friend struct cap::object_metadata_ops;
-  property_range(registry_ref registry, const detail::property_record* records, std::size_t size)
+  property_range(registry_ref registry, const detail::property_record* const* records,
+                 std::size_t size)
       : registry_(std::move(registry)), records_(records), size_(size) {}
   registry_ref registry_;
-  const detail::property_record* records_{};
+  const detail::property_record* const* records_{};
   std::size_t size_{};
 };
 }

@@ -167,7 +167,88 @@ bool allocation_rollback(bool formal) {
            m::resolve(*r, id).registered() == formal;
   }
 }
+struct freeze_base : gneiss::meta::object_type<freeze_base> {
+  static constexpr std::string_view type_name = "freeze_base";
+  static constexpr auto type_guid = gneiss::guid::from_bytes({0x72, 4});
+  std::int16_t narrow{};
+};
+struct freeze_child : gneiss::meta::object_type<freeze_child, freeze_base> {
+  static constexpr std::string_view type_name = "child";
+  static constexpr auto type_guid = gneiss::guid::from_bytes({0x72, 3});
+};
+
+bool freeze_allocation_rollback() {
+  namespace e = gneiss;
+  namespace m = e::meta;
+  for (int skip = 0;; ++skip) {
+    m::registry_builder builder;
+    if (m::registration::type<freeze_child>(builder)
+            .name("child")
+            .base<freeze_base>()
+            .commit()
+            .failed() ||
+        m::registration::type<freeze_base>(builder)
+            .name("freeze_base")
+            .property<&freeze_base::narrow>(e::property_id{1}, "narrow")
+            .commit()
+            .failed())
+      return false;
+    m::registry_ref published;
+    bool retried = false;
+    try {
+      allocation_failure fail(skip);
+      auto result = builder.freeze();
+      if (!result)
+        return false;
+      published = std::move(*result);
+    } catch (const std::bad_alloc&) {
+      if (!builder.contains<freeze_child>() || !builder.contains<freeze_base>() ||
+          m::registration::type<other_object>(builder)
+              .name("added_after_failure")
+              .commit()
+              .failed())
+        return false;
+      auto result = builder.freeze();
+      if (!result)
+        return false;
+      published = std::move(*result);
+      retried = true;
+    }
+    const auto fields = m::resolve<freeze_child>(published).capability<m::cap::object>();
+    if (builder || fields.properties().size() != 1 ||
+        fields.find_property("narrow").declaring_type() != m::resolve<freeze_base>(published) ||
+        !m::resolve(published, e::runtime_type_of<std::int16_t>()) ||
+        m::resolve<other_object>(published).registered() != retried)
+      return false;
+    if (!retried)
+      return skip > 0;
+  }
+}
+
 #endif
+
+bool cyclic_bases() {
+  namespace e = gneiss;
+  namespace m = e::meta;
+  m::registry_builder builder;
+  // 低层定义允许由描述提供继承边；构造环时不会访问业务对象。
+  auto a = e::runtime_type_of<reflected_object>();
+  auto b = e::runtime_type_of<other_object>();
+  auto identity = [](void* p) { return p; };
+  if (m::register_type(builder, {.type_id = a,
+                                 .schema_version = 1,
+                                 .name = "a",
+                                 .object = {.base_type = b, .upcast = identity}})
+          .failed() ||
+      m::register_type(builder, {.type_id = b,
+                                 .schema_version = 1,
+                                 .name = "b",
+                                 .object = {.base_type = a, .upcast = identity}})
+          .failed())
+    return false;
+  return builder.freeze().error() == e::error::invalid_argument && builder.contains(a) &&
+         builder.contains(b) && builder.freeze().error() == e::error::invalid_argument;
+}
 
 bool typed_registration() {
   namespace e = gneiss;
@@ -372,9 +453,11 @@ gneiss::meta::registry_ref module_default_registry();
 #endif
 int main() {
 #if defined(_MSC_VER) && defined(_DEBUG) && defined(_DLL)
-  if (!allocation_rollback(false) || !allocation_rollback(true))
+  if (!allocation_rollback(false) || !allocation_rollback(true) || !freeze_allocation_rollback())
     return 35;
 #endif
+  if (!cyclic_bases())
+    return 36;
   if (!identity_indexes())
     return 34;
 #if defined(GNEISS_IDENTITY_TEST_MODULE)

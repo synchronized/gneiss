@@ -3,7 +3,7 @@
 
 # Meta 核心对象与实现设计
 
-本文描述 Gneiss 引擎内部 C++20 反射系统的实现，以 `1bf61bd7` 为基线；注册表一节已更新至 PLAN-133 阶段 B。先按对象说明可调用的 API，再展开注册表、记录和操作表的组成，最后以嵌套属性编辑说明它们怎样协作。下列伪 C++ 声明按职责排列成员，省略部分命名空间、模板约束与修饰符。注释标明所有权与写入条件。
+本文描述 Gneiss 引擎内部 C++20 反射系统的实现，以 `1bf61bd7` 为基线；注册表一节已更新至 PLAN-133 阶段 C。先按对象说明可调用的 API，再展开注册表、记录和操作表的组成，最后以嵌套属性编辑说明它们怎样协作。下列伪 C++ 声明按职责排列成员，省略部分命名空间、模板约束与修饰符。注释标明所有权与写入条件。
 
 ## 1. 对象之间传递什么
 
@@ -339,7 +339,7 @@ class type_registry_state {
 新宿主通过 `registry_builder` 构建并发布表。旧宿主仍可用 `create_registry()` 建表，省略上下文的旧入口使用 `default_registry()`。
 
 1. **登记。** `registration::type<T>(r)` 描述类型、基类和属性，`registration::enumeration<E>(r)` 描述名称和值。字段可登记成员、getter/setter 对、readonly getter 或 writeonly setter。`commit()` 校验后写入；其他模块可以用 `registration::extend_type<T>(r).capability<C>(data).commit()` 为已有类型增加能力。新宿主也可用 `registration::native_type<T>(builder)` 显式加入原生类型，后续可升级为正式记录。
-2. **冻结。** `freeze(r)` 在临时集合里合并基类属性，检查继承链、名称/ID 冲突及关联类型。字段按 ID 排序，另建按名称排序的槽位索引。同时收集每个声明字段直接绑定的原生类型。全部成功后替换字段数组和身份索引；失败保留登记数据，允许补充后重试。新入口 `builder.freeze()` 成功时交出共享句柄并消费写权限。旧入口 `freeze(r)` 仍支持重复调用。
+2. **冻结。** 宿主调用 `builder.freeze()`。准备阶段在临时表中按基类优先建立有效字段索引，并将直接声明的字段类型加入候选身份索引；缺少依赖、继承环、字段 ID 或名称冲突都会返回错误。分配及用户类型回调也在准备阶段执行。发布阶段交换已完成的索引并设置冻结标志。失败后可以补登记并重试；成功后宿主持有共享读句柄。旧入口 `freeze(r)` 仍支持重复调用。
 3. **读取。** `registered_types(r) → result<type_range>` 在冻结前返回 not_ready，成功时遍历所有正式记录（含枚举），顺序未指定。仅原生登记的类型可通过 ID 或自身非空 GUID 查询。空表的身份索引为空；序列化模块显式添加内置标量。按身份查询只读对应索引，模板查询 `resolve<T>(r)` 本身就可取得原生能力。
 
 ### 类型记录与字段记录
@@ -356,14 +356,19 @@ struct property_record {
     metadata extensions;
 };
 
+struct property_index {
+    vector<const property_record*> properties;    // 按字段 ID 排列的声明地址
+    vector<size_t> names;                         // 按字段名排列的 properties 下标
+};
+
 struct type_record {
     gneiss::guid guid;
     gneiss::type_id type_id;
     uint32_t schema_version;
     string_name name;
 
-    vector<property_record> properties;   // 冻结后按字段 ID 排序
-    vector<size_t> property_names;        // 按名称排列的 properties 下标
+    vector<property_record> declared_properties;  // 拥有本层声明，登记后地址稳定
+    property_index index;                         // 有效字段，含继承成员
     object_ops object;
     metadata extensions;                  // 含本注册表的能力绑定及配置
 
@@ -374,7 +379,7 @@ struct type_record {
 };
 ```
 
-按 ID 和按名称查字段最终都得到同一条 `property_record`。继承合并保留声明者身份，因此绑定派生实例时可以调整到正确的基类子对象。
+基类和派生类的字段索引可以指向同一条声明。按 ID 查找直接定位记录指针，按名称查找先定位下标。字段范围和迭代器都保活注册表。绑定派生实例时，访问器沿登记的继承链调整宿主地址，再读写声明者的基类子对象。
 
 `metadata` 保存一组类型键和共享的只读载荷。类型与字段各自拥有一组；查找按键顺序扫描。注册能力先暂存在 builder 内，合并时先检查重复键，再发布完整集合。例如批量增补两个能力，第二项与已有绑定冲突时，第一项也不会写入。
 
