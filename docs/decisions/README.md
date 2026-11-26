@@ -145,3 +145,4 @@ Reference 和实现为准。
 - [ADR-131：宿主会话与业务状态归属](ADR-131-host-business-ownership.md)
 - [ADR-132：Meta 原生值与属性位置](ADR-132-meta-value-and-location.md)
 - [ADR-133：新资产系统的所有权与替换策略](ADR-133-asset-system-replacement.md)
+- [ADR-134：由宿主构建并发布显式 Meta 注册表](ADR-134-meta-registry-publication.md)
