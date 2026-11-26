@@ -96,7 +96,7 @@ struct linked_loader final : asset_loader {
   asset_identity source;
   std::shared_ptr<detail::content_dependency<linked_asset, int>> child;
   explicit linked_loader(asset_identity identity) : asset_loader(identity.uri), source(identity) {}
-  void decode(const std::vector<std::byte>& bytes) override {
+  void decode(const gneiss::meta::registry_ref&, const std::vector<std::byte>& bytes) override {
     value = std::make_shared<linked_asset>(source);
     if (!bytes.empty()) {
       std::string child_uri(reinterpret_cast<const char*>(bytes.data()), bytes.size());
@@ -107,7 +107,7 @@ struct linked_loader final : asset_loader {
     }
     status = error::success;
   }
-  error finish() override {
+  error finish(const gneiss::meta::registry_ref&) override {
     if (child)
       std::const_pointer_cast<linked_asset>(std::static_pointer_cast<const linked_asset>(value))
           ->child = child->resource();
@@ -126,7 +126,7 @@ void dependency_cycles() {
   files.service =
       std::make_shared<gneiss::files::service>(gneiss::files::service_options{.max_requests = 1});
   check(files.mount("asset://", memory).ok());
-  asset_manager assets(test_support::test_files(files));
+  asset_manager assets(test_support::test_files(files), gneiss::meta::default_registry());
   auto& executor = test_support::asset_tasks();
   check(assets.configure(executor).ok());
   check(assets
@@ -181,13 +181,13 @@ void run() {
   gneiss::test_support::fixture_files files;
   check(files.mount("asset://", memory) == gneiss::error::success);
   auto& executor = gneiss::test_support::asset_tasks();
-  asset_manager assets(gneiss::test_support::test_files(files));
+  asset_manager assets(gneiss::test_support::test_files(files), gneiss::meta::default_registry());
   check(assets.register_decoder<scene_description>(&custom_scene) == error::unsupported);
   check(assets.register_decoder<prefab_description>(&custom_prefab) == error::unsupported);
   assets.configure(executor);
   // 普通场景请求共享工作；取消一个观察者不影响另一个。内容快照独立保活依赖。
   {
-    asset_manager independent(test_support::test_files(files));
+    asset_manager independent(test_support::test_files(files), gneiss::meta::default_registry());
     check(independent.configure(executor).ok());
     auto first = independent.load<gneiss::scene>("asset://main.scene");
     auto second = independent.load<gneiss::scene>("asset://main.scene");

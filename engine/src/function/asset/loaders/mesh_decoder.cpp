@@ -6,8 +6,9 @@
 #include <gneiss/engine/resource/mesh/mesh_binary.hpp>
 #include <gneiss/engine/resource/mesh/mesh_description.hpp>
 namespace gneiss::detail {
-[[nodiscard]] result<mesh_data, asset_diagnostic> parse_mesh(const std::vector<std::byte>& bytes) {
-  auto decoded = asset_file::deserialize<mesh_description>(bytes);
+[[nodiscard]] result<mesh_data, asset_diagnostic>
+parse_mesh(const serialization::read_context& context, const std::vector<std::byte>& bytes) {
+  auto decoded = asset_file::deserialize<mesh_description>(context, bytes);
   if (!decoded) {
     auto diagnostic = std::move(decoded).error();
     return asset_diagnostic{diagnostic.error, diagnostic.byte_offset, std::move(diagnostic.path),

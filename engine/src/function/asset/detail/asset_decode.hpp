@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #pragma once
+#include <gneiss/engine/core/serialization/context.hpp>
 
 #include <gneiss/engine/core/base/result.hpp>
 #include <gneiss/engine/function/asset/asset_loading.hpp>
@@ -40,7 +41,8 @@ struct decoded_asset {
 
 /** 纯内存网格解码；失败返回诊断，不读取文件或创建渲染资源。 */
 [[nodiscard]] result<decoded_asset, asset_diagnostic>
-decode_mesh_asset(std::string_view uri, const std::vector<std::byte>& bytes);
+decode_mesh_asset(const serialization::read_context& context, std::string_view uri,
+                  const std::vector<std::byte>& bytes);
 /** 描述已解析，负载已读取；按 profile 选择纹理内容，失败返回诊断。 */
 [[nodiscard]] result<decoded_asset, asset_diagnostic>
 decode_texture_asset(std::string_view uri, const texture_description& description,

@@ -376,10 +376,12 @@ Meta 内部递归与 codec 回调仍保留显式上下文；注册表机制测�
 可选回调签名为 `error(meta::registry_builder&)`，在内置类型登记后同步执行。每次调用构建一张新表，
 失败时只丢弃本次构建。资产导入与 cook 将该句柄传入文件写出与纹理设置读取；每个读写上下文只在本次操作内复用。
 
-`engine/function/meta_registration.hpp` 的 `gneiss::initialize_meta(callback = nullptr)` 在启动阶段
-串行登记内置 World 属性、资源 codec、项目类型，再冻结。callback 不带参数，
-可直接使用默认 builder。需要自定义类型的宿主在首次 `application::create` 前调用带 callback 的入口；
-application 自动调用无参入口，重复无参调用返回首次结果。独立工具应显式完成初始化。
+`app::application::create(config, registry)` 接收冻结表，空句柄或尚未发布返回 `invalid_argument`。
+应用保活表至关闭，首次 step/run 装配的资产管理器及在途加载任务使用这张表。调用者可在 create 成功后释放自己的句柄。
+
+旧宿主入口 `gneiss::initialize_meta(callback)` 返回 `result<meta::registry_ref>`。它先登记内置类型和资源，
+再同步执行无参项目回调并冻结默认表。Runtime 和 Editor 将成功返回的句柄传入应用；
+`application::create(config)` 仍为使用旧启动方式的调用方取得同一张表。
 初始化期间不得并行修改或手动冻结默认表，callback 不得重入初始化函数。
 
 首次注册返回预期错误会保留失败结果，表不冻结；后续无参调用返回原错误。

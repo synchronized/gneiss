@@ -114,7 +114,8 @@ int main() {
   if (files.mount("asset://", backend) != gneiss::error::success)
     return 3;
   auto& executor = gneiss::test_support::asset_tasks();
-  gneiss::asset_manager assets(gneiss::test_support::test_files(files));
+  gneiss::asset_manager assets(gneiss::test_support::test_files(files),
+                               gneiss::meta::default_registry());
   assets.configure(executor);
   backend->first = valid;
   backend->second = valid;
@@ -249,7 +250,8 @@ int main() {
               .error() != error::unsupported)
     return 27;
   backend->first = backend->second = valid;
-  asset_manager asynchronous(gneiss::test_support::test_files(files));
+  asset_manager asynchronous(gneiss::test_support::test_files(files),
+                             gneiss::meta::default_registry());
   asynchronous.configure(executor);
   asset_request<gneiss::input::action_map> request;
   if (gneiss::test_support::assign_value(
@@ -295,7 +297,7 @@ int main() {
   if (status != error::invalid_argument || shared != previous)
     return 25;
   backend->first = backend->second = invalid_scale;
-  asset_manager custom(gneiss::test_support::test_files(files));
+  asset_manager custom(gneiss::test_support::test_files(files), gneiss::meta::default_registry());
   custom.configure(executor);
   const auto override_decode = +[](std::span<const std::byte>)
       -> result<gneiss::input::action_map_description, serialization::diagnostic> {
@@ -322,7 +324,8 @@ int main() {
     output.actions = {{.name = "bad", .bindings = {{.physical_key = 4, .scale = 0}}}};
     return output;
   };
-  asset_manager invalid_custom(gneiss::test_support::test_files(files));
+  asset_manager invalid_custom(gneiss::test_support::test_files(files),
+                               gneiss::meta::default_registry());
   invalid_custom.configure(executor);
   if (invalid_custom.register_decoder<gneiss::input::action_map_description>(invalid_decode)
           .failed() ||

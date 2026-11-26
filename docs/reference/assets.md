@@ -306,7 +306,8 @@ asset_manager 的 load 请求通过 files::service 读取有界字节；每阶�
 asset-decode 任务。等待文件期间不轮询 CPU 任务，不使用同步文件适配。
 普通类型解码器只消费字节。宿主先分发文件完成，再由 advance 推进解码结果登记。
 
-asset_manager 仅接受 shared_ptr<files::service>。`find<T>` 只查询已完成缓存，
+`asset_manager(files, registry)` 接收文件服务和宿主的冻结表，空文件服务、空表或未发布表抛出 `std::invalid_argument`。
+每个在途请求保活元数据，解码器选择、工作线程解码与依赖就绪后的引用绑定均使用所属管理器的表。`find<T>` 只查询已完成缓存，
 未命中返回 not_found；`load<T>` 返回请求，不阻塞等待文件或解码。
 `register_decoder<T>(function)` 可直接登记
 `result<T, serialization::diagnostic>(span<const byte>)` 函数，无需类型继承或反射身份。
@@ -317,9 +318,8 @@ asset_manager 仅接受 shared_ptr<files::service>。`find<T>` 只查询已完�
 成功才进入缓存，失败保留既有缓存资源。`asset_request::take()` 返回的失败结果携带 codec 的路径、消息和字节位置。
 
 首次有效加载进入解码器选择后冻结显式注册，后续反射适配不改变 codec 选择。
-管理器使用进程共享的 Meta Registry，宿主须先完成
-[默认注册表初始化](reflection.md#默认注册表与启动)。内置类型包含 World 属性以及材质、Scene、Prefab codec 和 ActionMap codec。
-构造时要求默认 Registry 已冻结，未冻结时抛出 invalid_argument。
+反射解码器从宿主表查询类型与 codec。使用 `create_engine_registry` 的宿主会得到内置材质、Scene、Prefab 和 ActionMap 的登记。
+发布过程见[注册表与启动](reflection.md#默认注册表与启动)。
 普通加载不传递字节额度，按注入文件服务的 max_file_bytes 读取。
 Scene / Prefab、ActionMap 等格式自己的长度校验仍在 codec 中执行，不再通过类型 traits 限制读取。
 

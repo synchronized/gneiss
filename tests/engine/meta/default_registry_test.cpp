@@ -81,7 +81,9 @@ int main(int argc, char** argv) {
       return 99;
     }
     const auto expected = e::error::unsupported;
-    if (e::initialize_meta(fail_registration) != expected || e::initialize_meta() != expected ||
+    const auto failed = e::initialize_meta(fail_registration);
+    const auto retry = e::initialize_meta();
+    if (failed || retry || failed.error() != expected || retry.error() != expected ||
         m::is_frozen())
       return 2;
     return 0;
@@ -111,9 +113,11 @@ int main(int argc, char** argv) {
       first_view->member("velocity") || !second_view->member("velocity") ||
       second_view->member("speed"))
     return 14;
-  if (e::initialize_meta(register_project).failed() || calls != 1 || !m::is_frozen() ||
-      e::initialize_meta().failed() ||
-      e::initialize_meta(register_project) != e::error::invalid_state || calls != 1)
+  const auto published = e::initialize_meta(register_project);
+  const auto repeated = e::initialize_meta();
+  const auto late = e::initialize_meta(register_project);
+  if (!published || !repeated || *published != initial || *repeated != initial ||
+      !m::is_frozen(*published) || late || late.error() != e::error::invalid_state || calls != 1)
     return 3;
   auto again = m::default_registry();
   if (!again || again != initial || !m::resolve<sample>().registered() ||

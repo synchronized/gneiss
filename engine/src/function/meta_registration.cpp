@@ -19,24 +19,26 @@ create_engine_registry(error (*register_project)(meta::registry_builder&)) {
     return status;
   return builder.freeze();
 }
-error initialize_meta(meta_registration_callback callback) {
+result<meta::registry_ref> initialize_meta(meta_registration_callback callback) {
   static std::mutex mutex;
   static bool attempted = false;
-  static error status = error::not_ready;
+  static result<meta::registry_ref> published = error::not_ready;
   const std::scoped_lock lock(mutex);
   if (attempted)
-    return callback ? error::invalid_state : status;
+    return callback ? result<meta::registry_ref>{error::invalid_state} : published;
   attempted = true;
   // 预期失败保留终态；意外异常向执行边界传播，不允许后续调用误报成功。
-  status = error::internal;
+  published = error::internal;
 
-  status = gneiss::serialization::register_builtin_types();
+  auto registry = meta::default_registry();
+  auto status = serialization::register_builtin_types(registry);
   if (status.ok())
     status = register_builtin_resource_types();
   if (status.ok() && callback)
     status = callback();
   if (status.ok())
-    status = meta::freeze();
-  return status;
+    status = meta::freeze(registry);
+  published = status.failed() ? result<meta::registry_ref>{status} : std::move(registry);
+  return published;
 }
 }

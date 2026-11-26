@@ -12,8 +12,9 @@ struct action_map_loader final : asset_loader {
     return std::shared_ptr<const gneiss::input::action_map>(
         new gneiss::input::action_map(source, {}));
   }
-  void decode(const std::vector<std::byte>& bytes) override {
-    auto decoded = decoder->decode(bytes);
+  void decode(const gneiss::meta::registry_ref& registry,
+              const std::vector<std::byte>& bytes) override {
+    auto decoded = decoder->decode(serialization::read_context{registry}, bytes);
     status = decoded ? error::success : decoded.error().error;
     if (decoded) {
       auto content = std::static_pointer_cast<const gneiss::input::action_map_description>(

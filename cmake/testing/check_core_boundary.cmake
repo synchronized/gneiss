@@ -26,7 +26,9 @@ foreach(source IN LISTS sources)
   # 契约 include 与私有 include 使用同一逻辑前缀参与边界判断。
   string(REGEX REPLACE "gneiss/engine/(core|resource|function|platform)/" [=[engine/\1/]=] content "${content}")
   string(REGEX REPLACE [=[([<"])(core|resource|function|platform)/]=] [=[\1engine/\2/]=] content "${content}")
+  # 迁移期由旧引擎启动入口发布原表；业务消费者只接收已发布句柄。
   if(NOT source MATCHES "/engine/core/(meta|serialization)/" AND
+      NOT source STREQUAL "/engine/function/meta_registration.cpp" AND
       content MATCHES "(^|[^A-Za-z0-9_])default_registry[ \t\r\n]*[(]")
     message(FATAL_ERROR "Meta/Serialization 基础设施外部不能直接取得默认表；需要注册信息时传入宿主的冻结表：${source_file}")
   endif()

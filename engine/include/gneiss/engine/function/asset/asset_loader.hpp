@@ -3,6 +3,7 @@
 #pragma once
 #include <functional>
 #include <gneiss/engine/core/base/type_id.hpp>
+#include <gneiss/engine/core/meta/registry_fwd.hpp>
 #include <gneiss/engine/core/serialization/diagnostic.hpp>
 #include <gneiss/engine/function/asset/asset_loading.hpp>
 #include <gneiss/engine/resource/asset_diagnostic.hpp>
@@ -37,10 +38,11 @@ struct asset_loader {
   virtual ~asset_loader() = default;
   /** 所属线程创建未就绪身份；通用自定义 Loader 可选择不支持提前引用。 */
   virtual std::shared_ptr<const asset_object> reserve() { return {}; }
-  virtual void decode(const std::vector<std::byte>& bytes) = 0;
+  /** 工作线程使用请求持有的宿主表解码。 */
+  virtual void decode(const meta::registry_ref& registry, const std::vector<std::byte>& bytes) = 0;
   std::vector<std::shared_ptr<asset_dependency>> dependencies;
   /** 全部声明依赖就绪后装配；不提交请求或推进服务。 */
-  virtual error finish() { return error::success; }
+  virtual error finish(const meta::registry_ref&) { return error::success; }
   /** 所属线程采用成功结果；只有仍持有记录更新权的操作才会调用。 */
   virtual void adopt(const std::shared_ptr<const void>&) {}
   std::size_t input_bytes{};

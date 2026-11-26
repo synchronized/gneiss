@@ -730,7 +730,8 @@ int main() try {
   if (file_system.mount("asset://scenes/", std::make_shared<memory_file_system>(std::string(
                                                valid_scene))) != gneiss::error::success)
     return 6;
-  gneiss::asset_manager assets(gneiss::test_support::test_files(file_system));
+  gneiss::asset_manager assets(gneiss::test_support::test_files(file_system),
+                               gneiss::meta::default_registry());
   gneiss::asset_ref<const gneiss::scene_description> loaded;
   if (gneiss::test_support::load_scene_snapshot(assets, "asset://scenes/main.scene.json", loaded)
           .failed() ||

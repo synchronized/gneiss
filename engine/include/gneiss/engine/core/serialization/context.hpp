@@ -59,6 +59,8 @@ class read_context final : public detail::context_base {
 public:
   using context_base::context_base;
   read_context() = default;
+  read_context(meta::registry_ref registry, reference_resolver& references) noexcept
+      : context_base(std::move(registry)), references_(&references) {}
   explicit read_context(reference_resolver& references) noexcept : references_(&references) {}
   [[nodiscard]] reference_resolver* references() const noexcept { return references_; }
 };

@@ -165,7 +165,8 @@ void mesh_data_lifetime() {
       R"({"format":"gneiss.mesh","version":3,"topology":"triangle_list","vertices":[[0,0,0],[1,0,0],[0,1,0]],"uvs":[[0,0],[1,0],[0,1]],"normals":[[0,0,1],[0,0,1],[0,0,1]]})";
   source->text("mesh", text);
   // 这是 CPU 数据移动与渲染快照生命周期测试，直接解码，不构造资产加载批次。
-  auto decoded = gneiss::detail::parse_mesh(source->files.at("mesh"));
+  auto decoded =
+      gneiss::detail::parse_mesh(gneiss::serialization::read_context{}, source->files.at("mesh"));
   check(bool(decoded));
   const auto* vertices = decoded->vertices.data();
   auto mesh = std::make_shared<const mesh_data>(std::move(*decoded));
@@ -207,7 +208,8 @@ void independent_resource_identity() {
   check(files.mount("asset://", std::make_shared<memory_files>()) == gneiss::error::success);
   gneiss::render::service resources;
   gneiss::detail::asset_construction resources_factory{resources};
-  gneiss::asset_manager asset_owner(gneiss::test_support::test_files(files));
+  gneiss::asset_manager asset_owner(gneiss::test_support::test_files(files),
+                                    gneiss::meta::default_registry());
   [[maybe_unused]] auto& cache = asset_owner;
   auto& loader = asset_owner;
   if (loader.attach_render(resources).failed())
@@ -221,7 +223,8 @@ void independent_resource_identity() {
                                          b) == gneiss::error::success);
   gneiss::test_support::fixture_files different;
   check(different.mount("asset://", std::make_shared<memory_files>()) == gneiss::error::success);
-  asset_manager isolated_owner(gneiss::test_support::test_files(different));
+  asset_manager isolated_owner(gneiss::test_support::test_files(different),
+                               gneiss::meta::default_registry());
   auto& isolated = isolated_owner;
   if (isolated.attach_render(resources).failed())
     throw std::runtime_error("资源管理器渲染绑定失败");
@@ -262,7 +265,8 @@ void reserved_material_lifetime() {
   check(files.mount("asset://", source) == gneiss::error::success);
   gneiss::render::service resources;
   gneiss::detail::asset_construction resources_factory{resources};
-  gneiss::asset_manager asset_owner(gneiss::test_support::test_files(files));
+  gneiss::asset_manager asset_owner(gneiss::test_support::test_files(files),
+                                    gneiss::meta::default_registry());
   [[maybe_unused]] auto& cache = asset_owner;
   auto& loader = asset_owner;
   if (loader.attach_render(resources).failed())
@@ -309,7 +313,7 @@ void cpu_loading(gneiss::tasks::execution_mode mode) {
   }
   gneiss::render::service resources;
   gneiss::detail::asset_construction resources_factory{resources};
-  asset_manager manager(gneiss::test_support::test_files(files));
+  asset_manager manager(gneiss::test_support::test_files(files), gneiss::meta::default_registry());
   auto& loader = manager;
   if (loader.attach_render(resources).failed())
     throw std::runtime_error("资源管理器渲染绑定失败");
@@ -496,7 +500,7 @@ void independent_loads(gneiss::tasks::execution_mode mode) {
   check(files.mount("asset://", source).ok());
   // Asset Manager 的关闭回收仍借用 Render，须先销毁管理器。
   gneiss::render::service render;
-  asset_manager manager(test_support::test_files(files));
+  asset_manager manager(test_support::test_files(files), gneiss::meta::default_registry());
   auto& service = manager;
   // 配置与 Render 绑定顺序不影响加载，且两者都不能在停止后重新装配。
   if (mode == gneiss::tasks::execution_mode::cooperative) {

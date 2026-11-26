@@ -70,7 +70,9 @@ inline error decode_fixture(const gneiss::test_support::fixture_files& files,
   std::string payload_uri;
   texture_description parsed;
   if (source.type == render_resource_kind::texture) {
-    status = assign_decoded(detail::parse_texture(description), parsed, diagnostic);
+    status =
+        assign_decoded(detail::parse_texture(gneiss::serialization::read_context{}, description),
+                       parsed, diagnostic);
     if (status.failed())
       return status;
     payload_uri = parsed.uri;
@@ -85,8 +87,9 @@ inline error decode_fixture(const gneiss::test_support::fixture_files& files,
     status = gneiss::test_support::assign_decoded(
         decode_texture_asset(source.uri, parsed, payload, profile), output, diagnostic);
   else if (source.type == render_resource_kind::mesh)
-    status = gneiss::test_support::assign_decoded(decode_mesh_asset(source.uri, description),
-                                                  output, diagnostic);
+    status = gneiss::test_support::assign_decoded(
+        decode_mesh_asset(gneiss::serialization::read_context{}, source.uri, description), output,
+        diagnostic);
   else
     return error::invalid_argument;
   if (status.failed())

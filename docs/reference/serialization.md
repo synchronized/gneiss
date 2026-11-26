@@ -44,7 +44,7 @@ auto status = ser::write(write, description, output_writer);
 ```
 
 编码和 capture_value 只接受 write_context；解码、apply_value 和 restore_value 只接受 read_context。
-两个方向不能互换；只有 read_context 可借用 reference_resolver，编码不持有解析器。
+两个方向不能互换；只有 read_context 可借用 reference_resolver。用 `read_context{registry, resolver}` 可指定冻结表和引用解析器；解析器须覆盖整个解码调用。
 无 context 的类型模板使用默认注册表；视图重载使用视图绑定的注册表。
 显式 context 与视图必须绑定同一注册表，否则返回 invalid_argument，不修改读取目标。
 显式空注册表返回 invalid_handle，不回退默认表；context 不自动注册或冻结类型。

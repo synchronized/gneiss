@@ -5,6 +5,7 @@
 #define GNEISS_APP_APPLICATION_HPP_
 
 #include <gneiss/engine/core/base/result.hpp>
+#include <gneiss/engine/core/meta/registry_fwd.hpp>
 #include <gneiss/engine/export.hpp>
 
 #include <gneiss/engine/function/application/configuration.hpp>
@@ -94,6 +95,9 @@ public:
    * 创建、运行及最后释放均限所属线程，不创建对外句柄。 */
   [[nodiscard]] static GNEISS_ENGINE_API gneiss::result<std::shared_ptr<application>>
   create(const configuration& config);
+  /** 保活宿主发布的表供本应用及其异步资产请求使用；空或未发布时返回 invalid_argument。 */
+  [[nodiscard]] static GNEISS_ENGINE_API result<std::shared_ptr<application>>
+  create(const configuration& config, meta::registry_ref registry);
   GNEISS_ENGINE_API ~application() noexcept;
 
   application(const application&) = delete;
@@ -121,7 +125,7 @@ public:
 
 private:
   [[nodiscard]] GNEISS_ENGINE_API gneiss::error advance_resource_io();
-  explicit GNEISS_ENGINE_API application(const app::configuration& config);
+  GNEISS_ENGINE_API application(const app::configuration& config, meta::registry_ref registry);
   [[nodiscard]] GNEISS_ENGINE_API gneiss::error initialize(std::weak_ptr<application> self);
   [[nodiscard]] GNEISS_ENGINE_API std::uint64_t now_ns() const;
   [[nodiscard]] GNEISS_ENGINE_API gneiss::error poll_events(bool& out_should_close);

@@ -92,7 +92,7 @@ void unified_resource_index() {
   check(files.mount("asset://", source) == error::success);
   gneiss::render::service resources;
   gneiss::detail::asset_construction resources_factory{resources};
-  asset_manager assets(gneiss::test_support::test_files(files));
+  asset_manager assets(gneiss::test_support::test_files(files), gneiss::meta::default_registry());
   auto& render = assets;
   if (render.attach_render(resources).failed())
     throw std::runtime_error("资源管理器渲染绑定失败");
@@ -138,9 +138,11 @@ void run() {
   gneiss::render::service resources;
   gneiss::detail::asset_construction resources_factory{resources};
   auto& executor = gneiss::test_support::render_tasks();
-  gneiss::asset_manager active_assets(gneiss::test_support::test_files(vfs));
+  gneiss::asset_manager active_assets(gneiss::test_support::test_files(vfs),
+                                      gneiss::meta::default_registry());
   active_assets.configure(executor);
-  gneiss::asset_manager candidate_assets(gneiss::test_support::test_files(vfs));
+  gneiss::asset_manager candidate_assets(gneiss::test_support::test_files(vfs),
+                                         gneiss::meta::default_registry());
   auto& active_render = active_assets;
   if (active_render.attach_render(resources).failed())
     throw std::runtime_error("资源管理器渲染绑定失败");
@@ -173,7 +175,8 @@ void run() {
     check(!active_render.owns(invalid));
     gneiss::render::service foreign_resources;
 
-    gneiss::asset_manager foreign_owner(gneiss::test_support::test_files(vfs));
+    gneiss::asset_manager foreign_owner(gneiss::test_support::test_files(vfs),
+                                        gneiss::meta::default_registry());
     auto& foreign_assets = foreign_owner;
     if (foreign_assets.attach_render(foreign_resources).failed())
       throw std::runtime_error("资源管理器渲染绑定失败");

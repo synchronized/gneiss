@@ -2872,7 +2872,8 @@ void advance_close_confirmation(editor_state& state) {
   }
 }
 
-int run_editor(int argc, char** argv, bool select_project, bool& reopen) {
+int run_editor(int argc, char** argv, bool select_project, bool& reopen,
+               const gneiss::meta::registry_ref& registry) {
   gneiss::host::console_log_buffer local_logs;
   gneiss::logging::service logs;
   logs.attach(gneiss::logging::create_console_sink());
@@ -2888,7 +2889,7 @@ int run_editor(int argc, char** argv, bool select_project, bool& reopen) {
     options.project.clear();
   gneiss::host::editor_project project;
   if (options.project.empty()) {
-    const auto operation = gneiss::host::run_project_manager(options.smoke, project);
+    const auto operation = gneiss::host::run_project_manager(options.smoke, project, registry);
     if (operation == gneiss::error::not_ready) {
       log.info("Editor 已正常退出");
       logs.flush();
@@ -2940,7 +2941,7 @@ int run_editor(int argc, char** argv, bool select_project, bool& reopen) {
   desc.asset_root = asset_root_text;
   desc.writable_assets = true;
 
-  auto created = gneiss::app::application::create(desc);
+  auto created = gneiss::app::application::create(desc, registry);
   auto operation = created ? gneiss::error{gneiss::error::success} : created.error();
   if (operation != gneiss::error::success) {
     report_startup_failure("Editor Application 创建", operation, path_utf8(project.project_root));
@@ -3143,12 +3144,13 @@ int run_editor(int argc, char** argv, bool select_project, bool& reopen) {
 
 namespace gneiss::host {
 
-int run_editor_application(int argc, char** argv) noexcept {
+int run_editor_application(int argc, char** argv,
+                           const gneiss::meta::registry_ref& registry) noexcept {
   try {
     bool select_project = false;
     for (;;) {
       bool reopen = false;
-      const auto result = run_editor(argc, argv, select_project, reopen);
+      const auto result = run_editor(argc, argv, select_project, reopen, registry);
       if (result != 0 || !reopen)
         return result;
       // 上一个会话与服务已全部析构，再创建项目选择窗口。

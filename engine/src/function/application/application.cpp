@@ -46,6 +46,9 @@
 #include <vector>
 
 namespace {
+bool has_valid_window_size(const gneiss::app::configuration& config) noexcept {
+  return !config.enable_window || (config.window.width != 0U && config.window.height != 0U);
+}
 void log_error(std::string_view category, gneiss::error result, std::string_view source,
                std::string_view message) {
   gneiss::logging::logger{"application"}.write({.severity = gneiss::logging::level::error,
@@ -286,15 +289,17 @@ private:
 
 namespace gneiss::app {
 struct application::storage {
-  explicit storage(const app::configuration& config)
-      : config_(config), window_title_(config.window.title), asset_root_(config.asset_root),
-        user_root_(config.user_root), owner_thread_(std::this_thread::get_id()) {
+  storage(const app::configuration& config, meta::registry_ref registry)
+      : config_(config), registry_(std::move(registry)), window_title_(config.window.title),
+        asset_root_(config.asset_root), user_root_(config.user_root),
+        owner_thread_(std::this_thread::get_id()) {
     config_.window.title = window_title_;
     config_.asset_root = asset_root_;
     config_.user_root = user_root_;
   }
   std::shared_ptr<gneiss::wakeup_signal> loop_wakeup_;
   app::configuration config_;
+  meta::registry_ref registry_;
   // Application 跨帧保存配置；后端或完成回调不能借用调用方的临时字符串。
   std::string window_title_;
   std::string asset_root_;
@@ -389,22 +394,26 @@ private:
 } // namespace
 
 gneiss::result<std::shared_ptr<application>> application::create(const configuration& config) {
-  if (config.enable_window && (config.window.width == 0U || config.window.height == 0U)) {
-    return gneiss::error::invalid_argument;
-  }
-  {
-    const auto meta_status = gneiss::initialize_meta();
-    if (meta_status.failed())
-      return meta_status;
-    auto instance = std::shared_ptr<application>(new application(config));
-    instance->storage_->self_ = instance;
-    instance->storage_->accepts_requests_.store(true, std::memory_order_release);
-    return instance;
-  }
+  if (!has_valid_window_size(config))
+    return error::invalid_argument;
+  auto registry = initialize_meta();
+  if (!registry)
+    return registry.error();
+  return create(config, *registry);
 }
 
-application::application(const app::configuration& config)
-    : storage_(std::make_unique<storage>(config)) {}
+gneiss::result<std::shared_ptr<application>> application::create(const configuration& config,
+                                                                 meta::registry_ref registry) {
+  if (!registry || !meta::is_frozen(registry) || !has_valid_window_size(config))
+    return error::invalid_argument;
+  auto instance = std::shared_ptr<application>(new application(config, std::move(registry)));
+  instance->storage_->self_ = instance;
+  instance->storage_->accepts_requests_.store(true, std::memory_order_release);
+  return instance;
+}
+
+application::application(const app::configuration& config, meta::registry_ref registry)
+    : storage_(std::make_unique<storage>(config, std::move(registry))) {}
 
 application::~application() noexcept { static_cast<void>(shutdown()); }
 
@@ -556,7 +565,8 @@ gneiss::error application::initialize(std::weak_ptr<application> self) {
     }
     storage_->render_service_->set_completion_wakeup(storage_->loop_wakeup_);
   }
-  storage_->asset_manager_ = std::make_unique<gneiss::asset_manager>(storage_->files_);
+  storage_->asset_manager_ =
+      std::make_unique<gneiss::asset_manager>(storage_->files_, storage_->registry_);
   if (storage_->asset_manager_->attach_render(*storage_->render_service_).failed())
     return gneiss::error::invalid_state;
 

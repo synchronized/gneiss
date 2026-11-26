@@ -7,12 +7,15 @@
 #include <fstream>
 #include <future>
 #include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/engine/core/meta/registration.hpp>
 #include <gneiss/engine/core/tasks/scheduler.hpp>
 #include <gneiss/engine/function/application/application.hpp>
 #include <gneiss/engine/function/asset/asset_manager.hpp>
 #include <gneiss/engine/function/input/service.hpp>
+#include <gneiss/engine/function/meta_registration.hpp>
 #include <gneiss/engine/resource/environment.hpp>
 #include <gneiss/engine/resource/input/action_map.hpp>
+#include <gneiss/engine/resource/scene.hpp>
 #ifdef GNEISS_TEST_NATIVE_WINDOW
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -97,6 +100,107 @@ void close_pending_window(const char* assets) {
   check(stats.waiting == 0 && stats.running == 0 && stats.retained == 0, "no remaining tasks");
 }
 #endif
+#if GNEISS_TEST_TASK_THREADS || defined(__EMSCRIPTEN__)
+// 同一资产在不同宿主登记不同字段，场景引用要求收集后再次绑定。
+struct project_asset final : gneiss::asset_object {
+  static constexpr auto type_name = "test.project_asset";
+  static constexpr auto type_guid = gneiss::guid::from_bytes({0xb1, 0x33});
+  project_asset() : asset_object(gneiss::runtime_type_of<project_asset>()) {}
+  project_asset(project_asset&& other) noexcept : project_asset() {
+    number = other.number;
+    scene = std::move(other.scene);
+  }
+  int number{};
+  gneiss::ref<const gneiss::scene> scene;
+};
+template <bool First>
+gneiss::error register_project_asset(gneiss::meta::registry_builder& builder) {
+  return gneiss::meta::registration::type<project_asset>(builder)
+      .property<&project_asset::number>(gneiss::property_id{1}, First ? "left" : "right")
+      .property<&project_asset::scene>(gneiss::property_id{2}, "scene")
+      .commit();
+}
+
+void check_application_registries(const gneiss::app::configuration& config,
+                                  gneiss::tasks::scheduler& scheduler,
+                                  const std::filesystem::path& root) {
+  using namespace gneiss;
+  const auto was_frozen = meta::is_frozen();
+  check(app::application::create(config, {}).failed() &&
+            app::application::create(config, meta::create_registry()).failed(),
+        "reject unpublished registry");
+  std::ofstream(root / "project.json")
+      << R"({"left":11,"right":29,"scene":{"$asset":"asset://host.scene.json"}})";
+  std::array<std::shared_ptr<app::application>, 2> apps;
+  std::array<asset_request<project_asset>, 2> requests;
+  std::array<asset_request<scene>, 2> scenes;
+  for (std::size_t i = 0; i < apps.size(); ++i) {
+    auto registry = create_engine_registry(i == 0 ? register_project_asset<true>
+                                                  : register_project_asset<false>);
+    check(registry.ok(), "publish host registry");
+    if (i == 0) {
+      const serialization::write_context context{*registry};
+      scene_description source;
+      source.uuid = guid::generate();
+      auto& instance = source.objects.emplace_back();
+      instance.uuid = guid::generate();
+      instance.prefab.emplace().uri = "asset://host.prefab.json";
+      prefab_description prefab;
+      prefab.uuid = guid::generate();
+      prefab.root_uuid = guid::generate();
+      auto& node = prefab.objects.emplace_back();
+      node.uuid = prefab.root_uuid;
+      node.components.set(camera_description{{1.0F, 0.1F, 100.0F}});
+      auto scene_file = asset_file::serialize(context, source);
+      auto prefab_file = asset_file::serialize(context, prefab);
+      check(scene_file && prefab_file, "serialize scene fixtures");
+      std::ofstream(root / "host.scene.json") << *scene_file;
+      std::ofstream(root / "host.prefab.json") << *prefab_file;
+    }
+    auto created = app::application::create(config, *registry);
+    check(created.ok(), "create isolated application");
+    apps[i] = std::move(*created);
+  }
+  // 调用者句柄已释放；两个应用各自在首次 step 启动服务。
+  for (std::size_t i = 0; i < apps.size(); ++i) {
+    check(apps[i]->step().ok(), "start isolated application");
+    auto request = apps[i]->assets().load<project_asset>("asset://project.json");
+    check(request.ok(), "select host decoder");
+    requests[i] = std::move(*request);
+    auto scene_request = apps[i]->assets().load<scene>("asset://host.scene.json");
+    check(scene_request.ok(), "load scene with prefab");
+    scenes[i] = std::move(*scene_request);
+  }
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  while (requests[0].status() == error::not_ready || requests[1].status() == error::not_ready ||
+         scenes[0].status() == error::not_ready || scenes[1].status() == error::not_ready) {
+    if (scheduler.mode() == tasks::execution_mode::cooperative)
+      check(scheduler.run_ready().status == tasks::drive_status::success,
+            "drive isolated requests");
+    for (const auto& app : apps)
+      check(app->step().ok(), "advance isolated requests");
+    check(std::chrono::steady_clock::now() < deadline, "isolated requests timeout");
+    std::this_thread::yield();
+  }
+  for (std::size_t i = 0; i < apps.size(); ++i) {
+    auto result = requests[i].take();
+    check(result && (*result)->number == (i == 0 ? 11 : 29) && (*result)->scene &&
+              (*result)->scene->source().uri == "asset://host.scene.json",
+          "host field and reference");
+    auto loaded = scenes[i].take();
+    check(loaded && *loaded == (*result)->scene && (*loaded)->content(), "scene identity");
+    auto& prefabs = (*loaded)->content()->prefabs;
+    auto dependency = prefabs.find("asset://host.prefab.json");
+    check(dependency != prefabs.end() && dependency->second.description &&
+              dependency->second.description->objects.size() == 1 &&
+              dependency->second.description->objects[0].components.get<camera_description>(),
+          "nested prefab retains registered component");
+    apps[i]->request_exit();
+    check(apps[i]->run().ok(), "close isolated application");
+  }
+  check(meta::is_frozen() == was_frozen, "explicit application leaves default registry alone");
+}
+#endif
 void run(const char* assets, bool cooperative) {
   using namespace gneiss;
   using namespace std::chrono_literals;
@@ -121,6 +225,9 @@ void run(const char* assets, bool cooperative) {
   app::configuration config;
   config.asset_root = root_text;
   config.executor = &scheduler;
+#if GNEISS_TEST_TASK_THREADS || defined(__EMSCRIPTEN__)
+  check_application_registries(config, scheduler, root);
+#endif
   std::shared_ptr<app::application> app;
   unsigned frames = 0;
   check(gneiss::test_support::assign_value(app::application::create(config), app) ==

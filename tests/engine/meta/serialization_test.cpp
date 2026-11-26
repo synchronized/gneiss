@@ -616,13 +616,14 @@ int main() {
   if (!weak_object.expired())
     return 26;
   // value 使用通用 codec，也可以作为 JSON 资产解码目标。
-  auto value_decoder = e::detail::make_reflected_decoder<e::value>();
+  auto value_decoder =
+      e::detail::make_reflected_decoder<e::value>(gneiss::meta::default_registry());
   if (!value_decoder)
     return 36;
   auto decoded_value = (*value_decoder)->decode(*encoded);
   if (!decoded_value || *std::static_pointer_cast<const e::value>(*decoded_value) != source)
     return 37;
-  auto decoder = e::detail::make_reflected_decoder<move_only>();
+  auto decoder = e::detail::make_reflected_decoder<move_only>(gneiss::meta::default_registry());
   if (!decoder)
     return 22;
   auto input = bytes(R"({"number":42})");

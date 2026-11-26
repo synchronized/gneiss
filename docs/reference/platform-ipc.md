@@ -26,7 +26,7 @@
 域处理器及上下文须活到分发结束；Router 不再单独维护注册表与动态分发器。
 
 统计负载通过反射 JSON 编解码，字段名称保持不变。Editor/Runtime 入口先调用
-`initialize_meta(protocol::register_types)`，再创建应用；普通编解码不触发注册。
+`initialize_meta(protocol::register_types)`，再用返回的冻结表创建应用。Editor 重开工程选择窗口时沿用该句柄。
 `protocol/payload.hpp` 的 `encode_payload(value, limit)` 与 `decode_payload<T>(bytes, limit)`
 返回带序列化诊断的 result。解码前检查大小并构造独立候选；业务层验证成功后才更新输出。
 编码大小检查发生在 JSON 生成后，并非内存分配预算。统计域上限为 64 KiB，仍验证

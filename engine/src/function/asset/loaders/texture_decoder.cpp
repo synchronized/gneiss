@@ -16,8 +16,9 @@ asset_diagnostic convert(serialization::diagnostic d) {
   return {d.error, d.byte_offset, std::move(d.path), std::move(d.message)};
 }
 }
-result<texture_description, asset_diagnostic> parse_texture(const std::vector<std::byte>& bytes) {
-  auto decoded = asset_file::deserialize<texture_description>(bytes);
+result<texture_description, asset_diagnostic>
+parse_texture(const serialization::read_context& context, const std::vector<std::byte>& bytes) {
+  auto decoded = asset_file::deserialize<texture_description>(context, bytes);
   if (!decoded)
     return convert(std::move(decoded).error());
   return std::move(*decoded);

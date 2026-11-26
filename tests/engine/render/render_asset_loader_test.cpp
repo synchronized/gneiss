@@ -268,7 +268,8 @@ void selected_variants() {
   gneiss::render::service resources;
   gneiss::detail::asset_construction resources_factory{resources};
   auto& scheduler = gneiss::test_support::render_tasks();
-  gneiss::asset_manager asset_owner(gneiss::test_support::test_files(files));
+  gneiss::asset_manager asset_owner(gneiss::test_support::test_files(files),
+                                    gneiss::meta::default_registry());
   asset_owner.configure(scheduler);
   decoded_asset decoded;
   require(gneiss::test_support::decode_fixture(files, requests.front(), decoded, diagnostic,
@@ -372,7 +373,8 @@ bool material_parameter_roundtrip(gneiss::test_support::fixture_files& files,
   gneiss::render::service resources;
   gneiss::detail::asset_construction resources_factory{resources};
   auto& scheduler = gneiss::test_support::render_tasks();
-  gneiss::asset_manager asset_owner(gneiss::test_support::test_files(files));
+  gneiss::asset_manager asset_owner(gneiss::test_support::test_files(files),
+                                    gneiss::meta::default_registry());
   asset_owner.configure(scheduler);
   auto decoder = std::make_shared<counting_material_decoder>();
   if (asset_owner.register_decoder(decoder).failed())
@@ -426,7 +428,7 @@ bool verify_reference_serialization(gneiss::asset_manager& assets) {
                                             std::as_bytes(std::span{text.data(), text.size()}));
     };
     const auto entries = assets.cached_count();
-    auto collected = references.collect(decode_value);
+    auto collected = references.collect(gneiss::meta::default_registry(), decode_value);
     if (assets.cached_count() != entries)
       return result<T, serialization::diagnostic>{
           serialization::diagnostic{.error = error::internal}};
@@ -504,7 +506,8 @@ bool verify_reference_serialization(gneiss::asset_manager& assets) {
       return serialization::json::decode<ref<const T>>(
           input, std::as_bytes(std::span{text.data(), text.size()}));
     };
-    if (context.collect(decode).error.failed() || context.load(assets).error.failed())
+    if (context.collect(gneiss::meta::default_registry(), decode).error.failed() ||
+        context.load(assets).error.failed())
       return false;
     auto decoded = decode(codec);
     if (!decoded || !*decoded || (*decoded)->snapshot())
@@ -538,7 +541,7 @@ bool verify_material_dependencies(const memory_file_system& fixture) {
   if (files.mount("asset://", memory).failed())
     return false;
   gneiss::render::service render;
-  asset_manager assets{files.service};
+  asset_manager assets{files.service, gneiss::meta::default_registry()};
   auto& scheduler = gneiss::test_support::render_tasks();
   if (assets.configure(scheduler).failed() || assets.attach_render(render).failed())
     return false;
@@ -716,7 +719,8 @@ int main() try {
   if (file_system.mount("asset://", memory).failed())
     return 1;
   auto& scheduler = gneiss::test_support::render_tasks();
-  gneiss::asset_manager asset_owner(gneiss::test_support::test_files(file_system));
+  gneiss::asset_manager asset_owner(gneiss::test_support::test_files(file_system),
+                                    gneiss::meta::default_registry());
   asset_owner.configure(scheduler);
   auto& loader = asset_owner;
   [[maybe_unused]] const auto& cache = loader;
@@ -724,7 +728,8 @@ int main() try {
     throw std::runtime_error("资源管理器渲染绑定失败");
   {
     gneiss::render::service reference_render;
-    gneiss::asset_manager reference_assets(gneiss::test_support::test_files(file_system));
+    gneiss::asset_manager reference_assets(gneiss::test_support::test_files(file_system),
+                                           gneiss::meta::default_registry());
     const auto reference_reads = memory->read_count;
     if (reference_assets.configure(scheduler).failed() ||
         reference_assets.attach_render(reference_render).failed() ||
@@ -845,7 +850,7 @@ int main() try {
   {
     gneiss::render::service other_render;
 
-    gneiss::asset_manager other_assets(asset_owner.async_files());
+    gneiss::asset_manager other_assets(asset_owner.async_files(), gneiss::meta::default_registry());
     auto& other_loader = other_assets;
     if (other_loader.attach_render(other_render).failed())
       throw std::runtime_error("资源管理器渲染绑定失败");
@@ -1117,7 +1122,8 @@ int main() try {
   // 管理器销毁时关闭私有工厂；外部引用晚释放只析构 CPU 外壳。
   gneiss::render_resource_ref retained;
   {
-    gneiss::asset_manager temporary_assets(gneiss::test_support::test_files(file_system));
+    gneiss::asset_manager temporary_assets(gneiss::test_support::test_files(file_system),
+                                           gneiss::meta::default_registry());
     auto& temporary_loader = temporary_assets;
     if (temporary_loader.attach_render(resources).failed())
       throw std::runtime_error("资源管理器渲染绑定失败");
@@ -1134,7 +1140,8 @@ int main() try {
   {
     gneiss::render::service temporary_resources;
 
-    gneiss::asset_manager temporary_assets(gneiss::test_support::test_files(file_system));
+    gneiss::asset_manager temporary_assets(gneiss::test_support::test_files(file_system),
+                                           gneiss::meta::default_registry());
     auto& temporary_loader = temporary_assets;
     if (temporary_loader.attach_render(temporary_resources).failed())
       throw std::runtime_error("资源管理器渲染绑定失败");

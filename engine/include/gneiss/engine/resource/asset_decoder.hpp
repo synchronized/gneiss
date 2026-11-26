@@ -66,12 +66,14 @@ public:
 private:
   asset_decode_function<T> function_{};
 };
-template <class T> result<std::shared_ptr<const asset_decoder>> make_reflected_decoder() {
-  auto type = meta::resolve<T>();
+template <class T>
+result<std::shared_ptr<const asset_decoder>>
+make_reflected_decoder(const meta::registry_ref& registry) {
+  auto type = meta::resolve<T>(registry);
   if (!type)
     return error::unsupported;
   if (type.kind() == meta::type_kind::object) {
-    auto binding = serialization::find_policies(runtime_type_of<T>());
+    auto binding = serialization::find_policies(registry, runtime_type_of<T>());
     if (!binding)
       return binding.error() == error::not_found ? error::unsupported : binding.error();
     auto capability = type.template capability<meta::cap::object>();

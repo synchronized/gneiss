@@ -10,8 +10,9 @@ struct mesh_loader final : asset_loader {
   explicit mesh_loader(std::string uri) : asset_loader(std::move(uri)) {
     source_type = static_cast<std::uint32_t>(render_resource_kind::mesh);
   }
-  void decode(const std::vector<std::byte>& bytes) override {
-    auto result = decode_mesh_asset(uri, bytes);
+  void decode(const gneiss::meta::registry_ref& registry,
+              const std::vector<std::byte>& bytes) override {
+    auto result = decode_mesh_asset(serialization::read_context{registry}, uri, bytes);
     if (!result) {
       reject(std::move(result).error());
       return;

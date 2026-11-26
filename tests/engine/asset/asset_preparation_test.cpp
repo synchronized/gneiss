@@ -24,7 +24,10 @@ std::vector<std::byte> bytes(std::string_view text) {
 }
 }
 int main() try {
-  check(initialize_meta().ok());
+  auto registry = create_engine_registry();
+  check(registry.ok());
+  const serialization::read_context reader{*registry};
+  const serialization::write_context writer{*registry};
   const render_resource_source mesh{"asset://mesh", render_resource_kind::mesh};
   constexpr auto text =
       R"({"format":"gneiss.mesh","version":3,"topology":"triangle_list","vertices":[[0,0,0],[1,0,0],[0,1,0]],"uvs":[[0,0],[0,0],[0,0]],"normals":[[0.0,0.0,1.0],[0.0,0.0,1.0],[0.0,0.0,1.0]]})";
@@ -33,8 +36,8 @@ int main() try {
   error status;
   // 后台只消费字节，输入销毁后输出仍拥有网格数组。
   std::thread worker([&] {
-    status = gneiss::test_support::assign_decoded(decode_mesh_asset(mesh.uri, bytes(text)), output,
-                                                  diagnostic);
+    status = gneiss::test_support::assign_decoded(decode_mesh_asset(reader, mesh.uri, bytes(text)),
+                                                  output, diagnostic);
   });
   worker.join();
   check(status.ok() && std::get<mesh_data>(output.content).vertices.size() == 3 &&
@@ -47,8 +50,8 @@ int main() try {
     const auto legacy = std::string{"{\"format\":\"gneiss.mesh\",\"version\":"} +
                         std::to_string(version) +
                         R"(,"topology":"triangle_list","vertices":[[0,0,0],[1,0,0],[0,1,0]]})";
-    check(gneiss::test_support::assign_decoded(decode_mesh_asset(mesh.uri, bytes(legacy)), output,
-                                               diagnostic) == error::unsupported);
+    check(gneiss::test_support::assign_decoded(decode_mesh_asset(reader, mesh.uri, bytes(legacy)),
+                                               output, diagnostic) == error::unsupported);
     check(diagnostic.path == "/version" &&
           std::get<mesh_data>(output.content).vertices.data() == vertices);
   }
@@ -57,13 +60,13 @@ int main() try {
     const auto begin = missing.find(std::string{",\""} + field + "\":[");
     const auto end = missing.find("]]", begin) + 2;
     missing.erase(begin, end - begin);
-    check(gneiss::test_support::assign_decoded(decode_mesh_asset(mesh.uri, bytes(missing)), output,
-                                               diagnostic) == error::invalid_argument);
+    check(gneiss::test_support::assign_decoded(decode_mesh_asset(reader, mesh.uri, bytes(missing)),
+                                               output, diagnostic) == error::invalid_argument);
     check(diagnostic.path == std::string{"/"} + field &&
           std::get<mesh_data>(output.content).vertices.data() == vertices);
   }
-  check(gneiss::test_support::assign_decoded(decode_mesh_asset(mesh.uri, bytes("{}")), output,
-                                             diagnostic)
+  check(gneiss::test_support::assign_decoded(decode_mesh_asset(reader, mesh.uri, bytes("{}")),
+                                             output, diagnostic)
             .failed());
   check(std::get<mesh_data>(output.content).vertices.data() == vertices);
   // 反射读取负责形状和数值；业务校验负责数组对应与法线归一化。
@@ -72,8 +75,9 @@ int main() try {
       {R"({"format":"gneiss.mesh","version":3,"topology":"triangle_list","vertices":[[0,0,0],[1,0,0],[0,1,0]],"uvs":[],"normals":[[0,0,1],[0,0,1],[0,0,1]]})",
        R"({"format":"gneiss.mesh","version":3,"topology":"triangle_list","vertices":[[0,0,0],[1,0,0],[0,1,0]],"uvs":[[0,0],[1,0],[0,1]],"normals":[[0,0,2],[0,0,1],[0,0,1]]})",
        R"({"format":"gneiss.mesh","version":3,"topology":"triangle_list","vertices":[[0,0],[1,0,0],[0,1,0]],"uvs":[[0,0],[1,0],[0,1]],"normals":[[0,0,1],[0,0,1],[0,0,1]]})"}) {
-    check(gneiss::test_support::assign_decoded(decode_mesh_asset(mesh.uri, bytes(malformed)),
-                                               output, diagnostic) == error::invalid_argument);
+    check(
+        gneiss::test_support::assign_decoded(decode_mesh_asset(reader, mesh.uri, bytes(malformed)),
+                                             output, diagnostic) == error::invalid_argument);
     check(std::get<mesh_data>(output.content).vertices.data() == vertices);
   }
   check(decoded_asset{}.kind() == render_resource_kind::invalid);
@@ -105,7 +109,8 @@ int main() try {
   const auto texture = bytes(
       R"({"format":"gneiss.texture","version":2,"source":"asset://image.png","color_space":"srgb","usage":"default"})");
   texture_description parsed;
-  check(gneiss::test_support::assign_decoded(detail::parse_texture(texture), parsed, diagnostic)
+  check(gneiss::test_support::assign_decoded(detail::parse_texture(reader, texture), parsed,
+                                             diagnostic)
             .ok());
   check(gneiss::test_support::assign_decoded(
             decode_texture_asset("asset://texture", parsed, {}, {}), output, diagnostic)
@@ -115,8 +120,8 @@ int main() try {
     const auto source_text = std::string{R"({"format":"gneiss.texture","version":)"} +
                              std::to_string(version) +
                              R"(,"source":"asset://a.png","color_space":"srgb","usage":"default"})";
-    check(gneiss::test_support::assign_decoded(detail::parse_texture(bytes(source_text)), parsed,
-                                               diagnostic) == error::unsupported);
+    check(gneiss::test_support::assign_decoded(detail::parse_texture(reader, bytes(source_text)),
+                                               parsed, diagnostic) == error::unsupported);
     check(diagnostic.path == "/version");
   }
   for (const auto usage : {std::string_view{}, std::string_view{",\"usage\":\"unknown\""},
@@ -126,37 +131,39 @@ int main() try {
         std::string{
             R"({"format":"gneiss.texture","version":2,"source":"asset://a.png","color_space":"srgb")"} +
         std::string{usage} + "}";
-    check(gneiss::test_support::assign_decoded(detail::parse_texture(bytes(source_text)), parsed,
-                                               diagnostic) == error::invalid_argument);
+    check(gneiss::test_support::assign_decoded(detail::parse_texture(reader, bytes(source_text)),
+                                               parsed, diagnostic) == error::invalid_argument);
     check(diagnostic.path == "/usage");
   }
   // 通用序列化保留结构；文件与负载采用边界执行领域约束。
   mesh_description invalid_mesh;
   invalid_mesh.topology = "triangle_list";
-  auto mesh_content = serialization::json::encode_bytes(invalid_mesh);
+  auto mesh_content = serialization::json::encode_bytes(writer, invalid_mesh);
   check(bool(mesh_content));
-  check(bool(serialization::json::decode<mesh_description>(*mesh_content)));
-  check(!asset_file::serialize_bytes(invalid_mesh));
-  auto invalid_mesh_file = asset_file::deserialize<mesh_description>(bytes(
-      R"({"format":"gneiss.mesh","version":3,"topology":"triangle_list","vertices":[],"uvs":[],"normals":[]})"));
+  check(bool(serialization::json::decode<mesh_description>(reader, *mesh_content)));
+  check(!asset_file::serialize_bytes(writer, invalid_mesh));
+  auto invalid_mesh_file = asset_file::deserialize<mesh_description>(
+      reader,
+      bytes(
+          R"({"format":"gneiss.mesh","version":3,"topology":"triangle_list","vertices":[],"uvs":[],"normals":[]})"));
   check(!invalid_mesh_file && invalid_mesh_file.error().path == "/vertices");
   texture_description invalid_texture{.uri = "asset://image.png",
                                       .color_space = texture_color_space::srgb,
                                       .usage = texture_usage::normal};
-  auto texture_content = serialization::json::encode_bytes(invalid_texture);
+  auto texture_content = serialization::json::encode_bytes(writer, invalid_texture);
   check(bool(texture_content));
-  check(bool(serialization::json::decode<texture_description>(*texture_content)));
-  check(!asset_file::serialize_bytes(invalid_texture));
+  check(bool(serialization::json::decode<texture_description>(reader, *texture_content)));
+  check(!asset_file::serialize_bytes(writer, invalid_texture));
   auto payload = detail::decode_texture_payload(invalid_texture, {}, {});
   check(!payload && payload.error().path == "/usage");
   invalid_texture.color_space = static_cast<texture_color_space>(99);
   check(validate_texture_description(invalid_texture).path == "/color_space");
   material_description invalid_material;
   invalid_material.parameters.roughness = 2.0F;
-  auto material_content = serialization::json::encode_bytes(invalid_material);
+  auto material_content = serialization::json::encode_bytes(writer, invalid_material);
   check(bool(material_content));
-  check(bool(serialization::json::decode<material_description>(*material_content)));
-  auto material_file = asset_file::serialize_bytes(invalid_material);
+  check(bool(serialization::json::decode<material_description>(reader, *material_content)));
+  auto material_file = asset_file::serialize_bytes(writer, invalid_material);
   check(!material_file && material_file.error().path == "/parameters/roughness");
   invalid_material.parameters.roughness = 0.5F;
   invalid_material.parameters.sampling[2].uv_set = 2;

@@ -467,8 +467,10 @@ private:
             return error::success;
           if (!record)
             return leaf.representation ? error::success : error::not_found;
-          return !record->enumeration && record->guid == leaf.guid ? error::success
-                                                                   : error::invalid_argument;
+          // 缺少静态 GUID 的原生类型可在正式登记时指定 GUID，叶类型已按运行时 ID 命中。
+          return !record->enumeration && (!leaf.guid || record->guid == leaf.guid)
+                     ? error::success
+                     : error::invalid_argument;
         });
         if (status.failed())
           return status;

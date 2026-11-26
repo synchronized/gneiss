@@ -82,8 +82,9 @@ public:
 
   /** 注入同线程文件服务；宿主驱动文件完成分发，advance 只推进 CPU 解码和资源结果。
    * 不提供同步文件读取；缓存查询使用 find，服务可由宿主共享持有。
-   * 使用默认注册表，宿主须先 initialize_meta。 */
-  explicit GNEISS_ENGINE_API asset_manager(std::shared_ptr<gneiss::files::service> files);
+   * 保活宿主的冻结表；空表或未发布表抛出 invalid_argument。 */
+  GNEISS_ENGINE_API asset_manager(std::shared_ptr<gneiss::files::service> files,
+                                  meta::registry_ref registry);
   GNEISS_ENGINE_API ~asset_manager();
   /** 借用宿主解码执行器；文件 I/O 由服务后端执行，不创建独立线程池。 */
   GNEISS_ENGINE_API error configure(gneiss::tasks::executor& executor);
@@ -295,7 +296,8 @@ private:
     } else
       return {};
   }
-  using decoder_factory = result<std::shared_ptr<const asset_decoder>> (*)();
+  using decoder_factory =
+      result<std::shared_ptr<const asset_decoder>> (*)(const meta::registry_ref&);
   [[nodiscard]] GNEISS_ENGINE_API error resolve_decoder(type_id, decoder_factory,
                                                         std::shared_ptr<const asset_decoder>&);
   [[nodiscard]] GNEISS_ENGINE_API gneiss::error

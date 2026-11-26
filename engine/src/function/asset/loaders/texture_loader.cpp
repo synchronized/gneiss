@@ -15,9 +15,10 @@ struct texture_loader final : asset_loader {
       : asset_loader(std::move(uri)), profile(options.texture_profile) {
     source_type = static_cast<std::uint32_t>(render_resource_kind::texture);
   }
-  void decode(const std::vector<std::byte>& bytes) override {
+  void decode(const gneiss::meta::registry_ref& registry,
+              const std::vector<std::byte>& bytes) override {
     if (!description) {
-      auto result = parse_texture(bytes);
+      auto result = parse_texture(serialization::read_context{registry}, bytes);
       if (!result) {
         reject(std::move(result).error());
         return;

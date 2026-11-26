@@ -542,7 +542,8 @@ private:
 };
 
 [[nodiscard]] int run_runtime(const runtime_options& options, gneiss::logging::service& logs,
-                              gneiss::logging::logger& log) {
+                              gneiss::logging::logger& log,
+                              const gneiss::meta::registry_ref& registry) {
   gneiss::host::project_description project;
   gneiss::host::project_load_report project_report;
   const auto project_result =
@@ -588,7 +589,7 @@ private:
   context.tasks = &scheduler;
   desc.executor = &scheduler;
   gneiss::app::application* application{};
-  auto created = gneiss::app::application::create(desc);
+  auto created = gneiss::app::application::create(desc, registry);
   auto operation = created ? gneiss::error{gneiss::error::success} : created.error();
   if (operation != gneiss::error::success) {
     log.write({.severity = gneiss::logging::level::error,
@@ -1038,7 +1039,8 @@ private:
 
 } // namespace
 
-int gneiss::host::run_runtime_application(int argc, char** argv) {
+int gneiss::host::run_runtime_application(int argc, char** argv,
+                                          const gneiss::meta::registry_ref& registry) {
   try {
     runtime_options options;
     const auto has_valid_options = parse_options(argc, argv, options);
@@ -1069,7 +1071,7 @@ int gneiss::host::run_runtime_application(int argc, char** argv) {
            .result = gneiss::error::invalid_argument});
       return 64;
     }
-    return run_runtime(options, logs, log);
+    return run_runtime(options, logs, log, registry);
   } catch (...) {
     gneiss::fatal_current_exception();
   }

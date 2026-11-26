@@ -227,7 +227,8 @@ gneiss::error update_project_manager(project_manager_state& state, const gneiss:
 
 enum class project_phase { selecting };
 
-gneiss::error run_project_manager(bool smoke, editor_project& output) {
+gneiss::error run_project_manager(bool smoke, editor_project& output,
+                                  const gneiss::meta::registry_ref& registry) {
   {
     project_manager_state state;
     state.output = &output;
@@ -247,7 +248,7 @@ gneiss::error run_project_manager(bool smoke, editor_project& output) {
     desc.window.height = 420U;
     desc.window.resizable = false;
     desc.window.high_dpi = false;
-    auto created = gneiss::app::application::create(desc);
+    auto created = gneiss::app::application::create(desc, registry);
     auto operation = created ? gneiss::error{gneiss::error::success} : created.error();
     if (operation != gneiss::error::success) {
       const auto message = operation.message();
