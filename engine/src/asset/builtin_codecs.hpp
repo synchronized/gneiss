@@ -4,5 +4,5 @@
 #include <gneiss/engine/asset/builtin_loaders.hpp>
 namespace gneiss::asset::detail {
 async::task<result<meta::any>> load_texture(load_context);
-error register_material_source(const meta::registry_ref&);
+error register_material_source(meta::registry_builder&);
 }

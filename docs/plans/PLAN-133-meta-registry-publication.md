@@ -28,6 +28,27 @@
 
 阶段 A 使用现有存储和冻结算法，旧入口在消费者迁移期间保留。不能据此宣称全部查询只读、默认表已退出或冻结异常安全已经全面验证。迁移以同一条调用链上的生产者和消费者为单位。
 
+## 阶段 A 实施结果
+
+已接入类型、枚举、能力扩展及低层 GUID 定义。以下是独立资产宿主实际使用的发布流程，省略命名空间限定。
+
+```cpp
+result<meta::registry_ref> create_builtin_loader_registry() {
+  meta::registry_builder builder;
+  auto status = serialization::register_builtin_types(builder);
+  if (status.failed())
+    return status;
+  status = register_builtin_loaders(builder);
+  if (status.failed())
+    return status;
+  return builder.freeze();
+}
+```
+
+发布后的表供资产构建和运行期加载使用。材质解码从加载类型取得同一上下文。独立宿主失败时可以丢弃整个 builder；一组模块调用中较早的成功登记仍保留，重试粒度是失败的子提交。
+
+Windows Clang Debug 已验证子 builder 随宿主移动、销毁、替换及发布时的行为；类型、枚举、扩展提交失败后重试；冻结遇到缺少叶类型或能力回调抛异常后重试；发布后字段遍历与 JSON 往返。资产集成测试覆盖正式材质、纹理依赖及无效粗糙度的字段诊断。阶段 B 开始前仍保留原有枚举存储、索引及旧宿主入口。
+
 ## 验证与非目标
 
 - Meta 层覆盖 builder、GUID-only、索引、继承地址调整、字段范围、跨上下文绑定和失败重试。

@@ -20,7 +20,7 @@ struct material {
 };
 /** 向已登记 Serialization 基础类型的可写注册表添加材质 Schema 和两种 Loader。
  * 首个冲突或注册失败时返回错误。宿主完成其余登记后冻结注册表。 */
-[[nodiscard]] GNEISS_ENGINE_API error register_builtin_loaders(const meta::registry_ref& registry);
+[[nodiscard]] GNEISS_ENGINE_API error register_builtin_loaders(meta::registry_builder& builder);
 /** 创建独立且冻结的注册表，供 loose 构建与 Manager 共用材质 Schema 和内置 Loader。 */
 [[nodiscard]] GNEISS_ENGINE_API result<meta::registry_ref> create_builtin_loader_registry();
 /** 通过指定注册表解码作者值，并校验参数取值；失败时保留字段路径。 */

@@ -44,7 +44,7 @@ async::task<result<meta::any>> load_texture(load_context context) {
   }
   co_return meta::any::make<texture>(context.type.registry(), std::move(output));
 }
-error register_material_source(const meta::registry_ref& registry) {
+error register_material_source(meta::registry_builder& registry) {
   auto status = register_material_parameter_types(registry);
   if (status.failed())
     return status;

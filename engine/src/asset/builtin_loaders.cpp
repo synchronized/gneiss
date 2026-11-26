@@ -34,7 +34,7 @@ async::task<result<meta::any>> load_material(load_context context) {
   co_return meta::any::make<material>(context.type.registry(), std::move(output));
 }
 }
-error register_builtin_loaders(const meta::registry_ref& registry) {
+error register_builtin_loaders(meta::registry_builder& registry) {
   auto status = detail::register_material_source(registry);
   if (status.failed())
     return status;
@@ -53,16 +53,13 @@ error register_builtin_loaders(const meta::registry_ref& registry) {
   return status;
 }
 result<meta::registry_ref> create_builtin_loader_registry() {
-  auto registry = meta::create_registry();
+  meta::registry_builder registry;
   auto status = serialization::register_builtin_types(registry);
   if (status.failed())
     return status;
   status = register_builtin_loaders(registry);
   if (status.failed())
     return status;
-  status = meta::freeze(registry);
-  if (status.failed())
-    return status;
-  return registry;
+  return registry.freeze();
 }
 }

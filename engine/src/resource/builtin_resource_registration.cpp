@@ -18,7 +18,7 @@
 #include <gneiss/engine/resource/texture.hpp>
 namespace gneiss {
 namespace {
-template <class... Registry> error register_parameter_fields(const Registry&... registry) {
+template <class... Registry> error register_parameter_fields(Registry&... registry) {
   auto status = meta::registration::enumeration<material_alpha_mode>(registry...)
                     .value("opaque", material_alpha_mode::opaque)
                     .value("mask", material_alpha_mode::mask)
@@ -79,7 +79,7 @@ template <class... Registry> error register_parameter_fields(const Registry&... 
   return status;
 }
 }
-error register_material_parameter_types(const meta::registry_ref& registry) {
+error register_material_parameter_types(meta::registry_builder& registry) {
   return register_parameter_fields(registry);
 }
 error register_component_descriptions() {
