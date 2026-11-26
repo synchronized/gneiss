@@ -236,6 +236,87 @@ using const_value_ref = basic_value_ref<access_mode::read_only>;
 
 `valid()` 只检查已持有类型和宿主地址。容器缩容后访问原元素可返回 not_found。`set(const_instance&)` 检查类型、上下文和范围；直接借用不可用时，写入仍可通过代理或 setter 成功。
 
+### 2.6 `gneiss::value`：编辑器、路径和快照使用的通用值
+
+`value` 是可复制的聚合值。`value{0.5f}` 保存 float，`value{std::string{"灯光"}}` 拥有字符串。反射读写用 `kind()` 区分业务类别，用 `std::get_if<T>(&v.payload)` 安全取载荷。默认构造产生 invalid。若需要携带任意原生 C++ 对象并保留其构造、移动和析构语义，使用 `meta::any`。
+
+```cpp
+struct value {
+    using storage_type = std::variant<
+        std::monostate, bool, int64_t, uint64_t, float, double, std::string, guid,
+        math::vector2, math::vector3, math::vector4, math::quaternion,
+        math::matrix3, math::matrix4, ref<meta::object>,
+        record_value, sequence_value, map_value, optional_value, variant_value,
+        asset_reference_value, object_reference_value>;
+    static constexpr auto kind_index = /* 每个存储分支对应的 value_kind */;
+    storage_type payload;
+    value_kind kind() const noexcept;
+    bool operator==(const value&) const;
+};
+
+bool is_scalar_value_kind(value_kind kind);
+error validate_persistent_value(const value& root, size_t maximum_depth = 64);
+```
+
+`value_kind` 有独立编号。文件或协议需要类别时应使用约定的标签，不能把 `payload.index()` 当作持久编号。运行时对象分支保存强引用，复制后共享目标，比较时按对象身份。持久化校验会拒绝这种活对象引用，并检查数据树中的重复字段、重复键和深度。资产引用值持有类型 GUID 和 URI；新资产模块中的纹理槽也可以通过自身的能力读写 GUID。
+
+```cpp
+struct value_property  { uint32_t id; value content; };
+struct value_map_entry { value key; value content; };
+struct record_value_data   { guid type; vector<value_property> properties; };
+struct sequence_value_data { vector<value> elements; vector<guid> identities; bool fixed, keyed; };
+struct map_value_data      { vector<value_map_entry> entries; };
+struct optional_value_data { optional<value> content; };
+struct variant_value_data  { string alternative; value content; };
+struct asset_reference_value  { guid type; string uri; };
+struct object_reference_value { guid document; guid object; };
+```
+
+五种结构化包装（如 `record_value`）从相应的 data 构造，复制输入并共享只读内容，`get() const` 返回 data 的常量引用。要修改一棵已发布的值树，构造替换节点。记录按字段 ID、映射按键比较内容，序列保留元素顺序。读取结构化快照与读取单个字段是两个操作：`property.get(host)` 交付原生 any，`location.read_value()` 只在支持整体值读取时交付 value。
+
+### 2.7 `access_mode`：从宿主到成员的权限传递
+
+```cpp
+enum class access_mode : uint8_t { read_only, read_write };
+template<access_mode A> constexpr bool is_mutable_v = A == access_mode::read_write;
+template<access_mode A> constexpr bool is_const_v = A == access_mode::read_only;
+template<access_mode A> concept mutable_access = is_mutable_v<A>;
+template<class T, access_mode A> using access_type_t = conditional_t<is_mutable_v<A>, T, const T>;
+template<class T, access_mode A> using access_pointer_t = access_type_t<T,A>*;
+template<class T, access_mode A> using access_reference_t = access_type_t<T,A>&;
+template<class T> constexpr access_mode access_mode_of_v = /* 按去引用后的 T 是否 const 决定 */;
+```
+
+例如，对 `const lamp&` 调用 `view` 得到 const_instance，绑定对象能力后，`member` 只能产生 const_value_ref。对可写 lamp 调用同一条链得到 value_ref，但只读字段仍由其操作表拒绝写入。前一层由模板限定可调用的方法，后一层由字段或元素的实际写入策略决定。需要把可写对象交给只读访问者时，显式使用 `as_const()`；`const instance&` 只限制句柄自身，仍可写其目标。
+
+### 2.8 多态对象协议与对象字段能力
+
+普通结构体可直接注册字段。若调用者只有基类引用，还需要从该引用找回最派生对象的类型与地址。当前 Meta 采用抽象基类 `object` 和 CRTP 辅助类 `object_type<T, Base>`；仓库中没有单独的 `object_base.hpp`。
+
+```cpp
+class object {
+public:
+    virtual ~object() = default;
+    meta::type dynamic_type() const;
+    meta::type dynamic_type(const registry_ref&) const;
+    virtual const void* dynamic_address() const noexcept = 0;
+protected:
+    virtual const type_ops* dynamic_ops() const noexcept = 0;
+};
+
+template<class T, class Base = object>
+class object_type : public Base {
+public:
+    const void* dynamic_address() const noexcept override; // 完整 T 对象的地址
+protected:
+    const type_ops* dynamic_ops() const noexcept override; // T 的原生操作表
+};
+```
+
+每个需要报告自身实际类型的派生层都应传入自己的 T，例如 `light : object_type<light>` 和 `spot : object_type<spot, light>`。从 `const object& o` 出发，可以用 `const_instance::from_object(o.dynamic_type(r), o.dynamic_address())` 构造只读借用。希望反射遍历继承字段时，还需登记基类以及派生类型的 `.base<light>()`。实例所有权由业务对象或 ref 的持有人负责。
+
+`meta::cap::object` 则是字段和构造信息的查询协议，普通结构体同样适用。Facade 提供 `properties()`、`find_property(id/name)`、`base_type()`、`is_a(type)`、`can_construct()` 和 `construct() → result<ref<void>>`；绑定实例后的 View 提供 `properties()`、`member(id/name)` 和 `cast(type)`。从派生对象访问已登记的基类子对象时使用 View 的 cast，它会调整地址；`instance.try_cast<T>()` 只做精确原生类型匹配。
+
 ## 3. 注册表与内部记录
 
 实现里，注册表状态名为 `type_registry_state`，字段记录名为 `detail::property_record`。记录保存描述和操作入口，实际字段值始终位于业务宿主或读取产生的候选中。
@@ -454,11 +535,135 @@ struct sequence_ops {
 
 路径步骤支持 `property_id`、字符串映射键、序列下标及元素 GUID。启用 `persistent=true` 时，可变长序列拒绝位置下标；需要跨重排寻址应由模型提供稳定元素身份。字段显示名称可以用于即时 `member(name)`，结构路径使用字段 ID。
 
-## 7. 文件结构与包含边界
+## 7. 常规用法：注册并编辑一盏灯
 
-以下路径相对于 `engine/include/gneiss/engine/core/meta/`。读头文件时，可从“调用方现在持有什么”选择入口。
+以下四段 C++ 共用同一组类型与注册表。灯的开关是普通成员；参数由 getter 按值返回，setter 负责拒绝负亮度。这个区别决定了单字段赋值和嵌套写入分别走哪条路径。
+
+### 定义数据与字段身份
+
+```cpp
+namespace e = gneiss;
+namespace m = gneiss::meta;
+
+struct light_settings {
+    static constexpr auto type_guid = e::guid::literal("e43f21f0-fe81-4524-a58d-9130dac19083");
+    float intensity = 1.0f;
+};
+
+class lamp {
+    light_settings settings_;
+public:
+    static constexpr auto type_guid = e::guid::literal("ca145d30-eede-4baf-92cc-10d3986bba82");
+    bool enabled = true;
+    light_settings settings() const { return settings_; }
+    e::error set_settings(const light_settings& next) {
+        if (next.intensity < 0) return e::error::invalid_argument;
+        settings_ = next;
+        return e::error::success;
+    }
+};
+
+constexpr e::property_id enabled_id{1}, settings_id{2}, intensity_id{1};
+```
+
+字段 ID 的作用域是声明类型。lamp 的 enabled 和 light_settings 的 intensity 可以同为 1。将字段 ID 用于路径时，每一步由当前对象解析。
+
+### 登记类型，再由独立模块增补能力
+
+假设编辑器以能力发现方式询问“该类型的数值使用什么单位”。以下 Contract 只有类型级查询；配置按注册表绑定。若只是读取一段被动描述数据，也可以直接登记 metadata。
+
+```cpp
+struct unit_facade;
+struct display_unit {
+    struct ops_type {
+        std::string_view (*name)(bool);
+        constexpr bool valid() const noexcept { return name != nullptr; }
+    };
+    using facade_type = unit_facade;
+    using data_type = bool; // true 使用缩写
+};
+struct unit_facade : m::cap::type_capability_base<display_unit> {
+    using type_capability_base::type_capability_base;
+    std::string_view name() const {
+        return ops()->name(selected_binding()->data); // 调用前先判定 Facade 有效
+    }
+};
+
+e::error register_lamp(const m::registry_ref& r) {
+    auto status = m::registration::type<light_settings>(r).name("light_settings")
+        .property<&light_settings::intensity>(intensity_id, "intensity").commit();
+    if (status.failed()) return status;
+    status = m::registration::type<lamp>(r).name("lamp")
+        .property<&lamp::enabled>(enabled_id, "enabled")
+        .property<&lamp::settings, &lamp::set_settings>(settings_id, "settings").commit();
+    if (status.failed()) return status;
+
+    display_unit::ops_type ops{[](bool abbreviated) -> std::string_view {
+        return abbreviated ? "lm" : "lumen";
+    }};
+    status = m::registration::extend_type<light_settings>(r)
+        .capability<display_unit>(ops, true).commit();
+    if (status.failed()) return status;
+    return m::freeze(r);
+}
+```
+
+扩展模块只提交自己的能力，无需重新声明宿主字段。查询时可用 `resolve<light_settings>(r).capability<display_unit>()`；有效 Facade 的 `name()` 在本表中返回 lm。原生模板已提供的能力（例如 vector 的 sequence）可直接查询。
+
+### 遍历字段，从只读宿主读取当前值
+
+```cpp
+template<class Visit>
+e::error visit_lamp(const m::registry_ref& r, const lamp& light, Visit visit) {
+    auto host = m::view(r, light);
+    auto object = host.capability<m::cap::object>();
+    if (!object) return object.error();
+    for (auto field : object->properties()) {
+        if (!field.readable()) continue;
+        auto current = field.get(host);
+        if (!current) return current.error();
+        visit(field, current->try_borrow_const());
+    }
+    return e::error::success;
+}
+```
+
+访问者可用 `field.id()`、`field.name()`、`field.type()` 生成 Inspector 行。enabled 的读取可借用宿主，settings 的读取则拥有 getter 返回的临时值；访问者同步使用借用，循环体中的 any 使后者在回调期间保持有效。只需要字段清单时，直接遍历类型 Facade 的 `properties()` 即可。
+
+### 设置单个属性，并通过路径写回按值 getter
+
+```cpp
+e::error edit_lamp(const m::registry_ref& r, lamp& light, float intensity) {
+    auto host = m::view(r, light);
+    auto object = host.capability<m::cap::object>();
+    if (!object) return object.error();
+    auto enabled = object->member(enabled_id);
+    if (!enabled) return enabled.error();
+    auto status = enabled->set(e::value{false});
+    if (status.failed()) return status;
+
+    e::property_path path{settings_id, intensity_id};
+    status = m::write_path(host, path, e::value{intensity});
+    if (status.failed()) return status;
+    auto readback = m::read_path(host.as_const(), path);
+    if (!readback) return readback.error();
+    const auto* number = std::get_if<float>(&readback->payload);
+    return number && *number == intensity ? e::error::success : e::error::invalid_state;
+}
+```
+
+调用顺序是创建 `auto r = m::create_registry()`、检查 `register_lamp(r)`、构造 `lamp light`，然后遍历或编辑。`edit_lamp(r, light, 2.5f)` 成功后，灯关闭，亮度为 2.5。随后传入负亮度时，最外层 setter 返回 invalid_argument，先前亮度仍为 2.5。开关与亮度是两次独立写入，即使第二次失败，第一次成功的修改仍生效。
+
+`property_path` 由 `property_step` 组成，步骤可为字段 ID、序列下标、映射字符串键或元素 GUID。只对最终位置做操作，且中间层均可借用时，用 `resolve_path`；遇到示例中的按值 getter，用 `read_path/write_path` 管理候选的寿命与提交。持久路径若跨越可变长序列，应使用该模型支持的元素 GUID。
+
+## 8. 文件结构与包含边界
+
+以下路径相对于 `engine/include/gneiss/engine/core/`。通用数据类型位于 data 层，原生对象的注册、借用和路径解释位于 meta 层。
 
 ```text
+data/
+  value.hpp                                 通用值、结构化节点与持久化校验
+  property_id.hpp, property_path.hpp         字段身份、路径步骤和路径文本
 meta/
   registry_fwd.hpp, registry.hpp             注册表所有权、创建、冻结、类型范围
   registration.hpp, type_definition.hpp      类型/枚举/扩展 builder、登记描述
