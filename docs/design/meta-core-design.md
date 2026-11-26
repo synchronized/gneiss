@@ -3,7 +3,7 @@
 
 # Meta 核心对象与实现设计
 
-本文描述 Gneiss 引擎内部 C++20 反射系统在 `1bf61bd7` 的实现。先按对象说明可调用的 API，再展开注册表、记录和操作表的组成，最后以嵌套属性编辑说明它们怎样协作。表中的签名省略命名空间、引用限定和部分模板约束；影响权限、所有权或错误处理的区别单独列出。
+本文描述 Gneiss 引擎内部 C++20 反射系统在 `1bf61bd7` 的实现。先按对象说明可调用的 API，再展开注册表、记录和操作表的组成，最后以嵌套属性编辑说明它们怎样协作。下列伪 C++ 声明按职责排列成员，省略部分命名空间、模板约束与修饰符。注释标明所有权与写入条件。
 
 ## 1. 对象之间传递什么
 
@@ -34,71 +34,207 @@ flowchart TD
 
 一个句柄含三个成员：`registry_` 共享持有注册表，`access_` 指向原生 `type_ops`，`record_` 指向已发布的注册记录。后二者至少一个有效即可查询类型。例如，未登记的 `std::vector<int>` 有原生序列能力；仅以描述登记的动态对象可以有字段记录而没有 C++ 类型 ID。
 
-| 主要 API | 返回值及使用条件 |
-| --- | --- |
-| `resolve<T>(r) → type` | 从原生 T 取得操作表。注册表已冻结且有匹配记录时同时关联该记录；调用本身不登记 T。 |
-| `resolve(r, type_id)`、`resolve(r, guid) → type` | 运行期身份查询。未冻结、身份无效或未找到时返回空句柄。 |
-| `operator bool()`、`registered() → bool` | 前者判断有无类型描述，后者判断有无注册记录。已取得的句柄保存取得时的记录指针，需要新发布的描述时重新解析。 |
-| `id() → type_id`、`guid() → guid` | 前者供运行期识别原生类型；后者优先使用登记的持久身份。缺省身份可为空，未登记的原生枚举返回空 GUID。 |
-| `kind() → type_kind`、`is_enum() → bool`、`scalar_kind() → value_kind` | 区分结构类别与标量表示。枚举可以同时满足标量类别和枚举标志；空类型的类别为 invalid。 |
-| `name() → string_view`、`schema_version() → uint32_t`、`registry() → const registry_ref&` | 读当前上下文中的登记信息。无记录时名称为空、版本为零。 |
-| `capability<C>() → C::facade_type` | 查询类型级行为。缺失用空 Facade 表示；可以先询问序列的元素类型或对象的字段列表，再决定是否绑定实例。 |
-| `extension<E>() → const E*`、`extension(type_id) → const void*` | 按扩展自身的类型键查找冻结元数据，缺失返回空指针。借用期间保留句柄或注册表。 |
-| `operator== → bool` | 两个空句柄相等。有效句柄先比较注册表；有 C++ 类型 ID 时比较 ID，否则比较 GUID。 |
+```cpp
+class type {
+    registry_ref registry_;               // 共享持有查询上下文
+    const type_ops* access_;              // 原生类型表，可为空
+    const detail::type_record* record_;   // 当前表中发布的记录，可为空
+public:
+    explicit operator bool() const;       // access_ 或 record_ 有效
+    bool registered() const;              // 仅检查 record_
+    const registry_ref& registry() const;
+
+    type_id id() const;                   // 运行期原生身份
+    gneiss::guid guid() const;            // 持久身份，允许为空
+    string_view name() const;             // 无注册名称时为空
+    uint32_t schema_version() const;      // 无记录时为零
+    type_kind kind() const;
+    bool is_enum() const;
+    value_kind scalar_kind() const;
+
+    template<class C> auto capability() const -> typename C::facade_type;
+    template<class E> const E* extension() const;
+    const void* extension(type_id key) const;
+    friend bool operator==(const type&, const type&);
+};
+
+// 模板入口总能利用 T 的原生表；运行期身份查询面向冻结后的注册表。
+template<class T> type resolve(const registry_ref& r);
+type resolve(const registry_ref& r, type_id id);
+type resolve(const registry_ref& r, guid id);
+```
+
+两个有效句柄先比较注册表，再按 C++ 类型 ID 比较；双方都没有 ID 时才按 GUID 比较。未登记的原生枚举 GUID 可为空。缺少能力会得到空 Facade，缺少扩展会得到空指针。
 
 ### 2.2 `instance` / `const_instance`：借用一个活对象
 
 两者是 `basic_instance<Access>` 的可写与只读实例化。成员为 `type_` 和 `const void* data_`；返回地址的类型由 Access 决定。实例没有值缓冲或 setter 状态。对容器元素取到的实例遵循该容器的地址失效规则。
 
-| 主要 API | 返回值及效果 |
-| --- | --- |
-| `view(r, T&) → instance`、`view(r, const T&) → const_instance` | 借用左值，省略 r 使用默认表。临时对象不能作为该入口的宿主。 |
-| `from_object(type, address) → result<basic_instance>` | 从已知对象描述与匹配地址建立借用，适用于只有动态描述的对象。空地址返回 invalid_argument，空类型或非对象类型返回 not_found。地址的真实性由调用方保证。 |
-| `valid()`、`type()`、`registry()`、`data()`、`as_const()` | 有效需要描述和地址同时存在。可写借用可降级为只读；宿主释放不会自动清空既有句柄。 |
-| `try_cast<T>() → T* / const T*`、`object_data() → result<pointer>` | 精确匹配 C++ 类型 ID 后才返回 T 的地址。后者要求对象类别，返回擦除后的对象地址。 |
-| `read_value() → result<gneiss::value>`、`assign(value) → error` | 在原生值和引擎通用值之间读写；需有相应转换。可写实例也接受受支持的标量输入。 |
-| `assign(const_instance) → error`、`move_from(instance) → error` | 对已有对象执行原生赋值。复制要求类型 ID 匹配且支持复制赋值；当前移动入口要求匹配的对象类型和移动赋值操作。原实例句柄继续表示原地址。 |
-| `capability<C>() → result<View>` | 用本实例绑定类型能力并保留访问权限。`as_sequence()`、`as_associative()`、`as_optional()`、`as_reference()`、`as_variant()` 是领域便捷入口。 |
+```cpp
+template<access_mode A>
+class basic_instance {
+    meta::type type_;
+    const void* data_;                    // 借用，寿命由宿主决定
+    using pointer = access_pointer_t<void, A>;
+public:
+    static result<basic_instance> from_object(meta::type, pointer);
+    bool valid() const;
+    explicit operator bool() const;
+    meta::type type() const;
+    const registry_ref& registry() const;
+    pointer data() const;
+    template<class T> access_pointer_t<T, A> try_cast() const;
+    result<pointer> object_data() const;  // 要求对象类别
+    const_instance as_const() const;
+
+    result<value> read_value() const;
+    template<class C> auto capability() const;  // result<带 A 权限的 View>
+    // 便捷入口：as_sequence / as_associative / as_optional / as_reference / as_variant
+
+    // 以下写入方法仅对 read_write 开放；const 限定的是借用句柄。
+    error assign(const value&) const;
+    template<class T> error assign(const T& scalar) const;
+    error assign(const const_instance& source) const;
+    error move_from(const instance& source) const;
+};
+
+using instance       = basic_instance<access_mode::read_write>;
+using const_instance = basic_instance<access_mode::read_only>;
+template<class T> instance view(const registry_ref& r, T& object);       // 可写左值
+template<class T> const_instance view(const registry_ref& r, const T& object); // 只读左值
+```
+
+`try_cast<T>()` 精确匹配类型 ID。`from_object` 要求调用者保证地址对应所给描述，空地址返回 invalid_argument，非对象类型返回 not_found。原生复制赋值要求类型匹配且提供复制操作；`move_from` 还要求对象类别及移动赋值入口。两者都作用于已有对象。
 
 ### 2.3 `any`：在擦除原生类型后携带值和寿命
 
 内部成员是 `type_`、`address_`、`mode_` 和按 `max_align_t` 对齐的 32 字节 `buffer_`。空模式没有值；inline_owned 在缓冲区构造，heap_owned 使用对齐分配；borrowed 与 const_borrowed 记录外部地址。选用内联要求大小与对齐均能容纳，且类型提供无异常重定位操作。移动内联值需要重新定位，移动堆值可移交地址，两种移动都会清空源。
 
-| 主要 API | 返回值及所有权 |
-| --- | --- |
-| `any::make<T>(r, args...) → result<any>`、`generate<T>(r, factory) → result<any>` | 在最终存储处构造拥有值。工厂精确返回 T 时也能构造不可移动的对象。原生构造异常沿 C++ 调用链传播。 |
-| `any::borrow(instance / const_instance) → any` | 包装外部地址，保留源的访问权限；调用者负责外部对象寿命。 |
-| `any::materialize(const_instance) → result<any>`、`clone() → result<any>` | 从实际值创建独立拥有值，复制遵循 T 的语义；缺少所需复制能力时返回错误。any 自身只有移动构造和移动赋值。 |
-| `valid()`、`type()`、`storage_kind()`、`owns_value()`、`is_mutable()`、`access()` | storage_kind 对外区分 empty、owned、borrowed、const_borrowed。拥有值可写，只读借用仍可供读取。 |
-| `borrowable()`、`const_borrowable()`、`try_borrow()`、`try_borrow_const()` | 从左值借出实例。可写重载要求拥有值或可写借用；只读重载接受任何有效值。权限不足返回空实例。 |
-| `try_cast<T>()`、`try_cast_const<T>()`、`reset()` | 精确类型访问保留 const 限定。临时 any 禁止借出指针或实例。`reset` 释放拥有值或解除借用；销毁 any 不会自动调用属性 setter。 |
+```cpp
+class any {
+    enum class mode { empty, inline_owned, heap_owned, borrowed, const_borrowed };
+    alignas(std::max_align_t) std::byte buffer_[32];
+    meta::type type_;
+    const void* address_;
+    mode mode_;
+public:
+    any();
+    any(const any&) = delete;
+    any& operator=(const any&) = delete;
+    any(any&&) noexcept;
+    any& operator=(any&&) noexcept;
+    ~any();
+
+    template<class T, class... Args>
+    static result<any> make(const registry_ref&, Args&&...);
+    template<class T, class F>
+    static result<any> generate(const registry_ref&, F&& factory); // 工厂精确返回 T
+    static any borrow(const instance&);
+    static any borrow(const const_instance&);
+    static result<any> materialize(const const_instance&);
+    result<any> clone() const;            // 按 T 的复制语义取得独立拥有值
+
+    meta::type type() const;
+    bool valid() const;
+    bool owns_value() const;
+    bool is_mutable() const;
+    access_mode access() const;
+    any_storage_kind storage_kind() const; // 两种拥有模式对外均为 owned
+
+    bool borrowable();                    // 能否借出可写实例
+    bool borrowable() const;              // 能否借出只读实例
+    bool const_borrowable() const;
+    instance try_borrow() &;
+    const_instance try_borrow() const &;
+    const_instance try_borrow_const() const &;
+    template<class T> T* try_cast() &;
+    template<class T> const T* try_cast() const &;
+    template<class T> const T* try_cast_const() const &;
+    void reset();
+};
+```
+
+借出地址需要保活 any 及其宿主；右值禁止借出实例或指针。`reset()` 和析构只处理当前存储的寿命。由 getter 得到的拥有值即使发生修改，也需要通过原位置提交。原生构造或复制异常可向调用方传播。
 
 ### 2.4 `property`：冻结后可以在多个宿主间复用的字段描述
 
 `property` 只有 `registry_` 和 `record_`。在对象 Facade 上调用 `find_property(name/id)` 或遍历 `properties()` 得到字段描述；随后才能把同一个字段绑定到某个具体宿主。继承字段仍指向最初声明它的类型，绑定时按已登记的基类转换调整宿主地址。
 
-| 主要 API | 返回值及效果 |
-| --- | --- |
-| `operator bool()`、`id()`、`name()`、`type()`、`declaring_type()` | 分别检查有无记录，取得字段 ID、名称、字段值类型和声明者类型。后两者回答不同的问题，例如材质上的纹理槽字段由材质声明，字段值本身是容器。 |
-| `capabilities()`、`readable()`、`writable()`、`borrowable<Access>()`、`const_borrowable()` | 区分能否取得/设置值和能否借到真实地址。按值 getter 可以可读，只写 setter 可以可写。 |
-| `extension<E>()`、`extension(type_id)` | 返回字段自己的只读扩展元数据，与字段值类型上的扩展分开保存。 |
-| `bind(instance) → result<value_ref>`、`bind(const_instance) → result<const_value_ref>` | 校验宿主上下文并定位字段。即使宿主可写，位置上的字段策略仍然生效。 |
-| `get(const_instance)`、`copy(const_instance) → result<any>` | 前者可借用或物化，后者要求独立值；均使用传入的宿主。 |
-| `set(instance, const_instance) → error`、`try_borrow(host)`、`try_borrow_const(host)` | 整体写入按位置规则提交。借用只在对应权限下能取实际地址时成功，失败返回空实例。 |
+```cpp
+class property {
+    registry_ref registry_;
+    const detail::property_record* record_;
+public:
+    explicit operator bool() const;
+    property_id id() const;
+    string_view name() const;
+    meta::type type() const;              // 字段值的类型
+    meta::type declaring_type() const;    // 最初声明该字段的宿主类型
+    template<class E> const E* extension() const;
+    const void* extension(type_id key) const;
+
+    property_capabilities capabilities() const;
+    bool readable() const;
+    bool writable() const;
+    template<access_mode A> bool borrowable() const;
+    bool const_borrowable() const;
+
+    result<value_ref> bind(const instance& host) const;
+    result<const_value_ref> bind(const const_instance& host) const;
+    result<any> get(const const_instance& host) const;   // 可借用，也可物化
+    result<any> copy(const const_instance& host) const;  // 独立拥有值
+    error set(const instance& host, const const_instance& input) const;
+    template<access_mode A>
+    basic_instance<A> try_borrow(const basic_instance<A>& host) const;
+    const_instance try_borrow_const(const const_instance& host) const;
+};
+```
+
+`bind` 校验宿主所属注册表并保留字段权限。判断能否编辑应看 `writable()`；判断能否就地改还要看可写借用。按值 getter 和只写 setter 都说明这两个问题需要分别回答。
 
 ### 2.5 `value_ref` / `const_value_ref`：描述一次可重复定位的访问
 
 两者共享 `type_`、`address_`、`binding_`、`sequence_` 和 `index_`。直接位置只需值类型和目标地址；属性位置将地址解释为宿主，把 `binding_` 指向字段操作表；序列位置保存容器地址、序列操作表和下标。每次访问序列位置都能重新定位元素，取出的元素借用则随地址失效。
 
-| 主要 API | 返回值及提交时机 |
-| --- | --- |
-| `from_instance(host)`、`object_view.member(id/name)`、`sequence_view.element(i)` | 分别建立直接位置、字段位置、元素位置。后两者返回带错误的 result。 |
-| `valid()`、`type()`、`registry()`、`as_const()` | 有效指位置带类型和地址；不保证该下标此刻仍在界内。 |
-| `readable()`、`writable()`、`borrowable()`、`const_borrowable()` | 询问当前访问模式和操作表能提供哪些行为。代理元素可以同时可读、可写，而无法直接借用。 |
-| `get() → result<any>`、`copy() → result<any>`、`read_value() → result<value>` | get 优先取得只读借用，必要时物化。copy 复用已物化的候选，或复制借用值。read_value 读取引擎通用值。 |
-| `try_borrow() → basic_instance<Access>`、`try_borrow_const() → const_instance` | 只返回真实可用的地址。显式 setter 默认通过写入入口提交，可写借用需要相应策略。 |
-| `set(const_instance)`、`set(value)`、受支持的 `set(T) → error` | 原生值路径检查类型、注册表与范围，按序列写函数、属性写函数、直接赋值的顺序选路。通用值先做相应转换。 |
-| `modify(fn)`、`modify_copy(fn) → result<void>` | 回调接收可写实例。前者能直接借用时就地改，否则走候选。后者取得独立候选，回调成功才整体写回；setter 的错误返回调用方。 |
+```cpp
+template<access_mode A>
+class basic_value_ref {
+    meta::type type_;
+    const void* address_;                 // 目标、字段宿主或序列容器
+    const property_ops* binding_;         // 属性位置使用
+    const cap::sequence_ops* sequence_;   // 序列位置使用
+    size_t index_;                        // 访问时重新检查范围
+public:
+    static basic_value_ref from_instance(basic_instance<A> target);
+    bool valid() const;
+    explicit operator bool() const;
+    meta::type type() const;
+    const registry_ref& registry() const;
+    const_value_ref as_const() const;
+
+    bool readable() const;
+    bool writable() const;
+    bool borrowable() const;
+    bool const_borrowable() const;
+    result<any> get() const;              // 优先只读借用，否则物化
+    result<any> copy() const;             // 已拥有则复用，否则复制
+    result<value> read_value() const;
+    basic_instance<A> try_borrow() const;
+    const_instance try_borrow_const() const;
+
+    // 仅 read_write 开放。序列代理或属性 setter 可接管写入。
+    error set(const const_instance& input) const;
+    error set(const value& input) const;
+    template<class T> error set(const T& scalar) const;
+    template<class F> result<void> modify(F&& edit) const;
+    template<class F> result<void> modify_copy(F&& edit) const;
+};
+
+using value_ref       = basic_value_ref<access_mode::read_write>;
+using const_value_ref = basic_value_ref<access_mode::read_only>;
+```
+
+`valid()` 只检查已持有类型和宿主地址。容器缩容后访问原元素可返回 not_found。`set(const_instance&)` 检查类型、上下文和范围；直接借用不可用时，写入仍可通过代理或 setter 成功。
 
 ## 3. 注册表与内部记录
 
@@ -106,12 +242,19 @@ flowchart TD
 
 ### 注册表持有哪些集合
 
-| `type_registry_state` 成员 | 结构 | 用途 |
-| --- | --- | --- |
-| `types_` | `vector<unique_ptr<type_record>>` | 拥有非枚举记录。排序移动指针，记录本身地址稳定。 |
-| `by_cpp_type_` | `map<type_id, type_record*>` | 用原生 C++ 类型 ID 索引相同记录，映射中的指针借自 types_。 |
-| `enums_` | `map<type_id, type_record>` | 单独拥有枚举记录和显示项。按 ID 查 map，按 GUID 查枚举集合。 |
-| `mutex_`、`is_frozen_` | 共享互斥锁、发布标志 | 登记、增补和冻结在写锁内进行；查询状态及解析入口使用读锁。该锁保护元数据，业务对象的并发读写由宿主管理。 |
+```cpp
+using registry_ref = std::shared_ptr<type_registry_state>;
+
+class type_registry_state {
+    mutable std::shared_mutex mutex_;                 // 仅保护元数据
+    std::vector<std::unique_ptr<type_record>> types_; // 拥有非枚举记录
+    std::map<type_id, type_record*> by_cpp_type_;     // 借用 types_ 的记录
+    std::map<type_id, type_record> enums_;            // 直接拥有枚举记录
+    bool is_frozen_ = false;
+};
+```
+
+类型数组排序时移动的是拥有指针，记录地址保持稳定。登记、增补、冻结持写锁，查询入口持读锁。业务对象的并发访问由其宿主协调。
 
 `create_registry()` 建立共享所有者 `registry_ref`；省略上下文的入口使用 `default_registry()`。初始化分三步。
 
@@ -121,15 +264,37 @@ flowchart TD
 
 ### 类型记录与字段记录
 
-| 记录 | 字段及类型 | 如何使用 |
-| --- | --- | --- |
-| type_record | `guid`、`type_id`、`schema_version:uint32`、`name:string_name` | 分别保存持久身份、原生身份、模式版本、注册名称。 |
-| type_record | `properties:vector<property_record>`、`property_names:vector<size_t>` | 前者按字段 ID 排序；后者按名称排序，元素为前者的下标。两种查找最终得到同一个字段记录。 |
-| type_record | `object:object_ops`、`native:const type_ops*`、`extensions:metadata` | 注册用对象操作、可选原生描述、当前 registry 的扩展。注册型能力的 Ops 和每次绑定的 data 一起放在扩展载荷里。 |
-| type_record | `enumeration:bool`、`scalar:value_kind`、`entries:vector<enum_entry>` | 枚举记录保存底层值种类及名称/值条目；类型和枚举共用记录形状。 |
-| property_record | `id:uint32`、`name:string_name`、`type_guid:guid` | 在宿主内定位字段，并描述字段值类型。 |
-| property_record | `declaring_type:guid`、`declaring_id:type_id` | 标识最初声明者；继承合并后仍能定位正确的基类子对象。 |
-| property_record | `access:property_access`、`accessor:property_ops`、`extensions:metadata` | 保存访问策略、具体访问操作及字段自己的扩展。字段值类型的原生表可从 accessor.access 取得。 |
+```cpp
+struct property_record {
+    uint32_t id;
+    guid type_guid;                       // 字段值类型的持久身份
+    property_access access;
+    string_name name;
+    property_ops accessor;                // 按值保存访问函数，state 借用
+    guid declaring_type;                  // 声明者的持久身份
+    type_id declaring_id;                 // 声明者的原生身份
+    metadata extensions;
+};
+
+struct type_record {
+    gneiss::guid guid;
+    gneiss::type_id type_id;
+    uint32_t schema_version;
+    string_name name;
+
+    vector<property_record> properties;   // 冻结后按字段 ID 排序
+    vector<size_t> property_names;        // 按名称排列的 properties 下标
+    object_ops object;
+    metadata extensions;                  // 含本注册表的能力绑定及配置
+
+    bool enumeration;
+    value_kind scalar;
+    vector<enum_entry> entries;           // 枚举显示名称和值
+    const type_ops* native;               // 动态描述允许为空
+};
+```
+
+按 ID 和按名称查字段最终都得到同一条 `property_record`。继承合并保留声明者身份，因此绑定派生实例时可以调整到正确的基类子对象。
 
 `metadata` 保存一组类型键和共享的只读载荷。类型与字段各自拥有一组；查找按键顺序扫描。注册能力先暂存在 builder 内，合并时先检查重复键，再发布完整集合。例如批量增补两个能力，第二项与已有绑定冲突时，第一项也不会写入。
 
@@ -137,31 +302,97 @@ flowchart TD
 
 `type_ops` 的粒度是原生类型 T。同一 T 的多个实例复用静态操作表。它描述 T 如何构造、复制、销毁和访问其结构；每个 registry 的字段名及配置由上一节的记录承载。
 
-| type_ops 槽位 | 概略形状或参数方向 | 调用者与用途 |
-| --- | --- | --- |
-| 身份与布局 | `id`、`guid`、`size`、`alignment`、`empty`、`enumeration` | 类型查询、分配原生存储、识别空类型与枚举。 |
-| 新建 | `default_construct(dst)`、`copy_construct(dst, src)` | dst 是未初始化存储。读取独立副本时使用复制构造。 |
-| 销毁与搬移 | `destroy(obj)`、`relocate_nothrow(dst, src)` | 销毁活值；内联 any 移动时在目标位置重建值并结束源寿命。 |
-| 更新已有值 | `copy_assign(dst, src)`、`move_assign(dst, src)` | dst 已含活对象。相应 C++ 操作不可用时槽可为空。 |
-| 整体值转换 | `values:const value_ops*` | `read(address) → value`、`write(address, value) → error`。能整体转换的对象仍可保留其结构类别。 |
-| 结构类别 | `category:variant` | 当前仅取一项：空槽、scalar_ops 指针，或 sequence、associative、optional、reference、variant 的 binding 指针。scalar_ops 记录标量的 value_kind。 |
-| 扩展发现 | `representation`、`query_static_capability(type_id) → const void*` | 前者是独立的表示能力绑定，后者按 Contract 身份查询自定义静态绑定。 |
+```cpp
+struct scalar_ops {
+    value_kind kind;
+};
+
+struct value_ops {
+    value (*read)(const void* obj);
+    error (*write)(void* obj, const value& input);
+};
+
+struct type_ops {
+    bool enumeration, empty;
+    type_id id;
+    gneiss::guid guid;
+    size_t size, alignment;
+
+    void (*default_construct)(void* dst);             // dst 尚未构造
+    void (*copy_construct)(void* dst, const void* src);
+    void (*destroy)(void* obj) noexcept;
+    void (*relocate_nothrow)(void* dst, void* src) noexcept; // 结束源寿命
+    void (*copy_assign)(void* dst, const void* src);  // dst 已有活对象
+    void (*move_assign)(void* dst, void* src);
+
+    const value_ops* values;
+    const cap::binding<cap::representation>* representation;
+    const void* (*query_static_capability)(type_id contract) noexcept;
+    using category_ops = std::variant<
+        std::monostate, const scalar_ops*,
+        const cap::binding<cap::sequence>*, const cap::binding<cap::associative>*,
+        const cap::binding<cap::optional>*, const cap::binding<cap::reference>*,
+        const cap::binding<cap::variant>*>;
+    category_ops category;
+};
+```
+
+不支持的原生操作对应空槽。结构类别互斥，整体值转换与表示能力各占独立槽，因此结构化对象也可以提供整体转换。
 
 ### object_ops 与 property_ops 的分工
 
 `object_ops` 嵌入类型记录。`construct() → ref<void>` 创建独立拥有的对象；`as_object(address)` 取得多态对象接口；`base_type` 与 `upcast(address)` 配合，把派生对象地址调整到已登记的直接基类。普通值对象也可登记字段，多态对象另外通过 `dynamic_type(r)` 查询实际类型。
 
-| property_ops 成员 | 含义 |
-| --- | --- |
-| `access:const type_ops*`、`state:void*` | 字段值的原生描述和访问器自带的上下文。登记时复制操作表；state 为借用，其提供者须使它覆盖访问期。 |
-| `const_borrow(state, host)`、`borrow(state, host)` | 从宿主得到稳定的只读/可写字段地址。按值 getter 没有可长期借出的返回地址。 |
-| `read_construct(state, host, dst) → error` | 直接在未初始化 dst 中构造读取结果。失败或抛异常时不得留下活对象。 |
-| `write(state, host, src) → error` | src 是借用的输入值。setter 在这里校验并提交；实现该操作时须保证失败保持宿主原值。 |
-| `allow_mutable_borrow:bool` | 显式标识允许可写借用。对于返回可写引用且配有 setter 的属性，这个决定影响编辑是否可以直接作用于成员。 |
+```cpp
+struct object_ops {
+    type_id base_type;
+    void* (*upcast)(void* derived);
+    ref<void> (*construct)();
+    object* (*as_object)(void* address);
+};
+
+struct property_ops {
+    const type_ops* access;               // 字段值的原生类型
+    void* state;                          // 外部上下文须覆盖访问期
+    const void* (*const_borrow)(void* state, const void* host);
+    void* (*borrow)(void* state, void* host);
+    error (*read_construct)(void* state, const void* host, void* dst);
+    error (*write)(void* state, void* host, const void* src);
+    bool allow_mutable_borrow;
+};
+```
+
+`read_construct` 成功时须在未初始化的目标内构造一个值，失败或抛异常时须保持目标未构造。`write` 在调用期间借用输入，失败时须保留宿主原值。显式允许可写借用的属性可以绕过 setter 就地编辑。
 
 ### 能力专用 Ops
 
-以 `sequence_ops` 为例，`element()` 返回元素的 type_ops，`size(host)` 读取长度。`const_at/at` 支持可寻址元素；`read_construct/write` 支持代理元素。另有 `fixed_size`、`max_size`、`resize`、`identity` 和 `replace` 描述容量限制、元素身份和替换。最小有效表要求能查询元素类型、长度，且能以只读地址或构造值的方式读取元素。
+以序列为例，一份绑定同时携带操作表与该 Contract 的配置。元素可能有稳定地址，也可能像 `vector<bool>` 那样必须经代理读写。
+
+```cpp
+template<class C>
+struct binding {
+    typename C::ops_type ops;
+    typename binding_detail::binding_data<C>::type data; // C 未声明 data_type 时为空配置
+};
+
+struct sequence_ops {
+    const type_ops& (*element)();
+    size_t (*size)(const void* host);
+
+    const void* (*const_at)(const void* host, size_t index);
+    void* (*at)(void* host, size_t index);
+    void (*read_construct)(const void* host, size_t index, void* dst);
+    error (*write)(void* host, size_t index, const void* src);
+
+    bool fixed_size;
+    size_t (*max_size)(const void* host);
+    void (*resize)(void* host, size_t count);
+    guid (*identity)(const void* host, size_t index);
+    error (*replace)(void* host, const function<error(void*, const type_ops&)>& fill);
+
+    bool valid() const { return element && size && (const_at || read_construct); }
+};
+```
 
 其余模型按各自结构提供不同操作：associative_ops 枚举键及按键查找/插入/删除；optional_ops 读取存在标志、当前值并按需 ensure/reset；variant_ops 保存候选类型入口，读取活动下标并 select 分支；reference_ops 区分目标地址、引用所有者和动态类型；representation_ops 通过 encode/decode 同步访问中间表示。这些函数指针保存在相应 `binding<C>.ops` 中，View 负责提供类型正确且权限匹配的宿主地址。
 
