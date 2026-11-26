@@ -12,6 +12,7 @@
 #include <array>
 #include <stdexcept>
 #include <string>
+#include <atomic>
 #include <thread>
 
 namespace {
@@ -134,8 +135,8 @@ bool native_values() {
     return false;
   }
   auto types = gneiss::meta::registered_types(registry);
-  if (!types || types->size() != 1 || (*types)[0].guid() != native_id ||
-      gneiss::meta::registered_types({}).error() != gneiss::error::invalid_handle)
+  if (types.size() != 1 || types[0].guid() != native_id ||
+      !gneiss::meta::registered_types({}).empty())
     return false;
   registry.reset();
   return gneiss::test_support::assign_value(member->read_value(), snapshot) ==
@@ -144,7 +145,35 @@ bool native_values() {
 }
 } // namespace
 
+// 旧构建入口仍允许查询其句柄。发布前后只能看到空范围或整张表。
+bool concurrent_type_range() {
+  namespace m = gneiss::meta;
+  auto state = m::create_registry();
+  if (m::registration::type<int>(state).commit().failed() ||
+      m::registration::type<unsigned>(state).commit().failed())
+    return false;
+  std::atomic<bool> started{}, done{};
+  bool valid = true;
+  std::thread reader([&] {
+    valid = m::registered_types(state).empty();
+    started.store(true);
+    do {
+      const auto types = m::registered_types(state);
+      valid = valid && (types.empty() || (types.size() == 2 && types.begin()->registered()));
+    } while (!done.load());
+    valid = valid && m::registered_types(state).size() == 2;
+  });
+  while (!started.load())
+    std::this_thread::yield();
+  const auto status = m::freeze(state);
+  done.store(true);
+  reader.join();
+  return status.ok() && valid;
+}
+
 int main() try {
+  if (!concurrent_type_range())
+    return 24;
   if (!native_values()) {
     return 30;
   }
@@ -155,8 +184,8 @@ int main() try {
     return 20;
   }
   const std::weak_ptr native_lifetime = native;
-  if (gneiss::meta::registered_types(native).error() != gneiss::error::not_ready ||
-      gneiss::meta::freeze(native).failed() || !gneiss::meta::registered_types(native)->empty())
+  if (!gneiss::meta::registered_types(native).empty() ||
+      gneiss::meta::freeze(native).failed() || !gneiss::meta::registered_types(native).empty())
     return 21;
   native.reset();
   if (!native_lifetime.expired() || gneiss::meta::freeze(native) != gneiss::error::invalid_handle) {
@@ -231,39 +260,41 @@ int main() try {
     if (!gneiss::test_support::throws<std::runtime_error>([&] { (void)readonly->read_value(); }))
       return 5;
   }
-  gneiss::error query{};
-  std::uint32_t count{};
-  std::thread worker([&] {
-    auto types = gneiss::meta::registered_types(state);
-    query = types ? gneiss::error::success : types.error();
-    if (types)
-      count = static_cast<std::uint32_t>(types->size());
-  });
+  std::size_t count{};
+  std::thread worker([&] { count = gneiss::meta::registered_types(state).size(); });
   worker.join();
-  if (query != gneiss::error::success || count != 1U) {
+  if (count != 1U) {
     return 6;
   }
   // 原生引用直接拥有 Registry，无公共句柄表；最后一个引用释放后销毁。
   const std::weak_ptr lifetime = state;
   auto retained = state;
   auto published = gneiss::meta::registered_types(state);
-  if (!published)
+  if (published.empty())
     return 17;
   state.reset();
-  if (lifetime.expired() || !gneiss::meta::registered_types(retained))
+  if (lifetime.expired() || gneiss::meta::registered_types(retained).empty())
     return 7;
   retained.reset();
   if (lifetime.expired() || info.name() != "sample")
     return 16;
   info = {};
-  if (lifetime.expired() || published->size() != 1 || (*published)[0].name() != "sample")
+  if (lifetime.expired() || published.size() != 1 || published[0].name() != "sample")
     return 18;
   // 迭代器也持有注册表，范围释放后仍能读取其冻结记录。
-  auto cursor = published->begin();
-  published = gneiss::error::invalid_state;
-  if (lifetime.expired() || (*cursor).guid() != type_id)
+  auto cursor = gneiss::meta::registered_types(published[0].registry()).begin();
+  published = {};
+  if (lifetime.expired() || cursor->guid() != type_id)
     return 19;
+  auto moved = std::move(cursor);
+  moved = {};
+  if (lifetime.expired() || cursor->guid() != type_id)
+    return 24;
+  auto element = *cursor;
   cursor = {};
+  if (lifetime.expired() || element.guid() != type_id)
+    return 23;
+  element = {};
   return lifetime.expired() ? 0 : 8;
 } catch (...) {
   return 10;

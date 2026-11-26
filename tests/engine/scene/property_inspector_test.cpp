@@ -87,9 +87,9 @@ int main() try {
   if (gneiss::initialize_meta().failed())
     return 99;
   auto types = gneiss::meta::registered_types();
-  if (!types)
+  if (types.empty())
     return 1;
-  for (const auto type : *types) {
+  for (const auto type : types) {
     std::printf("类型 %.*s\n", static_cast<int>(type.name().size()), type.name().data());
     auto properties = type.template capability<gneiss::meta::cap::object>().properties();
     for (const auto& field : properties)

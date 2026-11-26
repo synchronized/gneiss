@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -388,21 +389,14 @@ public:
     if (status.failed())
       return status;
     commit_freeze(prepared);
-    is_frozen_ = true;
+    is_frozen_.store(true, std::memory_order_release);
     return error::success;
   }
 
-  [[nodiscard]] bool is_frozen() const {
-    std::shared_lock lock(mutex_);
-    return is_frozen_;
+  [[nodiscard]] bool is_frozen() const noexcept {
+    return is_frozen_.load(std::memory_order_acquire);
   }
-
-  result<type_range> registered_types() const {
-    std::shared_lock lock(mutex_);
-    if (!is_frozen_)
-      return error::not_ready;
-    return type_range{owner(), types_.data(), types_.size()};
-  }
+  friend type_range registered_types(const registry_ref&) noexcept;
 
   meta::type resolve_access(const type_ops& access) const {
     std::shared_lock lock(mutex_);
@@ -519,7 +513,8 @@ private:
   mutable std::shared_mutex mutex_;
   std::vector<std::unique_ptr<type_record>> types_;
   type_indexes indexes_;
-  bool is_frozen_ = false;
+  // 旧入口可以共享构建中的表；范围查询 acquire 成功后才读取永不再扩容的 types_。
+  std::atomic<bool> is_frozen_{false};
 };
 
 registry_ref default_registry() {
@@ -615,6 +610,11 @@ meta::type resolve(const registry_ref& registry, gneiss::type_id id) {
 }
 meta::type resolve(const registry_ref& registry, gneiss::guid id) {
   return registry ? registry->lookup_type(id) : meta::type{};
+}
+meta::type resolve(const registry_ref& registry, const meta::type& source) {
+  if (source.access_)
+    return detail::resolve_type(registry, *source.access_);
+  return registry == source.registry_ ? source : meta::type{};
 }
 namespace detail {
 meta::type resolve_type(const registry_ref& registry, const type_ops& access) {
@@ -746,8 +746,10 @@ result<const void*> cap::object_metadata_ops::cast_address(const meta::type& des
 }
 
 namespace gneiss::meta {
-result<type_range> registered_types(const registry_ref& registry) {
-  return registry ? registry->registered_types() : result<type_range>{error::invalid_handle};
+type_range registered_types(const registry_ref& registry) noexcept {
+  if (!registry || !registry->is_frozen())
+    return {};
+  return {registry, registry->types_.data(), registry->types_.size()};
 }
 meta::type type_range::operator[](std::size_t index) const noexcept {
   GNEISS_ASSERT(index < size_, "类型范围下标必须有效");

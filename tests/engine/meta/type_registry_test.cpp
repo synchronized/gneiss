@@ -44,6 +44,12 @@ struct indexed_object {
 };
 enum class indexed_mode { active };
 
+static_assert(std::ranges::forward_range<gneiss::meta::type_range>);
+static_assert(std::ranges::forward_range<gneiss::meta::property_range>);
+static_assert(std::ranges::borrowed_range<gneiss::meta::type_range>);
+static_assert(std::ranges::borrowed_range<gneiss::meta::property_range>);
+static_assert(noexcept(gneiss::meta::registered_types(std::declval<const gneiss::meta::registry_ref&>())));
+
 bool identity_indexes() {
   namespace e = gneiss;
   namespace m = e::meta;
@@ -85,10 +91,10 @@ bool identity_indexes() {
     return false;
   const auto& r = *published;
   auto types = m::registered_types(r);
-  if (!types || types->size() != 2)
+  if (types.size() != 2)
     return false;
   bool saw_object = false, saw_enum = false;
-  for (auto type : *types) {
+  for (auto type : types) {
     if (type != m::resolve(r, type.id()) || type != m::resolve(r, type.guid()))
       return false;
     saw_object |= type.guid() == object_id && type.name() == "indexed";
@@ -158,7 +164,7 @@ bool allocation_rollback(bool formal) {
       auto r = builder.freeze();
       if (!r || m::resolve(*r, id) ||
           m::resolve(*r, guid).id() != e::runtime_type_of<other_object>() ||
-          m::registered_types(*r)->size() != 1)
+          m::registered_types(*r).size() != 1)
         return false;
       continue;
     }
@@ -289,7 +295,7 @@ bool typed_registration() {
   if (before_freeze.registered() || !before_freeze.name().empty())
     return false;
   auto types = gneiss::meta::registered_types(registry);
-  if (!types || types->size() != 3 ||
+  if (types.size() != 3 ||
       !(info = gneiss::meta::resolve<const reflected_object&>(registry)) || !info ||
       !info.registered() || info.guid() != object_guid ||
       !(info = gneiss::meta::resolve(registry, object_guid)) || info.name() != "Object" ||
@@ -475,7 +481,7 @@ int main() {
     return 30;
   auto unfrozen = gneiss::meta::is_frozen(empty);
   auto unavailable = gneiss::meta::registered_types(empty);
-  if (unfrozen || unavailable || unavailable.error() != gneiss::error::not_ready)
+  if (unfrozen || !unavailable.empty())
     return 31;
 
   if (!typed_registration())
@@ -507,7 +513,7 @@ int main() {
       }};
 
   if (gneiss::meta::is_frozen(registry) ||
-      gneiss::meta::registered_types(registry).error() != error::not_ready ||
+      !gneiss::meta::registered_types(registry).empty() ||
       gneiss::meta::register_type(registry, scalar).failed() ||
       gneiss::meta::register_type(registry, object, {&binding, 1}).failed())
     return 1;
@@ -531,7 +537,7 @@ int main() {
       gneiss::meta::freeze(registry).failed() || gneiss::meta::freeze(registry).failed() ||
       !gneiss::meta::is_frozen(registry) ||
       gneiss::meta::register_type(registry, object) != error::invalid_state ||
-      gneiss::meta::registered_types(registry)->size() != 2)
+      gneiss::meta::registered_types(registry).size() != 2)
     return 6;
   gneiss::meta::type info;
   gneiss::meta::property metadata;
@@ -563,6 +569,25 @@ int main() {
     if (bound_field->set(value) != error::invalid_argument || stored != 7)
       return 10;
   }
+  {
+    namespace m = gneiss::meta;
+    m::registry_builder other;
+    if (m::register_type(other, scalar).failed() ||
+        m::register_type(other, object, {&binding, 1}).failed())
+      return 37;
+    auto published = other.freeze();
+    if (!published || !m::resolve(*published, object_type))
+      return 38;
+    auto root = m::instance::from_object(info, &stored);
+    if (!root || m::resolve(registry, info) != info || m::resolve(*published, info) ||
+        m::resolve({}, info))
+      return 39;
+    auto same = m::view(registry, *root);
+    if (!same || same->data() != &stored || same->type() != info ||
+        m::view(*published, *root).error() != error::invalid_argument ||
+        m::view({}, root->as_const()).error() != error::invalid_argument)
+      return 40;
+  }
   const std::weak_ptr lifetime = registry;
   registry.reset();
   if (lifetime.expired() || metadata.name() != "value")
@@ -570,7 +595,7 @@ int main() {
   metadata = {};
   info = {};
   return lifetime.expired() &&
-                 gneiss::meta::registered_types(registry).error() == error::invalid_handle
+                 gneiss::meta::registered_types(registry).empty()
              ? 0
              : 11;
 }

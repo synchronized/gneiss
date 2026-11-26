@@ -73,6 +73,7 @@ private:
   friend class any;
   friend struct detail::instance_access;
   friend struct detail::type_factory;
+  friend GNEISS_META_API type resolve(const registry_ref&, const type&);
   friend struct cap::object_metadata_ops;
   friend struct cap::enumeration_metadata_ops;
   registry_ref registry_;

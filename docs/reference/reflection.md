@@ -59,12 +59,9 @@ GUID 字节顺序与规范 UUID 文本去掉连字符后的顺序一致，不按
 注册名称不得为空或包含内嵌空字符，必须是合法 UTF-8；重复字段编号或名称也会被拒绝。
 
 注册时一次提交字段描述和绑定；无独立 bind_property 阶段，失败不留下部分类型。
-`freeze` 按 GUID 字节顺序和字段编号排序，之后禁止注册与绑定。重复冻结幂等成功。
-独立表创建、字段绑定与冻结不吞掉 C++ 异常；冻结使用临时索引，失败或抛异常均不发布半成品。
-冻结时同时建立包含继承属性的名称槽位索引，准备完成后统一提交；失败保留原注册内容，允许补齐后重试。
-冻结后的已注册对象按 GUID 二分查询或运行期 ID 索引查询，属性按 ID/名称二分查询。
-无 GUID 类型按进程类型 ID 排序，此顺序只用于当前进程枚举，不得持久化。
-基础值、枚举及容器类型继续使用各自的既有解析路径，不承诺所有类型查找都已索引化。
+冻结准备阶段按字段编号和名称建立索引，并检查继承关系及直接字段类型。成功后发布全部索引；失败时可保留原 builder，补齐依赖后重新冻结。
+`registry_builder::freeze()` 成功时消费 builder。旧入口 `freeze(r)` 在已冻结表上重复调用仍返回成功。
+冻结后的运行时身份查询读取 ID 或 GUID 索引。字段按 ID 或名称二分查询。
 
 无静态身份的外部类型可通过 `registration::type<T>().name("名称").guid(id)` 补充身份；
 名称由注册器复制持有，再由 commit 深拷贝到注册表。与非空 traits 身份冲突时返回
@@ -81,8 +78,11 @@ invalid_argument。注册器只在显式 commit 时提交，重复 commit 返回
 属性句柄可继续查询类型、访问能力或通过 `bind(instance)` 取得属性位置。
 名称、属性范围与借用对象寿命分别遵循其所属句柄和实例的约束。
 
-`registered_types()` 返回 `result<type_range>`，一次检查冻结状态后直接遍历，保持 GUID 字节顺序；
-范围保活注册表且不复制列表，包含注册对象，不包含枚举条目；下标必须小于 size()。
+`registered_types(r)` 直接返回 `type_range`，可用于 `for (auto type : registered_types(r))`。正式记录包含枚举类型，遍历顺序未指定。只登记原生身份的类型可按键查询。空句柄、尚未发布的表和没有正式记录的冻结表都产生空范围。
+类型与字段范围均满足 C++20 `forward_range` 和 `borrowed_range`。范围、迭代器和取出的句柄分别保活注册表；`it->name()` 的箭头代理只在当前表达式内使用。范围下标必须小于 `size()`。
+
+`resolve(r, source_type)` 用同一原生类型查询目标注册表；传空表可取得纯原生句柄。只有运行时描述的类型只可沿用来源表，跨表或移除上下文返回空类型。
+`view(r, source_instance)` 返回相同访问模式的 `result<basic_instance<A>>`，保留对象地址，继续由调用方保活对象。对空实例返回 `invalid_state`，对跨表的纯动态描述返回 `invalid_argument`，即使目标表也登记了相同 GUID。能力配置和关联元素类型随新句柄切换；原视图继续使用原表。
 `type::schema_version()` 返回注册版本，无注册版本时为零。
 字段查询统一使用 `type.capability<cap::object>().find_property(id/name)`。
 
@@ -329,9 +329,7 @@ Camera / Mesh 组件与 Scene / Prefab 的描述字段通过反射注册。Scene
 ## 注册表创建与状态查询
 
 隔离测试可用 Meta 核心 `create_registry()` 创建空表，自行注册测试类型。
-`is_frozen(registry)` 要求有效注册表并直接返回 `bool`，`registered_types(registry)` 返回 `result<type_range>`；
-`is_frozen` 的空表参数触发契约断言；类型范围查询对空表返回 invalid_handle，未冻结时返回 not_ready。
-false 表示尚未冻结；成功的空范围表示没有注册对象。
+需要区分尚未发布和已发布的空表时，先确认句柄有效，再调用 `is_frozen(registry)`。空句柄传给 `is_frozen` 会触发契约断言。
 默认表首次创建、查询锁和自定义类型能力查询产生的 C++ 异常向外传播，不伪装为查询未命中。
 `resolve`、`property.type()`、`element_type()`、`dynamic_type()` 与实例创建不承诺 noexcept；
 直接读取既有句柄的名称、身份、属性范围等操作仍保持不抛异常。
@@ -361,7 +359,7 @@ getter 显式失败或数值/文本内容非法时返回错误；成功却返回
 
 `meta::default_registry()` 返回进程共享的 `registry_ref`，只创建表，不登记内置类型、不冻结。
 定义位于 engine 编译单元；各模块应链接同一引擎，不能把引擎静态复制到多个动态库后期待共享状态。
-未冻结时 `resolve` 返回空句柄，`registered_types` 与需要冻结表的序列化入口返回 `not_ready`；
+未冻结时按 ID 或 GUID 调用 `resolve` 返回空句柄，`registered_types` 返回空范围，需要冻结表的序列化入口返回 `not_ready`；
 静态 `resolve<T>` 与 `view(T&)` 仍可使用原生类型能力。
 `meta::registration::type<T>()`、`register_type<T>(definition)`、
 `resolve<T>()`、属性访问和 `serialization::json::encode(object)` / `serialization::json::decode<T>(bytes)` 使用默认表；

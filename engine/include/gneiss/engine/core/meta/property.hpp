@@ -19,6 +19,7 @@
 #include <concepts>
 #include <cstdint>
 #include <iterator>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -32,6 +33,11 @@ template <access_mode> class basic_object_view;
 struct type_ops;
 namespace detail {
 struct property_record;
+/** 迭代器按值返回句柄；箭头访问的地址只在代理存活期间有效。 */
+template <class T> struct range_arrow_proxy {
+  T value;
+  const T* operator->() const noexcept { return &value; }
+};
 }
 /** 注册时约束内存读写；消费侧查询实际 capabilities。 */
 enum class property_access : std::uint8_t { read_write, read_only };
@@ -73,6 +79,8 @@ class property_range;
 class property final {
 public:
   property() = default;
+  property(const property&) = default;
+  property& operator=(const property&) = default;
   /** 是否指向已发布的属性记录；不表示目标对象仍然存活。 */
   [[nodiscard]] explicit operator bool() const noexcept { return record_ != nullptr; }
   /** 借用冻结扩展元数据；缺少此类扩展返回 nullptr，寿命受句柄保护。 */
@@ -132,11 +140,10 @@ public:
     using difference_type = std::ptrdiff_t;
     using iterator_category = std::forward_iterator_tag;
     iterator() = default;
+    iterator(const iterator&) = default;
+    iterator& operator=(const iterator&) = default;
     [[nodiscard]] GNEISS_META_API property operator*() const noexcept;
-    struct arrow_proxy {
-      property value;
-      const property* operator->() const noexcept { return &value; }
-    };
+    using arrow_proxy = detail::range_arrow_proxy<property>;
     [[nodiscard]] arrow_proxy operator->() const noexcept { return {**this}; }
     iterator& operator++() noexcept {
       ++index_;
@@ -159,6 +166,8 @@ public:
     std::size_t index_{};
   };
   property_range() = default;
+  property_range(const property_range&) = default;
+  property_range& operator=(const property_range&) = default;
   [[nodiscard]] iterator begin() const noexcept { return {registry_, records_, 0}; }
   [[nodiscard]] iterator end() const noexcept { return {registry_, records_, size_}; }
   [[nodiscard]] GNEISS_META_API property operator[](std::size_t index) const noexcept;
@@ -176,3 +185,5 @@ private:
   std::size_t size_{};
 };
 }
+
+template <> inline constexpr bool std::ranges::enable_borrowed_range<gneiss::meta::property_range> = true;

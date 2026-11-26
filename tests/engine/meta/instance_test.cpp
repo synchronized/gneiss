@@ -504,9 +504,9 @@ bool registered_native_queries() {
       runtime.kind() != m::type_kind::object)
     return false;
   const auto types = m::registered_types(registry);
-  if (!types)
+  if (types.empty())
     return false;
-  for (const auto entry : *types) {
+  for (const auto entry : types) {
     if (entry.id() == e::runtime_type_of<sequence>() &&
         (!entry.capability<m::cap::sequence>().is_fixed_size() ||
          entry.capability<m::cap::sequence>().element_type() != m::resolve<float>(registry)))

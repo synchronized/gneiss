@@ -3,7 +3,7 @@
 
 # Meta 核心对象与实现设计
 
-本文描述 Gneiss 引擎内部 C++20 反射系统的实现，以 `1bf61bd7` 为基线；注册表一节已更新至 PLAN-133 阶段 C。先按对象说明可调用的 API，再展开注册表、记录和操作表的组成，最后以嵌套属性编辑说明它们怎样协作。下列伪 C++ 声明按职责排列成员，省略部分命名空间、模板约束与修饰符。注释标明所有权与写入条件。
+本文描述 Gneiss 引擎内部 C++20 反射系统的实现，以 `1bf61bd7` 为基线；类型查询和注册表已更新至 PLAN-133 阶段 D。先按对象说明可调用的 API，再展开注册表、记录和操作表的组成，最后以嵌套属性编辑说明它们怎样协作。下列伪 C++ 声明按职责排列成员，省略部分命名空间、模板约束与修饰符。注释标明所有权与写入条件。
 
 ## 1. 对象之间传递什么
 
@@ -62,7 +62,10 @@ public:
 template<class T> type resolve(const registry_ref& r);
 type resolve(const registry_ref& r, type_id id);
 type resolve(const registry_ref& r, guid id);
+type resolve(const registry_ref& r, const type& source);
 ```
+
+`resolve(r, source)` 将原生描述关联到目标注册表，传入空表可移除上下文。纯动态描述只在原表内有效。`view(r, instance)` 使用相同规则，保留实例地址和编译期读写权限；临时实例句柄可以传入，临时业务对象不能借用。
 
 两个有效句柄先比较注册表，再按 C++ 类型 ID 比较；双方都没有 ID 时才按 GUID 比较。未登记的原生枚举 GUID 可为空。缺少能力会得到空 Facade，缺少扩展会得到空指针。
 
@@ -330,17 +333,17 @@ class type_registry_state {
     mutable std::shared_mutex mutex_;                 // 仅保护元数据
     std::vector<std::unique_ptr<type_record>> types_; // 拥有对象及枚举的正式记录
     type_indexes indexes_;                           // by_id 和 by_guid 各自保存 type_entry
-    bool is_frozen_ = false;
+    std::atomic<bool> is_frozen_{false};
 };
 ```
 
-每个 type_entry 保存原生操作表指针和正式记录指针。仅登记原生能力时只有前者，仅由 GUID 描述的动态类型可以只有后者。所有者数组扩容时记录地址保持稳定。登记、增补、冻结持写锁，查询入口持读锁。业务对象的并发访问由其宿主协调。
+每个 type_entry 保存原生操作表指针和正式记录指针。仅登记原生能力时只有前者，仅由 GUID 描述的动态类型可以只有后者。所有者数组扩容时记录地址保持稳定。登记、增补、冻结持写锁，按身份查类型仍持读锁。冻结成功后以 release 发布状态；遍历入口以 acquire 读取状态，然后借用只读记录数组。业务对象的并发访问由其宿主协调。
 
 新宿主通过 `registry_builder` 构建并发布表。旧宿主仍可用 `create_registry()` 建表，省略上下文的旧入口使用 `default_registry()`。
 
 1. **登记。** `registration::type<T>(r)` 描述类型、基类和属性，`registration::enumeration<E>(r)` 描述名称和值。字段可登记成员、getter/setter 对、readonly getter 或 writeonly setter。`commit()` 校验后写入；其他模块可以用 `registration::extend_type<T>(r).capability<C>(data).commit()` 为已有类型增加能力。新宿主也可用 `registration::native_type<T>(builder)` 显式加入原生类型，后续可升级为正式记录。
 2. **冻结。** 宿主调用 `builder.freeze()`。准备阶段在临时表中按基类优先建立有效字段索引，并将直接声明的字段类型加入候选身份索引；缺少依赖、继承环、字段 ID 或名称冲突都会返回错误。分配及用户类型回调也在准备阶段执行。发布阶段交换已完成的索引并设置冻结标志。失败后可以补登记并重试；成功后宿主持有共享读句柄。旧入口 `freeze(r)` 仍支持重复调用。
-3. **读取。** `registered_types(r) → result<type_range>` 在冻结前返回 not_ready，成功时遍历所有正式记录（含枚举），顺序未指定。仅原生登记的类型可通过 ID 或自身非空 GUID 查询。空表的身份索引为空；序列化模块显式添加内置标量。按身份查询只读对应索引，模板查询 `resolve<T>(r)` 本身就可取得原生能力。
+3. **读取。** `registered_types(r) → type_range` 在空句柄或冻结前返回空范围，发布后遍历所有正式记录（含枚举），顺序未指定。类型与字段的范围、迭代器、取出的元素句柄各自保活注册表。仅原生登记的类型可通过 ID 或自身非空 GUID 查询。空表的身份索引为空；序列化模块显式添加内置标量。按身份查询只读对应索引，模板查询 `resolve<T>(r)` 本身就可取得原生能力。
 
 ### 类型记录与字段记录
 

@@ -17,6 +17,10 @@ class representation_facade;
 
 namespace detail {
 struct instance_access;
+template <class T>
+concept view_object =
+    std::is_object_v<T> && !std::is_volatile_v<T> && !std::same_as<std::remove_cv_t<T>, instance> &&
+    !std::same_as<std::remove_cv_t<T>, const_instance>;
 }
 /** 真实对象借用。Access 在编译期限定写入能力；目标对象由调用方保活。 */
 template <access_mode Access> class basic_instance {
@@ -95,10 +99,12 @@ private:
   template <access_mode> friend class basic_instance;
   friend class cap::representation_facade;
   template <access_mode> friend class cap::basic_object_view;
-  template <class T> friend const_instance view(const registry_ref&, const T&);
-  template <class T>
+  template <detail::view_object T> friend const_instance view(const registry_ref&, const T&);
+  template <detail::view_object T>
     requires(!std::is_const_v<T>)
   friend instance view(const registry_ref&, T&);
+  template <access_mode A>
+  friend result<basic_instance<A>> view(const registry_ref&, basic_instance<A>);
   template <access_mode> friend class cap::basic_sequence_view;
   template <access_mode> friend class cap::basic_associative_view;
   template <access_mode> friend class cap::basic_optional_view;

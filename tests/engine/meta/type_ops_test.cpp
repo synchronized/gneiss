@@ -350,6 +350,53 @@ static int configured_binding_lifetime() {
   return 0;
 }
 
+template <class T>
+concept can_view_in_registry =
+    requires(m::registry_ref r, T&& value) { m::view(r, std::forward<T>(value)); };
+static_assert(!can_view_in_registry<int> && !can_view_in_registry<const int>);
+static_assert(!can_view_in_registry<volatile int&> && can_view_in_registry<const int&>);
+static_assert(can_view_in_registry<m::instance> && can_view_in_registry<const m::const_instance&>);
+static_assert(std::same_as<decltype(m::view(std::declval<m::registry_ref>(),
+                                            std::declval<const m::instance&>())),
+                           e::result<m::instance>>);
+
+static int registry_reassociation(const m::registry_ref& configured,
+                                  const m::registry_ref& separate) {
+  capability_subject object;
+  const auto original = m::view(configured, object);
+  auto rebound = m::view(separate, original);
+  CHECK(rebound && rebound->data() == original.data() && rebound->registry() == separate);
+  auto new_probe = rebound->capability<probe_contract<3>>();
+  CHECK(new_probe && new_probe->configuration() == 29 && new_probe->set(23).ok() &&
+        object.value == 23);
+  CHECK(original.registry() == configured &&
+        original.capability<probe_contract<3>>()->configuration() == 17);
+  auto encoded = e::serialization::json::encode_instance(rebound->as_const());
+  CHECK(encoded);
+  auto copy = e::serialization::json::decode<capability_subject>(
+      e::serialization::read_context{separate}, *encoded);
+  CHECK(copy && copy->value == object.value);
+  auto readonly = m::view({}, rebound->as_const());
+  static_assert(std::same_as<decltype(readonly), e::result<m::const_instance>>);
+  CHECK(readonly && readonly->try_cast<capability_subject>() == &object && !readonly->registry());
+  CHECK(!readonly->type().registered() && !readonly->type().capability<probe_contract<3>>());
+  CHECK(m::resolve(configured, readonly->type()) == m::resolve<capability_subject>(configured));
+  CHECK(m::view(separate, m::instance{}).error() == e::error::invalid_state);
+  CHECK(!m::resolve(configured, m::type{}));
+
+  auto sequence_type =
+      m::resolve(separate, m::resolve<std::vector<capability_subject>>(configured));
+  CHECK(!sequence_type.registered() && sequence_type.registry() == separate);
+  auto element_type = sequence_type.capability<m::cap::sequence>().element_type();
+  CHECK(element_type == m::resolve<capability_subject>(separate));
+  CHECK(element_type.capability<probe_contract<3>>().binding->data == 29);
+  auto variant_type =
+      m::resolve(separate, m::resolve<std::variant<int, capability_subject>>(configured));
+  auto branch = variant_type.capability<m::cap::variant>().alternative(1);
+  CHECK(branch && *branch == element_type);
+  return 0;
+}
+
 int main() {
   static_assert(!std::is_copy_constructible_v<m::registry_builder>);
   static_assert(std::is_nothrow_move_constructible_v<m::registry_builder>);
@@ -446,6 +493,7 @@ int main() {
              .name("capability_subject")
              .guid(subject_guid)
              .capability<probe_contract<3>>(17)
+             .property<&capability_subject::value>(e::property_id{1}, "local_value")
              .commit())
             .ok());
   CHECK((m::registration::type<capability_property_owner>(configured)
@@ -500,6 +548,7 @@ int main() {
             .name("capability_subject")
             .guid(subject_guid)
             .capability<probe_contract<3>>(29)
+            .property<&capability_subject::value>(e::property_id{1}, "remote_value")
             .commit()
             .ok());
   CHECK(m::freeze(separate).ok());
@@ -508,6 +557,8 @@ int main() {
   CHECK(registered.capability<probe_contract<3>>().binding->data == 17);
   auto cross_registry = registered.capability<probe_contract<3>>().bind(m::view(separate, object));
   CHECK(!cross_registry && cross_registry.error() == e::error::invalid_argument);
+
+  CHECK(registry_reassociation(configured, separate) == 0);
 
   auto duplicate = m::create_registry();
   CHECK(m::registration::type<capability_subject>(duplicate)

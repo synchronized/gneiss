@@ -55,7 +55,7 @@ public:
 [[nodiscard]] GNEISS_META_API bool is_frozen(const registry_ref& state);
 /** 冻结注册对象的只读范围；保活注册表，不复制类型列表，包含已登记枚举。 */
 class type_range {
-  friend class type_registry_state;
+  friend GNEISS_META_API type_range registered_types(const registry_ref&) noexcept;
   registry_ref registry_;
   const std::unique_ptr<detail::type_record>* records_{};
   std::size_t size_{};
@@ -65,6 +65,8 @@ class type_range {
 
 public:
   type_range() = default;
+  type_range(const type_range&) = default;
+  type_range& operator=(const type_range&) = default;
   class iterator {
     friend class type_range;
     registry_ref registry_;
@@ -79,7 +81,11 @@ public:
     using difference_type = std::ptrdiff_t;
     using iterator_category = std::forward_iterator_tag;
     iterator() = default;
+    iterator(const iterator&) = default;
+    iterator& operator=(const iterator&) = default;
     [[nodiscard]] GNEISS_META_API meta::type operator*() const noexcept;
+    using arrow_proxy = detail::range_arrow_proxy<meta::type>;
+    [[nodiscard]] arrow_proxy operator->() const noexcept { return {**this}; }
     iterator& operator++() noexcept {
       ++index_;
       return *this;
@@ -98,12 +104,14 @@ public:
   /** 下标必须小于 size()；越界属于调用契约错误。 */
   [[nodiscard]] GNEISS_META_API meta::type operator[](std::size_t) const noexcept;
 };
-/** 借用全部正式记录，遍历顺序未指定；未冻结返回 not_ready。 */
-[[nodiscard]] GNEISS_META_API result<type_range> registered_types(const registry_ref&);
+/** 借用全部正式记录，遍历顺序未指定；空句柄或尚未发布时返回空范围。 */
+[[nodiscard]] GNEISS_META_API type_range registered_types(const registry_ref&) noexcept;
 [[nodiscard]] inline error freeze() { return freeze(default_registry()); }
 [[nodiscard]] inline bool is_frozen() { return is_frozen(default_registry()); }
-[[nodiscard]] inline result<type_range> registered_types() {
+[[nodiscard]] inline type_range registered_types() {
   return registered_types(default_registry());
 }
 
 } // namespace gneiss::meta
+
+template <> inline constexpr bool std::ranges::enable_borrowed_range<gneiss::meta::type_range> = true;
