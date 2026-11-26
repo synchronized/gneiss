@@ -45,29 +45,30 @@ using runtime_ipc_event =
                  runtime_property_result_event, runtime_asset_result_event,
                  runtime_scene_progress_event>;
 
-[[nodiscard]] gneiss::error
-decode_runtime_session_event(const gneiss::ipc::envelope& envelope,
-                             runtime_ipc_event& output);
-[[nodiscard]] gneiss::error
-decode_runtime_control_event(const gneiss::ipc::envelope& envelope,
-                             runtime_ipc_event& output) noexcept;
-[[nodiscard]] gneiss::error
-decode_runtime_log_event(const gneiss::ipc::envelope& envelope, runtime_ipc_event& output);
-[[nodiscard]] gneiss::error
-decode_runtime_inspection_event(const gneiss::ipc::envelope& envelope,
-                                runtime_ipc_event& output) noexcept;
-[[nodiscard]] gneiss::error
-decode_runtime_statistics_event(const gneiss::ipc::envelope& envelope,
-                                runtime_ipc_event& output) noexcept;
-[[nodiscard]] gneiss::error
-decode_runtime_property_event(const gneiss::ipc::envelope& envelope,
-                              runtime_ipc_event& output) noexcept;
-[[nodiscard]] gneiss::error
-decode_runtime_asset_event(const gneiss::ipc::envelope& envelope,
-                           runtime_ipc_event& output) noexcept;
-[[nodiscard]] gneiss::error
-decode_runtime_scene_event(const gneiss::ipc::envelope& envelope,
-                           runtime_ipc_event& output) noexcept;
+[[nodiscard]] gneiss::error decode_runtime_session_event(const meta::registry_ref& registry,
+                                                         const gneiss::ipc::envelope& envelope,
+                                                         runtime_ipc_event& output);
+[[nodiscard]] gneiss::error decode_runtime_control_event(const meta::registry_ref& registry,
+                                                         const gneiss::ipc::envelope& envelope,
+                                                         runtime_ipc_event& output) noexcept;
+[[nodiscard]] gneiss::error decode_runtime_log_event(const meta::registry_ref& registry,
+                                                     const gneiss::ipc::envelope& envelope,
+                                                     runtime_ipc_event& output);
+[[nodiscard]] gneiss::error decode_runtime_inspection_event(const meta::registry_ref& registry,
+                                                            const gneiss::ipc::envelope& envelope,
+                                                            runtime_ipc_event& output) noexcept;
+[[nodiscard]] gneiss::error decode_runtime_statistics_event(const meta::registry_ref& registry,
+                                                            const gneiss::ipc::envelope& envelope,
+                                                            runtime_ipc_event& output) noexcept;
+[[nodiscard]] gneiss::error decode_runtime_property_event(const meta::registry_ref& registry,
+                                                          const gneiss::ipc::envelope& envelope,
+                                                          runtime_ipc_event& output) noexcept;
+[[nodiscard]] gneiss::error decode_runtime_asset_event(const meta::registry_ref& registry,
+                                                       const gneiss::ipc::envelope& envelope,
+                                                       runtime_ipc_event& output) noexcept;
+[[nodiscard]] gneiss::error decode_runtime_scene_event(const meta::registry_ref& registry,
+                                                       const gneiss::ipc::envelope& envelope,
+                                                       runtime_ipc_event& output) noexcept;
 
 } // namespace gneiss::host
 

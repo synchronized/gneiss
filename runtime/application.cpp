@@ -933,7 +933,8 @@ private:
       gneiss::host::runtime_ipc_config ipc_config;
       ipc_config.endpoint = {options.ipc_address, options.ipc_port};
       ipc_config.session_token = options.ipc_token;
-      ipc_session = std::make_unique<gneiss::host::runtime_ipc_session>(std::move(ipc_config));
+      ipc_session =
+          std::make_unique<gneiss::host::runtime_ipc_session>(registry, std::move(ipc_config));
       operation = ipc_session->start(gneiss::host::runtime_ipc_session::clock::now());
       if (operation == gneiss::error::success) {
         operation = ipc_session->notify_running();

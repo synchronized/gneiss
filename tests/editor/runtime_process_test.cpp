@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
+#include "../support/protocol_registry.hpp"
 #include "runtime/runtime_log_adapter.hpp"
 #include "runtime/runtime_process.hpp"
 #include "runtime/runtime_property_adapter.hpp"
@@ -29,6 +30,8 @@
 #include <utility>
 
 using namespace gneiss::host;
+
+using gneiss::test_support::protocol_registry;
 
 namespace {
 
@@ -179,7 +182,7 @@ int main() try {
   std::filesystem::create_directories(reload_project.root);
   std::filesystem::copy(GNEISS_TEST_PROJECT_ROOT, reload_project.root,
                         std::filesystem::copy_options::recursive);
-  gneiss::host::runtime_process process;
+  gneiss::host::runtime_process process{protocol_registry()};
   if (process.retry_asset_reload() != gneiss::error::not_ready) {
     return 16;
   }

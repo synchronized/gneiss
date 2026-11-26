@@ -23,7 +23,7 @@ gneiss::error handle_property_write(runtime_command_context& context,
                                              .revision = 0U,
                                              .message = "本帧属性写入队列已满",
                                              .canonical_value = {}};
-    auto encoded = protocol::encode(property_result, response, request.id);
+    auto encoded = protocol::encode(context.registry(), property_result, response, request.id);
     return encoded ? context.send(std::move(*encoded)) : encoded.error().error;
   }
   context.actions().property_writes.push_back(std::move(command));

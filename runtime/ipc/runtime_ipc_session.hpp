@@ -35,7 +35,7 @@ class runtime_ipc_session final {
 public:
   using clock = std::chrono::steady_clock;
 
-  explicit runtime_ipc_session(runtime_ipc_config config);
+  explicit runtime_ipc_session(meta::registry_ref registry, runtime_ipc_config config);
   ~runtime_ipc_session();
 
   runtime_ipc_session(const runtime_ipc_session&) = delete;

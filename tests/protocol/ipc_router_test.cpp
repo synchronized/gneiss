@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
+#include "../support/protocol_registry.hpp"
 #include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/function/meta_registration.hpp>
 #include <gneiss/protocol/ipc_control_protocol.hpp>
 #include <gneiss/protocol/ipc_router.hpp>
 #include <gneiss/protocol/ipc_scene_protocol.hpp>
-#include <gneiss/protocol/registration.hpp>
 
 #include <array>
 
 using namespace gneiss::host;
+
+using gneiss::test_support::protocol_registry;
 
 namespace {
 
@@ -22,7 +23,8 @@ struct operation_context final {
   std::uint32_t request_id = 0U;
 };
 
-gneiss::error decode_control(const gneiss::ipc::envelope& envelope,
+gneiss::error decode_control(const gneiss::meta::registry_ref&,
+                             const gneiss::ipc::envelope& envelope,
                              routed_message& output) noexcept {
   return gneiss::host::decode_ipc_control_request(envelope, output.operation);
 }
@@ -34,7 +36,7 @@ gneiss::error handle_pause(const gneiss::ipc::envelope& envelope,
 }
 
 bool test_binding_and_dispatch() {
-  gneiss::host::ipc_router<routed_message> router;
+  gneiss::host::ipc_router<routed_message> router{protocol_registry()};
   if (router.bind(gneiss::protocol::domain::control, decode_control) != gneiss::error::success ||
       router.bind(gneiss::protocol::domain::control, decode_control) !=
           gneiss::error::invalid_argument) {
@@ -66,7 +68,7 @@ bool test_binding_and_dispatch() {
 }
 
 bool test_operation_binding_and_dispatch() {
-  gneiss::host::ipc_operation_router<operation_context> router;
+  gneiss::host::ipc_operation_router<operation_context> router{protocol_registry()};
   if (router.bind(gneiss::protocol::domain::control,
                   static_cast<std::uint16_t>(gneiss::host::ipc_control_operation::pause),
                   handle_pause) != gneiss::error::success ||
@@ -95,7 +97,7 @@ bool test_operation_binding_and_dispatch() {
 bool test_typed_scene_routes() {
   using namespace gneiss;
   using namespace gneiss::host;
-  ipc_operation_router<int> router;
+  ipc_operation_router<int> router{protocol_registry()};
   auto load = [](int& count, protocol::request_context request, ipc_scene_request value) {
     if (request.id != 23 || value.session != 1)
       return error::invalid_argument;
@@ -118,12 +120,12 @@ bool test_typed_scene_routes() {
       protocol::domain_capability{protocol::domain::scene, ipc_scene_domain_version}};
   protocol::dispatch_context context{protocol::peer_role::editor, true, domains};
   const ipc_scene_request source{1, 2, "asset://scene.json"};
-  auto request = protocol::encode(scene_load, source, 23);
+  auto request = protocol::encode(protocol_registry(), scene_load, source, 23);
   int count = 0;
   if (!request || !router.dispatch(*request, context, count).accepted() || count != 1)
     return false;
   ipc_scene_progress progress{.source = source, .phase = ipc_scene_phase::applied, .message = {}};
-  auto response = protocol::encode(scene_result, progress, 23);
+  auto response = protocol::encode(protocol_registry(), scene_result, progress, 23);
   context.remote_role = protocol::peer_role::runtime;
   return response && router.dispatch(*response, context, count).accepted() && count == 2;
 }
@@ -131,8 +133,6 @@ bool test_typed_scene_routes() {
 } // namespace
 
 int main() {
-  if (gneiss::initialize_meta(gneiss::protocol::register_types).failed())
-    return 2;
   return test_typed_scene_routes() && test_binding_and_dispatch() &&
                  test_operation_binding_and_dispatch()
              ? 0

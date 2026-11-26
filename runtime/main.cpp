@@ -11,7 +11,7 @@
 int main(int argc, char** argv) {
   gneiss::install_fatal_handler();
   try {
-    auto registry = gneiss::initialize_meta(gneiss::protocol::register_types);
+    auto registry = gneiss::create_engine_registry(gneiss::protocol::register_types);
     if (!registry)
       return 1;
     return gneiss::host::run_runtime_application(argc, argv, *registry);

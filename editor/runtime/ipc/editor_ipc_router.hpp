@@ -17,7 +17,7 @@ namespace gneiss::host {
 /** 组合 Runtime 到 Editor 的协议域，并输出强类型事件。 */
 class editor_ipc_router final {
 public:
-  editor_ipc_router() noexcept;
+  explicit editor_ipc_router(meta::registry_ref registry) noexcept;
 
   editor_ipc_router(const editor_ipc_router&) = delete;
   editor_ipc_router& operator=(const editor_ipc_router&) = delete;

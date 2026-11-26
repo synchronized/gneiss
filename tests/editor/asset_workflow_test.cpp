@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
+#include "../support/protocol_registry.hpp"
 #include "../support/async_document.hpp"
 #include "../support/async_editor_save.hpp"
 #include "../support/async_mesh_edit.hpp"
@@ -30,6 +31,8 @@
 #include <thread>
 
 using namespace gneiss::host;
+
+using gneiss::test_support::protocol_registry;
 
 namespace {
 struct temporary_project {
@@ -109,7 +112,7 @@ int main() try {
   }
   session.close();
   app.reset();
-  runtime_process runtime;
+  runtime_process runtime{protocol_registry()};
   const auto fail = [&](int code) {
     std::cerr << "资产工作流失败：step=" << code << " runtime_exit=" << runtime.exit_code()
               << " state=" << static_cast<int>(runtime.control_state())

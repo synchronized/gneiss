@@ -6,9 +6,10 @@
 
 namespace gneiss::host {
 
-gneiss::error decode_runtime_log_event(const gneiss::ipc::envelope& envelope,
+gneiss::error decode_runtime_log_event(const meta::registry_ref& registry,
+                                       const gneiss::ipc::envelope& envelope,
                                        runtime_ipc_event& output) {
-  auto decoded = protocol::decode(log_record, envelope);
+  auto decoded = protocol::decode(registry, log_record, envelope);
   if (!decoded)
     return decoded.error().error;
   output = runtime_log_event{envelope.request_id, std::move(*decoded)};

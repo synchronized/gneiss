@@ -23,7 +23,8 @@ struct request_context {
 /** 生成独立信封；关联 ID 遵循帧头规则。 */
 template <class T>
 [[nodiscard]] result<ipc::envelope, serialization::diagnostic>
-encode(const message_descriptor<T>& message, const T& value, std::uint32_t request_id = 0) {
+encode(const meta::registry_ref& registry, const message_descriptor<T>& message, const T& value,
+       std::uint32_t request_id = 0) {
   ipc::envelope envelope{.domain = message.domain,
                          .operation = message.operation,
                          .kind = message.kind,
@@ -32,7 +33,7 @@ encode(const message_descriptor<T>& message, const T& value, std::uint32_t reque
   if (ipc::validate_envelope(envelope).failed() || (message.valid && !message.valid(value)))
     return serialization::diagnostic{.message = "消息身份或数据无效",
                                      .error = error::invalid_argument};
-  auto payload = encode_payload(value, message.max_payload_size);
+  auto payload = encode_payload(registry, value, message.max_payload_size);
   if (!payload)
     return std::move(payload).error();
   envelope.payload = std::move(*payload);
@@ -40,12 +41,13 @@ encode(const message_descriptor<T>& message, const T& value, std::uint32_t reque
 }
 /** 解码独立候选；握手、协商版本及发送方检查由路由负责。 */
 template <class T>
-[[nodiscard]] result<T, serialization::diagnostic> decode(const message_descriptor<T>& message,
+[[nodiscard]] result<T, serialization::diagnostic> decode(const meta::registry_ref& registry,
+                                                          const message_descriptor<T>& message,
                                                           const ipc::envelope& envelope) {
   if (ipc::validate_envelope(envelope).failed() || envelope.domain != message.domain ||
       envelope.operation != message.operation || envelope.kind != message.kind)
     return serialization::diagnostic{.message = "消息信封不匹配", .error = error::invalid_argument};
-  auto value = decode_payload<T>(envelope.payload, message.max_payload_size);
+  auto value = decode_payload<T>(registry, envelope.payload, message.max_payload_size);
   if (!value)
     return std::move(value).error();
   if (message.valid && !message.valid(*value))

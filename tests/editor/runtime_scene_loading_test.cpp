@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
+#include "../support/protocol_registry.hpp"
 #include <gneiss/protocol/registration.hpp>
 #include <gneiss/engine/core/base/error.hpp>
 #include <gneiss/engine/function/meta_registration.hpp>
@@ -16,6 +17,8 @@
 #include <thread>
 
 using namespace gneiss::host;
+
+using gneiss::test_support::protocol_registry;
 
 namespace {
 using namespace gneiss;
@@ -40,7 +43,7 @@ struct fixture {
 };
 void run() {
   fixture project;
-  host::runtime_process process;
+  host::runtime_process process{protocol_registry()};
   check(process.load_scene("asset://scenes/main.scene.json") == gneiss::error::not_ready);
   check(process.start(GNEISS_TEST_RUNTIME, {project.root}) == gneiss::error::success);
   const auto await = [&](std::string_view stage, auto predicate) {

@@ -32,9 +32,9 @@ struct runtime_process::implementation final {
   gneiss::child_process process;
   std::unique_ptr<gneiss::editor::console_model> owned_console;
   gneiss::editor::console_model& console;
-  explicit implementation(gneiss::editor::console_model* target)
+  explicit implementation(meta::registry_ref registry, gneiss::editor::console_model* target)
       : owned_console(target ? nullptr : std::make_unique<gneiss::editor::console_model>()),
-        console(target ? *target : *owned_console) {}
+        console(target ? *target : *owned_console), ipc_session(std::move(registry)) {}
   gneiss::editor::runtime_scene_mirror scene_mirror;
   gneiss::editor::runtime_property_edits property_edits;
   ipc_runtime_statistics statistics;
@@ -451,8 +451,9 @@ struct runtime_process::implementation final {
   }
 };
 
-runtime_process::runtime_process(gneiss::editor::console_model* console)
-    : implementation_(std::make_unique<implementation>(console)) {}
+runtime_process::runtime_process(meta::registry_ref registry,
+                                 gneiss::editor::console_model* console)
+    : implementation_(std::make_unique<implementation>(std::move(registry), console)) {}
 
 runtime_process::~runtime_process() {
   if (!implementation_) {

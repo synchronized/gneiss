@@ -20,7 +20,7 @@ namespace gneiss::host {
 /** 管理 Editor 端 IPC Server、握手、心跳和命令发送。 */
 class editor_ipc_session final {
 public:
-  editor_ipc_session();
+  explicit editor_ipc_session(meta::registry_ref registry);
   ~editor_ipc_session();
 
   editor_ipc_session(const editor_ipc_session&) = delete;

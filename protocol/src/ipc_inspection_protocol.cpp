@@ -44,11 +44,12 @@ const protocol::message_descriptor<ipc_inspection_batch> inspection_snapshot{
     max_json_size,
     valid_batch};
 
-error encode_ipc_inspection_batch(const ipc_inspection_batch& batch,
+error encode_ipc_inspection_batch(const meta::registry_ref& registry,
+                                  const ipc_inspection_batch& batch,
                                   std::vector<std::uint8_t>& output) {
   if (!valid_batch(batch))
     return error::invalid_argument;
-  auto encoded = protocol::encode_payload(batch, max_json_size);
+  auto encoded = protocol::encode_payload(registry, batch, max_json_size);
   if (!encoded)
     return encoded.error().error;
   output = std::move(*encoded);
@@ -56,7 +57,7 @@ error encode_ipc_inspection_batch(const ipc_inspection_batch& batch,
 }
 
 result<std::vector<ipc::envelope>, serialization::diagnostic>
-encode_inspection_snapshot(const ipc_inspection_batch& batch) {
+encode_inspection_snapshot(const meta::registry_ref& registry, const ipc_inspection_batch& batch) {
   if (!valid_batch(batch) || batch.chunk_index != 0 || batch.chunk_count != 1)
     return serialization::diagnostic{.message = "检查批次必须是合法的完整逻辑批次",
                                      .error = error::invalid_argument};
@@ -69,7 +70,8 @@ encode_inspection_snapshot(const ipc_inspection_batch& batch) {
     // 使用最大的序号与片数探测，避免最终帧头字段增长使负载超限。
     current.chunk_index = max_outgoing_chunks - 1;
     current.chunk_count = max_outgoing_chunks;
-    auto probe = protocol::encode_payload(current, std::numeric_limits<std::size_t>::max());
+    auto probe =
+        protocol::encode_payload(registry, current, std::numeric_limits<std::size_t>::max());
     if (!probe)
       return std::move(probe).error();
     if (probe->size() <= max_json_size)
@@ -86,7 +88,7 @@ encode_inspection_snapshot(const ipc_inspection_batch& batch) {
                       .chunk_index = max_outgoing_chunks - 1,
                       .chunk_count = max_outgoing_chunks,
                       .changes = {change}});
-    auto single = protocol::encode_payload(chunks.back(), max_json_size);
+    auto single = protocol::encode_payload(registry, chunks.back(), max_json_size);
     if (!single)
       return std::move(single).error();
   }
@@ -95,7 +97,7 @@ encode_inspection_snapshot(const ipc_inspection_batch& batch) {
   for (std::size_t i = 0; i < chunks.size(); ++i) {
     chunks[i].chunk_index = static_cast<std::uint32_t>(i);
     chunks[i].chunk_count = static_cast<std::uint32_t>(chunks.size());
-    auto encoded = protocol::encode(inspection_snapshot, chunks[i]);
+    auto encoded = protocol::encode(registry, inspection_snapshot, chunks[i]);
     if (!encoded)
       return std::move(encoded).error();
     frames.push_back(std::move(*encoded));
@@ -103,9 +105,10 @@ encode_inspection_snapshot(const ipc_inspection_batch& batch) {
   return frames;
 }
 
-error decode_ipc_inspection_batch(std::span<const std::uint8_t> payload,
+error decode_ipc_inspection_batch(const meta::registry_ref& registry,
+                                  std::span<const std::uint8_t> payload,
                                   ipc_inspection_batch& output) {
-  auto decoded = protocol::decode_payload<ipc_inspection_batch>(payload, max_json_size);
+  auto decoded = protocol::decode_payload<ipc_inspection_batch>(registry, payload, max_json_size);
   if (!decoded)
     return decoded.error().error;
   if (!valid_batch(*decoded))

@@ -55,10 +55,13 @@ class runtime_command_context final {
 public:
   using send_callback = gneiss::error (*)(void*, gneiss::ipc::envelope);
 
-  runtime_command_context(runtime_ipc_state& state, runtime_ipc_actions& actions,
-                          void* send_context, send_callback send) noexcept
-      : state_(state), actions_(actions), send_context_(send_context), send_(send) {}
+  runtime_command_context(const meta::registry_ref& registry, runtime_ipc_state& state,
+                          runtime_ipc_actions& actions, void* send_context,
+                          send_callback send) noexcept
+      : registry_(registry), state_(state), actions_(actions), send_context_(send_context),
+        send_(send) {}
 
+  [[nodiscard]] const meta::registry_ref& registry() const noexcept { return registry_; }
   [[nodiscard]] runtime_ipc_state state() const noexcept { return state_; }
   void set_state(runtime_ipc_state state) noexcept { state_ = state; }
   [[nodiscard]] runtime_ipc_actions& actions() noexcept { return actions_; }
@@ -72,6 +75,7 @@ public:
                                                           std::uint32_t request_id);
 
 private:
+  meta::registry_ref registry_;
   runtime_ipc_state& state_;
   runtime_ipc_actions& actions_;
   void* send_context_ = nullptr;

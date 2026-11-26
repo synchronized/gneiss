@@ -22,7 +22,8 @@
 namespace gneiss::host {
 
 [[nodiscard]] gneiss::error make_ready_event(gneiss::ipc::envelope& output) noexcept;
-[[nodiscard]] gneiss::error make_log_event(const gneiss::logging::record_view& event,
+[[nodiscard]] gneiss::error make_log_event(const meta::registry_ref& registry,
+                                           const gneiss::logging::record_view& event,
                                            gneiss::ipc::envelope& output);
 
 } // namespace gneiss::host

@@ -25,9 +25,10 @@
 `protocol::dispatcher` 直接拥有域规则及处理器，负责握手、方向、版本和负载上限检查。
 域处理器及上下文须活到分发结束；Router 不再单独维护注册表与动态分发器。
 
-统计负载通过反射 JSON 编解码，字段名称保持不变。Editor/Runtime 入口先调用
-`initialize_meta(protocol::register_types)`，再用返回的冻结表创建应用。Editor 重开工程选择窗口时沿用该句柄。
-`protocol/payload.hpp` 的 `encode_payload(value, limit)` 与 `decode_payload<T>(bytes, limit)`
+统计负载通过反射 JSON 编解码，字段名称保持不变。Runtime 启动时通过 `create_engine_registry(protocol::register_types)` 发布宿主表。
+Editor 的离线作者功能仍使用默认表，启动时通过 `initialize_meta(protocol::register_types)` 发布同一进程内共用的表。
+两端各自将本地句柄交给应用和 IPC 会话。路由、握手和检视快照分块都使用会话的表。
+`protocol/payload.hpp` 的 `encode_payload(registry, value, limit)` 与 `decode_payload<T>(registry, bytes, limit)`
 返回带序列化诊断的 result。解码前检查大小并构造独立候选；业务层验证成功后才更新输出。
 编码大小检查发生在 JSON 生成后，并非内存分配预算。统计域上限为 64 KiB，仍验证
 session_id 和 sequence 非零。Control v2 的状态通知同样使用反射 JSON，例如 `{"state":4}` 表示 paused，状态字段必填，
@@ -45,7 +46,7 @@ Scene 提供 `scene_load`、`scene_cancel`、`scene_progress`、`scene_result`�
 描述生成。同一 load 操作的 request 和 response 使用不同描述，分别绑定处理器。
 
 ```cpp
-auto envelope = protocol::encode(scene_load, request, request_id);
+auto envelope = protocol::encode(registry, scene_load, request, request_id);
 if (!envelope)
   return envelope.error().error;
 return transport.send(*envelope);
@@ -140,13 +141,13 @@ inspection_snapshot 描述快照事件及方向，反射先生成独立候选，
 跨片顺序和镜像应用仍由接收侧维护。编码与解码都拒绝批次内重复 ID。
 
 单片上限仍为 64 KiB，每批最多 8192 项，接收 chunk_count 上限 4096，发送最多 128 片。
-发送统一使用 `encode_inspection_snapshot(batch)`，返回带诊断的信封列表 result；输入必须是
+发送统一使用 `encode_inspection_snapshot(registry, batch)`，返回带诊断的信封列表 result；输入必须是
 完整逻辑批次（chunk_index=0、chunk_count=1）。先校验整个批次，再按编码字节数拆分，
 重复 ID 即使会落在不同分片也拒绝。只有编码成功但超过字节上限时才尝试分片；序列化失败
 直接保留诊断。单项过大、片数超限和非法批次返回 invalid_argument，不伪装为 out_of_memory。
 编码全部成功后才返回帧列表，Runtime 随后加入现有待发送队列，保留队列背压。
 
-接收使用 `protocol::decode(inspection_snapshot, envelope)`。旧字节分片入口、带 v2 后缀的
+接收使用 `protocol::decode(registry, inspection_snapshot, envelope)`。旧字节分片入口、带 v2 后缀的
 信封包装和 Runtime 纯转发源文件已删除。单片 payload 编解码仍供协议边界测试使用。
 resync 继续使用空负载，不为形式统一增加 JSON 对象。
 

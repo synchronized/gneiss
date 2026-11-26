@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
+#include "../support/protocol_registry.hpp"
 #include "../support/async_application.hpp"
 #include "../support/movement_component.hpp"
 #include "../support/scene_instantiation.hpp"
@@ -23,6 +24,8 @@
 #include <string_view>
 #include <thread>
 #include <vector>
+
+using gneiss::test_support::protocol_registry;
 
 namespace {
 
@@ -110,9 +113,9 @@ bool test_runtime_only_objects() {
   const auto retained = snapshot.changes[0].id;
   std::vector<std::uint8_t> bytes;
   ipc_inspection_batch decoded;
-  if (encode_ipc_inspection_batch(snapshot, bytes).failed() ||
-      decode_ipc_inspection_batch(bytes, decoded).failed() || decoded.changes.size() != 2 ||
-      decoded.changes[0].node.uuid || decoded.changes[1].node.uuid)
+  if (encode_ipc_inspection_batch(protocol_registry(), snapshot, bytes).failed() ||
+      decode_ipc_inspection_batch(protocol_registry(), bytes, decoded).failed() ||
+      decoded.changes.size() != 2 || decoded.changes[0].node.uuid || decoded.changes[1].node.uuid)
     return false;
   nodes[0].name = "renamed";
   if (inspection.capture(nodes, false, snapshot).failed() || snapshot.changes.size() != 1 ||
@@ -267,10 +270,10 @@ bool test_registered_component_inspection() {
   if (inspection.capture(std::span{&source, 1}, true, batch).failed())
     return false;
   std::vector<std::uint8_t> bytes;
-  if (gneiss::host::encode_ipc_inspection_batch(batch, bytes).failed())
+  if (gneiss::host::encode_ipc_inspection_batch(world.registry(), batch, bytes).failed())
     return false;
   gneiss::host::ipc_inspection_batch decoded;
-  if (gneiss::host::decode_ipc_inspection_batch(bytes, decoded).failed())
+  if (gneiss::host::decode_ipc_inspection_batch(world.registry(), bytes, decoded).failed())
     return false;
   // 未注册类型必须拒绝，失败不替换已有完整快照。
   auto invalid = bytes;
@@ -280,7 +283,7 @@ bool test_registered_component_inspection() {
     return false;
   json.replace(position, 36, "ffffffff-ffff-ffff-ffff-ffffffffffff");
   invalid.assign(json.begin(), json.end());
-  if (gneiss::host::decode_ipc_inspection_batch(invalid, decoded).ok())
+  if (gneiss::host::decode_ipc_inspection_batch(world.registry(), invalid, decoded).ok())
     return false;
   // 组件数组包含空引用时也必须失败，不能发布先前已解码的部分列表。
   std::string null_json(bytes.begin(), bytes.end());
@@ -289,7 +292,7 @@ bool test_registered_component_inspection() {
     return false;
   null_json.insert(components_position + 14, "null,");
   invalid.assign(null_json.begin(), null_json.end());
-  if (gneiss::host::decode_ipc_inspection_batch(invalid, decoded).ok())
+  if (gneiss::host::decode_ipc_inspection_batch(world.registry(), invalid, decoded).ok())
     return false;
   const auto& received = decoded.changes.front().node.components;
   if (!received.get<movement_description>() || received.get<movement_description>()->speed != 3 ||

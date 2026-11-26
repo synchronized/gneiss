@@ -121,9 +121,10 @@ struct editor_state {
 
   // 宿主拥有对象；只在其 run 回调期间借用。
   gneiss::app::application* application{};
-  explicit editor_state(bool cooperative = false)
+  explicit editor_state(const gneiss::meta::registry_ref& registry, bool cooperative)
       : scheduler({.mode = cooperative ? gneiss::tasks::execution_mode::cooperative
-                                       : gneiss::tasks::execution_mode::thread_pool}) {}
+                                       : gneiss::tasks::execution_mode::thread_pool}),
+        runtime(registry, &console) {}
   gneiss::render::frame_request frame;
   std::unique_ptr<gneiss::editor::session> session;
   gneiss::editor::imgui_adapter ui;
@@ -160,7 +161,7 @@ struct editor_state {
   bool save_attempted = false;
   gneiss::editor::console_model console;
   gneiss::host::console_log_buffer* local_logs{};
-  gneiss::host::runtime_process runtime{&console};
+  gneiss::host::runtime_process runtime;
   gneiss::error runtime_result = gneiss::error::success;
   bool runtime_attempted = false;
   gneiss::child_process package_process;
@@ -2912,7 +2913,7 @@ int run_editor(int argc, char** argv, bool select_project, bool& reopen,
     report_startup_failure("资产根校验", gneiss::error::invalid_argument, asset_root_text);
     return 64;
   }
-  editor_state state(options.cooperative_tasks);
+  editor_state state(registry, options.cooperative_tasks);
   state.local_logs = &local_logs;
   log.info("Editor 启动");
   std::shared_ptr<gneiss::app::application> application;

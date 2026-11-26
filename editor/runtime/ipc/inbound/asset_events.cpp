@@ -6,12 +6,13 @@
 
 namespace gneiss::host {
 
-gneiss::error decode_runtime_asset_event(const gneiss::ipc::envelope& envelope,
+gneiss::error decode_runtime_asset_event(const meta::registry_ref& registry,
+                                         const gneiss::ipc::envelope& envelope,
                                          runtime_ipc_event& output) noexcept {
   const auto& message = envelope.operation == asset_progress.operation        ? asset_progress
                         : envelope.operation == asset_reload_result.operation ? asset_reload_result
                                                                               : asset_resync_result;
-  auto value = protocol::decode(message, envelope);
+  auto value = protocol::decode(registry, message, envelope);
   if (!value)
     return value.error().error;
   output = runtime_asset_result_event{envelope.request_id, std::move(*value)};

@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
+#include "../support/protocol_registry.hpp"
 #include "runtime/runtime_process.hpp"
 #include <chrono>
 #include <filesystem>
 #include <thread>
+using gneiss::test_support::protocol_registry;
+
 int main() try {
-  gneiss::host::runtime_process process;
+  gneiss::host::runtime_process process{protocol_registry()};
   const auto root = std::filesystem::temp_directory_path();
   if (process.start(GNEISS_TEST_CHILD_PROCESS, {.project_root = root}).failed())
     return 1;

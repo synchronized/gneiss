@@ -37,6 +37,9 @@ std::string make_session_token() {
 
 struct editor_ipc_session::implementation final {
   gneiss::ipc::transport server{256U, 64U, gneiss::protocol::is_discardable};
+  explicit implementation(meta::registry_ref types)
+      : registry(std::move(types)), router(registry) {}
+  meta::registry_ref registry;
   editor_ipc_router router;
   std::vector<gneiss::protocol::domain_capability> negotiated_domains;
   std::string token;
@@ -68,7 +71,7 @@ struct editor_ipc_session::implementation final {
     if (operation != error::success)
       return operation;
     auto acknowledgment =
-        protocol::encode(session_accepted, acknowledgment_message, envelope.request_id);
+        protocol::encode(registry, session_accepted, acknowledgment_message, envelope.request_id);
     if (!acknowledgment)
       return acknowledgment.error().error;
     operation = server.send(*acknowledgment);
@@ -90,7 +93,8 @@ struct editor_ipc_session::implementation final {
   gneiss::error send(gneiss::ipc::envelope envelope) { return server.send(envelope); }
 };
 
-editor_ipc_session::editor_ipc_session() : implementation_(std::make_unique<implementation>()) {}
+editor_ipc_session::editor_ipc_session(meta::registry_ref registry)
+    : implementation_(std::make_unique<implementation>(std::move(registry))) {}
 
 editor_ipc_session::~editor_ipc_session() {
   if (implementation_ && implementation_->server.state() != gneiss::ipc::transport_state::stopped) {
@@ -188,9 +192,10 @@ gneiss::error editor_ipc_session::update(bool is_peer_running,
                                                                         : gneiss::error::success;
     }
     if (now >= implementation_->next_ping) {
-      auto ping = protocol::encode(
-          session_ping, ipc_session_heartbeat{.nonce = implementation_->next_ping_nonce++},
-          implementation_->next_request_id++);
+      auto ping =
+          protocol::encode(implementation_->registry, session_ping,
+                           ipc_session_heartbeat{.nonce = implementation_->next_ping_nonce++},
+                           implementation_->next_request_id++);
       const auto operation = ping ? implementation_->send(std::move(*ping)) : ping.error().error;
       if (operation != gneiss::error::success) {
         return operation;
@@ -248,15 +253,16 @@ gneiss::error editor_ipc_session::send_property_write(const ipc_property_write& 
   }
   if (value.command_id > UINT32_MAX)
     return error::invalid_argument;
-  auto command =
-      protocol::encode(property_write, value, static_cast<std::uint32_t>(value.command_id));
+  auto command = protocol::encode(implementation_->registry, property_write, value,
+                                  static_cast<std::uint32_t>(value.command_id));
   return command ? implementation_->send(std::move(*command)) : command.error().error;
 }
 
 gneiss::error editor_ipc_session::send_asset_cancel(std::uint64_t session, std::uint64_t revision) {
   if (!is_authenticated() || !supports_asset_reload())
     return gneiss::error::not_ready;
-  auto encoded = protocol::encode(asset_cancel, ipc_asset_cancel_request{session, revision});
+  auto encoded = protocol::encode(implementation_->registry, asset_cancel,
+                                  ipc_asset_cancel_request{session, revision});
   return encoded ? implementation_->send(std::move(*encoded)) : encoded.error().error;
 }
 
@@ -268,7 +274,8 @@ gneiss::error editor_ipc_session::send_asset_reload(const ipc_asset_reload_reque
   if (operation != ipc_asset_operation::reload && operation != ipc_asset_operation::resync)
     return error::invalid_argument;
   auto encoded =
-      protocol::encode(operation == ipc_asset_operation::reload ? asset_reload : asset_resync,
+      protocol::encode(implementation_->registry,
+                       operation == ipc_asset_operation::reload ? asset_reload : asset_resync,
                        command, implementation_->next_request_id++);
   return encoded ? implementation_->send(std::move(*encoded)) : encoded.error().error;
 }
@@ -286,14 +293,15 @@ bool editor_ipc_session::supports_scene_loading() const noexcept {
 gneiss::error editor_ipc_session::send_scene_load(const ipc_scene_request& value) {
   if (!is_authenticated() || !supports_scene_loading())
     return gneiss::error::not_ready;
-  auto encoded = protocol::encode(scene_load, value, implementation_->next_request_id++);
+  auto encoded = protocol::encode(implementation_->registry, scene_load, value,
+                                  implementation_->next_request_id++);
   return encoded ? implementation_->send(std::move(*encoded)) : encoded.error().error;
 }
 
 gneiss::error editor_ipc_session::send_scene_cancel(const ipc_scene_request& value) {
   if (!is_authenticated() || !supports_scene_loading())
     return gneiss::error::not_ready;
-  auto encoded = protocol::encode(scene_cancel, value);
+  auto encoded = protocol::encode(implementation_->registry, scene_cancel, value);
   return encoded ? implementation_->send(std::move(*encoded)) : encoded.error().error;
 }
 

@@ -17,12 +17,14 @@
 namespace gneiss::host {
 
 struct runtime_ipc_session::implementation final {
-  explicit implementation(runtime_ipc_config value)
-      : config(std::move(value)), handshake_deadline(config.handshake_timeout),
-        heartbeat_deadline(config.heartbeat_timeout) {
+  explicit implementation(meta::registry_ref types, runtime_ipc_config value)
+      : registry(std::move(types)), config(std::move(value)),
+        handshake_deadline(config.handshake_timeout), heartbeat_deadline(config.heartbeat_timeout),
+        router(registry) {
     router_ready = register_runtime_commands(router) == gneiss::error::success;
   }
 
+  meta::registry_ref registry;
   runtime_ipc_config config;
   gneiss::ipc::transport transport{256U, 64U, gneiss::protocol::is_discardable};
   ipc_timeout_tracker handshake_deadline;
@@ -44,7 +46,8 @@ struct runtime_ipc_session::implementation final {
         .remote_role = gneiss::protocol::peer_role::editor,
         .handshake_complete = true,
         .negotiated_domains = negotiated_domains};
-    runtime_command_context command_context(current_state, actions, this, send_from_command);
+    runtime_command_context command_context(registry, current_state, actions, this,
+                                            send_from_command);
     const auto outcome = router.dispatch(envelope, dispatch_context, command_context);
     if (!outcome.accepted()) {
       return outcome.rejection == gneiss::protocol::dispatch_rejection::handler_failed
@@ -81,7 +84,8 @@ struct runtime_ipc_session::implementation final {
   }
 
   gneiss::error send_state(ipc_control_state state) {
-    auto envelope = protocol::encode(control_state_changed, ipc_control_state_message{state});
+    auto envelope =
+        protocol::encode(registry, control_state_changed, ipc_control_state_message{state});
     return envelope ? send(std::move(*envelope)) : envelope.error().error;
   }
 
@@ -108,8 +112,8 @@ struct runtime_ipc_session::implementation final {
   }
 };
 
-runtime_ipc_session::runtime_ipc_session(runtime_ipc_config config)
-    : implementation_(std::make_unique<implementation>(std::move(config))) {}
+runtime_ipc_session::runtime_ipc_session(meta::registry_ref registry, runtime_ipc_config config)
+    : implementation_(std::make_unique<implementation>(std::move(registry), std::move(config))) {}
 
 runtime_ipc_session::~runtime_ipc_session() {
   if (implementation_) {
@@ -143,7 +147,7 @@ gneiss::error runtime_ipc_session::pump(clock::time_point now, runtime_ipc_actio
   for (auto& event : events) {
     if (event.type == gneiss::ipc::transport_event_type::connected) {
       auto hello =
-          protocol::encode(session_hello,
+          protocol::encode(implementation_->registry, session_hello,
                            ipc_session_hello{.token = implementation_->config.session_token,
                                              .domains = implementation_->requested_domains},
                            1U);
@@ -165,7 +169,7 @@ gneiss::error runtime_ipc_session::pump(clock::time_point now, runtime_ipc_actio
     }
 
     if (implementation_->current_state == runtime_ipc_state::authenticating) {
-      auto hello = protocol::decode(session_accepted, event.envelope);
+      auto hello = protocol::decode(implementation_->registry, session_accepted, event.envelope);
       if (!hello || event.envelope.request_id != 1U) {
         return implementation_->fail(hello ? error::invalid_argument : hello.error().error,
                                      actions);
@@ -241,8 +245,8 @@ gneiss::error runtime_ipc_session::notify_shutdown(std::int32_t exit_code) {
   implementation_->current_state = runtime_ipc_state::stopping;
   auto operation = implementation_->send_state(ipc_control_state::stopping);
   if (operation == gneiss::error::success) {
-    auto envelope =
-        protocol::encode(session_shutdown, ipc_session_shutdown{.exit_code = exit_code});
+    auto envelope = protocol::encode(implementation_->registry, session_shutdown,
+                                     ipc_session_shutdown{.exit_code = exit_code});
     operation = envelope ? implementation_->send(std::move(*envelope)) : envelope.error().error;
   }
   return operation;
@@ -254,7 +258,7 @@ gneiss::error runtime_ipc_session::notify_log_event(const gneiss::logging::recor
     return gneiss::error::not_ready;
   }
   gneiss::ipc::envelope envelope;
-  const auto operation = make_log_event(event, envelope);
+  const auto operation = make_log_event(implementation_->registry, event, envelope);
   return operation == gneiss::error::success ? implementation_->send(std::move(envelope))
                                              : operation;
 }
@@ -268,7 +272,7 @@ gneiss::error runtime_ipc_session::notify_scene_snapshot(const ipc_inspection_ba
   if (!implementation_->pending_inspection_frames.empty()) {
     return gneiss::error::not_ready;
   }
-  auto frames = encode_inspection_snapshot(batch);
+  auto frames = encode_inspection_snapshot(implementation_->registry, batch);
   if (!frames)
     return frames.error().error;
   implementation_->pending_inspection_frames.insert(
@@ -286,8 +290,8 @@ runtime_ipc_session::notify_property_write_result(const ipc_property_write_resul
   }
   if (response.command_id > UINT32_MAX)
     return error::invalid_argument;
-  auto envelope =
-      protocol::encode(property_result, response, static_cast<std::uint32_t>(response.command_id));
+  auto envelope = protocol::encode(implementation_->registry, property_result, response,
+                                   static_cast<std::uint32_t>(response.command_id));
   return envelope ? implementation_->transport.send(*envelope) : envelope.error().error;
 }
 
@@ -306,7 +310,7 @@ runtime_ipc_session::notify_asset_reload_result(const ipc_asset_reload_result& r
   const auto& message = operation == ipc_asset_operation::progress ? asset_progress
                         : operation == ipc_asset_operation::reload ? asset_reload_result
                                                                    : asset_resync_result;
-  auto encoded = protocol::encode(message, response, request_id);
+  auto encoded = protocol::encode(implementation_->registry, message, response, request_id);
   return encoded ? implementation_->transport.send(*encoded) : encoded.error().error;
 }
 
@@ -318,7 +322,8 @@ gneiss::error runtime_ipc_session::notify_scene_progress(const ipc_scene_progres
     return gneiss::error::not_ready;
   const bool terminal = request_id != 0 && scene_phase_terminal(value.phase);
   auto encoded =
-      protocol::encode(terminal ? scene_result : scene_progress, value, terminal ? request_id : 0U);
+      protocol::encode(implementation_->registry, terminal ? scene_result : scene_progress, value,
+                       terminal ? request_id : 0U);
   return encoded ? implementation_->transport.send(*encoded) : encoded.error().error;
 }
 
@@ -332,7 +337,7 @@ gneiss::error runtime_ipc_session::notify_statistics(const ipc_runtime_statistic
                            implementation_->current_state != runtime_ipc_state::paused)) {
     return gneiss::error::not_ready;
   }
-  auto envelope = protocol::encode(statistics_snapshot, statistics);
+  auto envelope = protocol::encode(implementation_->registry, statistics_snapshot, statistics);
   return envelope ? implementation_->transport.send(*envelope) : envelope.error().error;
 }
 

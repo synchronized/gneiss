@@ -9,7 +9,8 @@
 namespace gneiss::host {
 
 gneiss::error runtime_command_context::send_state(ipc_control_state state) {
-  auto envelope = protocol::encode(control_state_changed, ipc_control_state_message{state});
+  auto envelope =
+      protocol::encode(registry_, control_state_changed, ipc_control_state_message{state});
   return envelope ? send(std::move(*envelope)) : envelope.error().error;
 }
 
@@ -17,7 +18,7 @@ gneiss::error runtime_command_context::send_protocol_error(gneiss::error operati
                                                            std::string message,
                                                            std::uint32_t request_id) {
   auto encoded = protocol::encode(
-      session_runtime_error,
+      registry_, session_runtime_error,
       ipc_session_error{.code = operation.code(), .message = std::move(message)}, request_id);
   return encoded ? send(std::move(*encoded)) : encoded.error().error;
 }

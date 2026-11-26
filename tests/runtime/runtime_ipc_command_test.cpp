@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
+#include "../support/protocol_registry.hpp"
 #include "ipc/runtime_commands.hpp"
 #include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/function/meta_registration.hpp>
-#include <gneiss/protocol/registration.hpp>
 
 #include <gneiss/protocol/ipc_asset_protocol.hpp>
 #include <gneiss/protocol/ipc_inspection_protocol.hpp>
@@ -13,6 +12,8 @@
 
 #include <array>
 #include <vector>
+
+using gneiss::test_support::protocol_registry;
 
 namespace {
 
@@ -32,12 +33,10 @@ gneiss::error capture_send(void* context, gneiss::ipc::envelope envelope) noexce
 } // namespace
 
 int main() {
-  if (gneiss::initialize_meta(gneiss::protocol::register_types).failed())
-    return 98;
   using namespace gneiss;
   using namespace gneiss::host;
 
-  runtime_command_router router;
+  runtime_command_router router{protocol_registry()};
   if (register_runtime_commands(router) != gneiss::error::success) {
     return 1;
   }
@@ -59,7 +58,7 @@ int main() {
   runtime_ipc_state state = runtime_ipc_state::running;
   runtime_ipc_actions actions;
   sent_envelopes sent;
-  runtime_command_context context(state, actions, &sent, capture_send);
+  runtime_command_context context(protocol_registry(), state, actions, &sent, capture_send);
 
   gneiss::ipc::envelope envelope;
   if (encode_ipc_control_request(ipc_control_operation::pause, 7U, envelope) !=
@@ -68,7 +67,7 @@ int main() {
       state != runtime_ipc_state::paused || sent.values.empty()) {
     return 2;
   }
-  auto reported = protocol::decode(control_state_changed, sent.values.back());
+  auto reported = protocol::decode(protocol_registry(), control_state_changed, sent.values.back());
   if (!reported || reported->state != ipc_control_state::paused)
     return 12;
   actions.pause_game = false;
@@ -89,7 +88,7 @@ int main() {
                                     .field_id = 5U,
                                     .expected_revision = 6U,
                                     .value = {true}};
-  auto encoded_property = protocol::encode(property_write, property, 9U);
+  auto encoded_property = protocol::encode(protocol_registry(), property_write, property, 9U);
   if (!encoded_property)
     return 3;
   envelope = std::move(*encoded_property);
@@ -101,7 +100,7 @@ int main() {
                                         .revision = 4U,
                                         .assets = {{.uri = "asset://imported/a/mesh-0.gneiss-mesh",
                                                     .type = ipc_asset_type::static_mesh}}};
-  auto encoded_asset = protocol::encode(asset_reload, assets, 10U);
+  auto encoded_asset = protocol::encode(protocol_registry(), asset_reload, assets, 10U);
   if (!encoded_asset)
     return 4;
   envelope = std::move(*encoded_asset);
@@ -115,7 +114,8 @@ int main() {
       actions.asset_reloads.size() != 1U || actions.asset_reloads.front().request_id != 10U) {
     return 4;
   }
-  auto encoded_cancel = protocol::encode(asset_cancel, ipc_asset_cancel_request{3, 4});
+  auto encoded_cancel =
+      protocol::encode(protocol_registry(), asset_cancel, ipc_asset_cancel_request{3, 4});
   if (!encoded_cancel)
     return 5;
   envelope = std::move(*encoded_cancel);
@@ -127,7 +127,7 @@ int main() {
   if (router.dispatch(envelope, dispatch_context, context).accepted())
     return 6;
   const ipc_scene_request scene{3U, 5U, "asset://scenes/main.scene.json"};
-  auto load_message = protocol::encode(scene_load, scene, 11U);
+  auto load_message = protocol::encode(protocol_registry(), scene_load, scene, 11U);
   if (!load_message)
     return 7;
   envelope = std::move(*load_message);
@@ -143,7 +143,7 @@ int main() {
       actions.scene_commands.front().request_id != 11U ||
       actions.scene_commands.front().request.uri != scene.uri)
     return 8;
-  auto cancel_message = protocol::encode(scene_cancel, scene);
+  auto cancel_message = protocol::encode(protocol_registry(), scene_cancel, scene);
   if (!cancel_message)
     return 9;
   envelope = std::move(*cancel_message);
@@ -165,7 +165,7 @@ int main() {
   if (router.dispatch(envelope, scene_dispatch, context).accepted() ||
       actions.scene_commands.size() != count)
     return 15;
-  auto encoded_scene = protocol::encode(scene_load, scene, 12U);
+  auto encoded_scene = protocol::encode(protocol_registry(), scene_load, scene, 12U);
   if (!encoded_scene)
     return 16;
   envelope = std::move(*encoded_scene);
@@ -178,7 +178,7 @@ int main() {
   if (router.dispatch(envelope, scene_dispatch, context).handler_result != error::not_ready ||
       actions.scene_commands.size() != 8)
     return 18;
-  auto resync_message = protocol::encode(asset_resync, assets, 20U);
+  auto resync_message = protocol::encode(protocol_registry(), asset_resync, assets, 20U);
   if (!resync_message || !router.dispatch(*resync_message, dispatch_context, context).accepted() ||
       actions.asset_reloads.back().operation != ipc_asset_operation::resync)
     return 19;
@@ -187,7 +187,7 @@ int main() {
   if (router.dispatch(*resync_message, dispatch_context, context).accepted() ||
       actions.asset_reloads.size() != asset_count)
     return 20;
-  auto reload_message = protocol::encode(asset_reload, assets, 21U);
+  auto reload_message = protocol::encode(protocol_registry(), asset_reload, assets, 21U);
   if (!reload_message)
     return 21;
   actions.asset_reloads.resize(8);
@@ -196,7 +196,8 @@ int main() {
       actions.asset_reloads.size() != 8)
     return 22;
   actions.asset_cancels.resize(8);
-  auto cancel_asset = protocol::encode(asset_cancel, ipc_asset_cancel_request{3, 4});
+  auto cancel_asset =
+      protocol::encode(protocol_registry(), asset_cancel, ipc_asset_cancel_request{3, 4});
   if (!cancel_asset ||
       router.dispatch(*cancel_asset, dispatch_context, context).handler_result !=
           error::not_ready ||

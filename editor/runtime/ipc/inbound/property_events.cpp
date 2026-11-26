@@ -6,9 +6,10 @@
 
 namespace gneiss::host {
 
-gneiss::error decode_runtime_property_event(const gneiss::ipc::envelope& envelope,
+gneiss::error decode_runtime_property_event(const meta::registry_ref& registry,
+                                            const gneiss::ipc::envelope& envelope,
                                             runtime_ipc_event& output) noexcept {
-  auto decoded = protocol::decode(property_result, envelope);
+  auto decoded = protocol::decode(registry, property_result, envelope);
   if (!decoded)
     return decoded.error().error;
   decoded->command_id = envelope.request_id;

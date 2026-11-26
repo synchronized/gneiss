@@ -57,7 +57,8 @@ struct runtime_asset_reload_status final {
 class runtime_process final {
 public:
   /** 非空 Console 由调用方拥有，必须覆盖本对象寿命。 */
-  explicit runtime_process(gneiss::editor::console_model* console = nullptr);
+  explicit runtime_process(meta::registry_ref registry,
+                           gneiss::editor::console_model* console = nullptr);
   ~runtime_process();
 
   runtime_process(const runtime_process&) = delete;
