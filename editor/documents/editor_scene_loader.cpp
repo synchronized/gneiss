@@ -92,7 +92,7 @@ gneiss::error editor_scene_loader::advance(app::application& application, docume
     return fail(loaded.error().error);
   if (!content)
     content = (*loaded)->content();
-  auto initial = make_scene_document_snapshot(uri_, *content, *loaded);
+  auto initial = make_scene_document_snapshot(world.registry(), uri_, *content, *loaded);
   if (!initial)
     return fail(initial.error());
   std::map<std::string, const gneiss::prefab_description*, std::less<>> sources;

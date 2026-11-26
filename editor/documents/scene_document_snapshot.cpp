@@ -4,29 +4,31 @@
 #include <gneiss/engine/resource/asset_file.hpp>
 #include <algorithm>
 namespace gneiss::editor {
-gneiss::result<gneiss::prefab_asset_ref> scene_object_resources::prefab_source() const {
-  auto restored = gneiss::restore_prefab_record(prefab_content);
+gneiss::result<gneiss::prefab_asset_ref>
+scene_object_resources::prefab_source(const meta::registry_ref& registry) const {
+  auto restored = gneiss::restore_prefab_record(registry, prefab_content);
   if (!restored)
     return restored.error();
   return gneiss::make_ref<const gneiss::prefab_description>(std::move(*restored));
 }
 
 gneiss::result<gneiss::scene_description> scene_subtree_snapshot::description() const {
-  auto restored = gneiss::restore_scene_record(content);
+  auto restored = gneiss::restore_scene_record(registry, content);
   if (!restored)
     return restored.error();
   return std::move(*restored);
 }
 
 gneiss::result<scene_subtree_snapshot> freeze_prefab_snapshot(
-    prefab_header_snapshot source,
+    const meta::registry_ref& registry, prefab_header_snapshot source,
     const std::map<std::string, gneiss::render_resource_ref, std::less<>>& assets) {
   scene_subtree_snapshot value;
+  value.registry = registry;
   auto author = std::move(source.author);
-  if (!source.source || !author.prefab)
+  if (!registry || !meta::is_frozen(registry) || !source.source || !author.prefab)
     return gneiss::error::invalid_argument;
   // 来源冲突与实例化使用同一回放规则，资源取自成功应用后的有效描述。
-  auto replayed = gneiss::replay_prefab_reference(*source.source, *author.prefab);
+  auto replayed = gneiss::replay_prefab_reference(registry, *source.source, *author.prefab);
   if (!replayed)
     return replayed.error();
   const auto& effective = replayed->description;
@@ -37,12 +39,12 @@ gneiss::result<scene_subtree_snapshot> freeze_prefab_snapshot(
   gneiss::scene_description description;
   description.uuid = author.uuid;
   description.objects.push_back(std::move(author));
-  auto content = gneiss::capture_scene_record(description);
+  auto content = gneiss::capture_scene_record(registry, description);
   if (!content)
     return content.error();
   value.content = std::move(*content);
   auto& binding = value.resources[value.root_uuid];
-  auto frozen_source = gneiss::capture_prefab_record(*source.source);
+  auto frozen_source = gneiss::capture_prefab_record(registry, *source.source);
   if (!frozen_source)
     return frozen_source.error();
   binding.prefab_content = std::move(*frozen_source);
@@ -77,13 +79,15 @@ gneiss::result<scene_subtree_snapshot> freeze_prefab_snapshot(
 }
 
 gneiss::result<scene_document_snapshot>
-make_scene_document_snapshot(std::string uri, const gneiss::scene_content& source,
+make_scene_document_snapshot(const meta::registry_ref& registry, std::string uri,
+                             const gneiss::scene_content& source,
                              gneiss::ref<const gneiss::scene> asset) {
-  if (!source.description)
+  if (!registry || !meta::is_frozen(registry) || !source.description)
     return gneiss::error::invalid_argument;
   scene_document_snapshot snapshot;
+  snapshot.registry = registry;
   snapshot.uri = std::move(uri);
-  auto content = gneiss::capture_scene_record(*source.description);
+  auto content = gneiss::capture_scene_record(registry, *source.description);
   if (!content)
     return content.error();
   snapshot.content = std::move(*content);
@@ -91,7 +95,7 @@ make_scene_document_snapshot(std::string uri, const gneiss::scene_content& sourc
   for (const auto& [path, prefab] : source.prefabs) {
     if (!prefab.description)
       return gneiss::error::invalid_argument;
-    auto prefab_content = gneiss::capture_prefab_record(*prefab.description);
+    auto prefab_content = gneiss::capture_prefab_record(registry, *prefab.description);
     if (!prefab_content)
       return prefab_content.error();
     snapshot.prefabs.emplace(path,
@@ -107,7 +111,7 @@ make_scene_document_inputs(const scene_document_snapshot& snapshot) {
   gneiss::scene_content inputs;
   inputs.description = gneiss::make_ref<const gneiss::scene_description>(std::move(*description));
   for (const auto& [uri, prefab] : snapshot.prefabs) {
-    auto prefab_description = gneiss::restore_prefab_record(prefab.content);
+    auto prefab_description = gneiss::restore_prefab_record(snapshot.registry, prefab.content);
     if (!prefab_description)
       return prefab_description.error();
     inputs.prefabs.emplace(
@@ -119,7 +123,7 @@ make_scene_document_inputs(const scene_document_snapshot& snapshot) {
   return inputs;
 }
 gneiss::result<gneiss::scene_description> scene_document_snapshot::description() const {
-  auto restored = gneiss::restore_scene_record(content);
+  auto restored = gneiss::restore_scene_record(registry, content);
   if (!restored)
     return restored.error();
   return std::move(*restored);
@@ -136,7 +140,7 @@ compose_scene_document(const scene_document_snapshot& snapshot) {
     auto found = snapshot.prefabs.find(object.prefab->uri);
     if (found == snapshot.prefabs.end())
       return gneiss::error::not_found;
-    auto restored = gneiss::restore_prefab_record(found->second.content);
+    auto restored = gneiss::restore_prefab_record(snapshot.registry, found->second.content);
     if (!restored)
       return restored.error();
     sources.emplace(object.prefab->uri, std::move(*restored));
@@ -144,7 +148,7 @@ compose_scene_document(const scene_document_snapshot& snapshot) {
   std::map<std::string, const gneiss::prefab_description*, std::less<>> borrowed;
   for (const auto& [uri, source] : sources)
     borrowed.emplace(uri, &source);
-  return gneiss::compose_scene(*description, borrowed);
+  return gneiss::compose_scene(snapshot.registry, *description, borrowed);
 }
 gneiss::result<prepared_scene_document>
 prepare_scene_document(const scene_document_snapshot& before,
@@ -161,6 +165,7 @@ prepare_scene_document(const scene_document_snapshot& before,
       if (!change.replacement)
         return gneiss::error::invalid_argument;
       auto decoded = gneiss::asset_file::deserialize_ref<gneiss::scene_description>(
+          serialization::read_context{before.registry},
           std::as_bytes(std::span(change.replacement->data(), change.replacement->size())));
       if (!decoded)
         return decoded.error().error;
@@ -171,6 +176,7 @@ prepare_scene_document(const scene_document_snapshot& before,
         continue;
       }
       auto decoded = gneiss::asset_file::deserialize_ref<gneiss::prefab_description>(
+          serialization::read_context{before.registry},
           std::as_bytes(std::span(change.replacement->data(), change.replacement->size())));
       if (!decoded)
         return decoded.error().error;
@@ -178,13 +184,14 @@ prepare_scene_document(const scene_document_snapshot& before,
     }
   }
   inputs.description = std::move(scene);
-  auto next = make_scene_document_snapshot(before.uri, inputs, before.source_asset);
+  auto next =
+      make_scene_document_snapshot(before.registry, before.uri, inputs, before.source_asset);
   if (!next)
     return next.error();
   auto composed = compose_scene_document(*next);
   if (!composed)
     return composed.error();
-  auto dependencies = gneiss::scene_dependencies(*composed);
+  auto dependencies = gneiss::scene_dependencies(before.registry, *composed);
   if (!dependencies)
     return dependencies.error();
   for (const auto& asset : *dependencies) {
@@ -205,7 +212,7 @@ scene_document_snapshot::reference_issues() const {
     documents.push_back({source.content.get().uuid, source.content.get().objects});
   std::vector<gneiss::object_reference_issue> result;
   for (const auto& document : documents) {
-    auto issues = gneiss::inspect_object_references(document, documents);
+    auto issues = gneiss::inspect_object_references(registry, document, documents);
     if (!issues)
       return issues.error();
     result.insert(result.end(), issues->begin(), issues->end());

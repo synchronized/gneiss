@@ -559,7 +559,8 @@ gneiss::error restore_prefab_component(editor_state& state, gneiss::guid instanc
   if (status.failed())
     return status;
   auto changes = gneiss::editor::prepare_restore_prefab_component(
-      scene.content, scene.relative_path, instance, source, component);
+      state.application->registry(), scene.content, scene.relative_path, instance, source,
+      component);
   if (!changes)
     return changes.error();
   const author_selection selection{.kind = author_selection_kind::prefab_source,
@@ -582,7 +583,7 @@ void draw_prefab_overrides(editor_state& state) {
     return;
   const auto& author = captured->author;
   const auto& source = captured->source;
-  auto entries = describe_prefab_overrides(*author.prefab, *source);
+  auto entries = describe_prefab_overrides(state.application->registry(), *author.prefab, *source);
   if (!entries) {
     state.inspector_error = entries.error();
     return;
@@ -616,8 +617,9 @@ void draw_prefab_overrides(editor_state& state) {
     author_scene_document scene;
     auto status = current_author_scene(state, scene);
     if (status.ok()) {
-      auto changes = prepare_restore_prefab(scene.content, scene.relative_path, instance,
-                                            restore_all ? nullptr : &*restore);
+      auto changes =
+          prepare_restore_prefab(state.application->registry(), scene.content, scene.relative_path,
+                                 instance, restore_all ? nullptr : &*restore);
       const author_selection selection{.kind = author_selection_kind::prefab_source,
                                        .primary_uuid = instance,
                                        .source_uuid = selected_source};
@@ -654,7 +656,8 @@ void draw_prefab_conflict(editor_state& state) {
     const auto& author = captured->author;
     const auto& source = captured->source;
     ImGui::Text("Instance: %s", author.name.c_str());
-    auto entries = gneiss::editor::describe_prefab_overrides(*author.prefab, *source);
+    auto entries = gneiss::editor::describe_prefab_overrides(state.application->registry(),
+                                                             *author.prefab, *source);
     if (entries)
       for (const auto& entry : *entries) {
         std::string path = "/instances/" + instance->string() + "/objects/" +
@@ -707,7 +710,8 @@ bool has_prefab_overrides(editor_state& state, gneiss::guid instance) {
                                std::move(*source_content)};
   gneiss::editor::apply_prefab_author_plan plan;
   if (operation == gneiss::error::success) {
-    operation = gneiss::editor::prepare_apply_prefab(scene.content, prefab.content,
+    operation = gneiss::editor::prepare_apply_prefab(state.application->registry(), scene.content,
+                                                     prefab.content,
                                                      {.scene_path = scene.relative_path,
                                                       .prefab_path = prefab.relative_path,
                                                       .prefab_uri = selected->prefab_uri,
@@ -767,7 +771,8 @@ bool has_prefab_overrides(editor_state& state, gneiss::guid instance) {
   }
   std::vector<gneiss::editor::author_document_change> changes;
   if (operation == gneiss::error::success) {
-    operation = gneiss::editor::prepare_unpack_prefab(scene.content, prefab.content,
+    operation = gneiss::editor::prepare_unpack_prefab(state.application->registry(), scene.content,
+                                                      prefab.content,
                                                       {.scene_path = scene.relative_path,
                                                        .prefab_uri = prefab_uri,
                                                        .instance_uuid = instance_uuid,
@@ -1079,7 +1084,7 @@ void draw_component_descriptions(editor_state& state) {
   const auto source_view = [&](const auto* value) -> std::optional<meta::const_instance> {
     if (!value)
       return {};
-    auto view = meta::view(std::as_const(*value));
+    auto view = meta::view(state.application->registry(), std::as_const(*value));
     return view;
   };
   auto transform_source = source_view(source_transform ? &source_object->transform : nullptr);
@@ -1091,7 +1096,7 @@ void draw_component_descriptions(editor_state& state) {
     return;
   }
   auto transform = ordinary ? ordinary->local_transform : prefab_node->local_transform;
-  auto transform_view = meta::view(std::as_const(transform));
+  auto transform_view = meta::view(state.application->registry(), std::as_const(transform));
   auto transform_edit = gneiss::editor::draw_reflected_properties(
       transform_view, "Transform", state.property_edit_serial, state.inspector_error, {},
       transform_source ? &*transform_source : nullptr);
@@ -1115,13 +1120,14 @@ void draw_component_descriptions(editor_state& state) {
     if (ImGui::BeginPopup("prefab_components")) {
       if (types)
         for (const auto& type : *types) {
-          auto metadata = meta::resolve(type.type);
+          auto metadata = meta::resolve(state.application->registry(), type.type);
           auto change =
               state.session->editing().document().capture_component_override(node_id, type.type);
           if (!metadata || !change)
             continue;
-          const bool exists = components->find(type.type) != nullptr;
-          const bool from_source = source_object && source_object->components.find(type.type);
+          const bool exists = components->find(state.application->registry(), type.type) != nullptr;
+          const bool from_source = source_object && source_object->components.find(
+                                                        state.application->registry(), type.type);
           identity.component_type = type.type;
           ImGui::PushID(type.type.string().c_str());
           const std::string name(metadata.name());
@@ -1152,30 +1158,31 @@ void draw_component_descriptions(editor_state& state) {
     ImGui::EndDisabled();
   }
   for (const auto& component : *components) {
-    identity.component_type = component->guid();
-    auto view = component->view();
-    auto type = meta::resolve(component->guid());
+    identity.component_type = component->guid(state.application->registry());
+    auto view = component->view(state.application->registry());
+    auto type = meta::resolve(state.application->registry(), identity.component_type);
     if (!view || !type) {
       state.inspector_error = !view ? view.error() : gneiss::error{gneiss::error::not_found};
       continue;
     }
     std::optional<meta::const_instance> original;
     if (source_object) {
-      if (const auto* source = source_object->components.find(component->guid())) {
-        auto original_view = (*source)->view();
+      if (const auto* source = source_object->components.find(state.application->registry(),
+                                                              identity.component_type)) {
+        auto original_view = (*source)->view(state.application->registry());
         if (original_view)
           original = *original_view;
         else
           state.inspector_error = original_view.error();
       }
     }
-    auto editor = component_editor(component->guid());
+    auto editor = component_editor(identity.component_type);
     if (!editor) {
       state.inspector_error = editor.error();
       continue;
     }
     const bool asset = editor->route == component_editor_route::mesh_assets;
-    ImGui::PushID(component->guid().string().c_str());
+    ImGui::PushID(identity.component_type.string().c_str());
     ImGui::BeginDisabled(state.session->editing().assets().active() ||
                          state.session->editing().history().is_pending());
     auto edit = gneiss::editor::draw_reflected_properties(
@@ -2776,10 +2783,11 @@ gneiss::error update_editor(const gneiss::frame_time* time, void* user_data) {
             // 网格需要选择资产并保留资源引用，使用下面的异步资产入口。
             if (choice.route == gneiss::editor::component_editor_route::mesh_assets)
               continue;
-            const bool exists = current->find(choice.type) != nullptr;
+            const bool exists =
+                current->find(state.application->registry(), choice.type) != nullptr;
             if (exists ? !choice.removable : !choice.addable || !choice.removable)
               continue;
-            auto type = gneiss::meta::resolve(choice.type);
+            auto type = gneiss::meta::resolve(state.application->registry(), choice.type);
             if (!type)
               continue;
             const auto label = std::string(exists ? "Remove " : "Add ") + std::string(type.name()) +

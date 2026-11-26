@@ -212,7 +212,8 @@ create_rejections_are_valid(const gneiss::editor::create_prefab_author_request& 
 } // namespace
 
 int main() try {
-  if (gneiss::initialize_meta().failed())
+  const auto registry = gneiss::create_engine_registry();
+  if (!registry)
     return 99;
   const gneiss::editor::create_prefab_author_request request{
       .scene_path = "scenes/main.scene.json",
@@ -259,8 +260,8 @@ int main() try {
       .prefab_uri = "asset://prefabs/lamp.prefab.json",
       .instance_uuid = instance_uuid};
   gneiss::editor::apply_prefab_author_plan apply_plan;
-  if (gneiss::editor::prepare_apply_prefab(apply_scene_json, apply_prefab_json, apply_request,
-                                           apply_plan) != gneiss::error::success ||
+  if (gneiss::editor::prepare_apply_prefab(*registry, apply_scene_json, apply_prefab_json,
+                                           apply_request, apply_plan) != gneiss::error::success ||
       !verify_apply_plan(apply_plan) ||
       !write_text(root / "scenes" / "main.scene.json", apply_scene_json) ||
       !write_text(root / "prefabs" / "lamp.prefab.json", apply_prefab_json) ||
@@ -270,15 +271,17 @@ int main() try {
       !editing.counts(0U, 4U)) {
     return 8;
   }
-  auto empty_scene = gneiss::asset_file::deserialize<gneiss::scene_description>(apply_scene_json);
+  auto empty_scene = gneiss::asset_file::deserialize<gneiss::scene_description>(
+      gneiss::serialization::read_context{*registry}, apply_scene_json);
   if (!empty_scene)
     return 9;
   empty_scene->objects[0].prefab->overrides.clear();
-  auto empty_overrides = gneiss::asset_file::serialize(*empty_scene);
+  auto empty_overrides =
+      gneiss::asset_file::serialize(gneiss::serialization::write_context{*registry}, *empty_scene);
   if (!empty_overrides)
     return 9;
-  if (gneiss::editor::prepare_apply_prefab(*empty_overrides, apply_prefab_json, apply_request,
-                                           apply_plan) != gneiss::error::not_ready ||
+  if (gneiss::editor::prepare_apply_prefab(*registry, *empty_overrides, apply_prefab_json,
+                                           apply_request, apply_plan) != gneiss::error::not_ready ||
       !apply_plan.changes.empty()) {
     return 10;
   }
@@ -304,15 +307,17 @@ int main() try {
       structural.find(R"("overrides":)"),
       R"("component_overrides":[{"source_node_uuid":"10000000-0000-4000-8000-000000000002","type_guid":"11a0217a-2eab-4f61-8011-4a63a26e0101","component_uuid":"6a746699-221a-4cd7-bf27-0677027616ad","added":null}],)");
   // 来源组件身份已经不存在；应用/解包不得悄悄丢弃这个冲突。
-  if (gneiss::editor::prepare_apply_prefab(structural, apply_prefab_json, apply_request, apply_plan)
+  if (gneiss::editor::prepare_apply_prefab(*registry, structural, apply_prefab_json, apply_request,
+                                           apply_plan)
           .ok() ||
       !apply_plan.changes.empty() ||
-      gneiss::editor::prepare_unpack_prefab(structural, apply_prefab_json, unpack_request,
-                                            unpack_changes)
+      gneiss::editor::prepare_unpack_prefab(*registry, structural, apply_prefab_json,
+                                            unpack_request, unpack_changes)
           .ok() ||
       !unpack_changes.empty())
     return 30;
-  if (gneiss::editor::prepare_unpack_prefab(apply_scene_json, apply_prefab_json, unpack_request,
+  if (gneiss::editor::prepare_unpack_prefab(*registry, apply_scene_json, apply_prefab_json,
+                                            unpack_request,
                                             unpack_changes) != gneiss::error::success ||
       !verify_unpack_change(unpack_changes) ||
       !write_text(root / "scenes" / "main.scene.json", apply_scene_json) ||
@@ -331,8 +336,8 @@ int main() try {
   attached_scene.insert(
       attached_scene.rfind(']'),
       R"(,{"uuid":"60000000-0000-4000-8000-000000000001","name":"Own child","parent":{"object":"30000000-0000-4000-8000-000000000001","source":null},"transform":{"translation":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1]},"components":[]})");
-  if (gneiss::editor::prepare_unpack_prefab(attached_scene, apply_prefab_json, unpack_request,
-                                            unpack_changes)
+  if (gneiss::editor::prepare_unpack_prefab(*registry, attached_scene, apply_prefab_json,
+                                            unpack_request, unpack_changes)
           .failed())
     return 14;
   const auto& attached_output = *unpack_changes.front().replacement;
@@ -348,9 +353,9 @@ int main() try {
   auto duplicate_mappings = mappings;
   duplicate_mappings[1].target_node_uuid = mappings[0].target_node_uuid;
   invalid_unpack.node_mappings = duplicate_mappings;
-  if (gneiss::editor::prepare_unpack_prefab(apply_scene_json, apply_prefab_json, invalid_unpack,
-                                            unpack_changes) !=
-          gneiss::error::invalid_argument ||
+  if (gneiss::editor::prepare_unpack_prefab(*registry, apply_scene_json, apply_prefab_json,
+                                            invalid_unpack,
+                                            unpack_changes) != gneiss::error::invalid_argument ||
       !unpack_changes.empty()) {
     return 13;
   }

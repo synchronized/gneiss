@@ -24,7 +24,8 @@ struct component_editor_adapter {
 gneiss::error register_component_editor(component_editor_adapter);
 gneiss::result<component_editor_info> component_editor(gneiss::guid);
 gneiss::result<std::vector<component_editor_info>> component_editor_types();
-gneiss::result<gneiss::component_description> default_component_description(gneiss::guid);
+gneiss::result<gneiss::component_description>
+default_component_description(const meta::registry_ref& registry, gneiss::guid);
 gneiss::result<gneiss::component_description>
 prepare_component_editor_value(gneiss::world&, entity_id, const gneiss::component_description&);
 }

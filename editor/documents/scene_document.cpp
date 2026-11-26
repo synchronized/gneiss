@@ -5,10 +5,12 @@
 namespace gneiss::editor {
 namespace {
 gneiss::error validate(const scene_document_snapshot& snapshot) {
+  if (!snapshot.registry || !meta::is_frozen(snapshot.registry))
+    return gneiss::error::invalid_argument;
   auto composed = compose_scene_document(snapshot);
   if (!composed)
     return composed.error();
-  auto dependencies = gneiss::scene_dependencies(*composed);
+  auto dependencies = gneiss::scene_dependencies(snapshot.registry, *composed);
   return dependencies ? gneiss::error::success : dependencies.error();
 }
 }
@@ -39,7 +41,8 @@ gneiss::error scene_document::accept(const version& expected,
                                      const scene_document_snapshot& snapshot) {
   if (!current_ || expected != current_)
     return gneiss::error::invalid_state;
-  if (snapshot.content.get().uuid != current_.content().content.get().uuid)
+  if (snapshot.registry != current_.content().registry ||
+      snapshot.content.get().uuid != current_.content().content.get().uuid)
     return gneiss::error::invalid_argument;
   const auto status = validate(snapshot);
   if (status.failed())
@@ -61,7 +64,7 @@ gneiss::error scene_document::checkout(const revision& expected, const revision&
                                        const scene_document_snapshot& snapshot) {
   if (!current_ || current_.stamp() != expected || !target.state || target.owner != current_.owner_)
     return gneiss::error::invalid_state;
-  if (snapshot.uri != current_.content().uri ||
+  if (snapshot.registry != current_.content().registry || snapshot.uri != current_.content().uri ||
       snapshot.content.get().uuid != current_.content().content.get().uuid)
     return gneiss::error::invalid_argument;
   auto status = validate(snapshot);

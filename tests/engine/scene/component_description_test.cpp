@@ -215,10 +215,11 @@ int main() try {
   if (incomplete || incomplete.error().error != e::error::unsupported)
     return 62;
   bool invoked = false;
-  if (copy.objects.front().components.update<custom_description>([&](auto& value) {
-        invoked = true;
-        value.enabled = false;
-      }) != e::error::unsupported ||
+  if (copy.objects.front().components.update<custom_description>(gneiss::meta::default_registry(),
+                                                                 [&](auto& value) {
+                                                                   invoked = true;
+                                                                   value.enabled = false;
+                                                                 }) != e::error::unsupported ||
       invoked)
     return 42;
   copy.objects.front().components.set(custom_description{false});
@@ -308,23 +309,26 @@ int main() try {
     return 17;
   if (supported->objects.front()
           .components
-          .update<e::camera_description>([](auto& value) {
-            value.settings = {0.8F, 0.2F, 250.0F};
-            value.is_primary = true;
-          })
+          .update<e::camera_description>(gneiss::meta::default_registry(),
+                                         [](auto& value) {
+                                           value.settings = {0.8F, 0.2F, 250.0F};
+                                           value.is_primary = true;
+                                         })
           .failed())
     return 43;
   // 通用捕获允许结构完整的非法值；组件编辑必须在提交前执行领域校验。
   auto& components = supported->objects.front().components;
   const auto retained_camera = *components.find(e::camera_description::type_guid);
-  auto rejected = components.update<e::camera_description>(
-      [](auto& value) { value.settings.near_plane = value.settings.far_plane + 1.0F; });
+  auto rejected =
+      components.update<e::camera_description>(gneiss::meta::default_registry(), [](auto& value) {
+        value.settings.near_plane = value.settings.far_plane + 1.0F;
+      });
   if (rejected != e::error::invalid_argument ||
       *components.find(e::camera_description::type_guid) != retained_camera ||
       components.get<e::camera_description>()->settings.near_plane != 0.2F)
     return 63;
-  auto rejected_camera_identity =
-      components.update<e::camera_description>([](auto& value) { value.uuid = {}; });
+  auto rejected_camera_identity = components.update<e::camera_description>(
+      gneiss::meta::default_registry(), [](auto& value) { value.uuid = {}; });
   if (rejected_camera_identity != e::error::invalid_argument ||
       *components.find(e::camera_description::type_guid) != retained_camera)
     return 64;

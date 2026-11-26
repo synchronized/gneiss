@@ -76,9 +76,10 @@ gneiss::error editor_asset_edit::commit(app::application& application, scene_edi
                                                               : gneiss::guid::generate();
       } else {
         auto overrides = prepare_mesh_component_overrides(
-            target_.source_uuid,
-            object->components.identity(gneiss::mesh_component_description::type_guid), *original,
-            description);
+            session.registry(), target_.source_uuid,
+            object->components.identity(session.registry(),
+                                        gneiss::mesh_component_description::type_guid),
+            *original, description);
         if (!overrides)
           return overrides.error();
         after.properties = std::move(*overrides);
@@ -165,12 +166,13 @@ gneiss::error editor_asset_edit::request_property(app::application& app,
     return error::not_found;
   mesh_component_description description{std::string(resource_uri(binding.mesh)),
                                          std::string(resource_uri(binding.material))};
-  auto root = meta::view(description);
+  auto root = meta::view(document.registry(), description);
   auto field = meta::resolve_path(root, edit.path);
   auto status = field ? field->set(edit.data) : field.error();
   if (status.failed())
     return status;
-  auto valid = gneiss::serialization::json::encode_bytes(description);
+  auto valid = gneiss::serialization::json::encode_bytes(
+      serialization::write_context{document.registry()}, description);
   if (!valid)
     return valid.error().error;
   return request(app, document, history, target, {description.mesh_uri, description.material_uri});
@@ -187,9 +189,9 @@ gneiss::error editor_asset_edit::request_restore_source(app::application& app,
   if (!status_value)
     return status_value.error();
   const auto& json = *status_value;
-  auto changes =
-      prepare_restore_prefab_component(json, document.uri().substr(8), target.instance_uuid,
-                                       target.source_uuid, target.component_type);
+  auto changes = prepare_restore_prefab_component(document.registry(), json,
+                                                  document.uri().substr(8), target.instance_uuid,
+                                                  target.source_uuid, target.component_type);
   if (!changes)
     return changes.error();
   restore_ = std::make_shared<scene_document_edit>();

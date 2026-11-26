@@ -121,6 +121,10 @@ public:
   [[nodiscard]] gneiss::error create_empty(app::application& application, gneiss::world* world);
   void close() noexcept;
 
+  /** 当前文档使用的宿主表；关闭后返回空句柄。 */
+  [[nodiscard]] meta::registry_ref registry() const noexcept {
+    return world_ ? world_->registry() : meta::registry_ref{};
+  }
   [[nodiscard]] bool is_open() const noexcept;
   /** 使用已准备资源创建节点；成功后更新选择和脏状态，不加载资产。 */
   [[nodiscard]] gneiss::result<entity_id> create_mesh_node(const mesh_node_creation& description,

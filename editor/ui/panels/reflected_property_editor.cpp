@@ -18,19 +18,22 @@
 #include <imgui.h>
 namespace gneiss::editor {
 using namespace gneiss;
-result<value> edit_reference_snapshot(const value& source, const property_edit& edit) {
+result<value> edit_reference_snapshot(const meta::registry_ref& registry, const value& source,
+                                      const property_edit& edit) {
   if (source.kind() != value_kind::object)
     return error::invalid_argument;
-  auto encoded = gneiss::serialization::json::encode_bytes(source);
+  auto encoded =
+      gneiss::serialization::json::encode_bytes(serialization::write_context{registry}, source);
   if (!encoded)
     return encoded.error().error;
-  auto copy = gneiss::serialization::json::decode<value>(*encoded);
+  auto copy =
+      gneiss::serialization::json::decode<value>(serialization::read_context{registry}, *encoded);
   if (!copy)
     return copy.error().error;
   auto owner = std::get<ref<meta::object>>(copy->payload);
   if (!owner)
     return error::not_found;
-  auto root = meta::instance::from_object(owner->dynamic_type(),
+  auto root = meta::instance::from_object(owner->dynamic_type(registry),
                                           const_cast<void*>(owner->dynamic_address()));
   if (!root)
     return root.error();
@@ -40,13 +43,14 @@ result<value> edit_reference_snapshot(const value& source, const property_edit& 
   auto status = [&]() -> error {
     if (!edit.object)
       return target->set(edit.data);
-    auto replacement = meta::const_instance::from_object(gneiss::meta::resolve(edit.object_type),
-                                                         edit.object.get());
+    auto replacement = meta::const_instance::from_object(
+        gneiss::meta::resolve(registry, edit.object_type), edit.object.get());
     return replacement ? target->set(*replacement) : replacement.error();
   }();
   if (status.failed())
     return status;
-  auto checked = gneiss::serialization::json::encode_bytes(*copy);
+  auto checked =
+      gneiss::serialization::json::encode_bytes(serialization::write_context{registry}, *copy);
   return checked ? result<value>{std::move(*copy)} : result<value>{checked.error().error};
 }
 
@@ -113,13 +117,15 @@ void draw_value(const meta::const_instance& view, const std::string& name, prope
     } else if (editable) {
       const auto& owner = std::get<ref<meta::object>>(held->payload);
       if (owner)
-        target = meta::const_instance::from_object(owner->dynamic_type(), owner->dynamic_address());
+        target = meta::const_instance::from_object(owner->dynamic_type(view.registry()),
+                                                   owner->dynamic_address());
     }
     const bool expanded = ImGui::TreeNodeEx(name.c_str(), ImGuiTreeNodeFlags_DefaultOpen);
     if (ImGui::BeginPopupContextItem()) {
       ImGui::BeginDisabled(!editable);
       if (ImGui::MenuItem("Copy Object Reference Content")) {
-        auto bytes = gneiss::serialization::json::encode_bytes(*held);
+        auto bytes = gneiss::serialization::json::encode_bytes(
+            serialization::write_context{view.registry()}, *held);
         if (bytes) {
           auto text = std::string{"gneiss-reference:\n"} +
                       std::string(reinterpret_cast<const char*>(bytes->data()), bytes->size());
@@ -134,6 +140,7 @@ void draw_value(const meta::const_instance& view, const std::string& name, prope
                           text.starts_with(prefix))) {
         const auto body = text.substr(prefix.size());
         auto decoded = gneiss::serialization::json::decode<value>(
+            serialization::read_context{view.registry()},
             std::as_bytes(std::span{body.data(), body.size()}));
         if (!decoded || decoded->kind() != value_kind::object)
           status = decoded ? error::invalid_argument : decoded.error().error;
@@ -154,7 +161,7 @@ void draw_value(const meta::const_instance& view, const std::string& name, prope
       draw_value(*target, "Object", local_path, local, serial, status, {}, nullptr, depth + 1);
       ImGui::EndDisabled();
       if (local && editable) {
-        auto changed = edit_reference_snapshot(*held, *local);
+        auto changed = edit_reference_snapshot(view.registry(), *held, *local);
         if (changed)
           pending = property_edit{.path = path, .data = std::move(*changed)};
         else

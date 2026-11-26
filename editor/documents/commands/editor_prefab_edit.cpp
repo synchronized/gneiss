@@ -67,7 +67,7 @@ struct editor_prefab_edit::state {
     auto retained = base.content().assets;
     for (const auto& asset : assets)
       retained.insert_or_assign(std::string(gneiss::resource_uri(asset)), asset);
-    return freeze_prefab_snapshot(std::move(snapshot), retained);
+    return freeze_prefab_snapshot(application.registry(), std::move(snapshot), retained);
   }
 
   void prepare_refresh() {
@@ -147,11 +147,11 @@ struct editor_prefab_edit::state {
       source.source_asset = *loaded;
       gneiss::scene_description input;
       input.objects = source.source->objects;
-      auto composed = gneiss::compose_scene(input, {});
+      auto composed = gneiss::compose_scene(application.registry(), input, {});
       if (!composed)
         status = composed.error();
       else {
-        auto dependencies = gneiss::scene_dependencies(*composed);
+        auto dependencies = gneiss::scene_dependencies(application.registry(), *composed);
         if (!dependencies)
           status = dependencies.error();
         else

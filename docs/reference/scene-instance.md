@@ -223,6 +223,10 @@ Editor 的 `scene_edit_session::capture_subtree/restore_subtree` 使用
 恢复只消费内存快照，不查询资源缓存或读取文件。
 `description()` 和 `prefab_source()` 从冻结内容创建独立描述；修改恢复后的描述不会修改历史。
 文档级快照同样冻结场景和 Prefab 内容，刷新前的并发编辑检查比较内容，不依赖源对象地址或 JSON 文本。
+Editor 打开文档时使用与目标 World 相同的宿主表。文档和子树快照保活创建时的表，
+以便在历史版本中恢复多态组件并解析 Prefab 来源。场景记录的捕获、恢复、对象引用检查与
+UUID 重映射都显式接收注册表。导入子树时按目标文档的表恢复，缺少项目类型会返回失败。
+
 `resource/scene/scene_record.hpp` 中的对象记录显式保存 UUID、父 UUID、名称、变换及 Prefab 引用；
 组件记录保存组件 UUID、类型 GUID 和反射冻结的属性 value。
 恢复创建独立组件描述并检查类型、重复组件、Prefab 覆盖与场景层级；内存构造记录同样执行校验。

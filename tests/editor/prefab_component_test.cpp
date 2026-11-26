@@ -26,7 +26,8 @@ void check(bool ok, std::source_location at = std::source_location::current()) {
     throw std::runtime_error("Prefab 组件覆盖测试失败，行=" + std::to_string(at.line()));
 }
 int main() try {
-  check(e::initialize_meta(register_movement_meta).ok());
+  const auto registry = e::initialize_meta(register_movement_meta);
+  check(registry.ok());
   check(e::register_scene_component(operations()).ok());
   check(gneiss::editor::register_component_editor(movement_editor()).ok());
   constexpr auto type = movement_description::type_guid;
@@ -296,7 +297,7 @@ int main() try {
     auto next = document.capture_content();
     if (!next)
       return next.error();
-    auto content = e::capture_prefab_record(*replacement);
+    auto content = e::capture_prefab_record(*registry, *replacement);
     if (!content)
       return content.error();
     next->prefabs.at(reference.uri).content = *content;
@@ -373,7 +374,7 @@ int main() try {
     description->objects.push_back(attached);
     description->objects.push_back(extra);
     description->objects.push_back(parent);
-    mixed->content = *e::capture_scene_record(*description);
+    mixed->content = *e::capture_scene_record(*registry, *description);
     ed::editor_command_history mixed_history;
     check(ed::execute_scene_edit(mixed_history, document, "混合子树", [&] {
             return document.accept_content(*mixed);

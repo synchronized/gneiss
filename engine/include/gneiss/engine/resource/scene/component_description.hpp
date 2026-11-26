@@ -41,6 +41,8 @@ public:
 using component_description = ref<const component_description_base>;
 /** 提交组件编辑前执行领域规则；结构编解码本身不承担这些规则。 */
 GNEISS_RESOURCE_API serialization::diagnostic validate_component_description(const component_description&);
+GNEISS_RESOURCE_API serialization::diagnostic
+validate_component_description(const meta::registry_ref& registry, const component_description&);
 template <class T>
   requires std::derived_from<T, component_description_base>
 component_description make_component_description(T value) {
@@ -138,14 +140,17 @@ public:
       *found = std::move(*accepted);
   }
   /** 在独立候选上编辑并校验；失败不改变集合或原引用，不支持的捕获不回退到浅拷贝。 */
-  template <class T, class F> [[nodiscard]] error update(F&& edit) {
+  template <class T, class F>
+  [[nodiscard]] error update(const meta::registry_ref& registry, F&& edit) {
     const auto* source = get<T>();
     if (!source)
       return error::not_found;
-    auto captured = serialization::capture_value(*source);
+    const auto identity = source->uuid;
+    auto captured = serialization::capture_value(serialization::write_context{registry}, *source);
     if (!captured)
       return captured.error().error;
-    auto candidate = serialization::restore_value<T>(*captured);
+    auto candidate =
+        serialization::restore_value<T>(serialization::read_context{registry}, *captured);
     if (!candidate)
       return candidate.error().error;
     if constexpr (std::is_void_v<std::invoke_result_t<F, T&>>) {
@@ -157,17 +162,20 @@ public:
         return status;
     }
     // 回调可替换内嵌引用；提交前再冻结，校验新内容并隔离回调持有的别名。
-    auto edited = serialization::capture_value(*candidate);
+    auto edited = serialization::capture_value(serialization::write_context{registry}, *candidate);
     if (!edited)
       return edited.error().error;
-    auto accepted = serialization::restore_value<T>(*edited);
+    auto accepted = serialization::restore_value<T>(serialization::read_context{registry}, *edited);
     if (!accepted)
       return accepted.error().error;
     auto committed = make_component_description(std::move(*accepted));
-    auto validation = validate_component_description(committed);
+    auto validation = validate_component_description(registry, committed);
     if (validation.error.failed())
       return validation.error;
-    set(std::move(committed));
+    auto identified = with_component_identity(registry, committed, identity);
+    if (!identified)
+      return identified.error();
+    set(std::move(*identified));
     return error::success;
   }
   void erase(const meta::registry_ref& registry, guid type) {

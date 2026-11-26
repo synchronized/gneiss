@@ -92,7 +92,8 @@ void check(bool ok, std::source_location at = std::source_location::current()) {
 }
 int main() try {
   gneiss::install_fatal_handler();
-  check(e::initialize_meta(register_reference_meta).ok());
+  const auto registry = e::initialize_meta(register_reference_meta);
+  check(registry.ok());
   check(e::register_scene_component(reference_operations()).ok());
   auto ops = operations();
   auto editor_ops = movement_editor();
@@ -140,30 +141,32 @@ int main() try {
     auto next = *current->get<movement_description>();
     next.speed = 4;
     auto prepared = gneiss::editor::prepare_prefab_component_edit(
-        source, reference, object.uuid, current, e::make_component_description(next));
+        *registry, source, reference, object.uuid, current, e::make_component_description(next));
     check(prepared && prepared->reference.overrides.size() == 2 && prepared->conflicts.size() == 1);
     check(reference.overrides.size() == 3 &&
           source.objects[0].components.get<movement_description>()->speed == 1);
     auto new_current = e::make_component_description(next);
     next.speed = 5;
     auto second = gneiss::editor::prepare_prefab_component_edit(
-        source, prepared->reference, object.uuid, new_current, e::make_component_description(next));
+        *registry, source, prepared->reference, object.uuid, new_current,
+        e::make_component_description(next));
     check(second && second->reference.overrides.size() == 2 && second->conflicts.size() == 1);
     new_current = e::make_component_description(next);
     next.speed = 1;
     auto restored = gneiss::editor::prepare_prefab_component_edit(
-        source, second->reference, object.uuid, new_current, e::make_component_description(next));
+        *registry, source, second->reference, object.uuid, new_current,
+        e::make_component_description(next));
     check(restored && restored->reference.overrides.size() == 1 && restored->conflicts.size() == 1);
     next.speed = -1;
     auto invalid = gneiss::editor::prepare_prefab_component_edit(
-        source, reference, object.uuid, current, e::make_component_description(next));
+        *registry, source, reference, object.uuid, current, e::make_component_description(next));
     check(!invalid && invalid.error() == e::error::invalid_argument);
     e::game_object_description child;
     child.uuid = e::guid::from_bytes({87, 3});
     child.parent.object = object.uuid;
     source.objects.push_back(child);
     auto root_edit = gneiss::editor::prepare_prefab_transform_edit(
-        source, reference, object.uuid, object.transform, object.transform);
+        *registry, source, reference, object.uuid, object.transform, object.transform);
     check(!root_edit && root_edit.error() == e::error::invalid_argument);
     auto transformed_reference = reference;
     transformed_reference.overrides.push_back(
@@ -171,18 +174,18 @@ int main() try {
     auto transform = child.transform;
     transform.translation.x = 8;
     auto transformed = gneiss::editor::prepare_prefab_transform_edit(
-        source, transformed_reference, child.uuid, child.transform, transform);
+        *registry, source, transformed_reference, child.uuid, child.transform, transform);
     check(transformed && transformed->conflicts.size() == 2 &&
           transformed->reference.overrides.size() == 5);
     auto effective = e::replay_prefab_reference(source, transformed->reference);
     check(effective && effective->description.objects[1].transform.translation.x == 8);
     auto reset_transform = gneiss::editor::prepare_prefab_transform_edit(
-        source, transformed->reference, child.uuid, transform, child.transform);
+        *registry, source, transformed->reference, child.uuid, transform, child.transform);
     check(reset_transform && reset_transform->reference.overrides.size() == 4 &&
           reset_transform->conflicts.size() == 2);
     transform.scale.x = 0;
     auto invalid_transform = gneiss::editor::prepare_prefab_transform_edit(
-        source, reference, child.uuid, child.transform, transform);
+        *registry, source, reference, child.uuid, child.transform, transform);
     check(!invalid_transform && invalid_transform.error() == e::error::invalid_argument);
     check(source.objects[1].transform.translation.x == 0 && reference.overrides.size() == 3);
     auto removed = reference;
@@ -191,36 +194,38 @@ int main() try {
          movement_description::type_guid,
          {},
          object.components.identity(movement_description::type_guid)});
-    auto rejected = gneiss::editor::prepare_prefab_component_edit(source, removed, object.uuid,
-                                                                  current, current);
+    auto rejected = gneiss::editor::prepare_prefab_component_edit(*registry, source, removed,
+                                                                  object.uuid, current, current);
     check(!rejected && rejected.error() == e::error::invalid_state);
     auto remove_candidate = gneiss::editor::prepare_prefab_component_override(
-        source, reference, object.uuid, movement_description::type_guid, {}, true, {});
+        *registry, source, reference, object.uuid, movement_description::type_guid, {}, true, {});
     check(remove_candidate && remove_candidate->reference.component_overrides.size() == 1 &&
           remove_candidate->reference.overrides.empty());
     auto restore_candidate = gneiss::editor::prepare_prefab_component_override(
-        source, remove_candidate->reference, object.uuid, movement_description::type_guid, {},
-        false, {});
+        *registry, source, remove_candidate->reference, object.uuid,
+        movement_description::type_guid, {}, false, {});
     check(restore_candidate && restore_candidate->reference.component_overrides.empty());
     auto invalid_remove = gneiss::editor::prepare_prefab_component_override(
-        source, reference, e::guid::from_bytes({87, 100}), movement_description::type_guid, {},
-        true, {});
+        *registry, source, reference, e::guid::from_bytes({87, 100}),
+        movement_description::type_guid, {}, true, {});
     check(!invalid_remove && invalid_remove.error() == e::error::not_found);
     auto local = reference;
     const auto camera = e::make_component_description(e::camera_description{{1.0F, 0.1F, 100.0F}});
     local.component_overrides.push_back(
         {object.uuid, e::camera_description::type_guid, camera, e::guid::generate()});
     auto add_candidate = gneiss::editor::prepare_prefab_component_override(
-        source, reference, object.uuid, e::camera_description::type_guid, camera, false, {});
+        *registry, source, reference, object.uuid, e::camera_description::type_guid, camera, false,
+        {});
     check(add_candidate && add_candidate->reference.component_overrides.size() == 1 &&
           add_candidate->conflicts.size() == 1 && reference.component_overrides.empty());
     auto invalid_add = gneiss::editor::prepare_prefab_component_override(
-        source, reference, object.uuid, e::camera_description::type_guid, camera, true, {});
+        *registry, source, reference, object.uuid, e::camera_description::type_guid, camera, true,
+        {});
     check(!invalid_add && invalid_add.error() == e::error::invalid_argument);
     const auto changed_camera =
         e::make_component_description(e::camera_description{{0.8F, 0.2F, 150.0F}});
-    auto local_edit = gneiss::editor::prepare_prefab_component_edit(source, local, object.uuid,
-                                                                    camera, changed_camera);
+    auto local_edit = gneiss::editor::prepare_prefab_component_edit(
+        *registry, source, local, object.uuid, camera, changed_camera);
     check(local_edit && local_edit->reference.component_overrides.size() == 1 &&
           local_edit->reference.overrides.size() == reference.overrides.size() &&
           local_edit->conflicts.size() == 1);
@@ -260,22 +265,25 @@ int main() try {
     check(!failed && shared->amount == 1);
     e::component_descriptions collection{original};
     auto copied = collection;
-    check(
-        copied.update<reference_description>([](auto& value) { value.settings->amount = 7; }).ok());
+    check(copied
+              .update<reference_description>(*registry,
+                                             [](auto& value) { value.settings->amount = 7; })
+              .ok());
     check(shared->amount == 1 && copied.get<reference_description>()->settings->amount == 7);
     const auto accepted = *copied.begin();
-    check(copied.update<reference_description>([](auto& value) -> e::error {
+    check(copied.update<reference_description>(*registry, [](auto& value) -> e::error {
       value.settings->amount = 12;
       return e::error::cancelled;
     }) == e::error::cancelled);
     check(*copied.begin() == accepted &&
           copied.get<reference_description>()->settings->amount == 7);
-    check(copied.update<reference_description>([](auto& value) { value.settings->amount = -1; }) ==
-          e::error::invalid_argument);
+    check(copied.update<reference_description>(*registry, [](auto& value) {
+      value.settings->amount = -1;
+    }) == e::error::invalid_argument);
     check(*copied.begin() == accepted && shared->amount == 1);
     bool propagated = false;
     try {
-      (void)copied.update<reference_description>([](auto& value) {
+      (void)copied.update<reference_description>(*registry, [](auto& value) {
         value.settings->amount = 3;
         throw std::runtime_error("edit rejected");
       });
@@ -286,11 +294,13 @@ int main() try {
     check(*copied.begin() == accepted);
     auto replacement = e::make_ref<reference_settings>();
     replacement->amount = 9;
-    check(copied.update<reference_description>([&](auto& value) { value.settings = replacement; })
+    check(copied
+              .update<reference_description>(*registry,
+                                             [&](auto& value) { value.settings = replacement; })
               .ok());
     replacement->amount = 100;
     check(copied.get<reference_description>()->settings->amount == 9);
-    check(copied.update<e::camera_description>([](auto&) {}) == e::error::not_found);
+    check(copied.update<e::camera_description>(*registry, [](auto&) {}) == e::error::not_found);
   }
   std::shared_ptr<gneiss::app::application> app;
   check(gneiss::test_support::assign_value(gneiss::app::application::create({}), app).ok());
@@ -554,7 +564,8 @@ int main() try {
     };
     auto initial = ref_current();
     e::value input{e::ref<e::meta::object>{initial}};
-    auto changed = ed::edit_reference_snapshot(input, {.path = {p{1}}, .data = e::value{5.0F}});
+    auto changed =
+        ed::edit_reference_snapshot(*registry, input, {.path = {p{1}}, .data = e::value{5.0F}});
     check(changed.has_value() && initial->amount == 1);
     check(ed::edit_component_description(document, ref_history, world, ref_target,
                                          {.path = {p{1}}, .data = *changed}, 0)
@@ -569,7 +580,7 @@ int main() try {
     ref_current()->amount = 66;
     check(ref_history.redo().ok() && ref_current()->amount == 5);
     auto ref_rejected =
-        ed::edit_reference_snapshot(input, {.path = {p{1}}, .data = e::value{-1.0F}});
+        ed::edit_reference_snapshot(*registry, input, {.path = {p{1}}, .data = e::value{-1.0F}});
     check(!ref_rejected && initial->amount == 99);
     auto read_ref = e::read_component_property(world, entity(world, ref_node),
                                                reference_description::type_guid, p{1});

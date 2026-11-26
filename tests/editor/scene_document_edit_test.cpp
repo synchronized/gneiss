@@ -74,7 +74,8 @@ void run(scenario mode) {
   write(files.path / "scene.json", json);
   author_scene editing;
   check(editing.open(files.path, "asset://scene.json"));
-  auto changes = ed::prepare_restore_prefab_component(json, "scene.json", instance.uuid, root.uuid,
+  auto changes = ed::prepare_restore_prefab_component(gneiss::meta::default_registry(), json,
+                                                      "scene.json", instance.uuid, root.uuid,
                                                       e::mesh_component_description::type_guid);
   check(bool(changes));
   ed::editor_command_history history;

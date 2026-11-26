@@ -47,7 +47,8 @@ int main() {
   input.objects.push_back(object);
   e::scene_content content_input;
   content_input.description = e::make_ref<const e::scene_description>(input);
-  auto snapshot = ed::make_scene_document_snapshot("asset://test.scene.json", content_input);
+  auto snapshot = ed::make_scene_document_snapshot(gneiss::meta::default_registry(),
+                                                   "asset://test.scene.json", content_input);
   CHECK(snapshot);
   ed::scene_document document;
   ed::scene_projection projection;

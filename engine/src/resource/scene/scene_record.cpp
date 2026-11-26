@@ -26,27 +26,31 @@ bool object_record::operator==(const object_record& other) const {
          prefab == other.prefab;
 }
 namespace {
-result<component_record> capture_component(const component_description& source, guid uuid) {
+result<component_record> capture_component(const meta::registry_ref& registry,
+                                           const component_description& source, guid uuid) {
   if (!source || !uuid)
     return error::invalid_argument;
-  auto identified = with_component_identity(source, uuid);
+  auto identified = with_component_identity(registry, source, uuid);
   if (!identified)
     return identified.error();
-  auto content = serialization::capture_value(*identified);
+  auto content = serialization::capture_value(serialization::write_context{registry}, *identified);
   if (!content)
     return content.error().error;
-  return component_record{uuid, source->guid(), std::move(*content)};
+  return component_record{uuid, source->guid(registry), std::move(*content)};
 }
-result<component_description> restore_component(const component_record& source) {
-  auto restored = serialization::restore_value<component_description>(source.properties);
+result<component_description> restore_component(const meta::registry_ref& registry,
+                                                const component_record& source) {
+  auto restored = serialization::restore_value<component_description>(
+      serialization::read_context{registry}, source.properties);
   if (!restored)
     return restored.error().error;
-  if (!*restored || (*restored)->guid() != source.type)
+  if (!*restored || (*restored)->guid(registry) != source.type)
     return error::invalid_argument;
-  return with_component_identity(*restored, source.uuid);
+  return with_component_identity(registry, *restored, source.uuid);
 }
 result<std::vector<object_record>>
-capture_objects(const std::vector<game_object_description>& source) {
+capture_objects(const meta::registry_ref& registry,
+                const std::vector<game_object_description>& source) {
   std::vector<object_record> output;
   output.reserve(source.size());
   for (const auto& object : source) {
@@ -56,13 +60,13 @@ capture_objects(const std::vector<game_object_description>& source) {
     record.name = object.name;
     record.transform = object.transform;
     for (const auto& component : object.components) {
-      auto copied = capture_component(component, object.components.identity(component->guid()));
+      auto copied = capture_component(registry, component, component->uuid);
       if (!copied)
         return copied.error();
       record.components.push_back(std::move(*copied));
     }
     if (object.prefab) {
-      auto status = validate_prefab_reference_description(*object.prefab);
+      auto status = validate_prefab_reference_description(registry, *object.prefab);
       if (status.error.failed())
         return status.error;
       record.prefab.emplace();
@@ -74,7 +78,7 @@ capture_objects(const std::vector<game_object_description>& source) {
         change.component_uuid = entry.component_uuid;
         change.type = entry.type_guid;
         if (entry.added) {
-          auto copied = capture_component(*entry.added, entry.component_uuid);
+          auto copied = capture_component(registry, *entry.added, entry.component_uuid);
           if (!copied)
             return copied.error();
           change.added = std::move(*copied);
@@ -87,7 +91,7 @@ capture_objects(const std::vector<game_object_description>& source) {
   return output;
 }
 result<std::vector<game_object_description>>
-restore_objects(const std::vector<object_record>& source) {
+restore_objects(const meta::registry_ref& registry, const std::vector<object_record>& source) {
   std::vector<game_object_description> output;
   output.reserve(source.size());
   for (const auto& record : source) {
@@ -98,7 +102,7 @@ restore_objects(const std::vector<object_record>& source) {
     object.transform = record.transform;
     std::vector<component_description> components;
     for (const auto& component : record.components) {
-      auto restored = restore_component(component);
+      auto restored = restore_component(registry, component);
       if (!restored)
         return restored.error();
       components.push_back(std::move(*restored));
@@ -116,18 +120,18 @@ restore_objects(const std::vector<object_record>& source) {
         change.component_uuid = entry.component_uuid;
         change.type_guid = entry.type;
         if (entry.added) {
-          auto restored = restore_component(*entry.added);
+          auto restored = restore_component(registry, *entry.added);
           if (!restored)
             return restored.error();
           change.added = std::move(*restored);
         }
         object.prefab->component_overrides.push_back(std::move(change));
       }
-      auto status_prefab = validate_prefab_reference_description(*object.prefab);
+      auto status_prefab = validate_prefab_reference_description(registry, *object.prefab);
       if (status_prefab.error.failed())
         return status_prefab.error;
     }
-    auto status_object = validate_game_object_description(object);
+    auto status_object = validate_game_object_description(registry, object);
     if (status_object.error.failed())
       return status_object.error;
     output.push_back(std::move(object));
@@ -135,40 +139,45 @@ restore_objects(const std::vector<object_record>& source) {
   return output;
 }
 }
-result<scene_record> capture_scene_record(const scene_description& source) {
-  auto objects = capture_objects(source.objects);
+result<scene_record> capture_scene_record(const meta::registry_ref& registry,
+                                          const scene_description& source) {
+  auto objects = capture_objects(registry, source.objects);
   if (!objects)
     return objects.error();
   return scene_record{scene_record_data{source.uuid, std::move(*objects)}};
 }
-result<prefab_record> capture_prefab_record(const prefab_description& source) {
-  auto objects = capture_objects(source.objects);
+result<prefab_record> capture_prefab_record(const meta::registry_ref& registry,
+                                            const prefab_description& source) {
+  auto objects = capture_objects(registry, source.objects);
   if (!objects)
     return objects.error();
   return prefab_record{prefab_record_data{source.uuid, source.root_uuid, std::move(*objects)}};
 }
-result<scene_description> restore_scene_record(const scene_record& source) {
-  auto objects = restore_objects(source.get().objects);
+result<scene_description> restore_scene_record(const meta::registry_ref& registry,
+                                               const scene_record& source) {
+  auto objects = restore_objects(registry, source.get().objects);
   if (!objects)
     return objects.error();
   scene_description result{source.get().uuid, std::move(*objects)};
-  auto status = validate_scene_description(result);
+  auto status = validate_scene_description(registry, result);
   if (status.error.failed())
     return status.error;
   return result;
 }
-result<prefab_description> restore_prefab_record(const prefab_record& source) {
-  auto objects = restore_objects(source.get().objects);
+result<prefab_description> restore_prefab_record(const meta::registry_ref& registry,
+                                                 const prefab_record& source) {
+  auto objects = restore_objects(registry, source.get().objects);
   if (!objects)
     return objects.error();
   prefab_description result{source.get().uuid, source.get().root_uuid, std::move(*objects)};
-  auto status = validate_prefab_description(result);
+  auto status = validate_prefab_description(registry, result);
   if (status.error.failed())
     return status.error;
   return result;
 }
 namespace {
 struct record_remapper {
+  const meta::registry_ref& registry;
   guid source_document;
   guid target_document;
   const std::map<guid, guid>& objects;
@@ -189,14 +198,16 @@ struct record_remapper {
           } else if constexpr (std::is_same_v<T, record_value>) {
             // 反射捕获的显式引用结构也按类型恢复，避免硬编码字段编号。
             if (item.get().type == object_reference_value::type_guid) {
-              auto reference = serialization::restore_value<object_reference_value>(value{item});
+              auto reference = serialization::restore_value<object_reference_value>(
+                  serialization::read_context{registry}, value{item});
               if (!reference) {
                 failure = reference.error().error;
                 return source;
               }
               auto changed = rewrite(value{*reference});
               auto captured =
-                  serialization::capture_value(std::get<object_reference_value>(changed.payload));
+                  serialization::capture_value(serialization::write_context{registry},
+                                               std::get<object_reference_value>(changed.payload));
               if (!captured) {
                 failure = captured.error().error;
                 return source;
@@ -241,10 +252,10 @@ struct record_remapper {
     component.properties = rewrite(component.properties);
     if (failure.failed())
       return failure;
-    auto restored = restore_component(component);
+    auto restored = restore_component(registry, component);
     if (!restored)
       return restored.error();
-    auto captured = serialization::capture_value(*restored);
+    auto captured = serialization::capture_value(serialization::write_context{registry}, *restored);
     if (!captured)
       return captured.error().error;
     component.properties = std::move(*captured);
@@ -266,7 +277,8 @@ struct record_remapper {
   }
 };
 }
-result<scene_record> remap_scene_record(const scene_record& source, guid target_document,
+result<scene_record> remap_scene_record(const meta::registry_ref& registry,
+                                        const scene_record& source, guid target_document,
                                         std::span<const uuid_mapping> mappings) {
   const auto& original = source.get();
   if (!original.uuid || !target_document || mappings.size() != original.objects.size())
@@ -285,7 +297,7 @@ result<scene_record> remap_scene_record(const scene_record& source, guid target_
       return error::invalid_argument;
   auto candidate = original;
   candidate.uuid = target_document;
-  record_remapper remapper{original.uuid, target_document, objects};
+  record_remapper remapper{registry, original.uuid, target_document, objects};
   for (auto& object : candidate.objects) {
     object.uuid = objects.at(object.uuid);
     if (object.parent.object)
@@ -315,6 +327,7 @@ result<scene_record> remap_scene_record(const scene_record& source, guid target_
 
 namespace {
 struct reference_inspector {
+  const meta::registry_ref& registry;
   document_object_view document;
   std::span<const document_object_view> external;
   std::vector<object_reference_issue> issues;
@@ -348,7 +361,8 @@ struct reference_inspector {
             reference(item);
           } else if constexpr (std::is_same_v<T, record_value>) {
             if (item.get().type == object_reference_value::type_guid) {
-              auto decoded = serialization::restore_value<object_reference_value>(source);
+              auto decoded = serialization::restore_value<object_reference_value>(
+                  serialization::read_context{registry}, source);
               if (!decoded)
                 return decoded.error().error;
               reference(*decoded);
@@ -386,9 +400,9 @@ struct reference_inspector {
 };
 }
 result<std::vector<object_reference_issue>>
-inspect_object_references(document_object_view document,
+inspect_object_references(const meta::registry_ref& registry, document_object_view document,
                           std::span<const document_object_view> external) {
-  reference_inspector inspector{document, external, {}, {}, {}};
+  reference_inspector inspector{registry, document, external, {}, {}, {}};
   for (const auto& object : document.objects) {
     inspector.object = object.uuid;
     for (const auto& component : object.components) {

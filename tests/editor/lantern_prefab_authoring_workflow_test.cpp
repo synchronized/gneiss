@@ -96,8 +96,8 @@ int main() try { // NOLINT(bugprone-exception-escape): 测试入口统一返回�
       .prefab_uri = lantern_prefab_uri,
       .instance_uuid = left_instance_uuid};
   gneiss::editor::apply_prefab_author_plan apply_plan;
-  if (gneiss::editor::prepare_apply_prefab(editing.content(), read_text(lantern_prefab_file),
-                                           apply_request,
+  if (gneiss::editor::prepare_apply_prefab(gneiss::meta::default_registry(), editing.content(),
+                                           read_text(lantern_prefab_file), apply_request,
                                            apply_plan) != gneiss::error::success ||
       apply_plan.affected_instance_uuids.size() != 3U || !editing.apply(apply_plan.changes, true) ||
       !editing.counts(6U, 13U)) {
@@ -124,8 +124,8 @@ int main() try { // NOLINT(bugprone-exception-escape): 测试入口统一返回�
       .instance_uuid = center_instance_uuid,
       .node_mappings = mappings};
   std::vector<gneiss::editor::author_document_change> unpack_changes;
-  if (gneiss::editor::prepare_unpack_prefab(editing.content(), read_text(lantern_prefab_file),
-                                            unpack_request,
+  if (gneiss::editor::prepare_unpack_prefab(gneiss::meta::default_registry(), editing.content(),
+                                            read_text(lantern_prefab_file), unpack_request,
                                             unpack_changes) != gneiss::error::success ||
       !editing.apply(unpack_changes, false) || !editing.counts(10U, 9U)) {
     return 4;

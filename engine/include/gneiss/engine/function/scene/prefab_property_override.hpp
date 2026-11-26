@@ -48,9 +48,9 @@ validate_prefab_property_override(const prefab_property_override& value);
  * candidate 与 source_value
  * 规范化后相等时删除对应记录，否则替换该路径及其子路径的旧记录，保留其他操作顺序。
  */
-[[nodiscard]] GNEISS_ENGINE_API error
-set_prefab_property_override(std::vector<prefab_property_override>& overrides,
-                             prefab_property_override candidate, gneiss::value source_value);
+[[nodiscard]] GNEISS_ENGINE_API error set_prefab_property_override(
+    const meta::registry_ref& registry, std::vector<prefab_property_override>& overrides,
+    prefab_property_override candidate, gneiss::value source_value);
 
 /** 在临时目标上应用单条值树操作。 */
 [[nodiscard]] error apply_prefab_override_operation(meta::instance target, const value_operation&);

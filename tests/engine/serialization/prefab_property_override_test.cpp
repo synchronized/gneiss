@@ -110,10 +110,11 @@ int main() {
     const auto original = *components.find(movement_description::type_guid);
     bool propagated = false;
     try {
-      (void)components.update<movement_description>([](auto& candidate) {
-        candidate.speed = 99;
-        throw std::bad_alloc{};
-      });
+      (void)components.update<movement_description>(gneiss::meta::default_registry(),
+                                                    [](auto& candidate) {
+                                                      candidate.speed = 99;
+                                                      throw std::bad_alloc{};
+                                                    });
     } catch (const std::bad_alloc&) {
       propagated = true;
     }
@@ -134,7 +135,9 @@ int main() {
     }
     if (!propagated || original->get<movement_description>()->speed != 1)
       return 181;
-    if (components.update<movement_description>([](auto& candidate) { candidate.speed = 2; })
+    if (components
+            .update<movement_description>(gneiss::meta::default_registry(),
+                                          [](auto& candidate) { candidate.speed = 2; })
             .failed() ||
         components.get<movement_description>()->speed != 2)
       return 182;
@@ -317,7 +320,8 @@ int main() {
     prefab_description output;
     change.key.target.component_uuid = child.components.identity(movement_description::type_guid);
     std::vector<prefab_property_override> changes;
-    if (set_prefab_property_override(changes, change, *before).failed())
+    if (set_prefab_property_override(gneiss::meta::default_registry(), changes, change, *before)
+            .failed())
       return 51;
     if (prepare_prefab_description(source, changes, output).failed())
       return 52;
@@ -341,7 +345,9 @@ int main() {
     if (validate_prefab_property_override(changes.front()) != error::unsupported)
       return 56;
     changes = {change};
-    if (set_prefab_property_override(changes, change, *after).failed() || !changes.empty())
+    if (set_prefab_property_override(gneiss::meta::default_registry(), changes, change, *after)
+            .failed() ||
+        !changes.empty())
       return 57;
   }
 
@@ -378,17 +384,17 @@ int main() {
     const mesh_component_description original{"asset://base.mesh", "asset://base.material"};
     const mesh_component_description replacement{"asset://next.mesh", "asset://next.material"};
     const std::vector existing{make_translation(source_b, {1, 2, 3})};
-    auto changed = gneiss::editor::prepare_mesh_component_overrides(source_a, source_b, original,
-                                                                    replacement, existing);
+    auto changed = gneiss::editor::prepare_mesh_component_overrides(
+        gneiss::meta::default_registry(), source_a, source_b, original, replacement, existing);
     if (!changed || changed->size() != 3 || existing.size() != 1)
       return 20;
-    auto restored = gneiss::editor::prepare_mesh_component_overrides(source_a, source_b, original,
-                                                                     original, *changed);
+    auto restored = gneiss::editor::prepare_mesh_component_overrides(
+        gneiss::meta::default_registry(), source_a, source_b, original, original, *changed);
     if (!restored || restored->size() != 1 ||
         restored->front().key.target.source_node_uuid != source_b)
       return 21;
-    auto invalid = gneiss::editor::prepare_mesh_component_overrides({}, source_b, original,
-                                                                    replacement, existing);
+    auto invalid = gneiss::editor::prepare_mesh_component_overrides(
+        gneiss::meta::default_registry(), {}, source_b, original, replacement, existing);
     if (invalid || invalid.error() != error::invalid_argument || existing.size() != 1)
       return 22;
   }
@@ -398,22 +404,26 @@ int main() {
   auto second = make_translation(source_b, {2.0F, 0.0F, 0.0F});
   auto first = make_translation(source_a, {1.0F, 0.0F, 0.0F});
   if (gneiss::validate_prefab_property_override(first) != gneiss::error::success ||
-      gneiss::set_prefab_property_override(overrides, second, source) != gneiss::error::success ||
-      gneiss::set_prefab_property_override(overrides, first, source) != gneiss::error::success ||
+      gneiss::set_prefab_property_override(gneiss::meta::default_registry(), overrides, second,
+                                           source) != gneiss::error::success ||
+      gneiss::set_prefab_property_override(gneiss::meta::default_registry(), overrides, first,
+                                           source) != gneiss::error::success ||
       overrides.size() != 2U || overrides[0].key.target.source_node_uuid != source_b ||
       overrides[1].key.target.source_node_uuid != source_a) {
     return 2;
   }
 
   auto updated = make_translation(source_a, {3.0F, 0.0F, 0.0F});
-  if (gneiss::set_prefab_property_override(overrides, updated, source) != gneiss::error::success ||
+  if (gneiss::set_prefab_property_override(gneiss::meta::default_registry(), overrides, updated,
+                                           source) != gneiss::error::success ||
       overrides.size() != 2U ||
       std::get<gneiss::math::vector3>(overrides[1].replacement().payload)[0] != 3.0F) {
     return 3;
   }
 
   auto restored = make_translation(source_a, {-0.0F, 0.0F, 0.0F});
-  if (gneiss::set_prefab_property_override(overrides, restored, source) != gneiss::error::success ||
+  if (gneiss::set_prefab_property_override(gneiss::meta::default_registry(), overrides, restored,
+                                           source) != gneiss::error::success ||
       overrides.size() != 1U || overrides[0].key.target.source_node_uuid != source_b) {
     return 4;
   }

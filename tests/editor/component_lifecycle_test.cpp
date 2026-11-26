@@ -25,7 +25,8 @@ void check(bool ok, std::source_location at = std::source_location::current()) {
     throw std::runtime_error("组件生命周期测试失败，行=" + std::to_string(at.line()));
 }
 int main() try {
-  check(e::initialize_meta(register_movement_meta).ok());
+  const auto registry = e::initialize_meta(register_movement_meta);
+  check(registry.ok());
   auto ops = operations();
   ops.update = [](e::component_context& context,
                   const movement_description& description) -> e::error {
@@ -52,8 +53,9 @@ int main() try {
     check(choice.removable);
     check(choice.addable == (choice.type != e::mesh_component_description::type_guid));
   }
-  check(!gneiss::editor::default_component_description({}));
-  check(gneiss::editor::default_component_description(e::mesh_component_description::type_guid)
+  check(!gneiss::editor::default_component_description(*registry, {}));
+  check(gneiss::editor::default_component_description(*registry,
+                                                      e::mesh_component_description::type_guid)
             .error() == e::error::unsupported);
   std::shared_ptr<gneiss::app::application> app;
   check(gneiss::test_support::assign_value(gneiss::app::application::create({}), app).ok());
@@ -220,7 +222,7 @@ int main() try {
   check(document.validate_selection().ok());
   check(document.add_component_description(
             prefab_node, *gneiss::editor::default_component_description(
-                             e::camera_description::type_guid)) == e::error::success);
+                             *registry, e::camera_description::type_guid)) == e::error::success);
   check(document.remove_component_description(prefab_node, type) == e::error::success);
   const auto child_node = document.find_prefab_source(reference.uuid, child.uuid);
   check(bool(child_node));
@@ -228,7 +230,7 @@ int main() try {
   check(document.remove_component_description(child_handle, type) == e::error::success);
   check(document.add_component_description(
             child_handle, *gneiss::editor::default_component_description(
-                              e::camera_description::type_guid)) == e::error::success);
+                              *registry, e::camera_description::type_guid)) == e::error::success);
   check(history.clear().ok());
   lifetime = current()->lifetime;
   document.scene_handle().unload();

@@ -59,7 +59,8 @@ runtime_property_key runtime_transform_key(const runtime_scene_node& node, std::
   return key;
 }
 
-void draw_runtime_property_status(const runtime_property_edit* edit,
+void draw_runtime_property_status(const meta::registry_ref& registry,
+                                  const runtime_property_edit* edit,
                                   const gneiss::value& observed) {
   if (edit == nullptr) {
     return;
@@ -73,8 +74,10 @@ void draw_runtime_property_status(const runtime_property_edit* edit,
           if (edit->canonical_value.kind() != gneiss::value_kind::object ||
               observed.kind() != gneiss::value_kind::object)
             return edit->canonical_value != observed;
-          auto a = gneiss::serialization::json::encode_bytes(edit->canonical_value),
-               b = gneiss::serialization::json::encode_bytes(observed);
+          auto a = gneiss::serialization::json::encode_bytes(serialization::write_context{registry},
+                                                             edit->canonical_value),
+               b = gneiss::serialization::json::encode_bytes(serialization::write_context{registry},
+                                                             observed);
           return !a || !b || *a != *b;
         }()) {
       ImGui::TextColored({0.95F, 0.75F, 0.35F, 1.0F}, "已应用，但运行逻辑随后覆盖了该值");
@@ -165,7 +168,7 @@ void draw_runtime_inspector(const gneiss::meta::registry_ref& registry,
             actions.write_property(actions.context, key, revision,
                                    {gneiss::math::vector3{value[0], value[1], value[2]}}));
       }
-      draw_runtime_property_status(edit,
+      draw_runtime_property_status(registry, edit,
                                    {gneiss::math::vector3{observed[0], observed[1], observed[2]}});
     };
 
@@ -197,7 +200,7 @@ void draw_runtime_inspector(const gneiss::meta::registry_ref& registry,
           actions.report_result(actions.context, converted);
         }
       }
-      draw_runtime_property_status(rotation_edit, {quaternion});
+      draw_runtime_property_status(registry, rotation_edit, {quaternion});
     }
     if (scale_property)
       draw_vec3("Scale", scale_property.id().get(), scale, 0.05F);
@@ -262,7 +265,7 @@ void draw_runtime_inspector(const gneiss::meta::registry_ref& registry,
         ImGui::PopID();
         ImGui::EndDisabled();
         if (supported)
-          draw_runtime_property_status(pending, observed);
+          draw_runtime_property_status(registry, pending, observed);
       }
     }
     ImGui::PopID();

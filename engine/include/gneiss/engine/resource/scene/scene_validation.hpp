@@ -24,7 +24,13 @@ GNEISS_RESOURCE_API serialization::diagnostic validate_component_override(const 
 GNEISS_RESOURCE_API serialization::diagnostic
 validate_prefab_reference_description(const prefab_reference_description&);
 GNEISS_RESOURCE_API serialization::diagnostic
+validate_prefab_reference_description(const meta::registry_ref& registry,
+                                      const prefab_reference_description&);
+GNEISS_RESOURCE_API serialization::diagnostic
 validate_game_object_description(const game_object_description&);
+GNEISS_RESOURCE_API serialization::diagnostic
+validate_game_object_description(const meta::registry_ref& registry,
+                                 const game_object_description&);
 GNEISS_RESOURCE_API serialization::diagnostic
 validate_mesh_component_description(const mesh_component_description&);
 /** 文件与文档恢复边界递归校验对象和 Prefab 引用，再检查整体层级及组件领域规则。 */

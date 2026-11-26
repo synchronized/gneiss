@@ -322,7 +322,8 @@ bool domain_validation_boundary_contract() {
       R"({"format":"gneiss.scene","version":5,"scene_uuid":null,"objects":[]})");
   if (invalid_save || invalid_load || invalid_save.error().path != "/scene_uuid" ||
       invalid_load.error().path != "/scene_uuid" ||
-      e::restore_scene_record(e::scene_record{e::scene_record_data{}}))
+      e::restore_scene_record(gneiss::meta::default_registry(),
+                              e::scene_record{e::scene_record_data{}}))
     return false;
   e::prefab_description prefab;
   prefab.uuid = e::guid::generate();
@@ -336,7 +337,8 @@ bool domain_validation_boundary_contract() {
   auto prefab_load = e::asset_file::deserialize<e::prefab_description>(prefab_text);
   if (prefab_save || prefab_load || prefab_save.error().path != "/root_uuid" ||
       prefab_load.error().path != "/root_uuid" ||
-      e::restore_prefab_record(e::prefab_record{e::prefab_record_data{prefab.uuid, {}, {}}}))
+      e::restore_prefab_record(gneiss::meta::default_registry(),
+                               e::prefab_record{e::prefab_record_data{prefab.uuid, {}, {}}}))
     return false;
   // 局部对象和 Prefab 引用也由领域递归校验；通用内容可以暂时不合法。
   scene.uuid = e::guid::generate();

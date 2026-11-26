@@ -17,7 +17,8 @@ inline gneiss::error open_document(editor::scene_edit_session& document, app::ap
   auto status = prepare_scene(app, uri, prepared, bindings, tasks, &source, true);
   if (status.failed())
     return status;
-  auto initial = editor::make_scene_document_snapshot(std::string(uri), prepared, source);
+  auto initial =
+      editor::make_scene_document_snapshot(app.registry(), std::string(uri), prepared, source);
   if (!initial)
     return initial.error();
   initial->assets = bindings;

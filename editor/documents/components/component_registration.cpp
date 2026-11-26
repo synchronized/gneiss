@@ -50,15 +50,16 @@ bool registered(guid type) {
   auto types = component_types();
   return std::ranges::find(types, type) != types.end();
 }
-result<component_description> validated(result<component_description> candidate, guid type) {
+result<component_description> validated(const meta::registry_ref& registry,
+                                        result<component_description> candidate, guid type) {
   if (!candidate)
     return candidate.error();
-  if (!*candidate || (*candidate)->guid() != type)
+  if (!*candidate || (*candidate)->guid(registry) != type)
     return error::invalid_argument;
   component_descriptions values;
   auto status = values.replace({*candidate});
   if (status.ok())
-    status = validate_components(values);
+    status = validate_components(registry, values);
   return status.ok() ? std::move(candidate) : result<component_description>{status};
 }
 }
@@ -93,25 +94,28 @@ result<std::vector<component_editor_info>> component_editor_types() {
   }
   return output;
 }
-result<component_description> default_component_description(guid type) {
+result<component_description> default_component_description(const meta::registry_ref& registry,
+                                                            guid type) {
   if (!registered(type))
     return error::not_found;
   auto policy = find(type);
-  return policy && policy->create_default ? validated(policy->create_default(), type)
+  return policy && policy->create_default ? validated(registry, policy->create_default(), type)
                                           : result<component_description>{error::unsupported};
 }
 result<component_description> prepare_component_editor_value(world& owner, entity_id node,
                                                              const component_description& source) {
   if (!source)
     return error::invalid_argument;
-  if (!registered(source->guid()))
+  const auto& registry = owner.registry();
+  if (!registered(source->guid(registry)))
     return error::not_found;
   auto target = owner.object(entity_id{node.get()});
   if (!target)
     return target.error();
-  auto policy = find(source->guid());
-  return validated(policy && policy->prepare ? policy->prepare(*target, source)
+  auto policy = find(source->guid(registry));
+  return validated(registry,
+                   policy && policy->prepare ? policy->prepare(*target, source)
                                              : result<component_description>{source},
-                   source->guid());
+                   source->guid(registry));
 }
 }

@@ -58,19 +58,20 @@ struct prefab_override_entry {
   std::string label;
 };
 [[nodiscard]] gneiss::result<std::vector<prefab_override_entry>>
-describe_prefab_overrides(const gneiss::prefab_reference_description&,
+describe_prefab_overrides(const meta::registry_ref& registry,
+                          const gneiss::prefab_reference_description&,
                           const gneiss::prefab_description&);
 /** 空 entry 恢复整个实例；不写来源，生成父场景内存变更供快照历史使用。 */
 [[nodiscard]] gneiss::result<std::vector<author_document_change>>
-prepare_restore_prefab(std::string_view scene_json, std::string_view scene_path,
-                       gneiss::guid instance,
+prepare_restore_prefab(const meta::registry_ref& registry, std::string_view scene_json,
+                       std::string_view scene_path, gneiss::guid instance,
                        const prefab_override_entry* entry = nullptr) noexcept;
 
 /** 恢复一个来源组件的全部结构和属性覆盖；Transform 使用相同入口。 */
 [[nodiscard]] gneiss::result<std::vector<author_document_change>>
-prepare_restore_prefab_component(std::string_view scene_json, std::string_view scene_path,
-                                 gneiss::guid instance, gneiss::guid source_object,
-                                 gneiss::guid component) noexcept;
+prepare_restore_prefab_component(const meta::registry_ref& registry, std::string_view scene_json,
+                                 std::string_view scene_path, gneiss::guid instance,
+                                 gneiss::guid source_object, gneiss::guid component) noexcept;
 
 /**
  * 将普通场景子树转换为 Prefab 来源和场景实例两项作者文档变更。
@@ -82,17 +83,20 @@ prepare_create_prefab(std::string_view scene_json, const create_prefab_author_re
                       std::vector<author_document_change>& out_changes);
 
 /** 应用完整组件/属性覆盖并检查当前场景全部同源实例；只生成计划，不写文件。 */
-[[nodiscard]] gneiss::error
-prepare_apply_prefab(std::string_view scene_json, std::string_view prefab_json,
-                     const apply_prefab_author_request& request, apply_prefab_author_plan& out_plan,
-                     gneiss::scene_diagnostic* diagnostic = nullptr);
+[[nodiscard]] gneiss::error prepare_apply_prefab(const meta::registry_ref& registry,
+                                                 std::string_view scene_json,
+                                                 std::string_view prefab_json,
+                                                 const apply_prefab_author_request& request,
+                                                 apply_prefab_author_plan& out_plan,
+                                                 gneiss::scene_diagnostic* diagnostic = nullptr);
 
 /** 将指定 Prefab 实例的当前可见投影物化为拥有新 UUID 的普通场景子树。 */
-[[nodiscard]] gneiss::error
-prepare_unpack_prefab(std::string_view scene_json, std::string_view prefab_json,
-                      const unpack_prefab_author_request& request,
-                      std::vector<author_document_change>& out_changes,
-                      gneiss::scene_diagnostic* diagnostic = nullptr);
+[[nodiscard]] gneiss::error prepare_unpack_prefab(const meta::registry_ref& registry,
+                                                  std::string_view scene_json,
+                                                  std::string_view prefab_json,
+                                                  const unpack_prefab_author_request& request,
+                                                  std::vector<author_document_change>& out_changes,
+                                                  gneiss::scene_diagnostic* diagnostic = nullptr);
 
 } // namespace gneiss::editor
 

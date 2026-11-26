@@ -25,8 +25,7 @@
 `protocol::dispatcher` 直接拥有域规则及处理器，负责握手、方向、版本和负载上限检查。
 域处理器及上下文须活到分发结束；Router 不再单独维护注册表与动态分发器。
 
-统计负载通过反射 JSON 编解码，字段名称保持不变。Runtime 启动时通过 `create_engine_registry(protocol::register_types)` 发布宿主表。
-Editor 的离线作者功能仍使用默认表，启动时通过 `initialize_meta(protocol::register_types)` 发布同一进程内共用的表。
+统计负载通过反射 JSON 编解码，字段名称保持不变。Runtime 和 Editor 启动时各自通过 `create_engine_registry(protocol::register_types)` 发布宿主表。
 两端各自将本地句柄交给应用和 IPC 会话。路由、握手和检视快照分块都使用会话的表。
 `protocol/payload.hpp` 的 `encode_payload(registry, value, limit)` 与 `decode_payload<T>(registry, bytes, limit)`
 返回带序列化诊断的 result。解码前检查大小并构造独立候选；业务层验证成功后才更新输出。
@@ -164,7 +163,7 @@ Hello 请求包含 token 与 domains，响应也包含这两个字段，但 toke
 心跳保留 uint64 nonce，错误包含 code/message，关闭通知包含 exit_code。
 Session 负载上限为 64 KiB，错误文本上限为 16 KiB。超时跟踪与请求关联语义不变。
 
-宿主在握手前通过 initialize_meta(protocol::register_types) 完成注册。发送方向和握手状态
+宿主在握手前通过宿主的 registry builder 完成注册。发送方向和握手状态
 仍由路由及会话层检查，反射不代替认证。Hello 响应从省略 token 改为显式空字符串，
 v1/v2 不兼容，需要配套升级宿主。
 
@@ -178,9 +177,7 @@ Session 收发统一使用 protocol::encode/decode 和对应消息描述，已�
 
 stdout 行协议独立于 Meta 注册和 IPC 握手，保留专用文本编解码、前缀识别、版本分类、
 截断和普通文本回退。独立 runtime_log_protocol 测试在没有 initialize_meta 的情况下验证它。
-当前生产 Runtime 的 main 先 initialize_meta，再在 application 安装日志 sink；不能将
-“生产 sink 在 Meta 初始化前安装”描述为当前行为。保留独立实现的理由是避免将日志文本
-通道的调用契约绑定到反射注册生命周期，而不是当前宿主缺少初始化。
+Runtime 先发布宿主表，再安装应用日志 sink。stdout 文本日志通道可独立于反射注册使用。
 
 ## Statistics 类型化消息
 

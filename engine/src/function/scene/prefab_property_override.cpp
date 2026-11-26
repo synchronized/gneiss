@@ -189,11 +189,12 @@ error validate_prefab_property_override(const meta::registry_ref& registry,
   return error::success;
 }
 
-error set_prefab_property_override(std::vector<prefab_property_override>& overrides,
+error set_prefab_property_override(const meta::registry_ref& registry,
+                                   std::vector<prefab_property_override>& overrides,
                                    prefab_property_override candidate, gneiss::value source_value) {
   if (!std::holds_alternative<set_value_operation>(candidate.operation))
     return error::invalid_argument;
-  auto operation = validate_prefab_property_override(candidate);
+  auto operation = validate_prefab_property_override(registry, candidate);
   if (operation != error::success) {
     return operation;
   }

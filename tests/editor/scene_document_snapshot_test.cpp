@@ -14,16 +14,18 @@ struct linked_description
   static constexpr e::guid type_guid = e::guid::literal("ac5b637b-73a2-4e1a-b59b-3998a283c7ba");
   e::value links;
 };
-e::error register_links() {
-  return e::meta::registration::type<linked_description>()
+e::error register_links(e::meta::registry_builder& builder) {
+  return e::meta::registration::type<linked_description>(builder)
       .base<e::component_description_base>()
       .property<&linked_description::links>(e::property_id{1}, "links")
       .commit();
 }
 int main() {
   // 只注册类型；不创建 Application、World、执行器或文件服务。
-  if (e::initialize_meta(register_links).failed())
+  const auto published = e::create_engine_registry(register_links);
+  if (!published)
     return 1;
+  const auto& registry = *published;
   auto source = e::make_ref<e::prefab_description>();
   source->uuid = e::guid::literal("131b05a9-2d9d-4e60-ae28-0e99c9772537");
   source->root_uuid = e::guid::literal("c068d77a-9c2c-4096-a712-71f120bbecb4");
@@ -41,7 +43,11 @@ int main() {
   e::scene_content content_input;
   content_input.description = e::make_ref<const e::scene_description>(input);
   content_input.prefabs.emplace(instance.prefab->uri, e::scene_prefab_dependency{{}, source, 0});
-  auto frozen = ed::make_scene_document_snapshot("asset://scene.json", content_input);
+  if (ed::make_scene_document_snapshot({}, "asset://scene.json", content_input) ||
+      ed::make_scene_document_snapshot(e::meta::create_registry(), "asset://scene.json",
+                                       content_input))
+    return 65;
+  auto frozen = ed::make_scene_document_snapshot(registry, "asset://scene.json", content_input);
   if (!frozen)
     return 2;
   // 加载内容直接交接文档；拒绝空描述，冻结值不依赖运行时捕获或可变资产当前修订。
@@ -50,17 +56,18 @@ int main() {
   loaded.prefabs.emplace(
       instance.prefab->uri,
       e::scene_prefab_dependency{.resource = {}, .description = source, .source_bytes = 0});
-  auto handed_off = ed::make_scene_document_snapshot("asset://scene.json", loaded, {});
+  auto handed_off = ed::make_scene_document_snapshot(registry, "asset://scene.json", loaded, {});
   if (!handed_off || handed_off->content != frozen->content ||
       handed_off->prefabs != frozen->prefabs)
     return 80;
-  if (ed::make_scene_document_snapshot("asset://scene.json", e::scene_content{}, {}))
+  if (ed::make_scene_document_snapshot(registry, "asset://scene.json", e::scene_content{}, {}))
     return 81;
   // 组合不需要运行实例；同源实例地址不同，根采用外层值，子节点保留来源身份。
   {
     auto local = *frozen;
     auto document = local.description();
-    auto prefab_source = e::restore_prefab_record(local.prefabs.at(instance.prefab->uri).content);
+    auto prefab_source =
+        e::restore_prefab_record(registry, local.prefabs.at(instance.prefab->uri).content);
     if (!document || !prefab_source)
       return 70;
     e::game_object_description child;
@@ -69,7 +76,7 @@ int main() {
     child.name = "child";
     child.transform.translation.x = 2;
     prefab_source->objects.push_back(child);
-    auto source_record = e::capture_prefab_record(*prefab_source);
+    auto source_record = e::capture_prefab_record(registry, *prefab_source);
     if (!source_record)
       return 71;
     local.prefabs.at(instance.prefab->uri).content = *source_record;
@@ -90,7 +97,7 @@ int main() {
                      root.components.identity(e::camera_description::type_guid)},
           .path = {e::property_id{99}}},
          e::value{1.0F}});
-    auto record = e::capture_scene_record(*document);
+    auto record = e::capture_scene_record(registry, *document);
     if (!record)
       return 72;
     local.content = *record;
@@ -135,16 +142,18 @@ int main() {
         return 103;
     }
     // 文件、冻结记录、复制及历史都保留来源父节点，不退化成实例根。
-    auto bytes = e::asset_file::serialize_bytes(*document);
+    auto bytes =
+        e::asset_file::serialize_bytes(e::serialization::write_context{registry}, *document);
     if (!bytes)
       return 110;
-    auto decoded = e::asset_file::deserialize<e::scene_description>(*bytes);
+    auto decoded = e::asset_file::deserialize<e::scene_description>(
+        e::serialization::read_context{registry}, *bytes);
     if (!decoded || decoded->objects.back().parent != ordinary.parent)
       return 111;
     std::vector<e::uuid_mapping> mapping;
     for (const auto& object : document->objects)
       mapping.push_back({object.uuid, e::guid::generate()});
-    auto copied = e::remap_scene_record(*record, e::guid::generate(), mapping);
+    auto copied = e::remap_scene_record(registry, *record, e::guid::generate(), mapping);
     if (!copied || copied->get().objects.back().parent !=
                        e::object_address{mapping[1].target_uuid, child.uuid})
       return 112;
@@ -282,7 +291,7 @@ int main() {
       auto object = root;
       object.components.set(e::camera_description{{fov, near_plane, 100.0F}});
       description.objects.push_back(object);
-      local.content = *e::capture_scene_record(description);
+      local.content = *e::capture_scene_record(registry, description);
       local.prefabs.clear();
       return local;
     };
@@ -350,28 +359,28 @@ int main() {
   if (candidate.uuid != input.uuid || candidate.objects[0].uuid != instance.uuid)
     return 7;
   candidate.objects[0].name = "renamed";
-  auto renamed = e::restore_scene_record(e::scene_record{candidate});
+  auto renamed = e::restore_scene_record(registry, e::scene_record{candidate});
   if (!renamed || renamed->objects[0].name != "renamed" ||
       before.get().objects[0].name == "renamed")
     return 8;
   candidate.objects[0].parent = {instance.uuid, {}};
-  if (e::restore_scene_record(e::scene_record{candidate}))
+  if (e::restore_scene_record(registry, e::scene_record{candidate}))
     return 9;
   auto prefab_candidate = frozen->prefabs.at(instance.prefab->uri).content.get();
   prefab_candidate.objects[0].components[0].type = instance.uuid;
-  if (e::restore_prefab_record(e::prefab_record{prefab_candidate}))
+  if (e::restore_prefab_record(registry, e::prefab_record{prefab_candidate}))
     return 10;
   prefab_candidate = frozen->prefabs.at(instance.prefab->uri).content.get();
   prefab_candidate.objects[0].components.push_back(prefab_candidate.objects[0].components[0]);
-  if (e::restore_prefab_record(e::prefab_record{prefab_candidate}))
+  if (e::restore_prefab_record(registry, e::prefab_record{prefab_candidate}))
     return 11;
   candidate = before.get();
   candidate.objects[0].prefab->uri = "invalid";
-  if (e::restore_scene_record(e::scene_record{candidate}))
+  if (e::restore_scene_record(registry, e::scene_record{candidate}))
     return 12;
   candidate = before.get();
   candidate.objects[0].prefab->components.push_back({{}, {}, instance.uuid, {}});
-  if (e::restore_scene_record(e::scene_record{candidate}))
+  if (e::restore_scene_record(registry, e::scene_record{candidate}))
     return 13;
   // 即使绕过文件解析，也不能把可变对象引用带入不可变版本。
   e::prefab_property_override invalid_override;
@@ -382,7 +391,7 @@ int main() {
       e::set_value_operation{e::value{e::make_ref<e::camera_description>()}};
   auto unsafe = *restored->description;
   unsafe.objects[0].prefab->overrides.push_back(std::move(invalid_override));
-  if (e::capture_scene_record(unsafe))
+  if (e::capture_scene_record(registry, unsafe))
     return 14;
   // 使用真实反射捕获结果验证嵌套引用，不只测试手工拼装的值树。
   const auto document_id = input.uuid;
@@ -410,11 +419,15 @@ int main() {
                           map_link(internal)};
   links.links = e::value{e::sequence_value{link_values}};
   linked.components.set(links);
-  auto original = e::capture_scene_record(e::scene_description{document_id, {linked}});
+  auto original = e::capture_scene_record(registry, e::scene_description{document_id, {linked}});
   if (!original)
     return 15;
   ed::scene_document_snapshot reference_snapshot;
+  reference_snapshot.registry = registry;
   reference_snapshot.content = *original;
+  auto other = e::create_engine_registry();
+  if (!other || e::restore_scene_record(*other, *original) || !reference_snapshot.description())
+    return 64;
   auto issues = reference_snapshot.reference_issues();
   if (!issues || issues->size() != 2 || (*issues)[0].status != e::error::not_found ||
       (*issues)[1].status != e::error::not_ready || (*issues)[0].object != linked.uuid ||
@@ -422,20 +435,20 @@ int main() {
     return 62;
   // 已知外部文档中的目标存在；只检查主文档避免来源内自引用产生额外诊断。
   const std::array known{e::document_object_view{source->uuid, original->get().objects}};
-  issues = e::inspect_object_references({document_id, original->get().objects}, known);
+  issues = e::inspect_object_references(registry, {document_id, original->get().objects}, known);
   if (!issues || issues->size() != 1 || (*issues)[0].target.object != external_id)
     return 63;
   auto erased = original->get();
   erased.objects[0].uuid = external_id;
-  issues = e::inspect_object_references({document_id, erased.objects}, known);
+  issues = e::inspect_object_references(registry, {document_id, erased.objects}, known);
   if (!issues || issues->size() != 4)
     return 64;
   const std::array mapping{e::uuid_mapping{linked.uuid, copied_id}};
-  auto copied = e::remap_scene_record(*original, target_document, mapping);
+  auto copied = e::remap_scene_record(registry, *original, target_document, mapping);
   if (!copied)
     return 16;
-  auto decoded_copy = e::restore_scene_record(*copied);
-  auto decoded_original = e::restore_scene_record(*original);
+  auto decoded_copy = e::restore_scene_record(registry, *copied);
+  auto decoded_original = e::restore_scene_record(registry, *original);
   if (!decoded_copy || !decoded_original || decoded_copy->uuid != target_document ||
       decoded_copy->objects[0].uuid != copied_id ||
       decoded_original->objects[0].components.get<linked_description>()->links != links.links)
@@ -443,7 +456,7 @@ int main() {
   if (decoded_copy->objects[0].components.identity(linked_description::type_guid) ==
       decoded_original->objects[0].components.identity(linked_description::type_guid))
     return 61;
-  auto captured_copy = e::capture_scene_record(*decoded_copy);
+  auto captured_copy = e::capture_scene_record(registry, *decoded_copy);
   if (!captured_copy || captured_copy->get() != copied->get() ||
       decoded_original->objects[0].components.get<linked_description>()->uuid != links.uuid)
     return 65;
@@ -456,12 +469,12 @@ int main() {
   if (decoded_copy->objects[0].components.get<linked_description>()->links !=
       e::value{e::sequence_value{expected}})
     return 18;
-  if (e::remap_scene_record(*original, target_document, {}) ||
-      e::remap_scene_record(*original, {}, mapping))
+  if (e::remap_scene_record(registry, *original, target_document, {}) ||
+      e::remap_scene_record(registry, *original, {}, mapping))
     return 19;
   auto bad_mapping = mapping;
   bad_mapping[0].source_uuid = external_id;
-  if (e::remap_scene_record(*original, target_document, bad_mapping))
+  if (e::remap_scene_record(registry, *original, target_document, bad_mapping))
     return 20;
   auto tree = original->get();
   e::object_record child;
@@ -476,17 +489,18 @@ int main() {
   tree.objects.push_back(child);
   const auto copied_child = e::guid::literal("68656d91-8dfd-4c01-a36f-02706e98510a");
   std::array mappings{mapping[0], e::uuid_mapping{external_id, copied_child}};
-  auto tree_copy = e::remap_scene_record(e::scene_record{tree}, target_document, mappings);
+  auto tree_copy =
+      e::remap_scene_record(registry, e::scene_record{tree}, target_document, mappings);
   if (!tree_copy || tree_copy->get().objects[1].parent.object != copied_id ||
       tree_copy->get().objects[1].prefab->overrides[0].replacement() != remapped ||
       tree_copy->get().objects[1].prefab->overrides[0].key.target.source_node_uuid !=
           source->root_uuid)
     return 21;
   mappings[1].target_uuid = copied_id;
-  if (e::remap_scene_record(e::scene_record{tree}, target_document, mappings))
+  if (e::remap_scene_record(registry, e::scene_record{tree}, target_document, mappings))
     return 22;
   mappings[1] = mapping[0];
-  if (e::remap_scene_record(e::scene_record{tree}, target_document, mappings))
+  if (e::remap_scene_record(registry, e::scene_record{tree}, target_document, mappings))
     return 23;
   return 0;
 }

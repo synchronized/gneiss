@@ -408,7 +408,8 @@ void prefab_edits(gneiss::tasks::execution_mode mode) {
   captured =
       std::make_shared<gneiss::editor::scene_subtree_snapshot>(std::move(*captured_document));
   const auto captured_author = captured->description()->objects.front();
-  auto source_snapshot = captured->resources.at(uuid(5)).prefab_source();
+  auto source_snapshot =
+      captured->resources.at(uuid(5)).prefab_source(gneiss::meta::default_registry());
   check(source_snapshot.has_value());
   const auto captured_source = *source_snapshot;
   check(captured_source->objects[1].components.get<e::mesh_component_description>()->material_uri ==
@@ -430,8 +431,8 @@ void prefab_edits(gneiss::tasks::execution_mode mode) {
   auto reloaded = reloading->take();
   check(bool(reloaded) && (*reloaded)->snapshot() != captured_source);
   check(frozen_source.source_asset == *reloaded);
-  auto frozen =
-      editor::freeze_prefab_snapshot(frozen_source, document.current_version().content().assets);
+  auto frozen = editor::freeze_prefab_snapshot(gneiss::meta::default_registry(), frozen_source,
+                                               document.current_version().content().assets);
   check(frozen.has_value());
   check(frozen->resources.at(uuid(5)).prefab_content ==
         captured->resources.at(uuid(5)).prefab_content);
