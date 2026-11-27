@@ -180,7 +180,7 @@ bool test_prefab_composite_identity() {
              *gneiss::guid::parse("940a392c-a4eb-55a6-a13d-682e4ff6290b");
 }
 
-bool test_capture_prefab_scene() {
+bool test_capture_prefab_scene(const gneiss::meta::registry_ref& registry) {
   constexpr std::string_view asset_root = GNEISS_RUNTIME_TEST_ASSET_ROOT;
   constexpr std::string_view scene_uri = "asset://scenes/prefab.scene.json";
   gneiss::app::configuration desc;
@@ -188,14 +188,15 @@ bool test_capture_prefab_scene() {
   desc.asset_root = asset_root;
   std::shared_ptr<gneiss::app::application> application;
   gneiss::scene_instance scene = {};
-  if (gneiss::test_support::assign_value(gneiss::app::application::create(desc), application)
+  if (gneiss::test_support::assign_value(gneiss::app::application::create(desc, registry),
+                                         application)
           .failed())
     return false;
   gneiss::scene_content prepared;
   gneiss::scene_resource_bindings resources;
   if (gneiss::test_support::prepare_scene(*application, scene_uri, prepared, resources).failed())
     return false;
-  auto world = gneiss::create_native();
+  auto world = gneiss::create_native(application->registry());
   if (!world)
     return false;
   auto empty = (*world)->create_scene();
@@ -239,10 +240,10 @@ bool test_capture_prefab_scene() {
   return valid && unloaded && destroyed;
 }
 
-bool test_registered_component_inspection() {
+bool test_registered_component_inspection(const gneiss::meta::registry_ref& registry) {
   namespace e = gneiss;
   using namespace gneiss::test_support;
-  auto owner = e::create_native();
+  auto owner = e::create_native(registry);
   if (!owner)
     return false;
   auto& world = **owner;
@@ -259,7 +260,7 @@ bool test_registered_component_inspection() {
   auto components = e::capture_components(world, gneiss::entity_id{node->entity().get()});
   if (!components || components->size() != 2 || !components->get<e::mesh_component_description>())
     return false;
-  auto dependencies = e::component_dependencies(*components);
+  auto dependencies = e::component_dependencies(registry, *components);
   if (!dependencies || !dependencies->empty())
     return false;
   gneiss::host::runtime_scene_inspection inspection(83);
@@ -299,7 +300,10 @@ bool test_registered_component_inspection() {
       !received.get<e::mesh_component_description>() ||
       !received.get<e::mesh_component_description>()->mesh_uri.empty())
     return false;
-  auto reflected = (*received.find(movement_description::type_guid))->view();
+  const auto* movement = received.find(registry, movement_description::type_guid);
+  if (!movement)
+    return false;
+  auto reflected = (*movement)->view(registry);
   if (!reflected || !reflected->template capability<gneiss::meta::cap::object>()->member("speed"))
     return false;
   gneiss::host::runtime_property_editor editor;
@@ -334,17 +338,17 @@ bool test_registered_component_inspection() {
 } // namespace
 
 int main() {
-  if (gneiss::initialize_meta([] {
-        auto status = gneiss::protocol::register_types();
-        return status.failed() ? status : gneiss::test_support::register_movement_meta();
-      }).failed() ||
-      gneiss::register_scene_component(gneiss::test_support::operations()).failed())
+  const auto registry = gneiss::create_engine_registry([](gneiss::meta::registry_builder& builder) {
+    auto status = gneiss::protocol::register_types(builder);
+    return status.failed() ? status : gneiss::test_support::register_movement_meta(builder);
+  });
+  if (!registry || gneiss::register_scene_component(gneiss::test_support::operations()).failed())
     return 99;
-  if (!test_registered_component_inspection())
+  if (!test_registered_component_inspection(*registry))
     return 98;
   return test_full_and_incremental_snapshot() && test_validation_and_reset() &&
                  test_empty_scene_is_stable() && test_runtime_only_objects() &&
-                 test_prefab_composite_identity() && test_capture_prefab_scene()
+                 test_prefab_composite_identity() && test_capture_prefab_scene(*registry)
              ? 0
              : 1;
 }

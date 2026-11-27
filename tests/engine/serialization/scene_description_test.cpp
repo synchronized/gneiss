@@ -131,22 +131,28 @@ constexpr std::string_view prefab_scene =
 
 bool component_validation_contract() {
   namespace e = gneiss;
-  const auto rejects_domain = [](const e::component_description& input) {
+  const auto registry = e::create_engine_registry();
+  if (!registry)
+    return false;
+  const e::serialization::read_context reader{*registry};
+  const e::serialization::write_context writer{*registry};
+  const auto rejects_domain = [&](const e::component_description& input) {
     // 通用快照与 JSON 允许尚未采用的描述，领域边界负责拒绝。
-    auto snapshot = e::serialization::capture_value(input);
-    auto text = e::serialization::json::encode_bytes(input);
+    auto snapshot = e::serialization::capture_value(writer, input);
+    auto text = e::serialization::json::encode_bytes(writer, input);
     if (!snapshot || !text)
       return false;
-    auto decoded = e::serialization::json::decode<e::component_description>(*text);
-    auto restored = e::serialization::restore_value<e::component_description>(*snapshot);
-    if (!decoded || !restored || e::validate_component_description(*decoded).error.ok() ||
-        e::validate_component_description(*restored).error.ok())
+    auto decoded = e::serialization::json::decode<e::component_description>(reader, *text);
+    auto restored = e::serialization::restore_value<e::component_description>(reader, *snapshot);
+    if (!decoded || !restored ||
+        e::validate_component_description(*registry, *decoded).error.ok() ||
+        e::validate_component_description(*registry, *restored).error.ok())
       return false;
     e::prefab_component_override added{.source_node_uuid = e::guid::generate(),
-                                       .type_guid = input->guid(),
+                                       .type_guid = input->guid(*registry),
                                        .added = input,
                                        .component_uuid = input->uuid};
-    return e::validate_component_override(added).error == e::error::invalid_argument;
+    return e::validate_component_override(*registry, added).error == e::error::invalid_argument;
   };
   return rejects_domain(e::make_component_description(e::camera_description{{1, 10, 1}})) &&
          rejects_domain(e::make_component_description(e::mesh_component_description{"bad", ""}));

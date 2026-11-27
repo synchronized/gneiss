@@ -200,8 +200,9 @@ serialization::diagnostic validate_component_description(const meta::registry_re
 serialization::diagnostic validate_component_description(const component_description& value) {
   return validate_component_description(value, nullptr);
 }
-serialization::diagnostic validate_component_override(const prefab_component_override& value) {
-  return validate_component_override(value, nullptr);
+serialization::diagnostic validate_component_override(const meta::registry_ref& registry,
+                                                      const prefab_component_override& value) {
+  return validate_component_override(value, &registry);
 }
 serialization::diagnostic
 validate_prefab_reference_description(const meta::registry_ref& registry,

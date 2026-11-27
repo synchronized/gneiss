@@ -19,7 +19,8 @@ inline constexpr component_validation_policy component_validation{
 GNEISS_RESOURCE_API serialization::diagnostic validate_camera_description(const camera_description&);
 GNEISS_RESOURCE_API serialization::diagnostic
 validate_property_override_key(const prefab_property_override_key&);
-GNEISS_RESOURCE_API serialization::diagnostic validate_component_override(const prefab_component_override&);
+GNEISS_RESOURCE_API serialization::diagnostic
+validate_component_override(const meta::registry_ref&, const prefab_component_override&);
 /** 描述与覆盖的领域校验，供文件、文档恢复及编辑采用复用。 */
 GNEISS_RESOURCE_API serialization::diagnostic
 validate_prefab_reference_description(const prefab_reference_description&);
