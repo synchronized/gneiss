@@ -144,7 +144,10 @@ Windows Clang Debug 全量构建、218 项 CPU 测试、场景查看器单视图
 Application 的创建入口统一为 `application::create(config, registry)`。文档、渲染、输入、平台与资产集成测试在创建应用时传入已发布的表；
 关联 World 从所属应用取得表，文档写出、恢复和属性查询沿用该宿主的上下文。单参数工厂及其默认初始化逻辑已删除。
 Windows Clang Debug 全量构建通过，218 项 CPU 测试和 25 项 GPU 测试通过。
-下一步迁移仍直接调用无参 World 工厂的消费者，并清理独立使用默认表的注册与序列化入口。
+独立创建 World 的用例已迁移到 `create_native(registry)`，无参 World 工厂已删除。组件反射测试使用同一张发布表查询类型、修改属性、创建 World；
+项目组件描述测试通过 builder 登记字段和自定义 codec，使用该表保存、恢复并验证组件身份。Editor 和 Prefab 提交类型擦除后的组件描述时显式传入宿主表。
+本阶段通过 Windows Clang Debug 全量构建、218 项 CPU 测试及 25 项 GPU 测试。
+后续清理独立使用默认表的注册、组件操作和序列化入口。
 
 ## 验证与非目标
 

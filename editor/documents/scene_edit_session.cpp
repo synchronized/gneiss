@@ -1230,7 +1230,7 @@ gneiss::error scene_edit_session::edit_component(entity_id node, gneiss::guid ty
             gneiss::with_component_identity(world_->registry(), value, (*current)->uuid);
         if (!identified)
           return identified.error();
-        object->components.set(std::move(*identified));
+        object->components.set(world_->registry(), std::move(*identified));
       }
       if (value && type == gneiss::camera_description::type_guid &&
           value->get<gneiss::camera_description>()->is_primary) {

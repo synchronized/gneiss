@@ -23,17 +23,18 @@ bool near(float lhs, float rhs) { return std::abs(lhs - rhs) < 1.0e-4F; }
 } // namespace
 
 int main() {
-  if (gneiss::initialize_meta().failed())
+  const auto published = gneiss::create_engine_registry();
+  if (!published)
     return 1;
+  const auto& registry = *published;
   gneiss::world_owner owner;
 
   gneiss::editor::editor_camera camera;
   gneiss::entity_id active_camera = gneiss::entity_id{};
-  if (gneiss::test_support::assign_value(gneiss::create_native(), owner) !=
+  if (gneiss::test_support::assign_value(gneiss::create_native(registry), owner) !=
           gneiss::error::success ||
       camera.initialize() != gneiss::error::success || !camera.is_valid() ||
-      gneiss::error{gneiss::get_active_camera(*owner, active_camera)} !=
-          gneiss::error::not_ready ||
+      gneiss::error{gneiss::get_active_camera(*owner, active_camera)} != gneiss::error::not_ready ||
       active_camera != gneiss::entity_id{}) {
     return 1;
   }

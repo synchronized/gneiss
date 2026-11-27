@@ -121,13 +121,22 @@ public:
       value.uuid = existing->uuid;
     set(make_component_description(std::move(value)));
   }
-  void set(component_description value) {
+  void set(component_description value) { set_impl(nullptr, std::move(value)); }
+  void set(const meta::registry_ref& registry, component_description value) {
+    set_impl(&registry, std::move(value));
+  }
+
+private:
+  void set_impl(const meta::registry_ref* registry, component_description value) {
     if (!value)
       throw std::invalid_argument("组件描述不能为空");
     const auto type = native_type(value);
     auto found = std::ranges::find(values_, type, native_type);
-    const auto identity = found == values_.end() ? value->uuid : (*found)->uuid;
-    auto accepted = with_component_identity(value, identity ? identity : guid::generate());
+    auto identity = found == values_.end() ? value->uuid : (*found)->uuid;
+    if (!identity)
+      identity = guid::generate();
+    auto accepted = registry ? with_component_identity(*registry, value, identity)
+                             : with_component_identity(value, identity);
     if (!accepted)
       throw std::runtime_error("无法复制组件描述身份");
     if (std::ranges::any_of(values_, [&](const auto& existing) {
@@ -139,6 +148,8 @@ public:
     else
       *found = std::move(*accepted);
   }
+
+public:
   /** 在独立候选上编辑并校验；失败不改变集合或原引用，不支持的捕获不回退到浅拷贝。 */
   template <class T, class F>
   [[nodiscard]] error update(const meta::registry_ref& registry, F&& edit) {
@@ -175,7 +186,7 @@ public:
     auto identified = with_component_identity(registry, committed, identity);
     if (!identified)
       return identified.error();
-    set(std::move(*identified));
+    set(registry, std::move(*identified));
     return error::success;
   }
   void erase(const meta::registry_ref& registry, guid type) {

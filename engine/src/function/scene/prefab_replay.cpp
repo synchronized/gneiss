@@ -123,7 +123,7 @@ replay_prefab_reference(const meta::registry_ref& registry, const prefab_descrip
       return serialization::apply_value(candidate, replayed->root).error;
     });
     if (changed)
-      object->components.set(std::move(*changed));
+      object->components.set(registry, std::move(*changed));
     else {
       if (abort_replay(changed.error()))
         return changed.error();

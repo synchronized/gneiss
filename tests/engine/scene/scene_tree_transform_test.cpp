@@ -29,9 +29,11 @@ bool approximately_equal(const gneiss::math::transform& left,
 }
 
 int run_tests() {
-  if (gneiss::initialize_meta().failed())
+  const auto published = gneiss::create_engine_registry();
+  if (!published)
     return 1;
-  auto owner = gneiss::create_native();
+  const auto& registry = *published;
+  auto owner = gneiss::create_native(registry);
   if (!owner)
     return 1;
   auto scene = (*owner)->create_scene();

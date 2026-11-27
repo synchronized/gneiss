@@ -100,6 +100,4 @@ struct world_deleter {
 using world_owner = std::unique_ptr<gneiss::world, world_deleter>;
 /** 以宿主表创建独立 World，空或未发布的表返回 invalid_argument。须在所属线程析构。 */
 [[nodiscard]] GNEISS_ENGINE_API result<world_owner> create_native(meta::registry_ref registry);
-/** 过渡入口，使用已发布的默认表。 */
-[[nodiscard]] GNEISS_ENGINE_API result<world_owner> create_native();
 }

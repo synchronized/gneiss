@@ -41,7 +41,6 @@ component_dependencies(const component_descriptions& values) {
 result<std::vector<render_resource_source>> scene_dependencies(const composed_scene& scene) {
   return scene_dependencies(meta::default_registry(), scene);
 }
-result<world_owner> create_native() { return create_native(meta::default_registry()); }
 
 result<meta::registry_ref>
 create_engine_registry(error (*register_project)(meta::registry_builder&)) {

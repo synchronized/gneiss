@@ -5,6 +5,9 @@
 
 ## 运行期身份与所有权
 
+`create_native(registry)` 创建 World 并保活传入的注册表。空句柄或尚未冻结的表返回 `invalid_argument`。
+从 Application 加载场景时，使用 `create_native(app.registry())`，使实例化和后续组件属性访问沿用资产解码时的类型定义。
+
 World 私有状态直接拥有场景槽位表；`scene_instance` 是借用句柄，
 `scene_instance_id` 仅用于内部槽位、ECS 归属和显式身份边界。
 普通 C++ 调用、实例化回执、宿主重载及编辑器会话统一使用 `scene_instance`，无需再单独传 World。

@@ -388,7 +388,7 @@ gneiss::error prepare_prefab_description(const meta::registry_ref& registry,
       });
       if (!changed)
         return changed.error();
-      object.components.set(std::move(*changed));
+      object.components.set(registry, std::move(*changed));
     }
     auto status = validate_scene_components(registry, object);
     if (status.failed())

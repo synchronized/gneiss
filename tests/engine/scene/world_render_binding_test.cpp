@@ -24,13 +24,14 @@ int main() {
     std::fprintf(stderr, "World 增量同步失败：%s\n", behavior);
     return 1;
   };
-  if (initialize_meta().failed())
+  const auto registry = create_engine_registry();
+  if (!registry)
     return fail("初始化类型注册");
   gneiss::render::service render;
   detail::asset_construction assets{render};
   auto mesh = assets.reserve_mesh();
   auto material = assets.reserve_material();
-  auto owner = create_native();
+  auto owner = create_native(*registry);
   if (!mesh || !material || !owner)
     return fail("创建资源与 World");
   auto scene = (*owner)->create_scene();
