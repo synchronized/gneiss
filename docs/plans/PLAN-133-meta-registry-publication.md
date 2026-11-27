@@ -147,7 +147,15 @@ Windows Clang Debug 全量构建通过，218 项 CPU 测试和 25 项 GPU 测试
 独立创建 World 的用例已迁移到 `create_native(registry)`，无参 World 工厂已删除。组件反射测试使用同一张发布表查询类型、修改属性、创建 World；
 项目组件描述测试通过 builder 登记字段和自定义 codec，使用该表保存、恢复并验证组件身份。Editor 和 Prefab 提交类型擦除后的组件描述时显式传入宿主表。
 本阶段通过 Windows Clang Debug 全量构建、218 项 CPU 测试及 25 项 GPU 测试。
-后续清理独立使用默认表的注册、组件操作和序列化入口。
+
+场景组合、Prefab 重放、组件修改、属性编辑、组件校验与比较、组件和场景依赖收集已删除隐式使用默认表的八个重载。
+Runtime 场景检视从 World 取得表，用它比较相邻快照中的组件。回归用例在宿主表登记项目组件，验证连续采样没有变化时返回
+`not_ready`，属性写入后仅返回一个带新值的节点，下一次采样恢复为 `not_ready`。
+IPC 协议类型统一由 `protocol::register_types(builder)` 登记。Editor 的材质解码、属性面板与场景文档快照用例显式取得各自的表。
+本阶段通过 Windows Clang Debug 全量构建、218 项 CPU 测试与 25 项 GPU 测试。
+
+下一步迁移仍调用 `initialize_meta()` 的场景和 Prefab 描述序列化、输入映射、纹理加载和渲染资产加载用例；
+然后核对默认注册表专用测试和 Meta、序列化的无参入口，按阶段 E 的退出条件移除进程默认表。
 
 ## 验证与非目标
 

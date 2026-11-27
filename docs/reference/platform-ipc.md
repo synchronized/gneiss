@@ -130,6 +130,9 @@ Log v1/v2 的 IPC 负载不兼容，须使用配套 Editor/Runtime；stdout 行�
 
 ## Inspection 批次反射
 
+Runtime 使用场景所属 World 的注册表比较前后两次采样的组件。包含项目组件的节点也遵循相同规则：
+组件字段有变化时发送该节点的 upsert，整批节点均无变化时不发送增量。
+
 Inspection v3 按内存结构编码 stamp、is_full、chunk_index、chunk_count、changes。change 包含
 枚举名称 type、id 和 node；remove 也写出 node，但业务只使用 id。节点变换存入 local_transform，
 GUID 使用通用格式，nil 写作 null；组件集合直接递归反射，保留多态类型和集合身份校验。

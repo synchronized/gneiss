@@ -388,8 +388,8 @@ int main() try {
         }).error() == e::error::unsupported);
   e::component_descriptions runtime_values;
   runtime_values.set(runtime_description);
-  check(e::edit_component(runtime_values, runtime_only_description::type_guid, e::property_id{1},
-                          e::value{1.0F}) == e::error::unsupported);
+  check(e::edit_component(registry, runtime_values, runtime_only_description::type_guid,
+                          e::property_id{1}, e::value{1.0F}) == e::error::unsupported);
   check(e::remove_component({*runtime_object}, runtime_only_description::type_guid).ok());
   check(e::remove_component({*runtime_object}, runtime_only_description::type_guid) ==
         e::error::not_found);

@@ -20,6 +20,4 @@ struct prefab_replay_result {
 [[nodiscard]] GNEISS_ENGINE_API result<prefab_replay_result>
 replay_prefab_reference(const meta::registry_ref& registry, const prefab_description& source,
                         const prefab_reference_description& reference);
-GNEISS_ENGINE_API result<prefab_replay_result>
-replay_prefab_reference(const prefab_description&, const prefab_reference_description&);
 }

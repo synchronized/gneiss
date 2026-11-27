@@ -24,12 +24,7 @@ struct composed_scene {
 [[nodiscard]] GNEISS_ENGINE_API result<composed_scene>
 compose_scene(const meta::registry_ref& registry, const scene_description& description,
               const std::map<std::string, const prefab_description*, std::less<>>& sources);
-[[nodiscard]] GNEISS_ENGINE_API result<composed_scene>
-compose_scene(const scene_description&,
-              const std::map<std::string, const prefab_description*, std::less<>>& sources);
 /** 从展开后的组件收集视觉依赖；不读取文件或提交加载。 */
 [[nodiscard]] GNEISS_ENGINE_API result<std::vector<render_resource_source>>
 scene_dependencies(const meta::registry_ref& registry, const composed_scene&);
-GNEISS_ENGINE_API result<std::vector<render_resource_source>>
-scene_dependencies(const composed_scene&);
 }

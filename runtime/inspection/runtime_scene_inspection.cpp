@@ -24,13 +24,14 @@ bool equal_transform(const gneiss::math::transform& left,
          (left.scale == right.scale);
 }
 
-bool equal_node(const gneiss::host::runtime_scene_snapshot_node& left,
+bool equal_node(const gneiss::meta::registry_ref& registry,
+                const gneiss::host::runtime_scene_snapshot_node& left,
                 const gneiss::host::runtime_scene_snapshot_node& right) {
   return left.id == right.id && left.parent == right.parent && left.uuid == right.uuid &&
          left.prefab_instance_uuid == right.prefab_instance_uuid &&
          left.prefab_source_node_uuid == right.prefab_source_node_uuid && left.name == right.name &&
          equal_transform(left.local_transform, right.local_transform) &&
-         gneiss::equal_components(left.components, right.components);
+         gneiss::equal_components(registry, left.components, right.components);
 }
 
 std::pair<std::array<gneiss::guid, 3>, std::uint64_t>
@@ -75,7 +76,8 @@ gneiss::error runtime_scene_inspection::set_source_bindings(
   return gneiss::error::success;
 }
 
-gneiss::error runtime_scene_inspection::capture(std::span<const runtime_scene_source_node> nodes,
+gneiss::error runtime_scene_inspection::capture(const meta::registry_ref& registry,
+                                                std::span<const runtime_scene_source_node> nodes,
                                                 bool force_full, runtime_scene_snapshot& output) {
   if (session_id_ == 0U || nodes.size() > runtime_inspection_max_nodes) {
     return gneiss::error::invalid_argument;
@@ -175,7 +177,8 @@ gneiss::error runtime_scene_inspection::capture(std::span<const runtime_scene_so
     }
     for (auto& node : ordered) {
       const auto previous = previous_.find(node.id.value);
-      if (pending.is_full || previous == previous_.end() || !equal_node(previous->second, node)) {
+      if (pending.is_full || previous == previous_.end() ||
+          !equal_node(registry, previous->second, node)) {
         pending.changes.push_back(
             {.type = runtime_scene_change_type::upsert, .id = node.id, .node = std::move(node)});
       }
@@ -243,7 +246,7 @@ gneiss::error runtime_scene_inspection::capture_scene(gneiss::scene_instance sce
     return status;
   // IPC 的展示顺序由宿主决定，不依赖 ECS 遍历顺序。
   std::ranges::sort(nodes, {}, &runtime_scene_source_node::native_node);
-  return capture(nodes, force_full, output);
+  return capture(scene.owner()->registry(), nodes, force_full, output);
 }
 
 gneiss::error runtime_scene_inspection::resolve_entity(ipc_runtime_object_id object,

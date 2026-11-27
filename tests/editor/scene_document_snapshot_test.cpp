@@ -94,7 +94,7 @@ int main() {
     // 无效覆盖保留为诊断，不让组合偷偷删除原始编辑记录。
     document->objects[0].prefab->overrides.push_back(
         {{.target = {root.uuid, e::camera_description::type_guid,
-                     root.components.identity(e::camera_description::type_guid)},
+                     root.components.identity(registry, e::camera_description::type_guid)},
           .path = {e::property_id{99}}},
          e::value{1.0F}});
     auto record = e::capture_scene_record(registry, *document);
@@ -116,20 +116,20 @@ int main() {
         first_child.address == next_child.address ||
         composed->objects[4].parent != next_child.address || composed->objects[4].address.source ||
         local.content != *record ||
-        first.effective.components.identity(e::camera_description::type_guid) !=
-            root.components.identity(e::camera_description::type_guid))
+        first.effective.components.identity(registry, e::camera_description::type_guid) !=
+            root.components.identity(registry, e::camera_description::type_guid))
       return 74;
     // Runtime 和编辑器共享组合规则；缺失/空来源都必须在创建 World 对象前失败。
     std::map<std::string, const e::prefab_description*, std::less<>> sources;
-    auto missing_source = e::compose_scene(*document, sources);
+    auto missing_source = e::compose_scene(registry, *document, sources);
     if (missing_source || missing_source.error() != e::error::not_found)
       return 100;
     sources.emplace(instance.prefab->uri, nullptr);
-    auto null_source = e::compose_scene(*document, sources);
+    auto null_source = e::compose_scene(registry, *document, sources);
     if (null_source || null_source.error() != e::error::not_found)
       return 101;
     sources.at(instance.prefab->uri) = &*prefab_source;
-    auto shared = e::compose_scene(*document, sources);
+    auto shared = e::compose_scene(registry, *document, sources);
     if (!shared || shared->objects.size() != composed->objects.size() ||
         shared->conflicts.at(instance.uuid).size() != 1)
       return 102;
@@ -172,11 +172,11 @@ int main() {
       return 115;
     auto invalid = *document;
     invalid.objects.back().parent.source = e::guid::generate();
-    auto missing_parent = e::compose_scene(invalid, sources);
+    auto missing_parent = e::compose_scene(registry, invalid, sources);
     if (missing_parent || missing_parent.error() != e::error::not_found)
       return 116;
     invalid.objects.back().parent = {{}, child.uuid};
-    if (e::compose_scene(invalid, sources))
+    if (e::compose_scene(registry, invalid, sources))
       return 117;
     local.prefabs.clear();
     auto missing = ed::compose_scene_document(local);
@@ -253,7 +253,7 @@ int main() {
     auto data = changed.content.get();
     data.objects[0].prefab->overrides.push_back(
         {{.target = {root.uuid, e::camera_description::type_guid,
-                     root.components.identity(e::camera_description::type_guid)},
+                     root.components.identity(registry, e::camera_description::type_guid)},
           .path = {e::property_id{99}}},
          e::value{1.0F}});
     changed.content = e::scene_record{data};
@@ -328,7 +328,7 @@ int main() {
       return 107;
   }
   const auto before = frozen->content;
-  const auto camera_id = root.components.identity(e::camera_description::type_guid);
+  const auto camera_id = root.components.identity(registry, e::camera_description::type_guid);
   if (!camera_id ||
       frozen->prefabs.at(instance.prefab->uri).content.get().objects[0].components[0].uuid !=
           camera_id)
@@ -431,7 +431,7 @@ int main() {
   auto issues = reference_snapshot.reference_issues();
   if (!issues || issues->size() != 2 || (*issues)[0].status != e::error::not_found ||
       (*issues)[1].status != e::error::not_ready || (*issues)[0].object != linked.uuid ||
-      (*issues)[0].component != linked.components.identity(linked_description::type_guid))
+      (*issues)[0].component != linked.components.identity(registry, linked_description::type_guid))
     return 62;
   // 已知外部文档中的目标存在；只检查主文档避免来源内自引用产生额外诊断。
   const std::array known{e::document_object_view{source->uuid, original->get().objects}};
@@ -453,8 +453,8 @@ int main() {
       decoded_copy->objects[0].uuid != copied_id ||
       decoded_original->objects[0].components.get<linked_description>()->links != links.links)
     return 17;
-  if (decoded_copy->objects[0].components.identity(linked_description::type_guid) ==
-      decoded_original->objects[0].components.identity(linked_description::type_guid))
+  if (decoded_copy->objects[0].components.identity(registry, linked_description::type_guid) ==
+      decoded_original->objects[0].components.identity(registry, linked_description::type_guid))
     return 61;
   auto captured_copy = e::capture_scene_record(registry, *decoded_copy);
   if (!captured_copy || captured_copy->get() != copied->get() ||

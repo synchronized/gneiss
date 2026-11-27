@@ -38,7 +38,8 @@ namespace ed = gneiss::editor;
   } while (false)
 int main() {
   gneiss::install_fatal_handler();
-  CHECK(e::initialize_meta().ok());
+  const auto registry = e::create_engine_registry();
+  CHECK(registry.ok());
   e::scene_description input;
   input.uuid = e::guid::literal("a5352685-908d-459f-85f4-a866df229a10");
   e::game_object_description object;
@@ -47,8 +48,8 @@ int main() {
   input.objects.push_back(object);
   e::scene_content content_input;
   content_input.description = e::make_ref<const e::scene_description>(input);
-  auto snapshot = ed::make_scene_document_snapshot(gneiss::meta::default_registry(),
-                                                   "asset://test.scene.json", content_input);
+  auto snapshot =
+      ed::make_scene_document_snapshot(*registry, "asset://test.scene.json", content_input);
   CHECK(snapshot);
   ed::scene_document document;
   ed::scene_projection projection;

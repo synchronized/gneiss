@@ -10,9 +10,7 @@
 #include <gneiss/engine/core/base/guid.hpp>
 #include <gneiss/engine/core/meta/cap/object.hpp>
 #include <gneiss/engine/core/meta/resolve.hpp>
-#include <gneiss/engine/function/meta_registration.hpp>
 #include <gneiss/engine/resource/scene/scene_description.hpp>
-#include <gneiss/protocol/registration.hpp>
 
 #include <gneiss/engine/core/base/rid.hpp>
 
@@ -148,8 +146,6 @@ bool test_property_adapter() {
 } // namespace
 
 int main() try {
-  if (gneiss::initialize_meta(gneiss::protocol::register_types).failed())
-    return 98;
   if (!test_scene_adapter() || !test_property_adapter()) {
     return 91;
   }
@@ -430,7 +426,7 @@ int main() try {
       .object = {process.scene_mirror().nodes().front().id.value,
                  process.scene_mirror().nodes().front().id.generation},
       .type_id = {},
-      .field_id = gneiss::meta::resolve<gneiss::math::transform>()
+      .field_id = gneiss::meta::resolve<gneiss::math::transform>(protocol_registry())
                       .capability<gneiss::meta::cap::object>()
                       .find_property("translation")
                       .id()
@@ -480,7 +476,7 @@ int main() try {
     return 7;
   }
   auto paused_key = property_key;
-  paused_key.field_id = gneiss::meta::resolve<gneiss::math::transform>()
+  paused_key.field_id = gneiss::meta::resolve<gneiss::math::transform>(protocol_registry())
                             .capability<gneiss::meta::cap::object>()
                             .find_property("scale")
                             .id()

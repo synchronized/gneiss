@@ -60,7 +60,7 @@ bool test_write_and_revision(const gneiss::meta::registry_ref& registry) {
        .local_transform = {},
        .components = {}}};
   gneiss::host::runtime_scene_snapshot snapshot;
-  GNEISS_TEST_CHECK(inspection.capture(nodes, false, snapshot) == gneiss::error::success);
+  GNEISS_TEST_CHECK(inspection.capture(registry, nodes, false, snapshot) == gneiss::error::success);
 
   gneiss::host::runtime_property_editor editor;
   GNEISS_TEST_CHECK(editor.initialize(*owner, inspection, 7U) == gneiss::error::success);

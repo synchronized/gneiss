@@ -17,14 +17,15 @@
 
 int main() try {
   using namespace gneiss::editor;
-  if (gneiss::initialize_meta().failed())
+  const auto host = gneiss::create_engine_registry();
+  if (!host)
     return 6;
   gneiss::camera_description camera{{1.0F, 0.1F, 100.0F}};
-  auto camera_view = gneiss::meta::view(std::as_const(camera));
+  auto camera_view = gneiss::meta::view(*host, std::as_const(camera));
   gneiss::math::transform transform;
-  auto transform_view = gneiss::meta::view(std::as_const(transform));
+  auto transform_view = gneiss::meta::view(*host, std::as_const(transform));
   gneiss::mesh_component_description mesh{"asset://mesh.json", "asset://material.json"};
-  auto mesh_view = gneiss::meta::view(std::as_const(mesh));
+  auto mesh_view = gneiss::meta::view(*host, std::as_const(mesh));
   unsigned writes = 0;
   std::uint64_t serial = 0;
   gneiss::error error = gneiss::error::success;
@@ -56,8 +57,8 @@ int main() try {
   // 单独绘制目标属性，避免把组件末尾的只读身份字段误当成恢复按钮。
   const auto restore = [&](auto current, auto source, gneiss::property_id property,
                            gneiss::value expected) {
-    auto current_view = gneiss::meta::view(std::as_const(current));
-    auto source_view = gneiss::meta::view(std::as_const(source));
+    auto current_view = gneiss::meta::view(*host, std::as_const(current));
+    auto source_view = gneiss::meta::view(*host, std::as_const(source));
     auto current_property =
         current_view.template capability<gneiss::meta::cap::object>()->member(property);
     auto source_property =
@@ -114,8 +115,8 @@ int main() try {
     ImGui::SetNextWindowPos({0, 0});
     ImGui::SetNextWindowSize({800, 500});
     ImGui::Begin("Bit sequence");
-    if (auto edit =
-            draw_reflected_properties(e::meta::view(std::as_const(bits)), "Bits", serial, error))
+    if (auto edit = draw_reflected_properties(e::meta::view(*host, std::as_const(bits)), "Bits",
+                                              serial, error))
       bit_edit = std::move(edit);
     bit_button = GImGui->LastItemData.Rect.GetCenter();
     ImGui::End();
@@ -129,7 +130,7 @@ int main() try {
   io.AddMouseButtonEvent(0, false);
   draw_bits();
   if (!error.ok() || !bit_edit || bit_edit->path != e::property_path{std::size_t{1}} ||
-      e::meta::write_path(e::meta::view(bits), bit_edit->path, bit_edit->data).failed() ||
+      e::meta::write_path(e::meta::view(*host, bits), bit_edit->path, bit_edit->data).failed() ||
       bits != std::vector<bool>{true, true})
     return 15;
   auto changed_camera = camera.settings;
@@ -144,22 +145,23 @@ int main() try {
   ImGui::NewFrame();
   ImGui::Begin("Vector2");
   enum class choice { first, second };
-  auto registry = e::meta::create_registry();
+  e::meta::registry_builder builder;
   const std::array entries{e::meta::enum_entry{"First", e::value{std::int64_t{0}}},
                            e::meta::enum_entry{"Second", e::value{std::int64_t{1}}}};
-  if (!registry ||
-      e::meta::register_enum(registry, {.type_id = e::runtime_type_of<choice>(),
-                                        .kind = e::value_kind::int64,
-                                        .entries = entries})
-          .failed() ||
-      e::meta::freeze(registry).failed())
+  if (e::meta::register_enum(builder, {.type_id = e::runtime_type_of<choice>(),
+                                       .kind = e::value_kind::int64,
+                                       .entries = entries})
+          .failed())
+    return 15;
+  const auto registry = builder.freeze();
+  if (!registry)
     return 15;
   std::vector<choice> choices{choice::second};
-  auto choices_view = e::meta::view(registry, std::as_const(choices));
+  auto choices_view = e::meta::view(*registry, std::as_const(choices));
   if (draw_reflected_properties(choices_view, "Enum elements", serial, error) || !error.ok())
     return 16;
   e::value uv{e::math::vector2{0.25F, 0.75F}};
-  auto uv_view = e::meta::view(std::as_const(std::get<e::math::vector2>(uv.payload)));
+  auto uv_view = e::meta::view(*host, std::as_const(std::get<e::math::vector2>(uv.payload)));
   if (draw_property_value("UV", uv, uv_view.type(), serial, error) || !error.ok() ||
       uv.kind() != e::value_kind::vec2)
     return 13;

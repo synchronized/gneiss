@@ -190,8 +190,6 @@ template <class T> error register_scene_component(component_operations<T> ops) {
 [[nodiscard]] GNEISS_ENGINE_API result<component_description>
 modify_component(const meta::registry_ref& registry, const component_description& source,
                  const std::function<error(meta::instance)>& change);
-GNEISS_ENGINE_API result<component_description>
-modify_component(const component_description&, const std::function<error(meta::instance)>&);
 /** 未注册身份原样返回；已注册运行属性身份统一映射到描述身份。 */
 GNEISS_ENGINE_API guid component_description_type(guid property_type) noexcept;
 /** 已注册运行适配器的类型身份，不包含编辑器策略。 */
@@ -202,22 +200,17 @@ GNEISS_ENGINE_API error remove_component(component_context, guid type);
 GNEISS_ENGINE_API error resolve_component_references(component_context, const component_descriptions&);
 GNEISS_ENGINE_API error validate_components(const meta::registry_ref& registry,
                                             const component_descriptions&);
-GNEISS_ENGINE_API error validate_components(const component_descriptions&);
 GNEISS_ENGINE_API result<component_descriptions> capture_components(world&, entity_id);
 /** 同步替换组件集合；失败由调用方用捕获快照恢复，不改变节点身份。 */
 GNEISS_ENGINE_API error replace_components(component_context, const component_descriptions&);
 GNEISS_ENGINE_API bool equal_components(const meta::registry_ref& registry,
                                         const component_descriptions&,
                                         const component_descriptions&);
-GNEISS_ENGINE_API bool equal_components(const component_descriptions&, const component_descriptions&);
 GNEISS_ENGINE_API result<std::vector<render_resource_source>>
 component_dependencies(const meta::registry_ref& registry, const component_descriptions&);
-GNEISS_ENGINE_API result<std::vector<render_resource_source>>
-component_dependencies(const component_descriptions&);
 [[nodiscard]] GNEISS_ENGINE_API error edit_component(const meta::registry_ref& registry,
                                                      component_descriptions& values, guid type,
                                                      property_id property, const value& input);
-GNEISS_ENGINE_API error edit_component(component_descriptions&, guid, gneiss::property_id, const value&);
 GNEISS_ENGINE_API result<value> read_runtime_component(world&, entity_id, guid, gneiss::property_id);
 GNEISS_ENGINE_API error edit_runtime_component(component_context, guid, gneiss::property_id, const value&);
 /** 在 World 所属线程定位节点组件；读出副本后访问，写入成功才提交。不会保留对象指针。

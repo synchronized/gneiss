@@ -50,7 +50,8 @@ class runtime_scene_inspection final {
 public:
   explicit runtime_scene_inspection(std::uint64_t session_id) noexcept;
 
-  [[nodiscard]] gneiss::error capture(std::span<const runtime_scene_source_node> nodes,
+  [[nodiscard]] gneiss::error capture(const meta::registry_ref& registry,
+                                      std::span<const runtime_scene_source_node> nodes,
                                       bool force_full, runtime_scene_snapshot& output);
   [[nodiscard]] gneiss::error capture_scene(gneiss::scene_instance scene, bool force_full,
                                             runtime_scene_snapshot& output);

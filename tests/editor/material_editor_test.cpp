@@ -7,7 +7,6 @@
 #include <gneiss/engine/core/meta/cap/enumeration.hpp>
 #include <gneiss/engine/core/meta/cap/object.hpp>
 #include <gneiss/engine/core/serialization/json.hpp>
-#include <gneiss/engine/function/meta_registration.hpp>
 #include <gneiss/engine/resource/asset_file.hpp>
 #include <gneiss/engine/resource/material/material_description.hpp>
 #include <imgui.h>
@@ -23,7 +22,6 @@ std::string text(const std::vector<std::byte>& bytes) {
   return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
 }
 int main() try {
-  check(e::initialize_meta().ok(), "initialize");
   e::files::service files;
   auto backend = e::files::create_backend_memory();
   check(files.mount({.prefix = "asset://", .readers = {backend}, .writer = backend}).ok(), "mount");
@@ -94,6 +92,7 @@ int main() try {
     check(model.replace_object({p{1}, p{3}}, source) == e::error::unsupported,
           "scalar replacement rejected");
     auto defaults = gneiss::serialization::json::decode<e::material_parameters>(
+        e::serialization::read_context{model.registry()},
         std::as_bytes(std::span{"{}", std::size_t{2}}));
     check(bool(defaults), "decode defaults");
     auto default_view = e::meta::view(model.registry(), std::as_const(*defaults));
@@ -107,7 +106,8 @@ int main() try {
               model.description().parameters.sampling[2].uv_set == 1,
           "replace array object");
     check(model.discard().ok(), "restore fixture");
-    auto metadata = e::meta::resolve(e::runtime_type_of<e::material_parameters>());
+    auto metadata =
+        e::meta::resolve(model.registry(), e::runtime_type_of<e::material_parameters>());
     check(bool(metadata), "material metadata");
     auto alpha_entries = metadata.template capability<gneiss::meta::cap::object>()
                              .properties()[6]
@@ -115,7 +115,8 @@ int main() try {
                              .capability<e::meta::cap::enumeration>()
                              .entries();
     check(alpha_entries.size() == 3 && alpha_entries[2].name == "blend", "owned enum metadata");
-    auto sampling_type = e::meta::resolve(e::runtime_type_of<e::texture_sampling>());
+    auto sampling_type =
+        e::meta::resolve(model.registry(), e::runtime_type_of<e::texture_sampling>());
     check(bool(sampling_type), "sampling metadata");
     auto min_filter = sampling_type.template capability<gneiss::meta::cap::object>()
                           .properties()[1]
