@@ -36,7 +36,7 @@ bool open_scene(gneiss::tasks::scheduler& scheduler, std::string_view root,
   gneiss::app::configuration config;
   config.asset_root = root;
   config.executor = &scheduler;
-  auto created = gneiss::app::application::create(config);
+  auto created = gneiss::app::application::create(config, world.registry());
   if (!created)
     return false;
   app = std::move(*created);
@@ -84,9 +84,10 @@ bool target_for(gneiss::world& world, std::span<const gneiss::scene_object_bindi
 }
 int main() try {
   gneiss::install_fatal_handler();
-  if (gneiss::initialize_meta().failed())
+  const auto registry = gneiss::create_engine_registry();
+  if (!registry)
     return 99;
-  auto types = gneiss::meta::registered_types();
+  auto types = gneiss::meta::registered_types(*registry);
   if (types.empty())
     return 1;
   for (const auto type : types) {
@@ -99,7 +100,7 @@ int main() try {
   gneiss::tasks::scheduler scheduler(
       {.workers = 0, .mode = gneiss::tasks::execution_mode::cooperative});
   std::shared_ptr<gneiss::app::application> app;
-  auto world = gneiss::create_native();
+  auto world = gneiss::create_native(*registry);
   if (!world)
     return 2;
   gneiss::scene_instance scene{};
@@ -130,11 +131,11 @@ int main() try {
   auto components = gneiss::capture_components(**world, node->entity());
   if (!components)
     return 3;
-  auto camera = components->find(gneiss::camera_description::type_guid);
+  auto camera = components->find(*registry, gneiss::camera_description::type_guid);
   if (!camera)
     return 3;
-  auto changed =
-      gneiss::modify_component(*camera, [](gneiss::meta::instance root) -> gneiss::error {
+  auto changed = gneiss::modify_component(
+      *registry, *camera, [](gneiss::meta::instance root) -> gneiss::error {
         auto settings =
             root.template capability<gneiss::meta::cap::object>()->member(gneiss::property_id{1});
         if (!settings)
@@ -159,7 +160,8 @@ int main() try {
     return 4;
   author->transform = local->local_transform();
   author->components = *components;
-  auto serialized = gneiss::asset_file::serialize(description);
+  auto serialized =
+      gneiss::asset_file::serialize(gneiss::serialization::write_context{*registry}, description);
   if (!serialized || !scene.is_valid())
     return 4;
   scene.unload();

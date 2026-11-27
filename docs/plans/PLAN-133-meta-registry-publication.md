@@ -136,7 +136,13 @@ Windows Clang Debug 全量构建与 218 项 CPU 测试通过。
 
 场景组合夹具要求调用方传入表。加载准备、场景实例化和 Prefab 实例用例让资产管理器、World、组合与依赖收集使用同一张宿主表。
 本阶段通过 Windows Clang Debug 全量构建及 218 项 CPU 测试。
-部分 Editor、Runtime 和平台测试仍从单参数 Application 工厂启动。
+场景与纹理加载的 Application 集成用例现已显式发布宿主表，覆盖线程池和协作执行、缺失依赖及重新加载。
+属性检视用同一张表枚举字段、修改组件、保存场景并重新打开。Editor 的主视图和预览 World 共享应用的表；
+场景与 Prefab 的 Runtime 结构重载使用各自 Application 所属的 World。Editor 启动 Runtime 的端到端用例仅用会话协议表完成接收与重试。
+Windows Clang Debug 全量构建、218 项 CPU 测试、场景查看器单视图与双视图及 Editor/Runtime 场景加载三项 GPU 测试通过。
+大场景测量工具已迁移并通过编译，本阶段未运行 Sponza 性能基准。
+
+部分编辑器文档、渲染、输入和平台测试仍从单参数 Application 工厂启动。
 待这些消费者迁移后删除相应兼容入口，继续清理无参注册、默认表与原地冻结入口。
 
 ## 验证与非目标

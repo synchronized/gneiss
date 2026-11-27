@@ -9,6 +9,7 @@
 #include <gneiss/engine/core/base/rid.hpp>
 #include <gneiss/engine/core/tasks/scheduler.hpp>
 #include <gneiss/engine/function/application/application.hpp>
+#include <gneiss/engine/function/meta_registration.hpp>
 #include <gneiss/engine/function/scene/instantiation.hpp>
 #include <gneiss/engine/function/scene/world.hpp>
 #include <gneiss/engine/resource/asset_file.hpp>
@@ -63,6 +64,9 @@ gneiss::error find_source(gneiss::scene_instance scene,
 } // namespace
 
 int main() try {
+  const auto registry = gneiss::create_engine_registry();
+  if (!registry)
+    return 1;
   const auto root = std::filesystem::temp_directory_path() / "gneiss-prefab-structural-reload-test";
   std::filesystem::remove_all(root);
   std::filesystem::copy(GNEISS_TEST_ASSET_ROOT, root, std::filesystem::copy_options::recursive);
@@ -74,10 +78,11 @@ int main() try {
   std::shared_ptr<gneiss::app::application> application;
   gneiss::scene_instance scene = {};
   constexpr std::string_view scene_uri = "asset://scenes/prefab.scene.json";
-  if (gneiss::test_support::assign_value(gneiss::app::application::create(config), application)
+  if (gneiss::test_support::assign_value(gneiss::app::application::create(config, *registry),
+                                         application)
           .failed())
     return 1;
-  auto world = gneiss::create_native();
+  auto world = gneiss::create_native(application->registry());
   if (!world)
     return 1;
   gneiss::scene_content prepared;
@@ -90,7 +95,8 @@ int main() try {
   second.uuid = second_instance_uuid;
   second.prefab = gneiss::prefab_reference_description{std::string(prefab_uri), {}, {}};
   description.objects.push_back(second);
-  auto bytes = gneiss::asset_file::serialize_bytes(description);
+  auto bytes = gneiss::asset_file::serialize_bytes(
+      gneiss::serialization::write_context{application->registry()}, description);
   if (!bytes)
     return 2;
   {

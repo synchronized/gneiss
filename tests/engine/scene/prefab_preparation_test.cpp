@@ -6,17 +6,21 @@
 #include <gneiss/engine/core/tasks/scheduler.hpp>
 #include <gneiss/engine/function/application/application.hpp>
 #include <gneiss/engine/function/asset/asset_manager.hpp>
+#include <gneiss/engine/function/meta_registration.hpp>
 #include <gneiss/engine/resource/prefab.hpp>
 #include <thread>
 
 bool run(gneiss::tasks::execution_mode mode) {
+  const auto registry = gneiss::create_engine_registry();
+  if (!registry)
+    return false;
   gneiss::tasks::scheduler executor({.mode = mode});
   const std::string root = GNEISS_TEST_ASSET_ROOT;
   gneiss::app::configuration description;
   description.asset_root = root;
   description.executor = &executor;
   std::shared_ptr<gneiss::app::application> application;
-  if (gneiss::test_support::assign_value(gneiss::app::application::create(description),
+  if (gneiss::test_support::assign_value(gneiss::app::application::create(description, *registry),
                                          application) != gneiss::error::success) {
     return false;
   }
