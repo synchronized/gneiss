@@ -22,25 +22,16 @@ namespace gneiss {
 [[nodiscard]] GNEISS_ENGINE_API error prepare_prefab_description(
     const meta::registry_ref& registry, const prefab_description& source,
     std::span<const prefab_property_override> overrides, prefab_description& output);
-[[nodiscard]] GNEISS_ENGINE_API error prepare_prefab_description(
-    const prefab_description& source, std::span<const prefab_property_override> overrides,
-    prefab_description& output);
 
 /** 应用结构与属性覆盖；诊断按来源 UUID、类型 GUID 和属性路径定位。 */
 [[nodiscard]] GNEISS_ENGINE_API error
 prepare_prefab_reference(const meta::registry_ref& registry, const prefab_description& source,
                          const prefab_reference_description& reference, prefab_description& output,
                          scene_diagnostic* diagnostic = nullptr);
-[[nodiscard]] GNEISS_ENGINE_API error prepare_prefab_reference(const prefab_description&,
-                                                        const prefab_reference_description&,
-                                                        prefab_description&,
-                                                        scene_diagnostic* diagnostic = nullptr);
 
 /** 验证作者键、值、字段存在性、类型和可写能力。Registry 必须已经冻结。 */
 [[nodiscard]] GNEISS_ENGINE_API error validate_prefab_property_override(
     const meta::registry_ref& registry, const prefab_property_override& value);
-[[nodiscard]] GNEISS_ENGINE_API error
-validate_prefab_property_override(const prefab_property_override& value);
 
 /**
  * 写入或移除一条稀疏覆盖。

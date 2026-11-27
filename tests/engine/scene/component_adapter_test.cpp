@@ -46,21 +46,26 @@ struct resolved_link {
   e::game_object target;
 };
 const e::guid link_target_uuid = e::guid::from_bytes({84, 77});
-e::scene_content prepare(e::scene_description scene, e::prefab_asset_ref prefab = {}) {
+e::scene_content prepare(const e::meta::registry_ref& registry, e::scene_description scene,
+                         e::prefab_asset_ref prefab = {}) {
   e::scene_content output;
   output.description = e::make_ref<const e::scene_description>(std::move(scene));
   if (prefab)
     output.prefabs.emplace(
         "asset://test.prefab",
         e::scene_prefab_dependency{.resource = {}, .description = std::move(prefab)});
-  auto composed = gneiss::test_support::compose(output);
+  auto composed = gneiss::test_support::compose(output, registry);
   check(bool(composed));
-  check(e::scene_dependencies(*composed)->empty());
+  check(e::scene_dependencies(registry, *composed)->empty());
   return output;
 }
 }
 int main() try {
-  check(e::initialize_meta(register_movement_meta).ok());
+  const auto published = e::create_engine_registry(register_movement_meta);
+  check(published.ok());
+  const auto& registry = *published;
+  const e::serialization::read_context reader{registry};
+  const e::serialization::write_context writer{registry};
   check(e::register_scene_component(e::component_adapter{}) == e::error::invalid_argument);
   auto runtime_operations = operations();
   runtime_operations.properties.reset();
@@ -137,19 +142,20 @@ int main() try {
         e::camera_description::type_guid);
   check(e::component_description_type(unknown_description::type_guid) ==
         unknown_description::type_guid);
-  const auto primary = gneiss::meta::resolve(e::camera_description::type_guid)
+  const auto primary = gneiss::meta::resolve(registry, e::camera_description::type_guid)
                            .capability<gneiss::meta::cap::object>()
                            .find_property(e::property_id{4});
   check(primary && gneiss::is_edit_read_only(primary));
   check(gneiss::meta::has_flags(primary.capabilities(),
                                 gneiss::meta::property_capabilities::writable));
   e::camera_description camera{{1, 0.1F, 100}, true};
-  auto saved_camera = gneiss::serialization::json::encode_bytes(camera);
+  auto saved_camera = gneiss::serialization::json::encode_bytes(writer, camera);
   check(saved_camera.has_value());
-  auto loaded_camera = gneiss::serialization::json::decode<e::camera_description>(*saved_camera);
+  auto loaded_camera =
+      gneiss::serialization::json::decode<e::camera_description>(reader, *saved_camera);
   check(loaded_camera && loaded_camera->is_primary);
   // 纯场景和组件操作不需要文件服务、渲染服务或资产管理器。
-  auto owner = e::create_native();
+  auto owner = e::create_native(registry);
   check(owner.has_value());
   auto& world = **owner;
   check(!e::scene_instance{}.is_valid());
@@ -165,11 +171,11 @@ int main() try {
   second.parent.object = first.uuid;
   source.objects.push_back(second);
   // 真实文件格式解码后进入统一准备与同步实例化路径。
-  auto encoded = gneiss::asset_file::serialize_bytes(source);
+  auto encoded = gneiss::asset_file::serialize_bytes(writer, source);
   check(encoded.has_value());
-  auto decoded = gneiss::asset_file::deserialize<e::scene_description>(*encoded);
+  auto decoded = gneiss::asset_file::deserialize<e::scene_description>(reader, *encoded);
   check(decoded.has_value());
-  auto prepared = prepare(*decoded);
+  auto prepared = prepare(registry, *decoded);
   check(e::register_scene_component(operations()) == e::error::invalid_state);
   auto created =
       gneiss::test_support::scene_fixture::instantiate_scene(world, std::move(prepared), {});
@@ -184,7 +190,7 @@ int main() try {
   check(member_count == 2);
   auto borrowed_copy = *borrowed;
   auto another_scene =
-      gneiss::test_support::scene_fixture::instantiate_scene(world, prepare(source), {});
+      gneiss::test_support::scene_fixture::instantiate_scene(world, prepare(registry, source), {});
   check(another_scene.has_value());
   auto another_handle = e::scene_instance::borrow(world, (another_scene->instance).id());
   check(another_handle.has_value());
@@ -216,7 +222,7 @@ int main() try {
   another_handle->unload();
   check(!parent_bridge->is_valid());
   check(first_object->is_valid());
-  auto other_world = e::create_native();
+  auto other_world = e::create_native(registry);
   check(other_world.has_value());
   check(!e::scene_instance::borrow(**other_world, (instance).id()));
   e::error wrong_thread;
@@ -230,8 +236,8 @@ int main() try {
   auto captured = e::capture_components(world, node);
   check(bool(captured));
   check(captured->get<movement_description>() && captured->get<movement_description>()->speed == 2);
-  check(captured->identity(movement_description::type_guid) ==
-        first.components.identity(movement_description::type_guid));
+  check(captured->identity(registry, movement_description::type_guid) ==
+        first.components.identity(registry, movement_description::type_guid));
   auto id = entity(world, node);
   auto* component = state(world).get<movement_component>(id);
   check(component && component->data.speed == 2);
@@ -256,16 +262,16 @@ int main() try {
     object.components = std::move(*components);
   }
   check(saved.objects[0].components.get<movement_description>()->speed == 5);
-  check(saved.objects[0].components.identity(movement_description::type_guid) ==
-        first.components.identity(movement_description::type_guid));
-  auto saved_bytes = gneiss::asset_file::serialize_bytes(saved);
+  check(saved.objects[0].components.identity(registry, movement_description::type_guid) ==
+        first.components.identity(registry, movement_description::type_guid));
+  auto saved_bytes = gneiss::asset_file::serialize_bytes(writer, saved);
   check(saved_bytes.has_value());
-  auto restored = gneiss::asset_file::deserialize<e::scene_description>(*saved_bytes);
+  auto restored = gneiss::asset_file::deserialize<e::scene_description>(reader, *saved_bytes);
   check(restored.has_value());
-  auto baseline = e::compose_scene(source, {});
+  auto baseline = e::compose_scene(registry, source, {});
   check(bool(baseline));
   const auto apply = [&](const e::scene_description& description) {
-    auto next = e::compose_scene(description, {});
+    auto next = e::compose_scene(registry, description, {});
     if (!next)
       return next.error();
     auto result = e::apply_scene(instance, mapping, *baseline, *next, {});
@@ -293,7 +299,7 @@ int main() try {
   check(!e::capture_components(world, {}));
   e::component_descriptions unknown;
   unknown.set(unknown_description{});
-  check(e::validate_components(unknown) == e::error::unsupported);
+  check(e::validate_components(registry, unknown) == e::error::unsupported);
   std::weak_ptr<int> lifetime = state(world).get<movement_component>(id)->lifetime;
   restored->objects[0].components = {};
   check(apply(*restored).ok());
@@ -370,14 +376,14 @@ int main() try {
   auto runtime_object = runtime_node;
   check(runtime_object.has_value());
   auto runtime_description = e::make_component_description(runtime_only_description{});
-  check(e::component_dependencies({runtime_description})->empty());
+  check(e::component_dependencies(registry, {runtime_description})->empty());
   check(e::add_component({*runtime_object}, runtime_description).ok());
   check(e::read_runtime_component(world, gneiss::entity_id{runtime_node->entity().get()},
                                   runtime_only_description::type_guid, e::property_id{1})
             .error() == e::error::unsupported);
   check(e::edit_runtime_component({*runtime_object}, runtime_only_description::type_guid,
                                   e::property_id{1}, e::value{1.0F}) == e::error::unsupported);
-  check(e::modify_component(runtime_description, [](e::meta::instance) {
+  check(e::modify_component(registry, runtime_description, [](e::meta::instance) {
           return e::error::success;
         }).error() == e::error::unsupported);
   e::component_descriptions runtime_values;
@@ -395,8 +401,8 @@ int main() try {
   camera_object.uuid = e::guid::generate();
   camera_object.components.set(e::camera_description{{1, 0.1F, 100}, true});
   camera_scene.objects = {camera_object};
-  auto camera_instance =
-      gneiss::test_support::scene_fixture::instantiate_scene(world, prepare(camera_scene), {});
+  auto camera_instance = gneiss::test_support::scene_fixture::instantiate_scene(
+      world, prepare(registry, camera_scene), {});
   check(bool(camera_instance));
   gneiss::entity_id active_camera;
   check(gneiss::get_active_camera(world, active_camera) == e::error::not_ready);
@@ -410,8 +416,8 @@ int main() try {
   failing_object.components.set(movement_description{13});
   broken_scene.objects.push_back(failing_object);
   const auto entities_before_failure = world.entity_count();
-  auto failed_creation =
-      gneiss::test_support::scene_fixture::instantiate_scene(world, prepare(broken_scene), {});
+  auto failed_creation = gneiss::test_support::scene_fixture::instantiate_scene(
+      world, prepare(registry, broken_scene), {});
   check(!failed_creation && failed_creation.error() == e::error::invalid_state);
   gneiss::entity_id camera_after_failure;
   check(gneiss::get_active_camera(world, camera_after_failure).ok() &&
@@ -431,7 +437,7 @@ int main() try {
   append_child.uuid = e::guid::generate();
   append_child.parent.object = append_root.uuid;
   append_source.objects = {append_child, append_root};
-  auto append_composed = e::compose_scene(append_source, {});
+  auto append_composed = e::compose_scene(registry, append_source, {});
   check(append_composed.has_value());
   auto appended = e::instantiate(*destination, *append_composed, {}, *existing_parent);
   auto appended_again = e::instantiate(*destination, *append_composed, {}, *existing_parent);
@@ -442,7 +448,7 @@ int main() try {
   auto child_object = world.object(appended->objects.front().entity);
   check(child_object && child_object->parent() == appended->roots[0]);
   const auto before_append_failure = world.entity_count();
-  auto broken_composed = e::compose_scene(broken_scene, {});
+  auto broken_composed = e::compose_scene(registry, broken_scene, {});
   check(broken_composed.has_value());
   auto failed_append = e::instantiate(*destination, *broken_composed, {}, *existing_parent);
   check(!failed_append && failed_append.error() == e::error::invalid_state);
@@ -455,7 +461,7 @@ int main() try {
   linked.objects.back().uuid = link_target_uuid;
   linked.objects.front().parent.object = link_target_uuid;
   linked.objects.back().components.set(movement_description{18});
-  auto link_composed = e::compose_scene(linked, {});
+  auto link_composed = e::compose_scene(registry, linked, {});
   check(link_composed.has_value());
   auto link_one = e::instantiate(*destination, *link_composed, {});
   auto link_two = e::instantiate(*destination, *link_composed, {});
@@ -500,13 +506,13 @@ int main() try {
       {.key = {.target = {.source_node_uuid = first.uuid,
                           .target_type_guid = movement_description::type_guid,
                           .component_uuid =
-                              first.components.identity(movement_description::type_guid)},
+                              first.components.identity(registry, movement_description::type_guid)},
                .path = {e::property_id{1}}},
        .operation = e::value{9.0F}});
   source.objects = {reference};
   e::prefab_asset_ref prefab_ref{prefab};
   auto prefab_created = gneiss::test_support::scene_fixture::instantiate_scene(
-      world, prepare(source, prefab_ref), {});
+      world, prepare(registry, source, prefab_ref), {});
   check(bool(prefab_created));
   instance = prefab_created->instance;
   auto root_binding =
@@ -518,8 +524,9 @@ int main() try {
   check(state(world).get<movement_component>(id)->data.speed == 9);
   auto next = std::make_shared<e::prefab_description>(*prefab);
   next->objects[0].components.set(movement_description{3});
-  auto old_composition = e::compose_scene(source, {{"asset://test.prefab", prefab.get()}});
-  auto next_composition = e::compose_scene(source, {{"asset://test.prefab", next.get()}});
+  auto old_composition =
+      e::compose_scene(registry, source, {{"asset://test.prefab", prefab.get()}});
+  auto next_composition = e::compose_scene(registry, source, {{"asset://test.prefab", next.get()}});
   check(bool(old_composition) && bool(next_composition));
   auto prefab_mapping = associations(prefab_created->objects);
   auto applied = e::apply_scene(instance, prefab_mapping, *old_composition, *next_composition, {});
@@ -539,9 +546,9 @@ int main() try {
   replacement_source.uuid = e::guid::generate();
   replacement_source.objects = {first};
   auto replacing = gneiss::test_support::scene_fixture::instantiate_scene(
-      world, prepare(replacement_source), {});
+      world, prepare(registry, replacement_source), {});
   auto independent = gneiss::test_support::scene_fixture::instantiate_scene(
-      world, prepare(replacement_source), {});
+      world, prepare(registry, replacement_source), {});
   check(replacing && independent);
   auto stable = e::scene_instance::borrow(world, (replacing->instance).id());
   auto other = e::scene_instance::borrow(world, (independent->instance).id());
@@ -551,7 +558,7 @@ int main() try {
   check(old_object && other_object);
   replacement_source.objects.front().name = "replacement";
   auto replaced = gneiss::test_support::scene_fixture::instantiate_scene(
-      world, prepare(replacement_source), {});
+      world, prepare(registry, replacement_source), {});
   check(replaced.has_value());
   replacing->instance.unload();
   check(!stable->is_valid());

@@ -20,19 +20,6 @@ replay_prefab_reference(const prefab_description& source,
                         const prefab_reference_description& reference) {
   return replay_prefab_reference(meta::default_registry(), source, reference);
 }
-error prepare_prefab_reference(const prefab_description& source,
-                               const prefab_reference_description& reference,
-                               prefab_description& output, scene_diagnostic* diagnostic) {
-  return prepare_prefab_reference(meta::default_registry(), source, reference, output, diagnostic);
-}
-error prepare_prefab_description(const prefab_description& source,
-                                 std::span<const prefab_property_override> overrides,
-                                 prefab_description& output) {
-  return prepare_prefab_description(meta::default_registry(), source, overrides, output);
-}
-error validate_prefab_property_override(const prefab_property_override& value) {
-  return validate_prefab_property_override(meta::default_registry(), value);
-}
 result<component_description> modify_component(const component_description& source,
                                                const std::function<error(meta::instance)>& change) {
   return modify_component(meta::default_registry(), source, change);

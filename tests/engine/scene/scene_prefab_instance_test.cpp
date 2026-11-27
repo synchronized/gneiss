@@ -18,21 +18,23 @@ void check(bool value, std::source_location where = std::source_location::curren
 }
 }
 int main() try {
-  check(e::initialize_meta().ok());
+  const auto registry = e::create_engine_registry();
+  check(registry.ok());
   gneiss::app::configuration configuration;
   configuration.executor = &gneiss::test_support::application_tasks();
   configuration.asset_root = GNEISS_TEST_ASSET_ROOT;
   std::shared_ptr<gneiss::app::application> app;
-  check(gneiss::test_support::assign_value(gneiss::app::application::create(configuration), app)
+  check(gneiss::test_support::assign_value(
+            gneiss::app::application::create(configuration, *registry), app)
             .ok());
-  auto world = gneiss::create_native();
+  auto world = gneiss::create_native(app->registry());
   check(bool(world));
   e::scene_content prepared;
   e::scene_resource_bindings assets;
   check(gneiss::test_support::prepare_scene(*app, "asset://scenes/prefab.scene.json", prepared,
                                             assets)
             .ok());
-  auto composition = gneiss::test_support::compose(prepared);
+  auto composition = gneiss::test_support::compose(prepared, app->registry());
   check(bool(composition));
   auto created = gneiss::test_support::scene_fixture::instantiate_scene(**world, prepared, assets);
   check(created && created->node_count == 3 && created->objects.size() == 3);
