@@ -71,6 +71,7 @@
 
 ## 架构与原理
 
+- [Core/Base 基础对象与实现设计](design/core-base-design.md)
 - [Meta 核心对象与实现设计](design/meta-core-design.md)
 - [序列化核心对象与实现设计](design/serialization-core-design.md)
 
