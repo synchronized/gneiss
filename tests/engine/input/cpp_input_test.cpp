@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "../../support/async_input.hpp"
+#include "../../support/engine_registry.hpp"
 #include "../../support/value_result.hpp"
 #include <gneiss/engine/core/tasks/scheduler.hpp>
 #include <gneiss/engine/function/application/application.hpp>
@@ -24,7 +25,10 @@ int main() {
   gneiss::input::action_id action;
   gneiss::input::action_state state{};
   gneiss::input::event event{};
-  if (gneiss::test_support::assign_value(gneiss::app::application::create(config), app).failed() ||
+  if (gneiss::test_support::assign_value(
+          gneiss::app::application::create(config, gneiss::test_support::make_engine_registry()),
+          app)
+          .failed() ||
       action.value != 0 || app->input().get_action_state(action, state) != error::invalid_handle ||
       app->input().poll(event) != error::not_ready || app->input().keyboard().modifiers != 0 ||
       app->input().pointer().buttons != 0 ||
@@ -38,7 +42,9 @@ int main() {
       gneiss::test_support::load_input_for_test(
           *app, scheduler, "asset://input/missing.input-map.json") != error::not_found ||
       app->input().get_action_state(original, state).failed() ||
-      gneiss::test_support::assign_value(gneiss::app::application::create(config), other)
+      gneiss::test_support::assign_value(
+          gneiss::app::application::create(config, gneiss::test_support::make_engine_registry()),
+          other)
           .failed() ||
       gneiss::test_support::load_input_for_test(*other, scheduler, uri).failed() ||
       other->input().get_action_state(original, state) != error::invalid_handle) {

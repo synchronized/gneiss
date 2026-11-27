@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #include "../support/async_prefab_edit.hpp"
+#include "../support/engine_registry.hpp"
 #include "../support/scene_query.hpp"
 #include "../support/value_result.hpp"
 #include "documents/commands/editor_prefab_edit.hpp"
@@ -69,10 +70,11 @@ void run_refresh(gneiss::tasks::execution_mode mode) {
   const auto path = files.root.string();
   desc.asset_root = path;
   desc.executor = &scheduler;
-  check(gneiss::error{gneiss::test_support::assign_value(gneiss::app::application::create(desc),
-                                                         app)} == gneiss::error::success);
+  check(gneiss::error{gneiss::test_support::assign_value(
+            gneiss::app::application::create(desc, gneiss::test_support::make_engine_registry()),
+            app)} == gneiss::error::success);
 
-  auto created_world = gneiss::create_native();
+  auto created_world = gneiss::create_native(app->registry());
   check(bool(created_world));
   auto world_owner = std::move(*created_world);
   auto* world = world_owner.get();
@@ -251,10 +253,11 @@ void run(gneiss::tasks::execution_mode mode) {
   const auto root = files.root.string();
   desc.asset_root = root;
   desc.executor = &scheduler;
-  check(gneiss::error{gneiss::test_support::assign_value(gneiss::app::application::create(desc),
-                                                         app)} == gneiss::error::success);
+  check(gneiss::error{gneiss::test_support::assign_value(
+            gneiss::app::application::create(desc, gneiss::test_support::make_engine_registry()),
+            app)} == gneiss::error::success);
 
-  auto created_world = gneiss::create_native();
+  auto created_world = gneiss::create_native(app->registry());
   check(bool(created_world));
   auto world_owner = std::move(*created_world);
   auto* world = world_owner.get();
@@ -462,9 +465,11 @@ void run_mixed_subtree() {
   const auto path = files.root.string();
   config.asset_root = path;
   config.executor = &scheduler;
-  check(gneiss::test_support::assign_value(app::application::create(config), app).ok());
+  check(gneiss::test_support::assign_value(
+            app::application::create(config, gneiss::test_support::make_engine_registry()), app)
+            .ok());
 
-  auto created_world = gneiss::create_native();
+  auto created_world = gneiss::create_native(app->registry());
   check(bool(created_world));
   auto world_owner = std::move(*created_world);
   auto* world = world_owner.get();

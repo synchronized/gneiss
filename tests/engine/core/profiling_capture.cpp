@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
+#include "../../support/engine_registry.hpp"
 #include "../../support/value_result.hpp"
 #include <gneiss/engine/core/base/error.hpp>
 #include <gneiss/engine/core/tasks/scheduler.hpp>
@@ -58,7 +59,10 @@ int main(int argc, char** argv) try {
   context state;
   gneiss::app::configuration description;
   std::shared_ptr<gneiss::app::application> application;
-  if (gneiss::test_support::assign_value(gneiss::app::application::create(description), application)
+  if (gneiss::test_support::assign_value(
+          gneiss::app::application::create(description,
+                                           gneiss::test_support::make_engine_registry()),
+          application)
           .failed()) {
     return 3;
   }

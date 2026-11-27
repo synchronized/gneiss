@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #include "../support/async_document.hpp"
+#include "../support/engine_registry.hpp"
 #include "../support/scene_query.hpp"
 #include "../support/value_result.hpp"
 #include "documents/commands/editor_asset_edit.hpp"
@@ -58,10 +59,11 @@ void run(gneiss::tasks::execution_mode mode) {
   const auto root = files.root.string();
   desc.asset_root = root;
   desc.executor = &scheduler;
-  check(gneiss::error{gneiss::test_support::assign_value(gneiss::app::application::create(desc),
-                                                         app)} == gneiss::error::success);
+  check(gneiss::error{gneiss::test_support::assign_value(
+            gneiss::app::application::create(desc, gneiss::test_support::make_engine_registry()),
+            app)} == gneiss::error::success);
 
-  auto created_world = gneiss::create_native();
+  auto created_world = gneiss::create_native(app->registry());
   check(bool(created_world));
   auto world_owner = std::move(*created_world);
   auto* world = world_owner.get();
@@ -281,7 +283,9 @@ void prefab_edits(gneiss::tasks::execution_mode mode) {
   const auto root_path = files.root.string();
   config.asset_root = root_path;
   config.executor = &scheduler;
-  check(gneiss::test_support::assign_value(app::application::create(config), app).ok());
+  check(gneiss::test_support::assign_value(
+            app::application::create(config, gneiss::test_support::make_engine_registry()), app)
+            .ok());
 
   const auto uuid = [](unsigned n) {
     e::guid::byte_array bytes{};
@@ -289,7 +293,8 @@ void prefab_edits(gneiss::tasks::execution_mode mode) {
     return e::guid{bytes};
   };
   const auto write = [&](const char* name, const auto& value) {
-    auto encoded = gneiss::asset_file::serialize_bytes(value);
+    auto encoded = gneiss::asset_file::serialize_bytes(
+        e::serialization::write_context{app->registry()}, value);
     check(bool(encoded));
     std::ofstream file(files.root / name, std::ios::binary);
     file.write(reinterpret_cast<const char*>(encoded->data()),
@@ -320,7 +325,7 @@ void prefab_edits(gneiss::tasks::execution_mode mode) {
   author.name = "second";
   scene.objects.push_back(author);
   write("prefab-scene.json", scene);
-  auto created_world = gneiss::create_native();
+  auto created_world = gneiss::create_native(app->registry());
   check(bool(created_world));
   auto world_owner = std::move(*created_world);
   auto* world = world_owner.get();
@@ -361,6 +366,7 @@ void prefab_edits(gneiss::tasks::execution_mode mode) {
     auto bytes = document.serialize();
     check(bytes.has_value());
     auto current = e::asset_file::deserialize<e::scene_description>(
+        e::serialization::read_context{app->registry()},
         std::as_bytes(std::span{bytes->data(), bytes->size()}));
     check(current.has_value());
     return *current;
@@ -408,8 +414,7 @@ void prefab_edits(gneiss::tasks::execution_mode mode) {
   captured =
       std::make_shared<gneiss::editor::scene_subtree_snapshot>(std::move(*captured_document));
   const auto captured_author = captured->description()->objects.front();
-  auto source_snapshot =
-      captured->resources.at(uuid(5)).prefab_source(gneiss::meta::default_registry());
+  auto source_snapshot = captured->resources.at(uuid(5)).prefab_source(app->registry());
   check(source_snapshot.has_value());
   const auto captured_source = *source_snapshot;
   check(captured_source->objects[1].components.get<e::mesh_component_description>()->material_uri ==
@@ -431,7 +436,7 @@ void prefab_edits(gneiss::tasks::execution_mode mode) {
   auto reloaded = reloading->take();
   check(bool(reloaded) && (*reloaded)->snapshot() != captured_source);
   check(frozen_source.source_asset == *reloaded);
-  auto frozen = editor::freeze_prefab_snapshot(gneiss::meta::default_registry(), frozen_source,
+  auto frozen = editor::freeze_prefab_snapshot(app->registry(), frozen_source,
                                                document.current_version().content().assets);
   check(frozen.has_value());
   check(frozen->resources.at(uuid(5)).prefab_content ==
@@ -455,9 +460,12 @@ void prefab_edits(gneiss::tasks::execution_mode mode) {
   // 文件保存后通过实际异步场景加载链重建；两实例的差异必须保留。
   write("saved.json", capture());
   std::shared_ptr<app::application> reopened_app;
-  check(gneiss::test_support::assign_value(app::application::create(config), reopened_app).ok());
+  check(gneiss::test_support::assign_value(
+            app::application::create(config, gneiss::test_support::make_engine_registry()),
+            reopened_app)
+            .ok());
 
-  auto reopened_world = gneiss::create_native();
+  auto reopened_world = gneiss::create_native(reopened_app->registry());
   check(bool(reopened_world));
   editor::scene_edit_session reopened;
   check(test_support::open_document(reopened, *reopened_app, reopened_world->get(),

@@ -380,8 +380,8 @@ Meta 内部递归与 codec 回调仍保留显式上下文；注册表机制测�
 应用保活表至关闭，首次 step/run 装配的资产管理器及在途加载任务使用这张表。调用者可在 create 成功后释放自己的句柄。
 
 旧宿主入口 `gneiss::initialize_meta(callback)` 返回 `result<meta::registry_ref>`。它先登记内置类型和资源，
-再同步执行无参项目回调并冻结默认表。Runtime 和 Editor 将成功返回的句柄传入应用；
-`application::create(config)` 仍为使用旧启动方式的调用方取得同一张表。
+再同步执行无参项目回调并冻结默认表。Runtime 和 Editor 启动时各自通过
+`create_engine_registry(protocol::register_types)` 发布本地表，并将句柄交给 Application 和 IPC 会话。
 初始化期间不得并行修改或手动冻结默认表，callback 不得重入初始化函数。
 
 首次注册返回预期错误会保留失败结果，表不冻结；后续无参调用返回原错误。

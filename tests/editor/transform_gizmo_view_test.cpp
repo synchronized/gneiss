@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
+#include "../support/engine_registry.hpp"
 #include "../support/value_result.hpp"
 #include "ui/viewport/transform_gizmo_view.hpp"
 #include <gneiss/engine/core/base/error.hpp>
@@ -27,9 +28,13 @@ int main() try {
   entity_id first;
   entity_id second;
   gneiss::app::configuration desc;
-  if (gneiss::error{gneiss::test_support::assign_value(gneiss::app::application::create(desc), app)}
+  if (gneiss::error{
+          gneiss::test_support::assign_value(
+              gneiss::app::application::create(desc, gneiss::test_support::make_engine_registry()),
+              app)}
           .failed() ||
-      gneiss::test_support::assign_value(gneiss::create_native(), world_owner).failed() ||
+      gneiss::test_support::assign_value(gneiss::create_native(app->registry()), world_owner)
+          .failed() ||
       (world_handle = world_owner.get()) == nullptr ||
       session.create_empty(*app, world_handle).failed() ||
       session.create_node("First", {}, first).failed() ||

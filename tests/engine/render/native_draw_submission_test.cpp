@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
+#include "../../support/engine_registry.hpp"
 #include "../../support/value_result.hpp"
 #include <gneiss/engine/function/application/application.hpp>
 #include <gneiss/engine/function/asset/asset_manager.hpp>
@@ -90,7 +91,10 @@ int main() {
   draw_context context;
   std::shared_ptr<gneiss::app::application> app;
   gneiss::app::configuration config;
-  if (gneiss::test_support::assign_value(gneiss::app::application::create(config), app).failed()) {
+  if (gneiss::test_support::assign_value(
+          gneiss::app::application::create(config, gneiss::test_support::make_engine_registry()),
+          app)
+          .failed()) {
     return 1;
   }
   app->add_system(gneiss::app::stage::update, "draw.update",

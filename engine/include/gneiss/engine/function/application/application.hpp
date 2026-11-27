@@ -92,10 +92,7 @@ public:
     register_stop_system(std::move(name), app::detail::make_stop_system(std::move(function)));
   }
   /** 创建应用配置与调度所有者；首次 step/run 初始化服务，失败进入统一停止。
-   * 创建、运行及最后释放均限所属线程，不创建对外句柄。 */
-  [[nodiscard]] static GNEISS_ENGINE_API gneiss::result<std::shared_ptr<application>>
-  create(const configuration& config);
-  /** 保活宿主发布的表供本应用及其异步资产请求使用；空或未发布时返回 invalid_argument。 */
+   * 创建、运行及最后释放均限所属线程。应用保活宿主发布的表，空或未发布时返回 invalid_argument。 */
   [[nodiscard]] static GNEISS_ENGINE_API result<std::shared_ptr<application>>
   create(const configuration& config, meta::registry_ref registry);
   GNEISS_ENGINE_API ~application() noexcept;

@@ -3,6 +3,7 @@
 
 #include "../../../examples/support/scope_exit.hpp"
 #include "../../support/async_application.hpp"
+#include "../../support/engine_registry.hpp"
 #include "../../support/render_scene.hpp"
 #include "../../support/value_result.hpp"
 #include <gneiss/engine/core/base/error.hpp>
@@ -181,13 +182,14 @@ int main(int argc, char** argv) try {
   desc.executor = &scheduler;
   desc.window.title = title;
   desc.window.high_dpi = false;
-  if (gneiss::test_support::assign_value(app::application::create(desc), app) !=
+  if (gneiss::test_support::assign_value(
+          app::application::create(desc, gneiss::test_support::make_engine_registry()), app) !=
       gneiss::error::success) {
     return 1;
   }
   app->add_system(gneiss::app::stage::update, "benchmark.update",
                   [&](const auto&) { return native_update(*app, state); });
-  auto world = create_native();
+  auto world = create_native(app->registry());
   if (!world)
     return 1;
   state.world = world->get();

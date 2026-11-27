@@ -8,12 +8,12 @@
 #include <gneiss/engine/core/base/utf8.hpp>
 #include <gneiss/engine/core/diagnostics/profiling.hpp>
 #include <gneiss/engine/core/logging/logger.hpp>
+#include <gneiss/engine/core/meta/registry.hpp>
 #include <gneiss/engine/function/application/application.hpp>
 #include <gneiss/engine/function/asset/asset_manager.hpp>
 #include <gneiss/engine/function/diagnostics/loop_timing.hpp>
 #include <gneiss/engine/function/files/service.hpp>
 #include <gneiss/engine/function/input/service.hpp>
-#include <gneiss/engine/function/meta_registration.hpp>
 #include <gneiss/engine/function/render/frame_result.hpp>
 #include <gneiss/engine/function/render/service.hpp>
 #include <optional>
@@ -392,15 +392,6 @@ private:
   std::unique_ptr<gneiss::loop_timing> timing_;
 };
 } // namespace
-
-gneiss::result<std::shared_ptr<application>> application::create(const configuration& config) {
-  if (!has_valid_window_size(config))
-    return error::invalid_argument;
-  auto registry = initialize_meta();
-  if (!registry)
-    return registry.error();
-  return create(config, *registry);
-}
 
 gneiss::result<std::shared_ptr<application>> application::create(const configuration& config,
                                                                  meta::registry_ref registry) {

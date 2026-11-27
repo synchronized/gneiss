@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
+#include "../support/engine_registry.hpp"
 #include "../support/value_result.hpp"
 #include "assets/author_asset_service.hpp"
 #include <gneiss/engine/core/base/error.hpp>
@@ -162,8 +163,12 @@ void run(std::size_t workers,
   const auto root_text = files.root.generic_string();
   config.asset_root = root_text;
   std::shared_ptr<gneiss::app::application> app;
-  require(gneiss::test_support::assign_value(gneiss::app::application::create(config), app).ok(),
-          "测试文件宿主创建失败");
+  require(
+      gneiss::test_support::assign_value(
+          gneiss::app::application::create(config, gneiss::test_support::make_engine_registry()),
+          app)
+          .ok(),
+      "测试文件宿主创建失败");
   require(app->step().ok(), "测试文件宿主启动失败");
   auto io = app->async_files();
   author_asset_service service(scheduler);

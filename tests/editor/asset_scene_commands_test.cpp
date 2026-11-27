@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "../support/document_prefab.hpp"
+#include "../support/engine_registry.hpp"
 #include "../support/scene_query.hpp"
 #include "../support/value_result.hpp"
 #include "documents/commands/editor_asset_edit.hpp"
@@ -39,9 +40,13 @@ int main() try {
   auto& history = editing.history();
   editor_camera camera;
   editor_scene_loader loader;
-  if (gneiss::error{gneiss::test_support::assign_value(gneiss::app::application::create(desc), app)}
+  if (gneiss::error{
+          gneiss::test_support::assign_value(
+              gneiss::app::application::create(desc, gneiss::test_support::make_engine_registry()),
+              app)}
           .failed() ||
-      gneiss::test_support::assign_value(gneiss::create_native(), world_owner).failed() ||
+      gneiss::test_support::assign_value(gneiss::create_native(app->registry()), world_owner)
+          .failed() ||
       (world = world_owner.get()) == nullptr || camera.initialize().failed() || !app->step() ||
       loader.request(*app, editing, "asset://scenes/triangle.scene.json").failed()) {
     return 1;

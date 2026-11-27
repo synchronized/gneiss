@@ -3,6 +3,7 @@
 
 #include "../support/async_document.hpp"
 #include "../support/async_editor_save.hpp"
+#include "../support/engine_registry.hpp"
 #include "../support/scene_query.hpp"
 #include "../support/value_result.hpp"
 #include "documents/commands/runtime_author_apply.hpp"
@@ -31,8 +32,9 @@ namespace {
   gneiss::app::configuration desc;
   desc.executor = &gneiss::test_support::application_tasks();
   desc.asset_root = root;
-  return gneiss::error{
-      gneiss::test_support::assign_value(gneiss::app::application::create(desc), output)};
+  return gneiss::error{gneiss::test_support::assign_value(
+      gneiss::app::application::create(desc, gneiss::test_support::make_engine_registry()),
+      output)};
 }
 
 } // namespace
@@ -53,7 +55,9 @@ int main() try {
   gneiss::world* author_world = nullptr;
   gneiss::editor::scene_edit_session author_session;
   if (create_application(project.asset_root, author_application) != gneiss::error::success ||
-      gneiss::test_support::assign_value(gneiss::create_native(), author_world_owner).failed() ||
+      gneiss::test_support::assign_value(gneiss::create_native(author_application->registry()),
+                                         author_world_owner)
+          .failed() ||
       (author_world = author_world_owner.get()) == nullptr ||
       gneiss::test_support::open_document(author_session, *author_application, author_world,
                                           project.startup_scene) != gneiss::error::success) {
@@ -122,7 +126,9 @@ int main() try {
   gneiss::world* runtime_world = nullptr;
   gneiss::editor::scene_edit_session runtime_session;
   if (create_application(project.asset_root, runtime_application) != gneiss::error::success ||
-      gneiss::test_support::assign_value(gneiss::create_native(), runtime_world_owner).failed() ||
+      gneiss::test_support::assign_value(gneiss::create_native(runtime_application->registry()),
+                                         runtime_world_owner)
+          .failed() ||
       (runtime_world = runtime_world_owner.get()) == nullptr ||
       gneiss::test_support::open_document(runtime_session, *runtime_application, runtime_world,
                                           project.startup_scene) != gneiss::error::success) {

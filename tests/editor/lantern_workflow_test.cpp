@@ -4,6 +4,7 @@
 #include "../support/async_editor_save.hpp"
 #include "../support/async_mesh_edit.hpp"
 #include "../support/async_prefab_edit.hpp"
+#include "../support/engine_registry.hpp"
 #include "../support/scene_query.hpp"
 #include "../support/value_result.hpp"
 #include "assets/asset_browser_model.hpp"
@@ -60,8 +61,9 @@ struct temporary_project final {
   gneiss::app::configuration desc;
   desc.executor = &gneiss::test_support::application_tasks();
   desc.asset_root = root;
-  return gneiss::error{
-      gneiss::test_support::assign_value(gneiss::app::application::create(desc), output)};
+  return gneiss::error{gneiss::test_support::assign_value(
+      gneiss::app::application::create(desc, gneiss::test_support::make_engine_registry()),
+      output)};
 }
 
 [[nodiscard]] std::string read_text(const std::filesystem::path& path) {
@@ -147,7 +149,9 @@ int main() try { // NOLINT(bugprone-exception-escape): 测试入口统一返回�
   gneiss::world* world = nullptr;
   gneiss::editor::scene_edit_session session;
   if (create_application(project.asset_root, application) != gneiss::error::success ||
-      gneiss::test_support::assign_value(gneiss::create_native(), world_owner).failed() ||
+      gneiss::test_support::assign_value(gneiss::create_native(application->registry()),
+                                         world_owner)
+          .failed() ||
       (world = world_owner.get()) == nullptr ||
       gneiss::test_support::open_document(session, *application, world, project.startup_scene) !=
           gneiss::error::success) {

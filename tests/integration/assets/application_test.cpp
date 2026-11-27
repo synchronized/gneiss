@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
+#include "../../support/engine_registry.hpp"
 #include "../../support/value_result.hpp"
 #include <chrono>
 #include <cstdio>
@@ -13,9 +14,9 @@
 #include <gneiss/engine/function/asset/asset_manager.hpp>
 #include <gneiss/engine/function/input/service.hpp>
 #include <gneiss/engine/function/meta_registration.hpp>
-#include <gneiss/engine/function/scene/instantiation.hpp>
 #include <gneiss/engine/function/scene/component_registration.hpp>
 #include <gneiss/engine/function/scene/components.hpp>
+#include <gneiss/engine/function/scene/instantiation.hpp>
 #include <gneiss/engine/resource/environment.hpp>
 #include <gneiss/engine/resource/input/action_map.hpp>
 #include <gneiss/engine/resource/scene.hpp>
@@ -45,7 +46,8 @@ void close_pending_window(const char* assets) {
   config.window.title = "Gneiss Asset pending close test";
   unsigned updates = 0;
   std::shared_ptr<app::application> app;
-  check(gneiss::test_support::assign_value(app::application::create(config), app) ==
+  check(gneiss::test_support::assign_value(
+            app::application::create(config, gneiss::test_support::make_engine_registry()), app) ==
             gneiss::error::success,
         "window create");
 
@@ -280,7 +282,8 @@ void run(const char* assets, bool cooperative) {
 #endif
   std::shared_ptr<app::application> app;
   unsigned frames = 0;
-  check(gneiss::test_support::assign_value(app::application::create(config), app) ==
+  check(gneiss::test_support::assign_value(
+            app::application::create(config, gneiss::test_support::make_engine_registry()), app) ==
             gneiss::error::success,
         "create");
 
@@ -404,7 +407,8 @@ void run(const char* assets, bool cooperative) {
   check(!app->accepts_requests(), "shutdown rejects requests");
   // 资产管理器关闭只排空自身 scope，不能关闭借用的宿主调度器。
   app.reset();
-  check(gneiss::test_support::assign_value(app::application::create(config), app) ==
+  check(gneiss::test_support::assign_value(
+            app::application::create(config, gneiss::test_support::make_engine_registry()), app) ==
             gneiss::error::success,
         "recreate application");
 

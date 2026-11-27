@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
+#include "../../support/engine_registry.hpp"
 #include "../../support/logging.hpp"
 #include "../../support/value_result.hpp"
 #include <gneiss/engine/function/application/application.hpp>
@@ -39,7 +40,9 @@ int main() {
     state.changed.notify_all();
   }};
   std::shared_ptr<gneiss::app::application> application;
-  if (gneiss::test_support::assign_value(gneiss::app::application::create(config), application)
+  if (gneiss::test_support::assign_value(
+          gneiss::app::application::create(config, gneiss::test_support::make_engine_registry()),
+          application)
           .failed()) {
     return 1;
   }

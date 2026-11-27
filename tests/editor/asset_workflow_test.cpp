@@ -14,9 +14,7 @@
 #include <gneiss/engine/core/base/error.hpp>
 #include <gneiss/engine/core/base/rid.hpp>
 #include <gneiss/engine/function/application/application.hpp>
-#include <gneiss/engine/function/meta_registration.hpp>
 #include <gneiss/engine/function/scene/world.hpp>
-#include <gneiss/protocol/registration.hpp>
 
 #include <gneiss/engine/core/base/error.hpp>
 #include <gneiss/engine/core/math/transform.hpp>
@@ -61,8 +59,6 @@ bool wait_for(gneiss::host::runtime_process& process, Predicate predicate) {
 }
 
 int main() try {
-  if (gneiss::initialize_meta(gneiss::protocol::register_types).failed())
-    return 98;
   using namespace gneiss;
   using namespace gneiss::editor;
   temporary_project temporary{
@@ -99,9 +95,11 @@ int main() try {
   gneiss::world* world{};
   scene_edit_session session;
   entity_id node;
-  if (gneiss::error{gneiss::test_support::assign_value(gneiss::app::application::create(desc),
-                                                       app)} != gneiss::error::success ||
-      gneiss::test_support::assign_value(gneiss::create_native(), world_owner).failed() ||
+  if (gneiss::error{gneiss::test_support::assign_value(
+          gneiss::app::application::create(desc, protocol_registry()), app)} !=
+          gneiss::error::success ||
+      gneiss::test_support::assign_value(gneiss::create_native(app->registry()), world_owner)
+          .failed() ||
       (world = world_owner.get()) == nullptr ||
       gneiss::test_support::open_document(session, *app, world, project.startup_scene) !=
           gneiss::error::success ||
