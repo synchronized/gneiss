@@ -45,7 +45,8 @@ void run(scenario mode) {
       R"({"format":"gneiss.material","version":6,"parameters":{"metallic":0,"roughness":1,"color":[1,0,0,1]},"texture_uris":["","","","",""]})");
   const auto id = [](std::uint8_t value) { return e::guid::from_bytes({90, value}); };
   // 初始化元数据后生成与真实加载流程相同的来源文件。
-  check(e::initialize_meta().ok());
+  const auto registry = e::create_engine_registry();
+  check(registry.ok());
   e::prefab_description source;
   source.uuid = id(1);
   source.root_uuid = id(2);
@@ -56,7 +57,9 @@ void run(scenario mode) {
       "asset://mesh.json",
       mode == scenario::failure ? "asset://missing.json" : "asset://material.json"});
   source.objects.push_back(root);
-  write(files.path / "source.prefab.json", text(*gneiss::asset_file::serialize_bytes(source)));
+  write(files.path / "source.prefab.json",
+        text(*gneiss::asset_file::serialize_bytes(e::serialization::write_context{*registry},
+                                                  source)));
   e::scene_description scene;
   scene.uuid = id(3);
   e::game_object_description instance;
@@ -68,15 +71,16 @@ void run(scenario mode) {
       {root.uuid,
        e::mesh_component_description::type_guid,
        {},
-       root.components.identity(e::mesh_component_description::type_guid)});
+       root.components.identity(*registry, e::mesh_component_description::type_guid)});
   scene.objects.push_back(instance);
-  const auto json = text(*gneiss::asset_file::serialize_bytes(scene));
+  const auto json =
+      text(*gneiss::asset_file::serialize_bytes(e::serialization::write_context{*registry}, scene));
   write(files.path / "scene.json", json);
   author_scene editing;
-  check(editing.open(files.path, "asset://scene.json"));
-  auto changes = ed::prepare_restore_prefab_component(gneiss::meta::default_registry(), json,
-                                                      "scene.json", instance.uuid, root.uuid,
-                                                      e::mesh_component_description::type_guid);
+  check(editing.open(*registry, files.path, "asset://scene.json"));
+  auto changes =
+      ed::prepare_restore_prefab_component(*registry, json, "scene.json", instance.uuid, root.uuid,
+                                           e::mesh_component_description::type_guid);
   check(bool(changes));
   ed::editor_command_history history;
   ed::scene_document_edit operation;

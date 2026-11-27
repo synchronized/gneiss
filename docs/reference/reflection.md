@@ -661,8 +661,8 @@ read_only 与 setter 校验，不需要在每个派生类重复注册。
 
 ### 跨进程组件描述
 
-Meta 注册表仅属于当前进程。通过 IPC 接收场景组件描述的宿主，也必须在解码前完成
-`initialize_meta`；启动的 Runtime 子进程初始化不能替代 Editor 接收端初始化。
+Runtime 和 Editor 分别通过 `create_engine_registry(protocol::register_types)` 发布本端的表。
+IPC 会话用本端的表解码组件描述，两端都需要登记消息中使用的项目类型。
 独立运行的 IPC 集成测试同样需要遵循此启动约定。协议解码本身不隐式初始化或冻结注册表。
 
 ### GUID 的 JSON 表达

@@ -26,7 +26,10 @@ gneiss::tasks::scheduler scheduler({
     .mode = gneiss::tasks::execution_mode::cooperative});
 gneiss::app::configuration config;
 config.executor = &scheduler;
-auto created = gneiss::app::application::create(config);
+auto registry = gneiss::create_engine_registry();
+if (!registry)
+  return registry.error();
+auto created = gneiss::app::application::create(config, *registry);
 if (!created)
   return created.error();
 auto application = std::move(*created); // 必须先于 scheduler 关闭、销毁。

@@ -28,7 +28,7 @@ void write(const std::filesystem::path& path, std::string_view value) {
   check(bool(stream));
 }
 int main() try {
-  const auto registry = e::initialize_meta(register_movement_meta);
+  const auto registry = e::create_engine_registry(register_movement_meta);
   check(registry.ok());
   check(e::register_scene_component(operations()).ok());
   check(gneiss::editor::register_component_editor(movement_editor()).ok());
@@ -62,12 +62,12 @@ int main() try {
       {child.uuid,
        e::camera_description::type_guid,
        {},
-       child.components.identity(e::camera_description::type_guid)});
+       child.components.identity(*registry, e::camera_description::type_guid)});
   first.prefab->overrides.push_back(
       {.key = {.target = {.source_node_uuid = child.uuid,
                           .target_type_guid = movement_description::type_guid,
-                          .component_uuid =
-                              child.components.identity(movement_description::type_guid)},
+                          .component_uuid = child.components.identity(
+                              *registry, movement_description::type_guid)},
                .path = {e::property_id{3}, e::property_id{1}}},
        .operation = e::value{6.0F}});
   scene.objects.push_back(first);
@@ -80,15 +80,17 @@ int main() try {
   own.uuid = id(7);
   own.parent = {first.uuid, child.uuid};
   scene.objects.push_back(own);
-  const auto prefab_json = text(*gneiss::asset_file::serialize_bytes(source));
-  const auto scene_json = text(*gneiss::asset_file::serialize_bytes(scene));
+  const e::serialization::write_context writer{*registry};
+  const e::serialization::read_context reader{*registry};
+  const auto prefab_json = text(*gneiss::asset_file::serialize_bytes(writer, source));
+  const auto scene_json = text(*gneiss::asset_file::serialize_bytes(writer, scene));
   auto entries = ed::describe_prefab_overrides(*registry, *first.prefab, source);
   check(entries && entries->size() == 3);
   check((*entries)[0].label.find("acceleration") != std::string::npos);
-  const auto decode_changes = [](const auto& changes) {
+  const auto decode_changes = [&reader](const auto& changes) {
     const auto& json = *changes.front().replacement;
     return gneiss::asset_file::deserialize<e::scene_description>(
-        std::as_bytes(std::span{json.data(), json.size()}));
+        reader, std::as_bytes(std::span{json.data(), json.size()}));
   };
   auto restore_component =
       ed::prepare_restore_prefab_component(*registry, scene_json, "scenes/main.scene.json",
@@ -147,7 +149,7 @@ int main() try {
   check(changes.size() == 1 && *changes[0].baseline == scene_json);
   const auto& unpacked_json = *changes[0].replacement;
   auto unpacked = gneiss::asset_file::deserialize<e::scene_description>(
-      std::as_bytes(std::span{unpacked_json.data(), unpacked_json.size()}));
+      reader, std::as_bytes(std::span{unpacked_json.data(), unpacked_json.size()}));
   check(unpacked && unpacked->objects.size() == 4);
   auto find = [](auto& objects, e::guid uuid) -> auto& {
     auto found = std::ranges::find(objects, uuid, &e::game_object_description::uuid);
@@ -168,8 +170,9 @@ int main() try {
   check(
       ed::prepare_apply_prefab(*registry, scene_json, prefab_json, apply, plan, &diagnostic).ok());
   check(plan.changes.size() == 2 && plan.affected_instance_uuids.size() == 2);
-  auto applied = gneiss::asset_file::deserialize<e::prefab_description>(std::as_bytes(
-      std::span{plan.changes[0].replacement->data(), plan.changes[0].replacement->size()}));
+  auto applied = gneiss::asset_file::deserialize<e::prefab_description>(
+      reader, std::as_bytes(std::span{plan.changes[0].replacement->data(),
+                                      plan.changes[0].replacement->size()}));
   check(applied && applied->objects[0].components.get<movement_description>()->speed == 4);
   check(applied->objects[0].name == root.name && applied->objects[0].transform.translation.x == 0);
   check(!applied->objects[1].components.get<e::camera_description>() &&
@@ -179,7 +182,8 @@ int main() try {
   conflict.objects[1].prefab->component_overrides.push_back(
       {root.uuid, movement_description::type_guid,
        e::make_component_description(movement_description{}), e::guid::generate()});
-  check(ed::prepare_apply_prefab(*registry, text(*gneiss::asset_file::serialize_bytes(conflict)),
+  check(ed::prepare_apply_prefab(*registry,
+                                 text(*gneiss::asset_file::serialize_bytes(writer, conflict)),
                                  prefab_json, apply, plan, &diagnostic) == e::error::invalid_state);
   check(plan.changes.empty() && diagnostic.path.find(second.uuid.string()) != std::string::npos &&
         diagnostic.path.find(root.uuid.string()) != std::string::npos);
@@ -187,18 +191,19 @@ int main() try {
   conflict.objects[1].prefab->overrides.push_back(
       {.key = {.target = {.source_node_uuid = child.uuid,
                           .target_type_guid = e::camera_description::type_guid,
-                          .component_uuid =
-                              child.components.identity(e::camera_description::type_guid)},
+                          .component_uuid = child.components.identity(
+                              *registry, e::camera_description::type_guid)},
                .path = {e::property_id{1}, e::property_id{1}}},
        .operation = e::value{0.8F}});
-  check(ed::prepare_apply_prefab(*registry, text(*gneiss::asset_file::serialize_bytes(conflict)),
+  check(ed::prepare_apply_prefab(*registry,
+                                 text(*gneiss::asset_file::serialize_bytes(writer, conflict)),
                                  prefab_json, apply, plan, &diagnostic) == e::error::not_found);
   check(plan.changes.empty() && diagnostic.path.find(second.uuid.string()) != std::string::npos);
   auto missing = source;
   missing.objects.pop_back();
   check(ed::prepare_unpack_prefab(*registry, scene_json,
-                                  text(*gneiss::asset_file::serialize_bytes(missing)), unpack,
-                                  changes, &diagnostic)
+                                  text(*gneiss::asset_file::serialize_bytes(writer, missing)),
+                                  unpack, changes, &diagnostic)
             .failed() &&
         changes.empty());
   check(ed::prepare_unpack_prefab(*registry, scene_json, prefab_json, unpack, changes).ok());
@@ -212,7 +217,7 @@ int main() try {
   write(directory / "scenes/main.scene.json", scene_json);
   write(directory / "prefabs/source.prefab.json", prefab_json);
   author_scene editing;
-  check(editing.open(directory, "asset://scenes/main.scene.json"));
+  check(editing.open(*registry, directory, "asset://scenes/main.scene.json"));
   ed::scene_document_snapshot before, after;
   {
     auto captured = ed::capture_scene_document(*editing.application, editing.document);
@@ -260,7 +265,7 @@ int main() try {
   check(history.clear().ok());
   editing.document.close();
   editing.application.reset();
-  check(editing.open(directory, "asset://scenes/main.scene.json"));
+  check(editing.open(*registry, directory, "asset://scenes/main.scene.json"));
   auto loaded_root = editing.document.find_node(id(8));
   check(bool(loaded_root));
   check(editing.document.components(loaded_root->node)->get<movement_description>()->speed == 4);
@@ -271,7 +276,7 @@ int main() try {
   editing.application.reset();
   // 整个实例恢复复用场景快照，撤销保留覆盖，重做及保存恢复来源组件。
   write(directory / "scenes/main.scene.json", scene_json);
-  check(editing.open(directory, "asset://scenes/main.scene.json"));
+  check(editing.open(*registry, directory, "asset://scenes/main.scene.json"));
   {
     auto captured = ed::capture_scene_document(*editing.application, editing.document);
     check(bool(captured));
@@ -307,7 +312,7 @@ int main() try {
   check(history.clear().ok());
   editing.document.close();
   editing.application.reset();
-  check(editing.open(directory, "asset://scenes/main.scene.json"));
+  check(editing.open(*registry, directory, "asset://scenes/main.scene.json"));
   check(!root_movement());
   auto restored_child = editing.document.find_prefab_source(first.uuid, child.uuid);
   check(bool(restored_child));
@@ -319,7 +324,7 @@ int main() try {
   editing.application.reset();
   // Apply 独立保存来源；父场景仅变更内存，正常保存后重新加载两实例。
   write(directory / "scenes/main.scene.json", scene_json);
-  check(editing.open(directory, "asset://scenes/main.scene.json"));
+  check(editing.open(*registry, directory, "asset://scenes/main.scene.json"));
   check(editing.apply(successful_plan.changes, true));
   check(editing.document
             .capture_component_override(editing.document.find_prefab_root(first.uuid)->node,
@@ -331,7 +336,7 @@ int main() try {
   check(save_document(editing.document, directory).ok());
   editing.document.close();
   editing.application.reset();
-  check(editing.open(directory, "asset://scenes/main.scene.json"));
+  check(editing.open(*registry, directory, "asset://scenes/main.scene.json"));
   check(editing.document.components(editing.document.find_prefab_root(second.uuid)->node)
             ->get<movement_description>()
             ->speed == 4);

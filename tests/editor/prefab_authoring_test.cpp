@@ -236,7 +236,8 @@ int main() try {
   std::filesystem::create_directories(root / "prefabs");
   gneiss::test_support::author_scene editing;
   if (!write_text(root / "scenes" / "main.scene.json", scene_json) ||
-      !editing.open(root, "asset://scenes/main.scene.json") || !editing.apply(changes, true) ||
+      !editing.open(*registry, root, "asset://scenes/main.scene.json") ||
+      !editing.apply(changes, true) ||
       read_text(root / "scenes" / "main.scene.json") != scene_json ||
       read_text(root / "prefabs" / "lamp.prefab.json") != *changes[0].replacement ||
       !editing.counts(1U, 2U))
@@ -265,7 +266,7 @@ int main() try {
       !verify_apply_plan(apply_plan) ||
       !write_text(root / "scenes" / "main.scene.json", apply_scene_json) ||
       !write_text(root / "prefabs" / "lamp.prefab.json", apply_prefab_json) ||
-      !editing.open(root, "asset://scenes/main.scene.json") ||
+      !editing.open(*registry, root, "asset://scenes/main.scene.json") ||
       !editing.apply(apply_plan.changes, true) ||
       read_text(root / "scenes" / "main.scene.json") != apply_scene_json ||
       !editing.counts(0U, 4U)) {
@@ -322,7 +323,7 @@ int main() try {
       !verify_unpack_change(unpack_changes) ||
       !write_text(root / "scenes" / "main.scene.json", apply_scene_json) ||
       !write_text(root / "prefabs" / "lamp.prefab.json", apply_prefab_json) ||
-      !editing.open(root, "asset://scenes/main.scene.json") ||
+      !editing.open(*registry, root, "asset://scenes/main.scene.json") ||
       !editing.apply(unpack_changes, false) || !editing.counts(2U, 2U)) {
     return 11;
   }

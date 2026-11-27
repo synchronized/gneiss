@@ -3,11 +3,15 @@
 #include <cstdio>
 #include <gneiss/engine/core/base/error.hpp>
 #include <gneiss/engine/function/application/application.hpp>
+#include <gneiss/engine/function/meta_registration.hpp>
 #include <gneiss/engine/function/scene/game_object.hpp>
 #include <gneiss/engine/function/scene/world.hpp>
 int main() try {
   gneiss::install_fatal_handler();
-  auto created = gneiss::app::application::create({});
+  auto registry = gneiss::create_engine_registry();
+  if (!registry)
+    return 1;
+  auto created = gneiss::app::application::create({}, *registry);
   if (!created)
     return 1;
   gneiss::world_owner world;

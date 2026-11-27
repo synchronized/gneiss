@@ -60,7 +60,8 @@ struct temporary_project final {
 } // namespace
 
 int main() try { // NOLINT(bugprone-exception-escape): 测试入口统一返回失败码。
-  if (gneiss::initialize_meta().failed())
+  const auto registry = gneiss::create_engine_registry();
+  if (!registry)
     return 99;
   const auto suffix = std::chrono::steady_clock::now().time_since_epoch().count();
   const auto project_root = std::filesystem::temp_directory_path() /
@@ -72,7 +73,7 @@ int main() try { // NOLINT(bugprone-exception-escape): 测试入口统一返回�
   const auto lantern_prefab_file = asset_root / lantern_prefab_path;
 
   gneiss::test_support::author_scene editing;
-  if (!editing.open(asset_root, scene_uri) || !editing.counts(7U, 12U)) {
+  if (!editing.open(*registry, asset_root, scene_uri) || !editing.counts(7U, 12U)) {
     return 1;
   }
 
@@ -96,7 +97,7 @@ int main() try { // NOLINT(bugprone-exception-escape): 测试入口统一返回�
       .prefab_uri = lantern_prefab_uri,
       .instance_uuid = left_instance_uuid};
   gneiss::editor::apply_prefab_author_plan apply_plan;
-  if (gneiss::editor::prepare_apply_prefab(gneiss::meta::default_registry(), editing.content(),
+  if (gneiss::editor::prepare_apply_prefab(*registry, editing.content(),
                                            read_text(lantern_prefab_file), apply_request,
                                            apply_plan) != gneiss::error::success ||
       apply_plan.affected_instance_uuids.size() != 3U || !editing.apply(apply_plan.changes, true) ||
@@ -124,7 +125,7 @@ int main() try { // NOLINT(bugprone-exception-escape): 测试入口统一返回�
       .instance_uuid = center_instance_uuid,
       .node_mappings = mappings};
   std::vector<gneiss::editor::author_document_change> unpack_changes;
-  if (gneiss::editor::prepare_unpack_prefab(gneiss::meta::default_registry(), editing.content(),
+  if (gneiss::editor::prepare_unpack_prefab(*registry, editing.content(),
                                             read_text(lantern_prefab_file), unpack_request,
                                             unpack_changes) != gneiss::error::success ||
       !editing.apply(unpack_changes, false) || !editing.counts(10U, 9U)) {

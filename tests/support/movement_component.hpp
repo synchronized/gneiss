@@ -87,32 +87,36 @@ inline e::component_operations<movement_description> operations() {
       .properties = e::component_property_operations<movement_description>{}};
 }
 
-inline e::error register_movement_meta() {
-  auto status = e::meta::registration::enumeration<movement_mode>()
+template <class Registry> inline e::error register_movement_meta(Registry& registry) {
+  auto status = e::meta::registration::enumeration<movement_mode>(registry)
                     .value("Walk", movement_mode::walk)
                     .value("Run", movement_mode::run)
                     .commit();
   if (status.failed())
     return status;
-  status = e::meta::registration::type<movement_settings>()
-               .property<&movement_settings::acceleration>(e::property_id{1}, "acceleration")
-               .property<&movement_settings::maximum>(e::property_id{2}, "maximum")
+  status = e::meta::registration::type<movement_settings>(registry)
+               .template property<&movement_settings::acceleration>(e::property_id{1}, "acceleration")
+               .template property<&movement_settings::maximum>(e::property_id{2}, "maximum")
                .commit();
   if (status.failed())
     return status;
-  status = e::meta::registration::type<waypoint>()
-               .property<&waypoint::uuid>(e::property_id{1}, "uuid")
-               .property<&waypoint::distance>(e::property_id{2}, "distance")
+  status = e::meta::registration::type<waypoint>(registry)
+               .template property<&waypoint::uuid>(e::property_id{1}, "uuid")
+               .template property<&waypoint::distance>(e::property_id{2}, "distance")
                .commit();
   if (status.failed())
     return status;
-  return e::meta::registration::type<movement_description>()
-      .base<e::component_description_base>()
-      .property<&movement_description::speed>(e::property_id{1}, "speed")
-      .property<&movement_description::mode>(e::property_id{2}, "mode")
-      .property<&movement_description::settings>(e::property_id{3}, "settings")
-      .property<&movement_description::samples>(e::property_id{4}, "samples")
-      .property<&movement_description::waypoints>(e::property_id{5}, "waypoints")
+  return e::meta::registration::type<movement_description>(registry)
+      .template base<e::component_description_base>()
+      .template property<&movement_description::speed>(e::property_id{1}, "speed")
+      .template property<&movement_description::mode>(e::property_id{2}, "mode")
+      .template property<&movement_description::settings>(e::property_id{3}, "settings")
+      .template property<&movement_description::samples>(e::property_id{4}, "samples")
+      .template property<&movement_description::waypoints>(e::property_id{5}, "waypoints")
       .commit();
+}
+inline e::error register_movement_meta() {
+  auto registry = e::meta::default_registry();
+  return register_movement_meta(registry);
 }
 }

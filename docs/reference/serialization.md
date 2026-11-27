@@ -9,7 +9,8 @@
 
 `builtin_registration.hpp` 的 `serialization::register_builtin_types()` 注册基础值、数学类型
 及其持久化策略；显式注册表重载也可用。入口不冻结表，重复调用按普通重复注册报错。
-应用的 initialize_meta 统一调用它，再注册资源及用户类型，最后冻结。
+宿主调用 `create_engine_registry` 时，引擎先向 builder 登记内置序列化类型和资源类型，
+再调用宿主提供的项目注册回调，最后冻结并返回句柄。
 Meta 只提供通用注册器与扩展存储，不依赖这些持久化策略。
 
 ## 调用入口

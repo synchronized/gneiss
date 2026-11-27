@@ -6,7 +6,7 @@
 ## 原生入口与所有权
 
 仓内宿主使用 `engine/include/gneiss/engine/function/application/application.hpp` 的 `gneiss::app::application`，
-配置为 `app::configuration`。`application::create(config)` 返回
+配置为 `app::configuration`。`application::create(config, registry)` 返回
 `gneiss::result<std::shared_ptr<application>>`；成功值拥有配置与调度对象，配置错误立即返回。基础服务在首次 step/run 初始化，
 初始化失败通过停止路径清理，最终由 step/run 返回错误。
 调用方检查结果后移出拥有引用；不创建 Application RID 或注册表项。
