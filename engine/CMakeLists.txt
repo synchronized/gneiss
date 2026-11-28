@@ -2,6 +2,7 @@
 # Copyright (c) 2026 Gneiss contributors
 
 # 基础模块独立构建；Engine 仅装配运行领域及其直接依赖。
+add_subdirectory(base)
 add_subdirectory(src/core)
 add_subdirectory(src/resource)
 add_subdirectory(src/platform)

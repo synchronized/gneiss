@@ -37,6 +37,15 @@ file(WRITE "${fixture}/engine/src/function/asset/loaders/png_decoder.cpp" "#incl
 file(WRITE "${fixture}/engine/src/core/meta/probe.cpp" "#include <gneiss/reflection.h>\n")
 file(WRITE "${fixture}/engine/src/function/scene/probe.cpp" "#include <gneiss/render.h>\n")
 file(WRITE "${fixture}/runtime/probe.cpp" "#include <gneiss/application.h>\n")
+file(MAKE_DIRECTORY "${fixture}/engine/base/src")
+file(WRITE "${fixture}/engine/base/src/probe.cpp" "#include <gneiss/engine/function/scene/world.hpp>\n")
+execute_process(COMMAND "${CMAKE_COMMAND}" "-DGNEISS_SOURCE_DIR=${fixture}"
+  -P "${GNEISS_SOURCE_DIR}/cmake/testing/check_core_boundary.cmake"
+  RESULT_VARIABLE status OUTPUT_QUIET ERROR_QUIET)
+if(status EQUAL 0)
+  message(FATAL_ERROR "新目录中的 Base 实现不得依赖 World")
+endif()
+file(WRITE "${fixture}/engine/base/src/probe.cpp" "")
 foreach(content IN ITEMS "extern \"C\" int forbidden();" "#include <gneiss/application.hpp>" "#include <gneiss/engine/application.hpp>")
   file(WRITE "${fixture}/engine/src/core/probe.cpp" "${content}\n")
   execute_process(COMMAND "${CMAKE_COMMAND}" "-DGNEISS_SOURCE_DIR=${fixture}"

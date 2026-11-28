@@ -11,6 +11,7 @@
 | 目录 | 职责 |
 | --- | --- |
 | engine/include/gneiss/engine | 仓内 C++ 模块契约；不是已发布的对象 SDK |
+| engine/base | Base 的构建入口及私有实现，仓内头仍由 engine/include 提供 |
 | engine/src | 实现、私有结构和后端适配 |
 | runtime | 游戏宿主与运行进程入口 |
 | editor | 编辑器、项目选择界面、文档与 UI |
