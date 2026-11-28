@@ -98,6 +98,7 @@
 - [VER-054：0.54.0 新资产系统的首版范围](plans/VER-054-0.54.0-asset-foundation.md)
 - [PLAN-132：新资产系统重建与旧链路退出](plans/PLAN-132-asset-architecture-rebuild.md)
 - [PLAN-133：Meta 注册表的构建、发布与显式上下文](plans/PLAN-133-meta-registry-publication.md)
+- [PLAN-134：引擎模块目录迁移](plans/PLAN-134-engine-module-layout.md)
 - [资产系统架构设计 v0.5 草案](design/asset-architecture-v0.5.md)
 - [统一异步文件服务](plans/PLAN-051-async-file-service.md)
 - [网格与纹理异步加载](plans/PLAN-052-async-render-assets.md)
@@ -234,6 +235,7 @@
 
 - [ADR-133：新资产系统的所有权与替换策略](decisions/ADR-133-asset-system-replacement.md)
 - [ADR-134：由宿主构建并发布显式 Meta 注册表](decisions/ADR-134-meta-registry-publication.md)
+- [ADR-135：按所有者组织引擎模块](decisions/ADR-135-engine-module-layout.md)
 - [ADR-087：类型化渲染资源与服务生命周期](decisions/ADR-087-render-resource-model.md)
 
 - [ADR-084：统一回调式文件服务](decisions/ADR-084-async-file-service.md)

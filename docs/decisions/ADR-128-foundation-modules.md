@@ -7,6 +7,7 @@
 
 2026-11-19 接受；实施见 [PLAN-124](../plans/PLAN-124-foundation-modules.md)。
 扩展 ADR-121 的阶段方案，目标名 core 改为职责明确的 base，保留总体分层目录。
+物理目录约定已由 [ADR-135](ADR-135-engine-module-layout.md) 替代。
 
 ## 决策
 
