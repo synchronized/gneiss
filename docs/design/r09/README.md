@@ -7,6 +7,8 @@
 
 ## 原稿与阅读顺序
 
+仓库侧另有[引擎模块目录规划](engine-module-layout.md)，对照现有头文件、构建目标和资产草案，说明各模块的物理位置与迁移顺序。
+
 | 要回答的问题 | 原稿 | 阅读重点 |
 | --- | --- | --- |
 | 每一层负责什么，领域模块在哪里组合？ | [项目架构总览 v0.03](project-architecture-design-v0.03.md) | Base、Core、Meta、Serialization 的依赖方向。Async、Asset、World 等领域之间的箭头属于设计建议，实际构建依赖仍需逐项核对。 |
