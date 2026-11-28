@@ -71,6 +71,7 @@
 
 ## 架构与原理
 
+- [R09 核心重构设计导读：现状、目标与迁移差异](design/r09/README.md)
 - [Core/Base 基础对象与实现设计](design/core-base-design.md)
 - [Meta 核心对象与实现设计](design/meta-core-design.md)
 - [序列化核心对象与实现设计](design/serialization-core-design.md)
