@@ -6,11 +6,11 @@
 #include <gneiss/engine/core/meta/access_mode.hpp>
 #include <gneiss/engine/core/meta/export.hpp>
 
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/guid.hpp>
-#include <gneiss/engine/core/base/ref.hpp>
-#include <gneiss/engine/core/base/result.hpp>
-#include <gneiss/engine/core/base/type_id.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/guid.hpp>
+#include <gneiss/base/ref.hpp>
+#include <gneiss/base/result.hpp>
+#include <gneiss/base/type_id.hpp>
 #include <gneiss/engine/core/data/value.hpp>
 #include <gneiss/engine/core/meta/metadata.hpp>
 #include <gneiss/engine/core/meta/registry_fwd.hpp>

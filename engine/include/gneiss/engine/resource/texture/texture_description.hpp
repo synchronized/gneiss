@@ -4,7 +4,7 @@
 #pragma once
 #include <cstdint>
 #include <gneiss/engine/asset/types/texture_sampling.hpp>
-#include <gneiss/engine/core/base/guid.hpp>
+#include <gneiss/base/guid.hpp>
 #include <gneiss/engine/core/serialization/diagnostic.hpp>
 #include <gneiss/engine/resource/export.hpp>
 #include <string>

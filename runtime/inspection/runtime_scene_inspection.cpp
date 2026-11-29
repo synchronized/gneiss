@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "inspection/runtime_scene_inspection.hpp"
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/rid.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/rid.hpp>
 #include <gneiss/engine/function/scene/component_registration.hpp>
 #include <gneiss/engine/function/scene/scene_instance.hpp>
 #include <gneiss/engine/function/scene/world.hpp>

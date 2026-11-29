@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 #include <cstdlib>
 #include <exception>
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 #include <new>
 #ifdef _WIN32
 #include <io.h>

@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include <gneiss/engine/core/base/export.hpp>
+#include <gneiss/base/export.hpp>
 
 #include <functional>
 #include <optional>

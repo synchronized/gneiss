@@ -6,7 +6,7 @@
 #include <gneiss/engine/asset/loose_registry.hpp>
 
 #include <filesystem>
-#include <gneiss/engine/core/base/result.hpp>
+#include <gneiss/base/result.hpp>
 #include <map>
 #include <string>
 

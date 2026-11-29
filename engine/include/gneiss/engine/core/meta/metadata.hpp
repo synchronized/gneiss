@@ -2,9 +2,9 @@
 // Copyright (c) 2026 Gneiss contributors
 #pragma once
 
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/ref.hpp>
-#include <gneiss/engine/core/base/type_id.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/ref.hpp>
+#include <gneiss/base/type_id.hpp>
 
 #include <vector>
 

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include <gneiss/engine/platform/process/child_process.hpp>
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 
 namespace gneiss {
 

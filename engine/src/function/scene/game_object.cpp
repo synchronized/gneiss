@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "function/scene/world_state.hpp"
-#include <gneiss/engine/core/base/assert.hpp>
+#include <gneiss/base/assert.hpp>
 #include <gneiss/engine/function/scene/game_object.hpp>
 #include <gneiss/engine/function/scene/world.hpp>
 #include <string>

@@ -7,7 +7,7 @@
 #include <gneiss/engine/core/meta/cap/sequence.hpp>
 #include <gneiss/engine/core/meta/registry.hpp>
 #include <gneiss/engine/core/serialization/json.hpp>
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 #include <gneiss/engine/function/scene/component_registration.hpp>
 #include <gneiss/engine/resource/asset_file.hpp>
 #include <gneiss/engine/core/meta/resolve.hpp>

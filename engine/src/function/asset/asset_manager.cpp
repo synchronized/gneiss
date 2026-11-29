@@ -12,8 +12,8 @@
 #include "resource/mesh/detail/mesh_resource_access.hpp"
 #include "resource/scene/detail/scene_asset_access.hpp"
 #include "resource/texture/detail/texture_resource_access.hpp"
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/type_id.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/type_id.hpp>
 #include <gneiss/engine/core/meta/registration.hpp>
 #include <gneiss/engine/core/meta/registry.hpp>
 #include <gneiss/engine/core/tasks/scheduler.hpp>

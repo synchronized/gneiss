@@ -8,10 +8,10 @@
 #include "../../support/scene_application.hpp"
 #include "../../support/scene_instantiation.hpp"
 #include "../../support/value_result.hpp"
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/guid.hpp>
-#include <gneiss/engine/core/base/rid.hpp>
-#include <gneiss/engine/core/base/type_id.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/guid.hpp>
+#include <gneiss/base/rid.hpp>
+#include <gneiss/base/type_id.hpp>
 #include <gneiss/engine/function/asset/asset_manager.hpp>
 #include "function/asset/detail/asset_construction.hpp"
 #include <gneiss/engine/function/meta_registration.hpp>

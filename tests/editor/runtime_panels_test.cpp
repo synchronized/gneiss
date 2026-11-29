@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include <gneiss/engine/core/base/guid.hpp>
+#include <gneiss/base/guid.hpp>
 #include <gneiss/engine/core/serialization/builtin_registration.hpp>
 #include "ui/panels/runtime_panels.hpp"
 

@@ -6,9 +6,9 @@
 #include <algorithm>
 #include <charconv>
 #include <fcntl.h>
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 #include <limits>
-#include <gneiss/engine/core/base/path.hpp>
+#include <gneiss/base/path.hpp>
 #include <stdexcept>
 #include <sys/stat.h>
 #include <utility>

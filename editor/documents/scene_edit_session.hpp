@@ -8,9 +8,9 @@
 #include "documents/scene_document.hpp"
 #include "documents/scene_projection.hpp"
 #include <functional>
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/guid.hpp>
-#include <gneiss/engine/core/base/rid.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/guid.hpp>
+#include <gneiss/base/rid.hpp>
 #include <gneiss/engine/core/math/transform.hpp>
 #include <gneiss/engine/function/files/service.hpp>
 #include <gneiss/engine/function/scene/entity_id.hpp>

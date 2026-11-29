@@ -3,14 +3,14 @@
 
 #include "../support/value_result.hpp"
 #include "inspection/runtime_property_editor.hpp"
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/guid.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/guid.hpp>
 #include <gneiss/engine/core/meta/cap/object.hpp>
 #include <gneiss/engine/core/meta/resolve.hpp>
 #include <gneiss/engine/function/meta_registration.hpp>
 #include <gneiss/engine/function/scene/world.hpp>
 
-#include <gneiss/engine/core/base/rid.hpp>
+#include <gneiss/base/rid.hpp>
 
 #include <array>
 #include <cstdint>

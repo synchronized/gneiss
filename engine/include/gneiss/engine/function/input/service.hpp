@@ -4,7 +4,7 @@
 #ifndef GNEISS_INPUT_INPUT_SERVICE_HPP_
 #define GNEISS_INPUT_INPUT_SERVICE_HPP_
 
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 #include <gneiss/engine/function/input/action.hpp>
 #include <gneiss/engine/platform/window/input.hpp>
 

@@ -3,7 +3,7 @@
 #pragma once
 #include <gneiss/engine/export.hpp>
 #include <gneiss/engine/function/scene/entity_id.hpp>
-#include <gneiss/engine/core/base/result.hpp>
+#include <gneiss/base/result.hpp>
 namespace gneiss {
 class world;
 /** 设置默认渲染相机；限 World 所属线程，实体必须包含相机组件。 */

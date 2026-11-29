@@ -3,7 +3,7 @@
 add_library(gneiss_files service.cpp read_stream.cpp backends/memory.cpp ../../io/read_range.cpp)
 add_library(gneiss::files ALIAS gneiss_files)
 target_link_libraries(gneiss_files PUBLIC gneiss_base PRIVATE gneiss_libassert)
-target_include_directories(gneiss_files PRIVATE "${PROJECT_SOURCE_DIR}/engine/src")
+target_include_directories(gneiss_files PUBLIC "$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/engine/include>" PRIVATE "${PROJECT_SOURCE_DIR}/engine/src")
 target_compile_definitions(gneiss_files PRIVATE GNEISS_BUILDING_FILES
   PUBLIC $<$<NOT:$<BOOL:${BUILD_SHARED_LIBS}>>:GNEISS_FILES_STATIC_DEFINE>)
 set_target_properties(gneiss_files PROPERTIES EXPORT_NAME files POSITION_INDEPENDENT_CODE ON

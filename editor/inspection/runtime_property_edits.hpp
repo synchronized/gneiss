@@ -7,8 +7,8 @@
 #include "inspection/runtime_object_id.hpp"
 
 #include <gneiss/engine/core/data/value.hpp>
-#include <gneiss/engine/core/base/guid.hpp>
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/guid.hpp>
+#include <gneiss/base/error.hpp>
 
 #include <array>
 #include <chrono>

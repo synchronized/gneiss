@@ -4,9 +4,9 @@
 #include "documents/commands/author_property_edit.hpp"
 #include "documents/scene_document_edit.hpp"
 #include "documents/scene_edit_session.hpp"
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/guid.hpp>
-#include <gneiss/engine/core/base/rid.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/guid.hpp>
+#include <gneiss/base/rid.hpp>
 #include <gneiss/engine/function/asset/asset_batch_request.hpp>
 #include <gneiss/engine/function/asset/asset_batch_types.hpp>
 #include <gneiss/engine/function/asset/render_resource.hpp>

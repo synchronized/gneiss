@@ -3,7 +3,7 @@
 
 #pragma once
 #include <gneiss/engine/function/scene/entity_id.hpp>
-#include <gneiss/engine/core/base/guid.hpp>
+#include <gneiss/base/guid.hpp>
 #include <compare>
 #include <cstdint>
 #include <string>

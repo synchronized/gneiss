@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 #pragma once
 
-#include <gneiss/engine/core/base/type_id.hpp>
+#include <gneiss/base/type_id.hpp>
 
 #include <concepts>
 #include <type_traits>

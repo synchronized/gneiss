@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #include <chrono>
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 #include <gneiss/engine/core/tasks/scheduler.hpp>
 #include <new>
 #include <stdexcept>

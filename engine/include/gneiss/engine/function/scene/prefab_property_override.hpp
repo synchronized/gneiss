@@ -6,7 +6,7 @@
 
 #include <gneiss/engine/export.hpp>
 #include <gneiss/engine/core/meta/registry.hpp>
-#include <gneiss/engine/core/base/result.hpp>
+#include <gneiss/base/result.hpp>
 #include <gneiss/engine/resource/scene/prefab_description.hpp>
 #include <gneiss/engine/resource/scene/prefab_property_data.hpp>
 

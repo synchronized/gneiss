@@ -3,7 +3,7 @@
 
 #include "assets/runtime_asset_reloader.hpp"
 
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 
 #include <algorithm>
 #include <utility>

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #pragma once
-#include <gneiss/engine/core/base/result.hpp>
+#include <gneiss/base/result.hpp>
 #include <gneiss/engine/core/serialization/context.hpp>
 #include <gneiss/engine/export.hpp>
 #include <gneiss/engine/resource/asset_diagnostic.hpp>

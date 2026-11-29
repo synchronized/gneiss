@@ -5,7 +5,7 @@
 #define GNEISS_ASSET_PNG_DECODER_HPP_
 
 #include <gneiss/engine/export.hpp>
-#include <gneiss/engine/core/base/result.hpp>
+#include <gneiss/base/result.hpp>
 #include <gneiss/engine/resource/asset_diagnostic.hpp>
 
 #include <cstddef>

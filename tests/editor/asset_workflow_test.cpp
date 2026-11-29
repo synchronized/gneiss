@@ -11,12 +11,12 @@
 #include "project/package_archive.hpp"
 #include "project/project_workspace.hpp"
 #include "runtime/runtime_process.hpp"
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/rid.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/rid.hpp>
 #include <gneiss/engine/function/application/application.hpp>
 #include <gneiss/engine/function/scene/world.hpp>
 
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 #include <gneiss/engine/core/math/transform.hpp>
 
 #include <algorithm>

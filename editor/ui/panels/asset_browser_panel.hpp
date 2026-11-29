@@ -5,7 +5,7 @@
 
 #include "assets/asset_browser_model.hpp"
 
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 
 #include <array>
 #include <cstddef>

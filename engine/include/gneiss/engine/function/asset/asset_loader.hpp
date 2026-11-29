@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 #pragma once
 #include <functional>
-#include <gneiss/engine/core/base/type_id.hpp>
+#include <gneiss/base/type_id.hpp>
 #include <gneiss/engine/core/meta/registry_fwd.hpp>
 #include <gneiss/engine/core/serialization/diagnostic.hpp>
 #include <gneiss/engine/function/asset/asset_loading.hpp>

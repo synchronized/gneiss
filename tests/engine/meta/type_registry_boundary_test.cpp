@@ -3,7 +3,7 @@
 
 #include "../../support/throws.hpp"
 #include "../../support/value_result.hpp"
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 #include <gneiss/engine/core/meta/cap/object.hpp>
 #include <gneiss/engine/core/meta/value_ref.hpp>
 #include <gneiss/engine/core/meta/registration.hpp>

@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "documents/document_editing.hpp"
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/rid.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/rid.hpp>
 #include <gneiss/engine/function/scene/world.hpp>
 namespace gneiss::editor {
 bool document_editing::active() const noexcept {

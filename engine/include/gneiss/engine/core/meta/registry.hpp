@@ -4,7 +4,7 @@
 #pragma once
 #include <gneiss/engine/core/meta/export.hpp>
 
-#include <gneiss/engine/core/base/result.hpp>
+#include <gneiss/base/result.hpp>
 #include <gneiss/engine/core/meta/registry_fwd.hpp>
 #include <gneiss/engine/core/meta/type.hpp>
 

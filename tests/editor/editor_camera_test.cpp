@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "../support/value_result.hpp"
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 #include <gneiss/engine/function/meta_registration.hpp>
 #include <gneiss/engine/function/scene/camera_selection.hpp>
 #include <gneiss/engine/function/scene/components.hpp>
@@ -10,7 +10,7 @@
 #include "ui/viewport/editor_camera.hpp"
 
 #include <gneiss/engine/core/meta/type.hpp>
-#include <gneiss/engine/core/base/rid.hpp>
+#include <gneiss/base/rid.hpp>
 
 #include <cmath>
 

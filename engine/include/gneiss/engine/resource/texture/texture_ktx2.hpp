@@ -8,7 +8,7 @@
 #include <gneiss/engine/resource/texture/texture_data.hpp>
 
 #include <gneiss/engine/export.hpp>
-#include <gneiss/engine/core/base/result.hpp>
+#include <gneiss/base/result.hpp>
 #include <cstddef>
 #include <cstdint>
 #include <span>

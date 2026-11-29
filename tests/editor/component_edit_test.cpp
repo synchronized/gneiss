@@ -10,7 +10,7 @@
 #include "ui/panels/reflected_property_editor.hpp"
 #include <algorithm>
 #include <cstdio>
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 #include <gneiss/engine/core/meta/cap/enumeration.hpp>
 #include <gneiss/engine/core/meta/cap/object.hpp>
 #include <gneiss/engine/core/meta/cap/reference.hpp>

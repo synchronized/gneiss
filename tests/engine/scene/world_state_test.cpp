@@ -3,8 +3,8 @@
 
 #include "../../support/value_result.hpp"
 #include "function/scene/world_state.hpp"
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/rid.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/rid.hpp>
 
 #include <cstddef>
 

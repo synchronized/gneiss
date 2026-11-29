@@ -3,7 +3,7 @@
 
 #include "../support/protocol_registry.hpp"
 #include "runtime/ipc/editor_ipc_event.hpp"
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 #include <gneiss/protocol/domains.hpp>
 
 using namespace gneiss::host;

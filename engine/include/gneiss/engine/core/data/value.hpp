@@ -5,9 +5,9 @@
 #include <gneiss/engine/core/data/export.hpp>
 
 #include <gneiss/engine/core/math/types.hpp>
-#include <gneiss/engine/core/base/guid.hpp>
-#include <gneiss/engine/core/base/ref.hpp>
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/guid.hpp>
+#include <gneiss/base/ref.hpp>
+#include <gneiss/base/error.hpp>
 
 #include <algorithm>
 #include <array>

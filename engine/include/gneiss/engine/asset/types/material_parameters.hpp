@@ -3,7 +3,7 @@
 #pragma once
 #include <array>
 #include <gneiss/engine/asset/types/texture_sampling.hpp>
-#include <gneiss/engine/core/base/guid.hpp>
+#include <gneiss/base/guid.hpp>
 #include <gneiss/engine/core/math/types.hpp>
 #include <string_view>
 namespace gneiss {

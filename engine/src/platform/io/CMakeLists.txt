@@ -14,6 +14,7 @@ gneiss_target_compile_warnings(gneiss_io)
 gneiss_target_output_directories(gneiss_io)
 
 add_library(gneiss::io ALIAS gneiss_io)
+target_include_directories(gneiss_io PUBLIC "$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/engine/include>")
 target_compile_definitions(gneiss_io PRIVATE GNEISS_BUILDING_IO
   PUBLIC $<$<NOT:$<BOOL:${BUILD_SHARED_LIBS}>>:GNEISS_IO_STATIC_DEFINE>)
 set_target_properties(gneiss_io PROPERTIES EXPORT_NAME io POSITION_INDEPENDENT_CODE ON

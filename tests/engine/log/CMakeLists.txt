@@ -16,6 +16,7 @@ add_executable(
   "${PROJECT_SOURCE_DIR}/engine/src/core/logging/detail/async_queue.cpp"
 )
 target_include_directories(gneiss_log_queue_test PRIVATE "${PROJECT_SOURCE_DIR}/engine/src")
+target_include_directories(gneiss_log_queue_test PRIVATE "${PROJECT_SOURCE_DIR}/engine/include")
 target_link_libraries(gneiss_log_queue_test PRIVATE gneiss_base gneiss_libassert Threads::Threads)
 target_compile_features(gneiss_log_queue_test PRIVATE cxx_std_20)
 gneiss_target_compile_warnings(gneiss_log_queue_test)
@@ -52,6 +53,7 @@ add_executable(gneiss_logging_contract_test logging_service_test.cpp
   "${PROJECT_SOURCE_DIR}/engine/src/core/logging/default_service.cpp"
   "${PROJECT_SOURCE_DIR}/engine/src/core/logging/detail/async_queue.cpp")
 target_compile_definitions(gneiss_logging_contract_test PRIVATE GNEISS_LOGGING_STATIC_DEFINE)
+target_include_directories(gneiss_logging_contract_test PRIVATE "${PROJECT_SOURCE_DIR}/engine/include")
 target_link_libraries(gneiss_logging_contract_test PRIVATE gneiss_base gneiss_libassert Threads::Threads)
 gneiss_target_compile_warnings(gneiss_logging_contract_test)
 gneiss_target_output_directories(gneiss_logging_contract_test)

@@ -3,7 +3,7 @@
 include(spdlog)
 gneiss_resolve_spdlog()
 add_library(gneiss_logging_sinks STATIC sinks.cpp)
-target_include_directories(gneiss_logging_sinks PRIVATE "${PROJECT_SOURCE_DIR}/engine/include")
+target_include_directories(gneiss_logging_sinks PUBLIC "$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/engine/include>")
 target_link_libraries(gneiss_logging_sinks PRIVATE gneiss_spdlog)
 target_compile_features(gneiss_logging_sinks PRIVATE cxx_std_20)
 set_target_properties(gneiss_logging_sinks PROPERTIES POSITION_INDEPENDENT_CODE ON)
@@ -16,6 +16,7 @@ add_library(gneiss_logging service.cpp logger.cpp sink_connection.cpp default_se
   detail/async_queue.cpp)
 add_library(gneiss::logging ALIAS gneiss_logging)
 target_link_libraries(gneiss_logging PUBLIC gneiss_base PRIVATE gneiss_libassert Threads::Threads)
+target_include_directories(gneiss_logging PUBLIC "$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/engine/include>")
 target_compile_definitions(gneiss_logging PRIVATE GNEISS_BUILDING_LOGGING
   PUBLIC $<$<NOT:$<BOOL:${BUILD_SHARED_LIBS}>>:GNEISS_LOGGING_STATIC_DEFINE>)
 set_target_properties(gneiss_logging PROPERTIES EXPORT_NAME logging POSITION_INDEPENDENT_CODE ON

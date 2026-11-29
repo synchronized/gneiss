@@ -7,9 +7,9 @@
 #include "documents/document_editing.hpp"
 #include "documents/editor_scene_loader.hpp"
 #include <fstream>
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/guid.hpp>
-#include <gneiss/engine/core/base/rid.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/guid.hpp>
+#include <gneiss/base/rid.hpp>
 #include <gneiss/engine/core/serialization/json.hpp>
 #include <gneiss/engine/function/application/application.hpp>
 #include <gneiss/engine/resource/asset_file.hpp>

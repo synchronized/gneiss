@@ -6,13 +6,13 @@
 #include "runtime/runtime_process.hpp"
 #include "runtime/runtime_property_adapter.hpp"
 #include "runtime/runtime_scene_adapter.hpp"
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/guid.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/guid.hpp>
 #include <gneiss/engine/core/meta/cap/object.hpp>
 #include <gneiss/engine/core/meta/resolve.hpp>
 #include <gneiss/engine/resource/scene/scene_description.hpp>
 
-#include <gneiss/engine/core/base/rid.hpp>
+#include <gneiss/base/rid.hpp>
 
 #include <algorithm>
 #if defined(GNEISS_TEST_MATERIAL_BUILD)

@@ -7,13 +7,13 @@
 #include "assets/asset_background_worker.hpp"
 #include "assets/author_asset_service.hpp"
 #include "documents/scene_edit_session.hpp"
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/rid.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/rid.hpp>
 #include <gneiss/engine/core/tasks/scheduler.hpp>
 #include <gneiss/engine/function/application/application.hpp>
 #include <gneiss/engine/function/scene/world.hpp>
 
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 #include <gneiss/engine/core/math/transform.hpp>
 
 #include <algorithm>

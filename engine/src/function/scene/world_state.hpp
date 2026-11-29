@@ -6,8 +6,8 @@
 
 #include "core/rid_table.hpp"
 #include <atomic>
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/rid.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/rid.hpp>
 #include <gneiss/engine/function/scene/components.hpp>
 #include <limits>
 

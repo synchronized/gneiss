@@ -4,8 +4,8 @@
 #include "function/scene/detail/component_validation.hpp"
 #include <gneiss/engine/core/meta/view.hpp>
 #include <gneiss/engine/core/meta/cap/associative.hpp>
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/utf8.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/utf8.hpp>
 #include <gneiss/engine/core/meta/cap/object.hpp>
 #include <gneiss/engine/core/meta/cap/sequence.hpp>
 #include <gneiss/engine/core/meta/resolve.hpp>

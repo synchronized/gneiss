@@ -9,7 +9,7 @@
 #include "../../support/value_result.hpp"
 #include "function/asset/detail/asset_construction.hpp"
 #include "function/asset/resource_cache.hpp"
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 #include <gneiss/engine/core/serialization/json.hpp>
 #include <gneiss/engine/core/serialization/value.hpp>
 #include <gneiss/engine/core/tasks/scheduler.hpp>

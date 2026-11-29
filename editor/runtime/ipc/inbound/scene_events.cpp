@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "runtime/ipc/editor_ipc_event.hpp"
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 
 namespace gneiss::host {
 gneiss::error decode_runtime_scene_event(const meta::registry_ref& registry,

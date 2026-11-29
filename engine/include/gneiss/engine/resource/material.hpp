@@ -5,7 +5,7 @@
 #include <gneiss/engine/resource/export.hpp>
 
 #include <array>
-#include <gneiss/engine/core/base/rid.hpp>
+#include <gneiss/base/rid.hpp>
 #include <gneiss/engine/export.hpp>
 #include <gneiss/engine/resource/asset_object.hpp>
 #include <gneiss/engine/resource/asset_ref.hpp>

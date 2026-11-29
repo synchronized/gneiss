@@ -4,13 +4,13 @@
 #ifndef GNEISS_APPS_COMMON_IPC_DOMAINS_INSPECTION_IPC_INSPECTION_PROTOCOL_H_
 #define GNEISS_APPS_COMMON_IPC_DOMAINS_INSPECTION_IPC_INSPECTION_PROTOCOL_H_
 
-#include <gneiss/engine/core/base/guid.hpp>
+#include <gneiss/base/guid.hpp>
 #include <gneiss/engine/resource/scene/component_description.hpp>
 #include <gneiss/protocol/message.hpp>
 
 #include <gneiss/engine/core/math/camera.hpp>
 #include <gneiss/engine/core/math/transform.hpp>
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 
 #include <cstdint>
 #include <span>

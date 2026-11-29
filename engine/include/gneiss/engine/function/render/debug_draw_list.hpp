@@ -4,7 +4,7 @@
 #ifndef GNEISS_RENDER_DEBUG_DRAW_LIST_HPP_
 #define GNEISS_RENDER_DEBUG_DRAW_LIST_HPP_
 
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 #include <gneiss/engine/export.hpp>
 #include <gneiss/engine/function/render/draw_types.hpp>
 

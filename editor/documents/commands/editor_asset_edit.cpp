@@ -6,7 +6,7 @@
 #include "documents/prefab_edit.hpp"
 #include "documents/scene_document_edit.hpp"
 #include <algorithm>
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 #include <gneiss/engine/core/meta/instance.hpp>
 #include <gneiss/engine/core/meta/resolve_path.hpp>
 #include <gneiss/engine/core/serialization/json.hpp>

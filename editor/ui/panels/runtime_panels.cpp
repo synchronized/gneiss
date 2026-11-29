@@ -4,7 +4,7 @@
 #include <gneiss/engine/core/meta/value_ref.hpp>
 #include "ui/panels/runtime_panels.hpp"
 #include "ui/panels/reflected_property_editor.hpp"
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 #include <gneiss/engine/core/meta/cap/object.hpp>
 #include <gneiss/engine/core/meta/resolve.hpp>
 #include <gneiss/engine/core/serialization/json.hpp>

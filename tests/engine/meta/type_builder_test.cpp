@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 #include "../../support/value_result.hpp"
 #include <gneiss/engine/core/meta/view.hpp>
-#include <gneiss/engine/core/base/string_name.hpp>
+#include <gneiss/base/string_name.hpp>
 #include <gneiss/engine/core/meta/cap/enumeration.hpp>
 #include <gneiss/engine/core/meta/value_ref.hpp>
 #include <gneiss/engine/core/meta/cap/object.hpp>

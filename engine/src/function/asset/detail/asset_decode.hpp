@@ -4,7 +4,7 @@
 #pragma once
 #include <gneiss/engine/core/serialization/context.hpp>
 
-#include <gneiss/engine/core/base/result.hpp>
+#include <gneiss/base/result.hpp>
 #include <gneiss/engine/function/asset/asset_loading.hpp>
 #include <gneiss/engine/function/asset/render_resource.hpp>
 #include <gneiss/engine/resource/material/material_description.hpp>

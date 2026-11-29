@@ -6,7 +6,7 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
-#include <gneiss/engine/core/base/assert.hpp>
+#include <gneiss/base/assert.hpp>
 #include <gneiss/engine/core/logging/logger.hpp>
 #include <gneiss/engine/function/render/service.hpp>
 #include <limits>

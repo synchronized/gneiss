@@ -3,7 +3,7 @@
 #pragma once
 
 #include <cstddef>
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 #include <gneiss/engine/core/meta/access_mode.hpp>
 #include <gneiss/engine/core/meta/cap/binding.hpp>
 #include <gneiss/engine/core/meta/ops/ops_fwd.hpp>

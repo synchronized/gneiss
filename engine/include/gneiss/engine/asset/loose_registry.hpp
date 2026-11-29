@@ -2,9 +2,9 @@
 // Copyright (c) 2026 Gneiss contributors
 #pragma once
 
-#include <gneiss/engine/core/base/guid.hpp>
-#include <gneiss/engine/core/base/result.hpp>
-#include <gneiss/engine/core/base/sha256.hpp>
+#include <gneiss/base/guid.hpp>
+#include <gneiss/base/result.hpp>
+#include <gneiss/base/sha256.hpp>
 #include <gneiss/engine/export.hpp>
 #include <string>
 #include <string_view>

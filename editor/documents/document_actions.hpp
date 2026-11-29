@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #pragma once
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 
 namespace gneiss::editor {
 enum class document_action { none, new_scene, open_scene, close_project, exit_editor };

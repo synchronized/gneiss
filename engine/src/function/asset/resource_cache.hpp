@@ -5,11 +5,11 @@
 #define GNEISS_ASSET_RESOURCE_CACHE_HPP_
 
 #include "function/asset/detail/asset_entry.hpp"
-#include <gneiss/engine/core/base/result.hpp>
+#include <gneiss/base/result.hpp>
 #include <gneiss/engine/resource/asset_identity.hpp>
 #include <gneiss/engine/resource/asset_object.hpp>
 
-#include <gneiss/engine/core/base/type_id.hpp>
+#include <gneiss/base/type_id.hpp>
 #include <cstdint>
 #include <functional>
 #include <map>

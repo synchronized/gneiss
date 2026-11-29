@@ -26,7 +26,7 @@ set_tests_properties(gneiss.signal PROPERTIES LABELS "cpu;unit")
 set_tests_properties(gneiss.signal PROPERTIES TIMEOUT 15)
 
 add_executable(gneiss_profiling_disabled_test profiling_disabled_test.cpp)
-target_link_libraries(gneiss_profiling_disabled_test PRIVATE gneiss_base)
+target_include_directories(gneiss_profiling_disabled_test PRIVATE "${PROJECT_SOURCE_DIR}/engine/include")
 target_compile_features(gneiss_profiling_disabled_test PRIVATE cxx_std_20)
 gneiss_target_compile_warnings(gneiss_profiling_disabled_test)
 gneiss_target_output_directories(gneiss_profiling_disabled_test)

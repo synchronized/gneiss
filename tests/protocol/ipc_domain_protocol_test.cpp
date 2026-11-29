@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "../support/protocol_registry.hpp"
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 #include <gneiss/engine/resource/scene/game_object_description.hpp>
 #include <gneiss/protocol/ipc_inspection_protocol.hpp>
 #include <gneiss/protocol/ipc_log_protocol.hpp>

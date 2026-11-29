@@ -3,7 +3,7 @@
 #pragma once
 
 #include <array>
-#include <gneiss/engine/core/base/result.hpp>
+#include <gneiss/base/result.hpp>
 #include <concepts>
 #include <gneiss/engine/core/meta/cap/sequence/contract.hpp>
 #include <memory>

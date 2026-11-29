@@ -4,8 +4,8 @@
 
 #include <algorithm>
 #include <array>
-#include <gneiss/engine/core/base/guid.hpp>
-#include <gneiss/engine/core/base/result.hpp>
+#include <gneiss/base/guid.hpp>
+#include <gneiss/base/result.hpp>
 #include <gneiss/engine/core/math/types.hpp>
 #include <gneiss/engine/core/meta/cap/representation/contract.hpp>
 #include <memory>

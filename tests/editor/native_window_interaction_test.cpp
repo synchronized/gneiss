@@ -4,7 +4,7 @@
 #include "../support/engine_registry.hpp"
 #include "../support/value_result.hpp"
 #include "ui/imgui_adapter.hpp"
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 #include <gneiss/engine/function/render/service.hpp>
 #include <gneiss/engine/platform/window/service.hpp>
 #if defined(GNEISS_TEST_BACKGROUND_ASSETS)

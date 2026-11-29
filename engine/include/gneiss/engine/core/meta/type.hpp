@@ -5,8 +5,8 @@
 #include <gneiss/engine/core/meta/cap/binding.hpp>
 #include <gneiss/engine/core/meta/export.hpp>
 
-#include <gneiss/engine/core/base/result.hpp>
-#include <gneiss/engine/core/base/type_id.hpp>
+#include <gneiss/base/result.hpp>
+#include <gneiss/base/type_id.hpp>
 #include <gneiss/engine/core/meta/property.hpp>
 #include <gneiss/engine/core/meta/registry_fwd.hpp>
 

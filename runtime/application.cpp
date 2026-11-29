@@ -4,8 +4,8 @@
 #include "application.hpp"
 #include "session.hpp"
 #include <deque>
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/rid.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/rid.hpp>
 #include <gneiss/engine/core/logging/default_service.hpp>
 #include <gneiss/engine/core/tasks/scheduler.hpp>
 #include <gneiss/engine/function/scene/scene_instance.hpp>
@@ -13,7 +13,7 @@
 #include <gneiss/engine/resource/input/action_map.hpp>
 #include <gneiss/protocol/domains.hpp>
 
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 #include <gneiss/engine/function/application/application.hpp>
 #include <gneiss/engine/function/asset/asset_manager.hpp>
 #include <gneiss/engine/function/input/service.hpp>

@@ -3,7 +3,7 @@
 
 #include "../support/protocol_registry.hpp"
 #include "ipc/runtime_ipc_session.hpp"
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 
 #include <gneiss/protocol/ipc_control_protocol.hpp>
 #include <gneiss/protocol/ipc_inspection_protocol.hpp>

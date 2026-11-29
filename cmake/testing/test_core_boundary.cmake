@@ -822,6 +822,8 @@ ${diagnostic}")
 ${diagnostic}")
   endif()
 endfunction()
+check_current_boundary("engine/base/include/gneiss/base/current_probe.hpp"
+  "#include <gneiss/engine/function/scene/world.hpp>" "Core 不得依赖平台或上层实现")
 foreach(root IN ITEMS engine/include/gneiss/engine engine/src)
   foreach(header IN ITEMS gneiss/engine/core/serialization/policy.hpp core/serialization/policy.hpp)
     check_current_boundary("${root}/core/meta/current_probe.hpp"
@@ -830,13 +832,13 @@ foreach(root IN ITEMS engine/include/gneiss/engine engine/src)
   check_current_boundary("${root}/function/render/current_probe.hpp"
     "#include <gneiss/engine/function/scene/world.hpp>" "Render 不得反向包含")
   check_current_boundary("${root}/core/meta/current_probe.hpp"
-    "#include <gneiss/engine/core/base/guid.hpp>" "")
+    "#include <gneiss/base/guid.hpp>" "")
 endforeach()
 foreach(root IN ITEMS editor runtime tooling/src project/src protocol/src)
   check_current_boundary("${root}/current_probe.cpp"
     "auto r = gneiss::meta::default_registry();" "不能直接取得默认表")
   check_current_boundary("${root}/current_probe.cpp"
-    "#include <gneiss/engine/core/base/guid.hpp>" "")
+    "#include <gneiss/base/guid.hpp>" "")
 endforeach()
 check_current_boundary("engine/src/function/application/current_probe.cpp"
   "#include <gneiss/engine/function/asset/asset_manager.hpp>" "")

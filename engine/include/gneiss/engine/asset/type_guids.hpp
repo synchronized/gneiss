@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #pragma once
-#include <gneiss/engine/core/base/guid.hpp>
+#include <gneiss/base/guid.hpp>
 
 namespace gneiss::asset {
 inline constexpr guid material_type_guid = guid::literal("c8edeac7-022d-446f-972f-941b5d193b66");

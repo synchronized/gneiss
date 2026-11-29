@@ -3,11 +3,11 @@
 
 #include "../support/protocol_registry.hpp"
 #include "runtime/runtime_process.hpp"
-#include <gneiss/engine/core/base/guid.hpp>
+#include <gneiss/base/guid.hpp>
 #include <gneiss/engine/core/meta/cap/object.hpp>
 #include <gneiss/engine/core/meta/resolve.hpp>
 
-#include <gneiss/engine/core/base/rid.hpp>
+#include <gneiss/base/rid.hpp>
 
 #include <algorithm>
 #include <array>

@@ -3,9 +3,9 @@
 
 #pragma once
 #include <functional>
-#include <gneiss/engine/core/base/frame_time.hpp>
-#include <gneiss/engine/core/base/result.hpp>
-#include <gneiss/engine/core/base/rid.hpp>
+#include <gneiss/base/frame_time.hpp>
+#include <gneiss/base/result.hpp>
+#include <gneiss/base/rid.hpp>
 #include <gneiss/engine/core/events/signal.hpp>
 #include <gneiss/engine/core/meta/registry_fwd.hpp>
 #include <gneiss/engine/export.hpp>

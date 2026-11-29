@@ -4,8 +4,8 @@
 #define GNEISS_ENGINE_ASSET_MANAGER_HPP_
 
 #include <functional>
-#include <gneiss/engine/core/base/result.hpp>
-#include <gneiss/engine/core/base/type_id.hpp>
+#include <gneiss/base/result.hpp>
+#include <gneiss/base/type_id.hpp>
 #include <gneiss/engine/core/tasks/scheduler.hpp>
 #include <gneiss/engine/export.hpp>
 #include <gneiss/engine/function/asset/asset_batch_request.hpp>

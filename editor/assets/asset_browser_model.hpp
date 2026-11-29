@@ -4,7 +4,7 @@
 #pragma once
 
 #include <filesystem>
-#include <gneiss/engine/core/base/guid.hpp>
+#include <gneiss/base/guid.hpp>
 #include <string>
 #include <vector>
 

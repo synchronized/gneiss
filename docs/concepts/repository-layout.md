@@ -11,7 +11,7 @@
 | 目录 | 职责 |
 | --- | --- |
 | engine/include/gneiss/engine | 仓内 C++ 模块契约；不是已发布的对象 SDK |
-| engine/base | Base 的构建入口及私有实现，仓内头仍由 engine/include 提供 |
+| engine/base | Base 的构建入口、仓内头 include/gneiss/base 和私有实现 src |
 | engine/src | 实现、私有结构和后端适配 |
 | runtime | 游戏宿主与运行进程入口 |
 | editor | 编辑器、项目选择界面、文档与 UI |
@@ -29,7 +29,7 @@
 
 | 层 | 内容 | 构建所有者 |
 | --- | --- | --- |
-| core/base | GUID、字符串身份、类型 ID、引用、RID、UTF-8、路径校验、哈希 | gneiss_base |
+| base | GUID、字符串身份、类型 ID、引用、RID、UTF-8、路径校验、哈希 | gneiss_base |
 | core/math | 数学值、相机参数与变换算法 | gneiss_math |
 | core/data | value、值编辑操作、属性地址数据 | gneiss_data |
 | core/meta | 类型反射、注册表、能力与借用视图 | gneiss_meta |
@@ -48,7 +48,7 @@
 核心依赖方向为 Base → Math → Data → Meta → Serialization → JSON → Resource，箭头表示
 被下一模块依赖。Files 依赖 Base/IO，窗口依赖 Base 与私有 Granit 适配；平台不依赖运行世界。
 
-错误/result/assert 等通用入口仍位于 engine/include/gneiss/engine 根下，其基础实现归 Base。
+Base 消费者链接 `gneiss::base`，通过 `<gneiss/base/...>` 包含仓内接口。
 类型身份 traits 位于 core/traits；当前文件包含数学类型的身份适配，不属于纯 Base 契约。
 Data 的属性路径保留 meta 命名空间，但仅定义地址数据；反射解析与 variant traits 留在 Meta。
 资源编辑策略属于 Resource，实体 ID 与运行对象接口属于 Function/Scene。
@@ -56,7 +56,7 @@ Data 的属性路径保留 meta 命名空间，但仅定义地址数据；反射
 ## 所有权与部署
 
 共享构建中 Base 的身份表、Meta 默认注册表、Logging 默认服务各由一个动态库持有。
-错误、结果和断言契约归属 `core/base/error.hpp`、`result.hpp`、`assert.hpp`。
+错误、结果和断言契约归属 `gneiss/base/error.hpp`、`result.hpp`、`assert.hpp`。
 断言头是 libassert 的内部适配，使用方显式声明依赖，不由 Base 自动传播。
 `engine/export.hpp` 仅定义 Engine 的 `GNEISS_ENGINE_API`，Base 使用自己的 `GNEISS_BASE_API`；
 使用导出宏的头显式包含所属模块的导出头，不通过错误类型间接引入。
@@ -78,7 +78,7 @@ Prefab 覆盖、文档历史属于编辑领域，不能从运行 World 自动还
 具体运行语义见[场景参考](../reference/scene-instance.md)。
 
 Base 的运行类型身份由 `type_id.hpp` 提供，编译器类型名提取属于
-`core/base/detail/compiler_type_name.hpp`，身份表由 Base 实现唯一持有。
+`gneiss/base/detail/compiler_type_name.hpp`，身份表由 Base 实现唯一持有。
 编译器名称只用于相同工具链和 ABI 下的进程内去重，不是反射显示名称或持久化 GUID。
 
 Meta 的 `registry.hpp` 提供注册表创建、冻结和遍历；`resolve.hpp` 提供全部类型查询重载，

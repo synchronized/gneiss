@@ -7,7 +7,7 @@
 #include "documents/scene_edit_session.hpp"
 #include "documents/components/component_registration.hpp"
 #include "documents/scene_projection.hpp"
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 #include <gneiss/engine/core/meta/instance.hpp>
 #include <gneiss/engine/core/meta/registry.hpp>
 #include <gneiss/engine/core/serialization/json.hpp>

@@ -5,7 +5,7 @@
 #include <array>
 #include <cstdint>
 #include <gneiss/engine/asset/types/material_parameters.hpp>
-#include <gneiss/engine/core/base/guid.hpp>
+#include <gneiss/base/guid.hpp>
 #include <gneiss/engine/core/math/types.hpp>
 #include <gneiss/engine/resource/export.hpp>
 #include <gneiss/engine/resource/texture/texture_description.hpp>

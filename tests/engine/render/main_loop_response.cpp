@@ -4,7 +4,7 @@
 #include "../../../examples/support/scope_exit.hpp"
 #include "../../support/engine_registry.hpp"
 #include "../../support/value_result.hpp"
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 #include <gneiss/engine/core/tasks/scheduler.hpp>
 
 #include "../../support/async_application.hpp"

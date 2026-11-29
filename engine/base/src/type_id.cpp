@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 CAORS contributors
 // Copyright (c) 2026 Gneiss contributors
-#include <gneiss/engine/core/base/type_id.hpp>
+#include <gneiss/base/type_id.hpp>
 #include <exception>
 #include <map>
 #include <mutex>

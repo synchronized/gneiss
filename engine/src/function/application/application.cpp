@@ -2,10 +2,10 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include <atomic>
-#include <gneiss/engine/core/base/assert.hpp>
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/rid.hpp>
-#include <gneiss/engine/core/base/utf8.hpp>
+#include <gneiss/base/assert.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/rid.hpp>
+#include <gneiss/base/utf8.hpp>
 #include <gneiss/engine/core/diagnostics/profiling.hpp>
 #include <gneiss/engine/core/logging/logger.hpp>
 #include <gneiss/engine/core/meta/registry.hpp>

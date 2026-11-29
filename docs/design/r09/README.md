@@ -30,7 +30,7 @@
 | 范围 | 基线已有行为与依据 | R09 目标与需要修改或验证的部分 |
 | --- | --- | --- |
 | 项目与领域宿主 | Application、World 已显式接收宿主表。Runtime 从场景所属 World 取得表比较项目组件，连续采样可跳过未变化节点。见 [PLAN-133 阶段 E](../../plans/PLAN-133-meta-registry-publication.md) 和[场景检视回归](../../../tests/runtime/runtime_scene_inspection_test.cpp)。 | 保留真实宿主的所有权。项目总览中的领域依赖还需对照各 CMake target，尤其区分运行期依赖和工具组合依赖。 |
-| P1–P2 内存、名称与原生身份 | 已有进程内名称驻留、按文本查找及原生类型身份，见 [string_name](../../../engine/include/gneiss/engine/core/base/string_name.hpp) 和[跨编译单元类型身份测试](../../../tests/engine/core/type_id_test.cpp)。 | 名称和类型池需接入分层的分配后端。分别验证初始化无环、过对齐、跨线程释放及不同 Resource 的容器移动。已有驻留接口不足以验收整个内存层。 |
+| P1–P2 内存、名称与原生身份 | 已有进程内名称驻留、按文本查找及原生类型身份，见 [string_name](../../../engine/base/include/gneiss/base/string_name.hpp) 和[跨编译单元类型身份测试](../../../tests/engine/core/type_id_test.cpp)。 | 名称和类型池需接入分层的分配后端。分别验证初始化无环、过对齐、跨线程释放及不同 Resource 的容器移动。已有驻留接口不足以验收整个内存层。 |
 | P3 存储与对象 | [现有 any](../../../engine/include/gneiss/engine/core/meta/any.hpp) 已区分内联和堆拥有模式，另有借用模式。 | 将擦除存储提到 Core，使 Any、Locator 等复用操作表。验证不可移动原生对象直接堆构造、替换失败保留旧值、移动 Owned Object 后实际对象地址稳定。 |
 | P4 Registry | 独立 builder 发布、同型跨表隔离和宿主显式传表已接入。现有 [type](../../../engine/include/gneiss/engine/core/meta/type.hpp) 和 [property / 迭代器](../../../engine/include/gneiss/engine/core/meta/property.hpp) 保存 registry_ref。 | 保留独立发布；Owner 强持，普通 Handle 借用。有效 type 要求 native descriptor。现行 PLAN-133 仍验收 GUID-only 描述与迭代器保活，需盘点消费者后修订这两项。 |
 | P5–P6 借用、属性与能力 | 已有 [value_ref](../../../engine/include/gneiss/engine/core/meta/value_ref.hpp)、[sequence 能力](../../../engine/include/gneiss/engine/core/meta/cap/sequence.hpp) 和属性身份。Any 可以拥有或借用。 | Any 仅拥有，Any Ref 承接借用，Value Ref 表示可读写的位置。按值 getter 的中间节点经候选值递归写回，字段名成为稳定身份。需覆盖只写叶节点、缺失外层 setter、代理元素以及 Editor/IPC 的字段寻址。 |

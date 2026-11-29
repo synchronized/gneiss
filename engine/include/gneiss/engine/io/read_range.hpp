@@ -4,7 +4,7 @@
 #pragma once
 
 #include <gneiss/engine/async/task.hpp>
-#include <gneiss/engine/core/base/result.hpp>
+#include <gneiss/base/result.hpp>
 #include <gneiss/engine/function/files/service.hpp>
 
 namespace gneiss::io {

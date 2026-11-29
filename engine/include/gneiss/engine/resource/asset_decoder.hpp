@@ -7,8 +7,8 @@
 #include <gneiss/engine/core/meta/cap/object.hpp>
 #include <gneiss/engine/core/serialization/json.hpp>
 #include <gneiss/engine/core/serialization/policy.hpp>
-#include <gneiss/engine/core/base/type_id.hpp>
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/type_id.hpp>
+#include <gneiss/base/error.hpp>
 #include <gneiss/engine/resource/asset_file.hpp>
 #include <memory>
 #include <vector>

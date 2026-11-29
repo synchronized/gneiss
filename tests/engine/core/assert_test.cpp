@@ -7,7 +7,7 @@
 #else
 #undef NDEBUG
 #endif
-#include <gneiss/engine/core/base/assert.hpp>
+#include <gneiss/base/assert.hpp>
 #include <cstdio>
 #include <cstdlib>
 #include <string_view>

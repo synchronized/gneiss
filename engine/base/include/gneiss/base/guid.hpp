@@ -5,7 +5,7 @@
 #ifndef GNEISS_ENGINE_GUID_HPP_
 #define GNEISS_ENGINE_GUID_HPP_
 
-#include <gneiss/engine/core/base/export.hpp>
+#include <gneiss/base/export.hpp>
 
 #include <array>
 #include <compare>

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include <gneiss/engine/core/base/assert.hpp>
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/string_name.hpp>
-#include <gneiss/engine/core/base/utf8.hpp>
+#include <gneiss/base/assert.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/string_name.hpp>
+#include <gneiss/base/utf8.hpp>
 #include <gneiss/engine/core/meta/cap/enumeration.hpp>
 #include <gneiss/engine/core/meta/cap/object.hpp>
 #include <gneiss/engine/core/meta/ops/type_ops.hpp>

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #pragma once
-#include <gneiss/engine/core/base/guid.hpp>
+#include <gneiss/base/guid.hpp>
 namespace gneiss {
 enum class texture_filter : std::uint32_t { nearest, linear };
 enum class texture_mip_filter : std::uint32_t { none, nearest, linear };

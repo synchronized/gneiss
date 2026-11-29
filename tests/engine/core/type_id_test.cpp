@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #include <array>
-#include <gneiss/engine/core/base/guid.hpp>
-#include <gneiss/engine/core/base/type_id.hpp>
+#include <gneiss/base/guid.hpp>
+#include <gneiss/base/type_id.hpp>
 #include <string>
 #include <string_view>
 #include <thread>

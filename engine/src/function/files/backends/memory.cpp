@@ -4,7 +4,7 @@
 #include <gneiss/engine/function/files/backends/memory.hpp>
 #include <map>
 
-#include <gneiss/engine/core/base/path.hpp>
+#include <gneiss/base/path.hpp>
 
 #include <iterator>
 #include <utility>

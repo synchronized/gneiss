@@ -7,7 +7,7 @@
 #include "../../support/value_result.hpp"
 #include "function/asset/detail/asset_construction.hpp"
 #include <algorithm>
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 #include <gneiss/engine/core/serialization/json.hpp>
 #include <gneiss/engine/core/tasks/scheduler.hpp>
 #include <gneiss/engine/function/asset/asset_manager.hpp>

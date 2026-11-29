@@ -9,7 +9,7 @@
 #include <gneiss/engine/core/meta/cap/associative.hpp>
 #include "temporary_value.hpp"
 #include <algorithm>
-#include <gneiss/engine/core/base/assert.hpp>
+#include <gneiss/base/assert.hpp>
 #include <gneiss/engine/core/meta/cap/object.hpp>
 #include <gneiss/engine/core/meta/cap/representation.hpp>
 #include <gneiss/engine/core/meta/cap/sequence.hpp>

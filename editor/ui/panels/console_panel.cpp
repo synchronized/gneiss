@@ -3,7 +3,7 @@
 
 #include "ui/panels/console_panel.hpp"
 #include "ui/editor_theme.hpp"
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 
 #include <imgui.h>
 

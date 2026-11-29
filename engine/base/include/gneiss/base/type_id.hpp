@@ -3,8 +3,8 @@
 
 #pragma once
 
-#include <gneiss/engine/core/base/detail/compiler_type_name.hpp>
-#include <gneiss/engine/core/base/export.hpp>
+#include <gneiss/base/detail/compiler_type_name.hpp>
+#include <gneiss/base/export.hpp>
 
 #include <compare>
 #include <cstddef>

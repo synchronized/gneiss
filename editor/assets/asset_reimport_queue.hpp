@@ -5,8 +5,8 @@
 
 #include "assets/asset_import_controller.hpp"
 
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/guid.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/guid.hpp>
 
 #include <chrono>
 #include <cstddef>

@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 
 namespace gneiss::meta {
 class registry_builder;

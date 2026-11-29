@@ -7,8 +7,8 @@
 #include "../../support/value_result.hpp"
 #include "documents/prefab_edit.hpp"
 #include "resource/scene/detail/scene_asset_access.hpp"
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/guid.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/guid.hpp>
 #include <gneiss/engine/core/meta/cap/object.hpp>
 #include <gneiss/engine/core/meta/resolve.hpp>
 #include <gneiss/engine/core/meta/resolve_path.hpp>

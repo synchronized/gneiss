@@ -4,7 +4,7 @@
 #pragma once
 
 #include "assets/author_asset_monitor.hpp"
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 #include <gneiss/engine/core/tasks/scheduler.hpp>
 #include <gneiss/engine/function/files/service.hpp>
 

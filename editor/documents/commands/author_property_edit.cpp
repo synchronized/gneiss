@@ -6,11 +6,11 @@
 #include <gneiss/engine/core/meta/cap/associative.hpp>
 #include "documents/components/component_registration.hpp"
 #include "documents/scene_document_edit.hpp"
-#include <gneiss/engine/core/base/rid.hpp>
+#include <gneiss/base/rid.hpp>
 #include <gneiss/engine/core/meta/cap/object.hpp>
 #include <gneiss/engine/core/meta/cap/sequence.hpp>
 #include <gneiss/engine/core/meta/resolve_path.hpp>
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 #include <gneiss/engine/function/scene/world.hpp>
 #include <gneiss/engine/resource/property_edit_policy.hpp>
 #include <gneiss/engine/core/meta/resolve.hpp>

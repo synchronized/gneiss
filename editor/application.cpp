@@ -5,8 +5,8 @@
 #include <gneiss/engine/core/meta/view.hpp>
 #include "documents/components/component_registration.hpp"
 #include "session.hpp"
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/rid.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/rid.hpp>
 #include <gneiss/engine/core/meta/resolve.hpp>
 #include <gneiss/engine/core/tasks/scheduler.hpp>
 #include <gneiss/engine/function/scene/components.hpp>
@@ -65,7 +65,7 @@
 #include "ui/panels/asset_browser_panel.hpp"
 #endif
 
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 #include <gneiss/engine/function/application/application.hpp>
 #include <gneiss/engine/function/asset/asset_manager.hpp>
 

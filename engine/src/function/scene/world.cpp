@@ -3,9 +3,9 @@
 
 #include "function/scene/world_state.hpp"
 #include <algorithm>
-#include <gneiss/engine/core/base/assert.hpp>
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/rid.hpp>
+#include <gneiss/base/assert.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/rid.hpp>
 #include <gneiss/engine/core/logging/logger.hpp>
 #include <gneiss/engine/function/scene/world.hpp>
 namespace gneiss {
