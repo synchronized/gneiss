@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Gneiss contributors
 #include <gneiss/engine/asset/manager.hpp>
 #include <gneiss/engine/async/shared_operation.hpp>
-#include <gneiss/engine/core/meta/registry.hpp>
-#include <gneiss/engine/core/meta/resolve.hpp>
+#include <gneiss/meta/registry.hpp>
+#include <gneiss/meta/resolve.hpp>
 #include <limits>
 #include <map>
 

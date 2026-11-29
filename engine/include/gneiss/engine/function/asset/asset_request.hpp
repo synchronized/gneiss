@@ -5,7 +5,7 @@
 #pragma once
 #include "asset_loading.hpp"
 #include <gneiss/base/result.hpp>
-#include <gneiss/engine/core/serialization/policy.hpp>
+#include <gneiss/serialization/policy.hpp>
 #include <gneiss/engine/resource/asset_diagnostic.hpp>
 #include <gneiss/engine/resource/asset_ref.hpp>
 #include "render_resource.hpp"

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 #pragma once
 #include <gneiss/base/guid.hpp>
-#include <gneiss/engine/core/serialization/diagnostic.hpp>
+#include <gneiss/serialization/diagnostic.hpp>
 #include <gneiss/engine/resource/export.hpp>
 #include <gneiss/math/types.hpp>
 #include <string>

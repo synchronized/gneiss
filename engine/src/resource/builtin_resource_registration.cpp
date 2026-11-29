@@ -2,10 +2,10 @@
 // Copyright (c) 2026 Gneiss contributors
 #include <gneiss/engine/resource/builtin_resource_registration.hpp>
 #include <gneiss/engine/asset/type_guids.hpp>
-#include <gneiss/engine/core/meta/registration.hpp>
+#include <gneiss/meta/registration.hpp>
 #include <gneiss/engine/resource/property_edit_policy.hpp>
-#include <gneiss/engine/core/serialization/json.hpp>
-#include <gneiss/engine/core/serialization/policy.hpp>
+#include <gneiss/serialization/json.hpp>
+#include <gneiss/serialization/policy.hpp>
 #include <gneiss/engine/resource/asset_serialization.hpp>
 #include <gneiss/engine/resource/input/action_map.hpp>
 #include <gneiss/engine/resource/material.hpp>

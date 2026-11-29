@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
-#include <gneiss/engine/core/meta/registry.hpp>
+#include <gneiss/meta/registry.hpp>
 #include <gneiss/base/string_name.hpp>
 #include <gneiss/base/type_id.hpp>
 

@@ -9,7 +9,7 @@
 #include <gneiss/engine/function/scene/world.hpp>
 #include "ui/viewport/editor_camera.hpp"
 
-#include <gneiss/engine/core/meta/type.hpp>
+#include <gneiss/meta/type.hpp>
 #include <gneiss/base/rid.hpp>
 
 #include <cmath>

@@ -2,12 +2,12 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "application.hpp"
-#include <gneiss/engine/core/meta/view.hpp>
+#include <gneiss/meta/view.hpp>
 #include "documents/components/component_registration.hpp"
 #include "session.hpp"
 #include <gneiss/base/error.hpp>
 #include <gneiss/base/rid.hpp>
-#include <gneiss/engine/core/meta/resolve.hpp>
+#include <gneiss/meta/resolve.hpp>
 #include <gneiss/engine/core/tasks/scheduler.hpp>
 #include <gneiss/engine/function/scene/components.hpp>
 #include <gneiss/engine/function/scene/scene_types.hpp>

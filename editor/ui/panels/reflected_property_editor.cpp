@@ -6,14 +6,14 @@
 #include <cstring>
 #include <gneiss/engine/asset/cap/reference.hpp>
 #include <gneiss/engine/asset/type_guids.hpp>
-#include <gneiss/engine/core/meta/cap/enumeration.hpp>
-#include <gneiss/engine/core/meta/cap/object.hpp>
-#include <gneiss/engine/core/meta/cap/reference.hpp>
-#include <gneiss/engine/core/meta/cap/sequence.hpp>
-#include <gneiss/engine/core/meta/cap/variant.hpp>
-#include <gneiss/engine/core/meta/resolve.hpp>
-#include <gneiss/engine/core/meta/resolve_path.hpp>
-#include <gneiss/engine/core/serialization/json.hpp>
+#include <gneiss/meta/cap/enumeration.hpp>
+#include <gneiss/meta/cap/object.hpp>
+#include <gneiss/meta/cap/reference.hpp>
+#include <gneiss/meta/cap/sequence.hpp>
+#include <gneiss/meta/cap/variant.hpp>
+#include <gneiss/meta/resolve.hpp>
+#include <gneiss/meta/resolve_path.hpp>
+#include <gneiss/serialization/json.hpp>
 #include <gneiss/engine/resource/property_edit_policy.hpp>
 #include <imgui.h>
 namespace gneiss::editor {

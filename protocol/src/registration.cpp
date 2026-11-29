@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include <gneiss/engine/core/meta/registration.hpp>
-#include <gneiss/engine/core/serialization/policy.hpp>
+#include <gneiss/meta/registration.hpp>
+#include <gneiss/serialization/policy.hpp>
 #include <gneiss/protocol/ipc_asset_protocol.hpp>
 #include <gneiss/protocol/ipc_control_protocol.hpp>
 #include <gneiss/protocol/ipc_log_protocol.hpp>

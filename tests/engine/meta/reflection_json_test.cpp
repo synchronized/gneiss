@@ -1,21 +1,21 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #include "../../support/throws.hpp"
-#include <gneiss/engine/core/meta/view.hpp>
-#include "core/serialization/detail/json_adapter.hpp"
+#include <gneiss/meta/view.hpp>
+#include "json_adapter.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <future>
-#include <gneiss/engine/core/meta/cap/object.hpp>
-#include <gneiss/engine/core/meta/value_ref.hpp>
-#include <gneiss/engine/core/meta/instance.hpp>
-#include <gneiss/engine/core/meta/registration.hpp>
-#include <gneiss/engine/core/meta/resolve.hpp>
-#include <gneiss/engine/core/serialization/json.hpp>
-#include <gneiss/engine/core/serialization/policy.hpp>
-#include <gneiss/engine/core/serialization/reference_snapshot.hpp>
-#include <gneiss/engine/core/serialization/serialization.hpp>
-#include <gneiss/engine/core/serialization/value.hpp>
+#include <gneiss/meta/cap/object.hpp>
+#include <gneiss/meta/value_ref.hpp>
+#include <gneiss/meta/instance.hpp>
+#include <gneiss/meta/registration.hpp>
+#include <gneiss/meta/resolve.hpp>
+#include <gneiss/serialization/json.hpp>
+#include <gneiss/serialization/policy.hpp>
+#include <gneiss/serialization/reference_snapshot.hpp>
+#include <gneiss/serialization/serialization.hpp>
+#include <gneiss/serialization/value.hpp>
 #include <gneiss/engine/resource/asset_decoder.hpp>
 #include <limits>
 #include <memory>

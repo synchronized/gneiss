@@ -2,21 +2,21 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "documents/commands/author_property_edit.hpp"
-#include <gneiss/engine/core/meta/view.hpp>
-#include <gneiss/engine/core/meta/cap/associative.hpp>
+#include <gneiss/meta/view.hpp>
+#include <gneiss/meta/cap/associative.hpp>
 #include "documents/components/component_registration.hpp"
 #include "documents/scene_document_edit.hpp"
 #include <gneiss/base/rid.hpp>
-#include <gneiss/engine/core/meta/cap/object.hpp>
-#include <gneiss/engine/core/meta/cap/sequence.hpp>
-#include <gneiss/engine/core/meta/resolve_path.hpp>
+#include <gneiss/meta/cap/object.hpp>
+#include <gneiss/meta/cap/sequence.hpp>
+#include <gneiss/meta/resolve_path.hpp>
 #include <gneiss/base/error.hpp>
 #include <gneiss/engine/function/scene/world.hpp>
 #include <gneiss/engine/resource/property_edit_policy.hpp>
-#include <gneiss/engine/core/meta/resolve.hpp>
+#include <gneiss/meta/resolve.hpp>
 
-#include <gneiss/engine/core/meta/instance.hpp>
-#include <gneiss/engine/core/serialization/value.hpp>
+#include <gneiss/meta/instance.hpp>
+#include <gneiss/serialization/value.hpp>
 #include <gneiss/engine/function/scene/component_registration.hpp>
 #include <memory>
 #include <new>

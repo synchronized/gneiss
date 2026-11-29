@@ -2,12 +2,11 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "../../support/throws.hpp"
-#include "../../support/value_result.hpp"
 #include <gneiss/base/error.hpp>
-#include <gneiss/engine/core/meta/cap/object.hpp>
-#include <gneiss/engine/core/meta/value_ref.hpp>
-#include <gneiss/engine/core/meta/registration.hpp>
-#include <gneiss/engine/core/meta/resolve.hpp>
+#include <gneiss/meta/cap/object.hpp>
+#include <gneiss/meta/value_ref.hpp>
+#include <gneiss/meta/registration.hpp>
+#include <gneiss/meta/resolve.hpp>
 
 #include <array>
 #include <stdexcept>
@@ -68,7 +67,6 @@ bool native_values() {
       !field.name().empty()) {
     return false;
   }
-  gneiss::value snapshot{.payload = std::string{"旧输出"}};
   if (gneiss::meta::resolve(registry, native_id) || gneiss::meta::freeze(registry).failed())
     return false;
   auto root =
@@ -76,8 +74,13 @@ bool native_values() {
   if (!root)
     return false;
   auto member = root->capability<gneiss::meta::cap::object>()->member("text");
-  if (!member || gneiss::test_support::assign_value(member->read_value(), snapshot).failed())
+  if (!member) {
     return false;
+  }
+  auto snapshot = member->read_value();
+  if (!snapshot) {
+    return false;
+  }
   if (!(field = gneiss::meta::resolve(registry, native_id)
                     .capability<gneiss::meta::cap::object>()
                     .find_property(gneiss::property_id{1})) ||
@@ -109,7 +112,7 @@ bool native_values() {
     return false;
   }
   text.assign(2000, 'x');
-  auto copy = snapshot;
+  auto copy = *snapshot;
   if (std::get<std::string>(copy.payload) != "初始文本") {
     return false;
   }
@@ -139,9 +142,8 @@ bool native_values() {
       !gneiss::meta::registered_types({}).empty())
     return false;
   registry.reset();
-  return gneiss::test_support::assign_value(member->read_value(), snapshot) ==
-             gneiss::error::success &&
-         std::get<std::string>(snapshot.payload) == "初始文本";
+  auto retained = member->read_value();
+  return retained && std::get<std::string>(retained->payload) == "初始文本";
 }
 } // namespace
 

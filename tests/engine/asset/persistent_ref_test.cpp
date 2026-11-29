@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #include <gneiss/engine/asset/ref.hpp>
-#include <gneiss/engine/core/meta/cap/object.hpp>
-#include <gneiss/engine/core/meta/registration.hpp>
-#include <gneiss/engine/core/serialization/json.hpp>
+#include <gneiss/meta/cap/object.hpp>
+#include <gneiss/meta/registration.hpp>
+#include <gneiss/serialization/json.hpp>
 #include <gneiss/engine/resource/texture.hpp>
 
 namespace {

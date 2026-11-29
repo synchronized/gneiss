@@ -5,7 +5,7 @@
 #define GNEISS_SCENE_PREFAB_PROPERTY_OVERRIDE_HPP_
 
 #include <gneiss/engine/export.hpp>
-#include <gneiss/engine/core/meta/registry.hpp>
+#include <gneiss/meta/registry.hpp>
 #include <gneiss/base/result.hpp>
 #include <gneiss/engine/resource/scene/prefab_description.hpp>
 #include <gneiss/engine/resource/scene/prefab_property_data.hpp>

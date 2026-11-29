@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #pragma once
-#include <gneiss/engine/core/meta/cap/sequence/model.hpp>
-#include <gneiss/engine/core/meta/object_type.hpp>
+#include <gneiss/meta/cap/sequence/model.hpp>
+#include <gneiss/meta/object_type.hpp>
 #include <gneiss/engine/resource/scene/component_description.hpp>
 #include <gneiss/engine/resource/scene/object_address.hpp>
 #include <gneiss/engine/resource/scene/prefab_property_data.hpp>

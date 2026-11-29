@@ -5,7 +5,7 @@
 #define GNEISS_APPS_EDITOR_EDITOR_ROTATION_MATH_H_
 
 #include <gneiss/base/error.hpp>
-#include <gneiss/engine/core/meta/type.hpp>
+#include <gneiss/meta/type.hpp>
 
 #include <array>
 

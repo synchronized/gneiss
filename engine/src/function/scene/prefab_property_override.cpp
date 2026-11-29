@@ -2,16 +2,16 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "function/scene/detail/component_validation.hpp"
-#include <gneiss/engine/core/meta/view.hpp>
-#include <gneiss/engine/core/meta/cap/associative.hpp>
+#include <gneiss/meta/view.hpp>
+#include <gneiss/meta/cap/associative.hpp>
 #include <gneiss/base/error.hpp>
 #include <gneiss/base/utf8.hpp>
-#include <gneiss/engine/core/meta/cap/object.hpp>
-#include <gneiss/engine/core/meta/cap/sequence.hpp>
-#include <gneiss/engine/core/meta/resolve.hpp>
-#include <gneiss/engine/core/meta/resolve_path.hpp>
-#include <gneiss/engine/core/serialization/json.hpp>
-#include <gneiss/engine/core/serialization/value.hpp>
+#include <gneiss/meta/cap/object.hpp>
+#include <gneiss/meta/cap/sequence.hpp>
+#include <gneiss/meta/resolve.hpp>
+#include <gneiss/meta/resolve_path.hpp>
+#include <gneiss/serialization/json.hpp>
+#include <gneiss/serialization/value.hpp>
 #include <gneiss/engine/function/scene/prefab_property_override.hpp>
 #include <gneiss/engine/resource/property_edit_policy.hpp>
 

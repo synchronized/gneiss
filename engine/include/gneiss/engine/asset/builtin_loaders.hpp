@@ -5,7 +5,7 @@
 #include <gneiss/engine/asset/ref.hpp>
 #include <gneiss/engine/asset/types/material_parameters.hpp>
 #include <gneiss/engine/asset/types/texture.hpp>
-#include <gneiss/engine/core/serialization/diagnostic.hpp>
+#include <gneiss/serialization/diagnostic.hpp>
 
 namespace gneiss::asset {
 /** 作者值。五个槽位沿用材质槽顺序，空引用保存为 null。 */

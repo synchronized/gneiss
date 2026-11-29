@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #pragma once
-#include <gneiss/engine/core/serialization/context.hpp>
+#include <gneiss/serialization/context.hpp>
 
 #include <gneiss/base/result.hpp>
 #include <gneiss/engine/function/asset/asset_loading.hpp>

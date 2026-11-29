@@ -4,7 +4,7 @@
 #include "documents/commands/prefab_authoring.hpp"
 #include <cstdio>
 #include <fstream>
-#include <gneiss/engine/core/serialization/json.hpp>
+#include <gneiss/serialization/json.hpp>
 #include <gneiss/engine/function/meta_registration.hpp>
 #include <gneiss/engine/resource/asset_file.hpp>
 #include <gneiss/engine/resource/scene/prefab_description.hpp>

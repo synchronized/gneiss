@@ -3,8 +3,8 @@
 #pragma once
 #include <functional>
 #include <gneiss/base/type_id.hpp>
-#include <gneiss/engine/core/meta/registry_fwd.hpp>
-#include <gneiss/engine/core/serialization/diagnostic.hpp>
+#include <gneiss/meta/registry_fwd.hpp>
+#include <gneiss/serialization/diagnostic.hpp>
 #include <gneiss/engine/function/asset/asset_loading.hpp>
 #include <gneiss/engine/resource/asset_diagnostic.hpp>
 #include <gneiss/engine/resource/asset_object.hpp>

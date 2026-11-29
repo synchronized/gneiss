@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #pragma once
-#include <gneiss/engine/core/serialization/context.hpp>
+#include <gneiss/serialization/context.hpp>
 #include <gneiss/engine/function/asset/asset_loader.hpp>
 #include <gneiss/engine/function/asset/asset_manager.hpp>
 #include <gneiss/engine/resource/asset_uri.hpp>

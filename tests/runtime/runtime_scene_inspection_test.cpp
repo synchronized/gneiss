@@ -11,8 +11,8 @@
 #include <gneiss/base/error.hpp>
 #include <gneiss/base/guid.hpp>
 #include <gneiss/base/rid.hpp>
-#include <gneiss/engine/core/meta/cap/object.hpp>
-#include <gneiss/engine/core/meta/value_ref.hpp>
+#include <gneiss/meta/cap/object.hpp>
+#include <gneiss/meta/value_ref.hpp>
 #include <gneiss/engine/function/meta_registration.hpp>
 #include <gneiss/engine/function/scene/instantiation.hpp>
 #include <gneiss/engine/function/scene/scene_types.hpp>

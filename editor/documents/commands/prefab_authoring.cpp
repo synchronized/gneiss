@@ -2,15 +2,15 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "documents/commands/prefab_authoring.hpp"
-#include <gneiss/engine/core/meta/cap/associative.hpp>
-#include <gneiss/engine/core/meta/cap/object.hpp>
-#include <gneiss/engine/core/meta/cap/sequence.hpp>
-#include <gneiss/engine/core/meta/registry.hpp>
-#include <gneiss/engine/core/serialization/json.hpp>
+#include <gneiss/meta/cap/associative.hpp>
+#include <gneiss/meta/cap/object.hpp>
+#include <gneiss/meta/cap/sequence.hpp>
+#include <gneiss/meta/registry.hpp>
+#include <gneiss/serialization/json.hpp>
 #include <gneiss/base/error.hpp>
 #include <gneiss/engine/function/scene/component_registration.hpp>
 #include <gneiss/engine/resource/asset_file.hpp>
-#include <gneiss/engine/core/meta/resolve.hpp>
+#include <gneiss/meta/resolve.hpp>
 
 #include <gneiss/engine/function/scene/prefab_property_override.hpp>
 #include <gneiss/engine/resource/asset_uri.hpp>

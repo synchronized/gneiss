@@ -2,13 +2,13 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include <gneiss/base/error.hpp>
-#include <gneiss/engine/core/meta/view.hpp>
+#include <gneiss/meta/view.hpp>
 #include <gneiss/base/guid.hpp>
 #include <gneiss/base/rid.hpp>
-#include <gneiss/engine/core/meta/cap/object.hpp>
-#include <gneiss/engine/core/meta/value_ref.hpp>
-#include <gneiss/engine/core/meta/registration.hpp>
-#include <gneiss/engine/core/meta/resolve.hpp>
+#include <gneiss/meta/cap/object.hpp>
+#include <gneiss/meta/value_ref.hpp>
+#include <gneiss/meta/registration.hpp>
+#include <gneiss/meta/resolve.hpp>
 #include <gneiss/engine/function/meta_registration.hpp>
 #include <gneiss/engine/function/scene/components.hpp>
 #include <gneiss/engine/function/scene/world.hpp>

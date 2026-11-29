@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include <gneiss/engine/core/meta/registry_fwd.hpp>
+#include <gneiss/meta/registry_fwd.hpp>
 #include <gneiss/tooling/import/import_ir.hpp>
 
 #include <filesystem>

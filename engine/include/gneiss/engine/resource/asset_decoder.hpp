@@ -4,15 +4,15 @@
 
 #pragma once
 #include <algorithm>
-#include <gneiss/engine/core/meta/cap/object.hpp>
-#include <gneiss/engine/core/serialization/json.hpp>
-#include <gneiss/engine/core/serialization/policy.hpp>
+#include <gneiss/meta/cap/object.hpp>
+#include <gneiss/serialization/json.hpp>
+#include <gneiss/serialization/policy.hpp>
 #include <gneiss/base/type_id.hpp>
 #include <gneiss/base/error.hpp>
 #include <gneiss/engine/resource/asset_file.hpp>
 #include <memory>
 #include <vector>
-#include <gneiss/engine/core/meta/resolve.hpp>
+#include <gneiss/meta/resolve.hpp>
 
 namespace gneiss {
 /** CPU 字节解码契约；只解析字节，不创建 GPU 或场景对象。

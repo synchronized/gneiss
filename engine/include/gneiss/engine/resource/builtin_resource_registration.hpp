@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 #pragma once
 #include <gneiss/engine/resource/export.hpp>
-#include <gneiss/engine/core/meta/registry.hpp>
+#include <gneiss/meta/registry.hpp>
 #include <gneiss/base/result.hpp>
 namespace gneiss {
 /** 在指定注册表登记材质参数、枚举与采样字段。 */

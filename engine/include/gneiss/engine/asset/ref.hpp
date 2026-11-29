@@ -3,8 +3,8 @@
 #pragma once
 
 #include <gneiss/engine/asset/cap/reference.hpp>
-#include <gneiss/engine/core/meta/cap/representation/model.hpp>
-#include <gneiss/engine/core/meta/resolve.hpp>
+#include <gneiss/meta/cap/representation/model.hpp>
+#include <gneiss/meta/resolve.hpp>
 
 namespace gneiss::asset {
 /** 带目标类型的持久弱身份。nil 表示空引用，复制只复制 GUID。 */

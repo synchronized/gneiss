@@ -5,9 +5,9 @@
 #include <fstream>
 #include <gneiss/engine/asset/builtin_loaders.hpp>
 #include <gneiss/engine/asset/type_guids.hpp>
-#include <gneiss/engine/core/meta/cap/object.hpp>
-#include <gneiss/engine/core/meta/cap/sequence.hpp>
-#include <gneiss/engine/core/meta/view.hpp>
+#include <gneiss/meta/cap/object.hpp>
+#include <gneiss/meta/cap/sequence.hpp>
+#include <gneiss/meta/view.hpp>
 #include <gneiss/tooling/build/loose_build.hpp>
 #include <gneiss/tooling/import/asset_sidecar.hpp>
 

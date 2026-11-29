@@ -5,6 +5,8 @@
 add_subdirectory(base)
 add_subdirectory(math)
 add_subdirectory(core)
+add_subdirectory(meta)
+add_subdirectory(serialization)
 add_subdirectory(src/core)
 add_subdirectory(src/resource)
 add_subdirectory(src/platform)

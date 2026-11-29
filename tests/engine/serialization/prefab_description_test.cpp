@@ -7,7 +7,7 @@
 #include <gneiss/base/error.hpp>
 #include <gneiss/base/guid.hpp>
 #include <gneiss/base/rid.hpp>
-#include <gneiss/engine/core/serialization/json.hpp>
+#include <gneiss/serialization/json.hpp>
 #include <gneiss/engine/function/asset/asset_manager.hpp>
 #include <gneiss/engine/function/meta_registration.hpp>
 #include <gneiss/engine/resource/asset_file.hpp>

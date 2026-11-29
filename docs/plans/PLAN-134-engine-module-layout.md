@@ -54,4 +54,10 @@ Windows Clang Debug 共享和静态全量构建、安装及各自的独立 Base 
 
 B1 已迁移 Math 目标、全部仓内头、实现和消费者。Base 独立提供静态类型身份定制点，Math 在对应类型头中提供七个既有身份特化。Windows Clang Debug 共享全量构建通过，静态配置通过类型身份、数学、法线与场景投影四项测试。两个 Base 身份头和六个 Math 头通过 C++20 单头编译，独立 Meta Web 工程通过三项测试。
 
-B2 已完成。值、属性路径和批量编辑由 `engine/core/` 构建，五个仓内头均通过 C++20 单头编译。共享和静态配置中，路径编辑测试仅链接 `gneiss::data`，覆盖成功编辑和整批失败后原值保持完整。分配失败夹具直接编译新目录的实现。最终 Windows Clang Debug 共享构建通过 218 项 CPU 和 25 项 GPU 测试，静态配置通过四项值与分配测试，独立 Meta Web 工程通过三项测试。阶段 B 已完成，下一阶段迁移 Meta、Serialization 及 JSON 适配。
+B2 已完成。值、属性路径和批量编辑由 `engine/core/` 构建，五个仓内头均通过 C++20 单头编译。共享和静态配置中，路径编辑测试仅链接 `gneiss::data`，覆盖成功编辑和整批失败后原值保持完整。分配失败夹具直接编译新目录的实现。最终 Windows Clang Debug 共享构建通过 218 项 CPU 和 25 项 GPU 测试，静态配置通过四项值与分配测试，独立 Meta Web 工程通过三项测试。阶段 B 已完成。
+
+## 阶段 C 进度
+
+阶段 C 已完成。桌面和独立 Meta Web 工程从 `engine/meta/`、`engine/serialization/` 构建。消费者通过 `<gneiss/meta/...>`、`<gneiss/serialization/...>` 取得仓内头。Serialization 私有使用 Meta 的实例读写协议，资产文件适配器和分配失败夹具私有使用 JSON 适配头。内存归档测试单独链接 `gneiss::serialization`，JSON 往返由独立适配目标提供。
+
+59 个仓内头均通过 C++20 单头编译。Windows Clang Debug 共享构建通过 218 项 CPU 和 25 项 GPU 测试，静态构建通过 9 项定向测试，覆盖类型注册、反射路径、格式无关归档及 JSON 往返。独立 Meta Web 宿主通过 3 项测试。下一阶段按 D 迁移基础服务。

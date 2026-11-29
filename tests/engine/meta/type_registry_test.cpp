@@ -1,19 +1,18 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #include "../../support/throws.hpp"
-#include "../../support/value_result.hpp"
 #include <array>
 #include <cstdint>
 #if defined(_MSC_VER) && defined(_DEBUG) && defined(_DLL)
 #include <crtdbg.h>
 #endif
-#include <gneiss/engine/core/meta/cap/object.hpp>
-#include <gneiss/engine/core/meta/cap/sequence.hpp>
-#include <gneiss/engine/core/meta/registration.hpp>
-#include <gneiss/engine/core/meta/resolve.hpp>
-#include <gneiss/engine/core/meta/value_ref.hpp>
-#include <gneiss/engine/core/serialization/builtin_registration.hpp>
-#include <gneiss/engine/core/serialization/json.hpp>
+#include <gneiss/meta/cap/object.hpp>
+#include <gneiss/meta/cap/sequence.hpp>
+#include <gneiss/meta/registration.hpp>
+#include <gneiss/meta/resolve.hpp>
+#include <gneiss/meta/value_ref.hpp>
+#include <gneiss/serialization/builtin_registration.hpp>
+#include <gneiss/serialization/json.hpp>
 #include <gneiss/math/camera.hpp>
 #include <optional>
 #include <stdexcept>
@@ -558,15 +557,15 @@ int main() {
     auto bound_field = root->capability<gneiss::meta::cap::object>()->member("value");
     if (!bound_field)
       return 8;
-    gneiss::value value;
-    if (gneiss::test_support::assign_value(bound_field->read_value(), value).failed() ||
-        std::get<std::int64_t>(value.payload) != 2)
+    auto value = bound_field->read_value();
+    if (!value || std::get<std::int64_t>(value->payload) != 2) {
       return 8;
-    value.payload = std::int64_t{7};
-    if (bound_field->set(value).failed() || stored != 7)
+    }
+    value->payload = std::int64_t{7};
+    if (bound_field->set(*value).failed() || stored != 7)
       return 9;
-    value.payload = std::int64_t{11};
-    if (bound_field->set(value) != error::invalid_argument || stored != 7)
+    value->payload = std::int64_t{11};
+    if (bound_field->set(*value) != error::invalid_argument || stored != 7)
       return 10;
   }
   {

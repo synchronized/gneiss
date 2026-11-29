@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #include "function/scene/world_state.hpp"
-#include <gneiss/engine/core/meta/view.hpp>
-#include <gneiss/engine/core/meta/cap/object.hpp>
-#include <gneiss/engine/core/meta/resolve.hpp>
-#include <gneiss/engine/core/serialization/value.hpp>
+#include <gneiss/meta/view.hpp>
+#include <gneiss/meta/cap/object.hpp>
+#include <gneiss/meta/resolve.hpp>
+#include <gneiss/serialization/value.hpp>
 #include <gneiss/engine/export.hpp>
 #include <gneiss/engine/function/asset/asset_manager.hpp>
 #include <gneiss/engine/function/scene/component_registration.hpp>

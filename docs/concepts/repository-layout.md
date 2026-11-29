@@ -14,6 +14,8 @@
 | engine/base | Base 的构建入口、仓内头 include/gneiss/base 和私有实现 src |
 | engine/core | 值与编辑模块的构建入口、仓内头 include/gneiss/core 和私有实现 src |
 | engine/math | Math 的构建入口、仓内头 include/gneiss/math 和私有实现 src |
+| engine/meta | 反射注册、实例和路径解析的构建入口、仓内头及实现 |
+| engine/serialization | 格式无关遍历和 JSON 适配的两个构建目标、仓内头及实现 |
 | engine/src | 实现、私有结构和后端适配 |
 | runtime | 游戏宿主与运行进程入口 |
 | editor | 编辑器、项目选择界面、文档与 UI |
@@ -34,8 +36,8 @@
 | base | GUID、字符串身份、类型 ID、引用、RID、UTF-8、路径校验、哈希 | gneiss_base |
 | math | 数学值、相机参数与变换算法 | gneiss_math |
 | core | value、值编辑操作、属性地址数据 | gneiss_data |
-| core/meta | 类型反射、注册表、能力与借用视图 | gneiss_meta |
-| core/serialization | 格式无关遍历与 JSON 适配 | gneiss_serialization / gneiss_serialization_json |
+| meta | 类型反射、注册表、能力与借用视图 | gneiss_meta |
+| serialization | 格式无关遍历与 JSON 适配 | gneiss_serialization / gneiss_serialization_json |
 | core/events | 类型化信号 | gneiss_events（头文件） |
 | core/tasks | 调度器、任务与唤醒契约 | gneiss_tasks |
 | core/logging | 日志服务、默认绑定与订阅 | gneiss_logging；输出适配 gneiss_logging_sinks |
@@ -95,7 +97,7 @@ Meta 的 `type.hpp` 是类型能力汇总入口，统一包含内置 capability�
 
 `<gneiss/core/property_id.hpp>`、`property_path.hpp` 在 `gneiss` 命名空间定义字段身份和路径数据，
 `value_edit.hpp` 提供值树差异、整组应用和容错重放；它们不依赖反射注册表。
-`core/meta/resolve_path.hpp` 提供 `meta::resolve_path()`，通过反射能力定位实际对象成员。
+`<gneiss/meta/resolve_path.hpp>` 提供 `meta::resolve_path()`，通过反射能力定位实际对象成员。
 保存路径的资源或编辑器数据头通过 `gneiss::data` 使用 Core 值模块；实际解析反射对象的实现文件显式包含 Meta 解析头。
 Prefab 与文档编辑复用这些能力，目标定位、撤销和业务冲突处理仍由各自领域承担。
 
@@ -106,10 +108,10 @@ Prefab 与文档编辑复用这些能力，目标定位、撤销和业务冲突�
 构建命令以[构建指南](../guides/building.md)为准，测试策略见[测试指南](../guides/testing.md)。
 安装包导出链接目标和运行文件，不把仓内头文件契约描述成稳定公共 C++ SDK。
 
-## 公共头路径
+## 仓内头路径
 
-当前原生契约使用 `<gneiss/engine/...>`，位于 engine/include；不提供旧路径转发头。
-这里的仓内模块契约不等同于稳定对外 SDK，安装包仍以链接目标与运行产物为主。
+Base、Math、Core、Meta 和 Serialization 从各自的 `include/` 提供 `<gneiss/模块名/...>`。
+其余引擎模块暂用 `engine/include` 下的 `<gneiss/engine/...>`。链接对应目标即可取得仓内头路径。
 
 ## 资源目录
 

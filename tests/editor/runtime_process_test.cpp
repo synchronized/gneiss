@@ -8,8 +8,8 @@
 #include "runtime/runtime_scene_adapter.hpp"
 #include <gneiss/base/error.hpp>
 #include <gneiss/base/guid.hpp>
-#include <gneiss/engine/core/meta/cap/object.hpp>
-#include <gneiss/engine/core/meta/resolve.hpp>
+#include <gneiss/meta/cap/object.hpp>
+#include <gneiss/meta/resolve.hpp>
 #include <gneiss/engine/resource/scene/scene_description.hpp>
 
 #include <gneiss/base/rid.hpp>

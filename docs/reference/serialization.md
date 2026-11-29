@@ -3,7 +3,7 @@
 
 # 序列化接口
 
-契约位于 `engine/include/gneiss/engine/core/serialization`，实现位于 `engine/src/core/serialization`，使用 Meta 的类型和属性访问。独立适配器表只保存文件表示转换，不复制 Meta 类型、属性或实例状态。
+契约位于 `engine/serialization/include/gneiss/serialization`，实现位于 `engine/serialization/src`，使用 Meta 的类型和属性访问。独立适配器表只保存文件表示转换，不复制 Meta 类型、属性或实例状态。
 
 ## 内置注册
 

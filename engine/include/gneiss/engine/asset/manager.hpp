@@ -3,7 +3,7 @@
 #pragma once
 #include <atomic>
 #include <gneiss/engine/asset/loose_storage.hpp>
-#include <gneiss/engine/core/meta/any.hpp>
+#include <gneiss/meta/any.hpp>
 #include <stop_token>
 
 namespace gneiss::asset {

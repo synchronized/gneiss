@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include <gneiss/engine/core/meta/value_ref.hpp>
-#include <gneiss/engine/core/meta/view.hpp>
-#include <gneiss/engine/core/meta/cap/object.hpp>
+#include <gneiss/meta/value_ref.hpp>
+#include <gneiss/meta/view.hpp>
+#include <gneiss/meta/cap/object.hpp>
 #include "documents/scene_edit_session.hpp"
 #include "documents/components/component_registration.hpp"
 #include "documents/scene_projection.hpp"
 #include <gneiss/base/error.hpp>
-#include <gneiss/engine/core/meta/instance.hpp>
-#include <gneiss/engine/core/meta/registry.hpp>
-#include <gneiss/engine/core/serialization/json.hpp>
+#include <gneiss/meta/instance.hpp>
+#include <gneiss/meta/registry.hpp>
+#include <gneiss/serialization/json.hpp>
 #include <gneiss/engine/function/application/application.hpp>
 #include <gneiss/engine/function/asset/asset_manager.hpp>
 #include <gneiss/engine/function/scene/component_registration.hpp>

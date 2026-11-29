@@ -10,7 +10,7 @@
 #include <gneiss/engine/asset/loose_storage.hpp>
 #include <gneiss/engine/asset/manager.hpp>
 #include <gneiss/engine/asset/type_guids.hpp>
-#include <gneiss/engine/core/meta/registration.hpp>
+#include <gneiss/meta/registration.hpp>
 #include <gneiss/engine/function/files/backends/native.hpp>
 #include <gneiss/engine/platform/io/executor.hpp>
 #include <gneiss/engine/resource/texture/texture_ktx2.hpp>

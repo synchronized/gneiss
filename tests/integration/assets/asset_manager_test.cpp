@@ -10,10 +10,10 @@
 #include <cstring>
 #include <gneiss/base/error.hpp>
 #include <gneiss/base/type_id.hpp>
-#include <gneiss/engine/core/meta/registration.hpp>
-#include <gneiss/engine/core/serialization/json.hpp>
-#include <gneiss/engine/core/serialization/policy.hpp>
-#include <gneiss/engine/core/serialization/reader.hpp>
+#include <gneiss/meta/registration.hpp>
+#include <gneiss/serialization/json.hpp>
+#include <gneiss/serialization/policy.hpp>
+#include <gneiss/serialization/reader.hpp>
 #include <gneiss/engine/core/tasks/scheduler.hpp>
 #include <gneiss/engine/function/asset/asset_manager.hpp>
 #include <gneiss/engine/function/files/backend.hpp>

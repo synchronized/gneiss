@@ -48,7 +48,7 @@ set_target_properties(gneiss_serialization_test PROPERTIES FOLDER "Tests")
 add_test(NAME gneiss.serialization COMMAND gneiss_serialization_test)
 
 add_executable(gneiss_serialization_archive_test archive_test.cpp)
-target_link_libraries(gneiss_serialization_archive_test PRIVATE gneiss_serialization_json)
+target_link_libraries(gneiss_serialization_archive_test PRIVATE gneiss::serialization)
 target_compile_features(gneiss_serialization_archive_test PRIVATE cxx_std_20)
 gneiss_target_compile_warnings(gneiss_serialization_archive_test)
 gneiss_target_output_directories(gneiss_serialization_archive_test)
@@ -57,8 +57,8 @@ add_test(NAME gneiss.serialization-archive COMMAND gneiss_serialization_archive_
 
 add_executable(gneiss_reflection_json_test reflection_json_test.cpp nested_json_test.cpp)
 # JSON 分配失败注入需要私有适配器；不重复编译其实现，也不扩大生产导出。
-target_include_directories(gneiss_reflection_json_test PRIVATE "${PROJECT_SOURCE_DIR}/engine/src")
-target_link_libraries(gneiss_reflection_json_test PRIVATE gneiss_serialization_json gneiss_yyjson)
+target_include_directories(gneiss_reflection_json_test PRIVATE "${PROJECT_SOURCE_DIR}/engine/serialization/src/json")
+target_link_libraries(gneiss_reflection_json_test PRIVATE gneiss_resource gneiss_serialization_json gneiss_yyjson)
 target_compile_features(gneiss_reflection_json_test PRIVATE cxx_std_20)
 gneiss_target_compile_warnings(gneiss_reflection_json_test)
 gneiss_target_output_directories(gneiss_reflection_json_test)

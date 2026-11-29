@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #include "gneiss/engine/function/files/backends/memory.hpp"
-#include <gneiss/engine/core/meta/view.hpp>
+#include <gneiss/meta/view.hpp>
 #include "ui/panels/material_editor_panel.hpp"
 #include <cstdio>
-#include <gneiss/engine/core/meta/cap/enumeration.hpp>
-#include <gneiss/engine/core/meta/cap/object.hpp>
-#include <gneiss/engine/core/serialization/json.hpp>
+#include <gneiss/meta/cap/enumeration.hpp>
+#include <gneiss/meta/cap/object.hpp>
+#include <gneiss/serialization/json.hpp>
 #include <gneiss/engine/resource/asset_file.hpp>
 #include <gneiss/engine/resource/material/material_description.hpp>
 #include <imgui.h>
 #include <stdexcept>
-#include <gneiss/engine/core/meta/resolve.hpp>
+#include <gneiss/meta/resolve.hpp>
 namespace e = gneiss;
 namespace ed = gneiss::editor;
 void check(bool good, const char* message) {

@@ -7,7 +7,7 @@
 #include <gneiss/base/result.hpp>
 #include <gneiss/base/rid.hpp>
 #include <gneiss/engine/core/events/signal.hpp>
-#include <gneiss/engine/core/meta/registry_fwd.hpp>
+#include <gneiss/meta/registry_fwd.hpp>
 #include <gneiss/engine/export.hpp>
 #include <gneiss/engine/function/scene/entity_id.hpp>
 #include <gneiss/engine/function/scene/game_object.hpp>

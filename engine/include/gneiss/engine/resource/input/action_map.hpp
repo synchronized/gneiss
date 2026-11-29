@@ -5,7 +5,7 @@
 #define GNEISS_ASSET_ACTION_MAP_HPP_
 
 #include <gneiss/base/guid.hpp>
-#include <gneiss/engine/core/serialization/diagnostic.hpp>
+#include <gneiss/serialization/diagnostic.hpp>
 #include <gneiss/engine/resource/asset_object.hpp>
 #include <gneiss/engine/resource/export.hpp>
 

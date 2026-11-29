@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 #include "function/scene/world_state.hpp"
 #include <atomic>
-#include <gneiss/engine/core/meta/registry.hpp>
+#include <gneiss/meta/registry.hpp>
 #include <gneiss/engine/function/scene/world.hpp>
 #include <limits>
 #include <new>

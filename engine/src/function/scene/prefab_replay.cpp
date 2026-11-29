@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #include <gneiss/engine/function/scene/prefab_replay.hpp>
-#include <gneiss/engine/core/serialization/value.hpp>
+#include <gneiss/serialization/value.hpp>
 #include <gneiss/engine/function/scene/component_registration.hpp>
 #include <algorithm>
 #include <map>

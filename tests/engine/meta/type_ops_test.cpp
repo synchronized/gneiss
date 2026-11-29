@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
-#include <gneiss/engine/core/meta/instance.hpp>
+#include <gneiss/meta/instance.hpp>
 
 // 只传递类型和借用句柄时，原生模型表和具体视图应保持不完整。
 namespace header_boundary {
@@ -9,33 +9,33 @@ static_assert(!complete<gneiss::meta::type_ops>);
 static_assert(!complete<gneiss::meta::cap::basic_sequence_view<gneiss::meta::access_mode::read_only>>);
 }
 
-#include <gneiss/engine/core/meta/view.hpp>
+#include <gneiss/meta/view.hpp>
 
 // 原生装配能生成 vector 模型，类型访问外观仍只需前置声明。
 static_assert(gneiss::meta::cap::sequence_traits<std::vector<int>>::enabled);
 static_assert(!header_boundary::complete<gneiss::meta::cap::sequence_facade>);
 
-#include <gneiss/engine/core/meta/cap/representation.hpp>
-#include <gneiss/engine/core/meta/cap/sequence.hpp>
-#include <gneiss/engine/core/meta/cap/sequence/model.hpp>
-#include <gneiss/engine/core/meta/cap/enumeration.hpp>
-#include <gneiss/engine/core/meta/cap/object.hpp>
-#include <gneiss/engine/core/meta/cap/variant.hpp>
-#include <gneiss/engine/core/meta/cap/variant/model.hpp>
-#include <gneiss/engine/core/meta/cap/reference.hpp>
-#include <gneiss/engine/core/meta/cap/optional.hpp>
-#include <gneiss/engine/core/meta/cap/associative.hpp>
-#include <gneiss/engine/core/meta/cap/associative/model.hpp>
+#include <gneiss/meta/cap/representation.hpp>
+#include <gneiss/meta/cap/sequence.hpp>
+#include <gneiss/meta/cap/sequence/model.hpp>
+#include <gneiss/meta/cap/enumeration.hpp>
+#include <gneiss/meta/cap/object.hpp>
+#include <gneiss/meta/cap/variant.hpp>
+#include <gneiss/meta/cap/variant/model.hpp>
+#include <gneiss/meta/cap/reference.hpp>
+#include <gneiss/meta/cap/optional.hpp>
+#include <gneiss/meta/cap/associative.hpp>
+#include <gneiss/meta/cap/associative/model.hpp>
 
 #include "../../support/throws.hpp"
 #include "capability_fixture.hpp"
 #include <cstdio>
-#include <gneiss/engine/core/meta/registration.hpp>
-#include <gneiss/engine/core/meta/resolve.hpp>
-#include <gneiss/engine/core/meta/value_ref.hpp>
-#include <gneiss/engine/core/serialization/json.hpp>
-#include <gneiss/engine/core/serialization/policy.hpp>
-#include <gneiss/engine/core/serialization/reference_snapshot.hpp>
+#include <gneiss/meta/registration.hpp>
+#include <gneiss/meta/resolve.hpp>
+#include <gneiss/meta/value_ref.hpp>
+#include <gneiss/serialization/json.hpp>
+#include <gneiss/serialization/policy.hpp>
+#include <gneiss/serialization/reference_snapshot.hpp>
 #include <stdexcept>
 
 namespace e = gneiss;

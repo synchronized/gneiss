@@ -4,8 +4,8 @@
 #include "../support/protocol_registry.hpp"
 #include "runtime/runtime_process.hpp"
 #include <gneiss/base/guid.hpp>
-#include <gneiss/engine/core/meta/cap/object.hpp>
-#include <gneiss/engine/core/meta/resolve.hpp>
+#include <gneiss/meta/cap/object.hpp>
+#include <gneiss/meta/resolve.hpp>
 
 #include <gneiss/base/rid.hpp>
 

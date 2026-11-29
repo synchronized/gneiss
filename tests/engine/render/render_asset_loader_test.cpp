@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "../../support/async_render.hpp"
-#include <gneiss/engine/core/meta/view.hpp>
+#include <gneiss/meta/view.hpp>
 #include "../../support/codec_result.hpp"
 #include "../../support/memory_file_fixture.hpp"
 #include "../../support/prepare_render.hpp"
@@ -10,8 +10,8 @@
 #include "function/asset/detail/asset_construction.hpp"
 #include "function/asset/resource_cache.hpp"
 #include <gneiss/base/error.hpp>
-#include <gneiss/engine/core/serialization/json.hpp>
-#include <gneiss/engine/core/serialization/value.hpp>
+#include <gneiss/serialization/json.hpp>
+#include <gneiss/serialization/value.hpp>
 #include <gneiss/engine/core/tasks/scheduler.hpp>
 #include <gneiss/engine/function/asset/asset_manager.hpp>
 #include <gneiss/engine/function/asset/asset_reference_context.hpp>

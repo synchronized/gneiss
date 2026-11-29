@@ -5,7 +5,7 @@
 #include "documents/commands/editor_command_history.hpp"
 #include "documents/commands/prefab_authoring.hpp"
 #include "documents/components/component_registration.hpp"
-#include <gneiss/engine/core/serialization/json.hpp>
+#include <gneiss/serialization/json.hpp>
 #include <gneiss/engine/function/meta_registration.hpp>
 #include <gneiss/engine/resource/asset_file.hpp>
 #include <gneiss/engine/resource/scene/prefab_description.hpp>

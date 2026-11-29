@@ -1,19 +1,18 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
-#include "../../support/value_result.hpp"
-#include <gneiss/engine/core/meta/view.hpp>
+#include <gneiss/meta/view.hpp>
 #include <gneiss/base/string_name.hpp>
-#include <gneiss/engine/core/meta/cap/enumeration.hpp>
-#include <gneiss/engine/core/meta/value_ref.hpp>
-#include <gneiss/engine/core/meta/cap/object.hpp>
-#include <gneiss/engine/core/meta/object_type.hpp>
-#include <gneiss/engine/core/meta/registration.hpp>
-#include <gneiss/engine/core/meta/resolve.hpp>
-#include <gneiss/engine/core/meta/cap/sequence.hpp>
-#include <gneiss/engine/core/meta/cap/sequence/model.hpp>
-#include <gneiss/engine/core/serialization/json.hpp>
-#include <gneiss/engine/core/serialization/policy.hpp>
-#include <gneiss/engine/core/serialization/value.hpp>
+#include <gneiss/meta/cap/enumeration.hpp>
+#include <gneiss/meta/value_ref.hpp>
+#include <gneiss/meta/cap/object.hpp>
+#include <gneiss/meta/object_type.hpp>
+#include <gneiss/meta/registration.hpp>
+#include <gneiss/meta/resolve.hpp>
+#include <gneiss/meta/cap/sequence.hpp>
+#include <gneiss/meta/cap/sequence/model.hpp>
+#include <gneiss/serialization/json.hpp>
+#include <gneiss/serialization/policy.hpp>
+#include <gneiss/serialization/value.hpp>
 #include <stdexcept>
 namespace e = gneiss;
 struct sample {
@@ -334,10 +333,10 @@ int main() {
   auto raw_speed = reflected->member("raw_speed");
   if (!speed || !raw_speed)
     return 6;
-  e::value output;
-  if (gneiss::test_support::assign_value(speed->read_value(), output).failed() ||
-      std::get<float>(output.payload) != 1)
+  auto output = speed->read_value();
+  if (!output || std::get<float>(output->payload) != 1) {
     return 6;
+  }
   if (speed->set(e::value{2.0F}).failed() || object.speed != 2)
     return 7;
   if (speed->set(e::value{-1.0F}) != e::error::invalid_argument || object.speed != 2)

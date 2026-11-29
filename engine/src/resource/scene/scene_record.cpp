@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #include <gneiss/engine/resource/scene/scene_record.hpp>
-#include <gneiss/engine/core/serialization/value.hpp>
+#include <gneiss/serialization/value.hpp>
 #include <gneiss/engine/resource/scene/scene_validation.hpp>
 #include <algorithm>
 #include <map>

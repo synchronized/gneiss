@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 #pragma once
 #include <gneiss/engine/export.hpp>
-#include <gneiss/engine/core/meta/registry.hpp>
+#include <gneiss/meta/registry.hpp>
 namespace gneiss {
 /** 为本次宿主创建独立冻结表。先登记引擎内置类型，再同步调用项目登记函数。
  * 任一步失败均丢弃本次构建；后续调用可重新创建。返回句柄共享元数据寿命。 */

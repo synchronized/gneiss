@@ -2,10 +2,10 @@
 // Copyright (c) 2026 Gneiss contributors
 #pragma once
 #include "function/scene/world_state.hpp"
-#include <gneiss/engine/core/meta/cap/sequence/model.hpp>
+#include <gneiss/meta/cap/sequence/model.hpp>
 #include "value_result.hpp"
-#include <gneiss/engine/core/meta/object_type.hpp>
-#include <gneiss/engine/core/meta/registration.hpp>
+#include <gneiss/meta/object_type.hpp>
+#include <gneiss/meta/registration.hpp>
 #include <gneiss/engine/function/scene/component_registration.hpp>
 #include <stdexcept>
 namespace gneiss::test_support {

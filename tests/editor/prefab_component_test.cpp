@@ -7,7 +7,7 @@
 #include "documents/commands/author_property_edit.hpp"
 #include "documents/scene_document_edit.hpp"
 #include <cstdio>
-#include <gneiss/engine/core/serialization/json.hpp>
+#include <gneiss/serialization/json.hpp>
 #include <gneiss/engine/function/application/application.hpp>
 #include <gneiss/engine/function/meta_registration.hpp>
 #include <gneiss/engine/function/scene/composition.hpp>

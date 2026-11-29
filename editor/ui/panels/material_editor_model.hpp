@@ -5,7 +5,7 @@
 #include "documents/commands/editor_command_history.hpp"
 #include "ui/panels/property_path.hpp"
 #include <gneiss/engine/asset/builtin_loaders.hpp>
-#include <gneiss/engine/core/meta/instance.hpp>
+#include <gneiss/meta/instance.hpp>
 namespace gneiss::editor {
 using material_property_path = property_path;
 /** 单个材质文件的主线程编辑状态；只拥有描述和快照，不修改资源缓存或 GPU。

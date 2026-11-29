@@ -3,8 +3,8 @@
 #include "builtin_codecs.hpp"
 #include <algorithm>
 #include <gneiss/engine/asset/type_guids.hpp>
-#include <gneiss/engine/core/meta/registration.hpp>
-#include <gneiss/engine/core/serialization/builtin_registration.hpp>
+#include <gneiss/meta/registration.hpp>
+#include <gneiss/serialization/builtin_registration.hpp>
 
 namespace gneiss::asset {
 namespace {

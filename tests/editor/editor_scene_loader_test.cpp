@@ -7,7 +7,7 @@
 #include "documents/scene_document_edit.hpp"
 #include <gneiss/base/error.hpp>
 #include <gneiss/base/rid.hpp>
-#include <gneiss/engine/core/serialization/json.hpp>
+#include <gneiss/serialization/json.hpp>
 #include <gneiss/engine/core/tasks/scheduler.hpp>
 #include <gneiss/engine/function/meta_registration.hpp>
 #include <gneiss/engine/resource/asset_file.hpp>

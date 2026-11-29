@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #include "documents/commands/editor_asset_edit.hpp"
-#include <gneiss/engine/core/meta/view.hpp>
+#include <gneiss/meta/view.hpp>
 #include "documents/commands/prefab_authoring.hpp"
 #include "documents/prefab_edit.hpp"
 #include "documents/scene_document_edit.hpp"
 #include <algorithm>
 #include <gneiss/base/error.hpp>
-#include <gneiss/engine/core/meta/instance.hpp>
-#include <gneiss/engine/core/meta/resolve_path.hpp>
-#include <gneiss/engine/core/serialization/json.hpp>
+#include <gneiss/meta/instance.hpp>
+#include <gneiss/meta/resolve_path.hpp>
+#include <gneiss/serialization/json.hpp>
 #include <gneiss/engine/function/application/application.hpp>
 #include <gneiss/engine/function/asset/asset_manager.hpp>
 #include <gneiss/engine/function/scene/components.hpp>

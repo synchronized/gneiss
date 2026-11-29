@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include <gneiss/base/guid.hpp>
-#include <gneiss/engine/core/serialization/builtin_registration.hpp>
+#include <gneiss/serialization/builtin_registration.hpp>
 #include "ui/panels/runtime_panels.hpp"
 
 #include <imgui.h>

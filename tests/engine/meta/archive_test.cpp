@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #include <cstdio>
-#include <gneiss/engine/core/meta/cap/variant/model.hpp>
-#include <gneiss/engine/core/meta/view.hpp>
+#include <gneiss/meta/cap/variant/model.hpp>
+#include <gneiss/meta/view.hpp>
 #include <deque>
-#include <gneiss/engine/core/meta/cap/representation.hpp>
-#include <gneiss/engine/core/meta/cap/representation/model.hpp>
-#include <gneiss/engine/core/meta/object_type.hpp>
-#include <gneiss/engine/core/meta/registration.hpp>
-#include <gneiss/engine/core/serialization/builtin_registration.hpp>
-#include <gneiss/engine/core/serialization/policy.hpp>
-#include <gneiss/engine/core/serialization/serialization.hpp>
+#include <gneiss/meta/cap/representation.hpp>
+#include <gneiss/meta/cap/representation/model.hpp>
+#include <gneiss/meta/object_type.hpp>
+#include <gneiss/meta/registration.hpp>
+#include <gneiss/serialization/builtin_registration.hpp>
+#include <gneiss/serialization/policy.hpp>
+#include <gneiss/serialization/serialization.hpp>
 #include <map>
-#include <gneiss/engine/core/meta/resolve.hpp>
+#include <gneiss/meta/resolve.hpp>
 namespace e = gneiss;
 namespace m = e::meta;
 namespace s = e::serialization;

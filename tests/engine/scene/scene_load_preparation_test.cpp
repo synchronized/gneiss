@@ -8,7 +8,7 @@
 #include "../../support/value_result.hpp"
 #include "function/asset/detail/content_dependency.hpp"
 #include <gneiss/base/error.hpp>
-#include <gneiss/engine/core/serialization/json.hpp>
+#include <gneiss/serialization/json.hpp>
 #include <gneiss/engine/core/tasks/scheduler.hpp>
 #include <gneiss/engine/function/asset/asset_manager.hpp>
 #include <gneiss/engine/function/files/service.hpp>

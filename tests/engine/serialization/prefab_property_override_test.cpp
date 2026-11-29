@@ -2,23 +2,23 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "../../support/movement_component.hpp"
-#include <gneiss/engine/core/meta/view.hpp>
-#include <gneiss/engine/core/meta/cap/reference.hpp>
+#include <gneiss/meta/view.hpp>
+#include <gneiss/meta/cap/reference.hpp>
 #include "../../support/value_result.hpp"
 #include "documents/prefab_edit.hpp"
 #include "resource/scene/detail/scene_asset_access.hpp"
 #include <gneiss/base/error.hpp>
 #include <gneiss/base/guid.hpp>
-#include <gneiss/engine/core/meta/cap/object.hpp>
-#include <gneiss/engine/core/meta/resolve.hpp>
-#include <gneiss/engine/core/meta/resolve_path.hpp>
+#include <gneiss/meta/cap/object.hpp>
+#include <gneiss/meta/resolve.hpp>
+#include <gneiss/meta/resolve_path.hpp>
 #include <gneiss/engine/function/meta_registration.hpp>
 #include <gneiss/engine/function/scene/prefab_property_override.hpp>
 
-#include <gneiss/engine/core/meta/registration.hpp>
-#include <gneiss/engine/core/serialization/json.hpp>
-#include <gneiss/engine/core/serialization/reference_snapshot.hpp>
-#include <gneiss/engine/core/serialization/value.hpp>
+#include <gneiss/meta/registration.hpp>
+#include <gneiss/serialization/json.hpp>
+#include <gneiss/serialization/reference_snapshot.hpp>
+#include <gneiss/serialization/value.hpp>
 
 #include <algorithm>
 #include <array>

@@ -2,9 +2,9 @@
 // Copyright (c) 2026 Gneiss contributors
 #pragma once
 
-#include <gneiss/engine/core/meta/cap/type_capability.hpp>
-#include <gneiss/engine/core/meta/instance.hpp>
-#include <gneiss/engine/core/meta/value_ref.hpp>
+#include <gneiss/meta/cap/type_capability.hpp>
+#include <gneiss/meta/instance.hpp>
+#include <gneiss/meta/value_ref.hpp>
 
 namespace gneiss::asset::cap {
 class reference_facade;

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #pragma once
-#include <gneiss/engine/core/serialization/context.hpp>
-#include <gneiss/engine/core/serialization/reader.hpp>
-#include <gneiss/engine/core/serialization/reference_snapshot.hpp>
-#include <gneiss/engine/core/serialization/writer.hpp>
+#include <gneiss/serialization/context.hpp>
+#include <gneiss/serialization/reader.hpp>
+#include <gneiss/serialization/reference_snapshot.hpp>
+#include <gneiss/serialization/writer.hpp>
 #include <gneiss/engine/resource/asset_object.hpp>
 #include <gneiss/engine/resource/asset_uri.hpp>
 namespace gneiss::meta::cap {

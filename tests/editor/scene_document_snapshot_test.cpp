@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Gneiss contributors
 #include "documents/document_patch.hpp"
 #include "documents/scene_document_snapshot.hpp"
-#include <gneiss/engine/core/meta/object_type.hpp>
-#include <gneiss/engine/core/meta/registration.hpp>
+#include <gneiss/meta/object_type.hpp>
+#include <gneiss/meta/registration.hpp>
 #include <gneiss/engine/function/meta_registration.hpp>
 #include <gneiss/engine/resource/asset_file.hpp>
 namespace e = gneiss;

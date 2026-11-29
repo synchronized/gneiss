@@ -7,7 +7,7 @@
 #include <filesystem>
 #include <functional>
 #include <gneiss/base/error.hpp>
-#include <gneiss/engine/core/meta/registry_fwd.hpp>
+#include <gneiss/meta/registry_fwd.hpp>
 #include <string>
 #include <string_view>
 #include <vector>

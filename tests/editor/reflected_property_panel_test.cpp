@@ -2,11 +2,11 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "ui/panels/reflected_property_editor.hpp"
-#include <gneiss/engine/core/meta/view.hpp>
-#include <gneiss/engine/core/meta/cap/object.hpp>
-#include <gneiss/engine/core/meta/registration.hpp>
-#include <gneiss/engine/core/meta/resolve_path.hpp>
-#include <gneiss/engine/core/meta/value_ref.hpp>
+#include <gneiss/meta/view.hpp>
+#include <gneiss/meta/cap/object.hpp>
+#include <gneiss/meta/registration.hpp>
+#include <gneiss/meta/resolve_path.hpp>
+#include <gneiss/meta/value_ref.hpp>
 #include <gneiss/engine/function/meta_registration.hpp>
 #include <gneiss/engine/resource/scene/scene_description.hpp>
 

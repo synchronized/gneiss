@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #include <gneiss/engine/resource/scene/scene_validation.hpp>
-#include <gneiss/engine/core/serialization/json.hpp>
+#include <gneiss/serialization/json.hpp>
 #include <gneiss/engine/resource/asset_uri.hpp>
 #include <gneiss/engine/resource/scene/object_hierarchy.hpp>
 #include <algorithm>

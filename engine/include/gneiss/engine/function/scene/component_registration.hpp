@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #pragma once
-#include <gneiss/engine/core/meta/value_ref.hpp>
-#include <gneiss/engine/core/meta/view.hpp>
+#include <gneiss/meta/value_ref.hpp>
+#include <gneiss/meta/view.hpp>
 #include <gneiss/engine/export.hpp>
 #include <functional>
-#include <gneiss/engine/core/meta/cap/object.hpp>
+#include <gneiss/meta/cap/object.hpp>
 #include <gneiss/engine/function/asset/render_resource.hpp>
 #include <gneiss/engine/function/scene/world.hpp>
 #include <gneiss/engine/resource/scene/object_address.hpp>

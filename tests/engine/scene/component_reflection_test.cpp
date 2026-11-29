@@ -2,10 +2,10 @@
 // Copyright (c) 2026 Gneiss contributors
 #include "../../support/value_result.hpp"
 #include <cmath>
-#include <gneiss/engine/core/meta/cap/object.hpp>
-#include <gneiss/engine/core/meta/value_ref.hpp>
-#include <gneiss/engine/core/meta/registration.hpp>
-#include <gneiss/engine/core/serialization/builtin_registration.hpp>
+#include <gneiss/meta/cap/object.hpp>
+#include <gneiss/meta/value_ref.hpp>
+#include <gneiss/meta/registration.hpp>
+#include <gneiss/serialization/builtin_registration.hpp>
 #include <gneiss/base/rid.hpp>
 #include <gneiss/engine/function/scene/camera_selection.hpp>
 #include <gneiss/engine/function/scene/component_registration.hpp>
@@ -13,7 +13,7 @@
 #include <gneiss/engine/function/scene/world.hpp>
 #include <gneiss/engine/resource/builtin_resource_registration.hpp>
 #include <thread>
-#include <gneiss/engine/core/meta/resolve.hpp>
+#include <gneiss/meta/resolve.hpp>
 
 int main() {
 

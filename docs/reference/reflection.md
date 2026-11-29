@@ -5,7 +5,7 @@
 
 ## 当前范围
 
-反射注册与查询使用 `engine/include/gneiss/engine/core/meta/registration.hpp` 和
+反射注册与查询使用 `<gneiss/meta/registration.hpp>` 和
 `registry.hpp` 中的原生接口。Registry 的 C 函数、公共句柄表及 C 元数据缓存已删除。
 旧 `reflection.h`、C 属性值布局和转换头已删除；Editor/Runtime 属性命令直接持有原生 `guid`。
 IPC 使用 guid::string 的标准带连字符字符串编码 GUID，不传输原生对象布局。
@@ -227,7 +227,7 @@ setter 应先校验再修改，Core 不回滚第三方回调已经产生的副�
 
 `serialization::register_builtin_types` 注册基础值以及 `math::transform`、`math::camera_settings`，
 支持默认表和显式独立表，不冻结注册表；重复注册返回 `invalid_argument`。
-数学注册实现集中在 `core/serialization/math_registration.cpp`，不依赖 World 或资源模块。
+数学注册实现集中在 `engine/serialization/src/math_registration.cpp`，不依赖 World 或资源模块。
 `camera_description` 等业务描述由资源内置注册负责，应用初始化依次注册基础类型及其序列化策略、资源类型。
 稳定身份使用 `math::transform::type_guid`、`camera_description::type_guid`。
 
@@ -727,7 +727,7 @@ instance::assign 对可直接访问的引用槽接受兼容对象或空引用，
 
 ## 序列化格式边界
 
-序列化实现位于 `engine/core/serialization/json.cpp`，普通调用包含 `serialization/json.hpp`。
+序列化实现位于 `engine/serialization/src/json/json.cpp`，普通调用包含 `<gneiss/serialization/json.hpp>`。
 `serialization::json::encode` 返回 JSON 文本，`encode_bytes` 返回相同 JSON 的字节；
 `decode<T>` 接受文本或字节。两种入口均提供 context-first 和默认上下文版本。
 Meta 不再提供含糊的 serialize/deserialize 入口。
@@ -926,7 +926,7 @@ reference、variant 和 representation，调用头与同目录下的 `<能力名
 properties/find_property，instance 不再提供 properties/member。
 
 ```cpp
-#include <gneiss/engine/core/meta/cap/object.hpp>
+#include <gneiss/meta/cap/object.hpp>
 
 auto fields = type.capability<meta::cap::object>();
 for (auto field : fields.properties()) {

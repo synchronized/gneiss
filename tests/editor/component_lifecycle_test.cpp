@@ -8,7 +8,7 @@
 #include "documents/components/component_registration.hpp"
 #include <algorithm>
 #include <cstdio>
-#include <gneiss/engine/core/serialization/json.hpp>
+#include <gneiss/serialization/json.hpp>
 #include <gneiss/engine/function/application/application.hpp>
 #include <gneiss/engine/function/meta_registration.hpp>
 #include <gneiss/engine/function/scene/composition.hpp>

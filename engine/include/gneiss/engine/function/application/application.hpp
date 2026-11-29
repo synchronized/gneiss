@@ -5,7 +5,7 @@
 #define GNEISS_APP_APPLICATION_HPP_
 
 #include <gneiss/base/result.hpp>
-#include <gneiss/engine/core/meta/registry_fwd.hpp>
+#include <gneiss/meta/registry_fwd.hpp>
 #include <gneiss/engine/export.hpp>
 
 #include <gneiss/engine/function/application/configuration.hpp>

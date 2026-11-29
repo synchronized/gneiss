@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 #pragma once
 #include <gneiss/engine/resource/export.hpp>
-#include <gneiss/engine/core/serialization/diagnostic.hpp>
+#include <gneiss/serialization/diagnostic.hpp>
 #include <gneiss/engine/resource/scene/prefab_description.hpp>
 namespace gneiss {
 /** 组件领域规则，由场景文件、文档采用及组件适配器显式调用；通用序列化不执行。 */

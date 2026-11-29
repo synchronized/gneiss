@@ -6,7 +6,7 @@
 
 #include "project/editor_project.hpp"
 #include <gneiss/base/error.hpp>
-#include <gneiss/engine/core/meta/registry_fwd.hpp>
+#include <gneiss/meta/registry_fwd.hpp>
 
 namespace gneiss::host {
 

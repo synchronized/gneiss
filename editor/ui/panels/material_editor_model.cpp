@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #include "ui/panels/material_editor_model.hpp"
-#include <gneiss/engine/core/meta/view.hpp>
-#include <gneiss/engine/core/meta/resolve_path.hpp>
-#include <gneiss/engine/core/serialization/json.hpp>
+#include <gneiss/meta/view.hpp>
+#include <gneiss/meta/resolve_path.hpp>
+#include <gneiss/serialization/json.hpp>
 #include <gneiss/engine/resource/asset_uri.hpp>
 #include <gneiss/engine/resource/material/material_description.hpp>
 namespace gneiss::editor {

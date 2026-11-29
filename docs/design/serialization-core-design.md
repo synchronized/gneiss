@@ -3,7 +3,7 @@
 
 # 序列化核心对象与实现设计
 
-本文描述 Gneiss 在 `3f784eaf` 的引擎内部 C++20 序列化实现。用伪 C++ 展示主要声明，省略导出宏、重复重载和部分限定符。文中 `s` 表示 `gneiss::serialization`，`m` 表示 `gneiss::meta`。`result<T, diagnostic>` 成功时携带 T，失败时携带拥有错误位置和消息的诊断。
+本文描述 Gneiss 在 `3f784eaf` 的引擎内部 C++20 序列化实现。第 9 节的文件位置已按 PLAN-134 阶段 C 更新。用伪 C++ 展示主要声明，省略导出宏、重复重载和部分限定符。文中 `s` 表示 `gneiss::serialization`，`m` 表示 `gneiss::meta`。`result<T, diagnostic>` 成功时携带 T，失败时携带拥有错误位置和消息的诊断。
 
 ## 1. 从一次保存选择入口
 
@@ -292,7 +292,7 @@ builder.extend(s::validation<validate_lamp>);
 ## 9. 文件结构与依赖方向
 
 ```text
-engine/include/gneiss/engine/core/serialization/
+engine/serialization/include/gneiss/serialization/
   context.hpp, diagnostic.hpp        调用方向、注册表、解析器和错误位置
   reader.hpp, writer.hpp             格式节点的抽象接口
   serialization.hpp                 共享根/子节点入口、动态与有类型对象解码
@@ -302,12 +302,12 @@ engine/include/gneiss/engine/core/serialization/
   json.hpp                          JSON 文本与字节入口
   builtin_registration.hpp          内置类型和持久化策略的登记入口
 
-engine/src/core/serialization/
+engine/serialization/src/
   context.cpp, detail/context_access.hpp   每次调用的临时状态与作用域
   serialization.cpp                       后端与注册表检查、根入口协调
   traversal.cpp, detail/traversal.hpp      字段、容器、引用、构造及路径诊断
   value.cpp                               快照捕获、引用身份与恢复
-  json.cpp, detail/json_adapter.hpp        yyjson 后端、子树及根字段适配
+  json/json.cpp, json/json_adapter.hpp        yyjson 后端、子树及根字段适配
   builtin_registration.cpp, math_registration.cpp   内置数据和数学类型登记
 ```
 

@@ -5,8 +5,8 @@
 #include "inspection/runtime_property_editor.hpp"
 #include <gneiss/base/error.hpp>
 #include <gneiss/base/guid.hpp>
-#include <gneiss/engine/core/meta/cap/object.hpp>
-#include <gneiss/engine/core/meta/resolve.hpp>
+#include <gneiss/meta/cap/object.hpp>
+#include <gneiss/meta/resolve.hpp>
 #include <gneiss/engine/function/meta_registration.hpp>
 #include <gneiss/engine/function/scene/world.hpp>
 

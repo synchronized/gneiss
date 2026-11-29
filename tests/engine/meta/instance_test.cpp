@@ -1,27 +1,27 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #include <cstddef>
-#include <gneiss/engine/core/meta/view.hpp>
-#include <gneiss/engine/core/meta/cap/variant.hpp>
-#include <gneiss/engine/core/meta/cap/reference.hpp>
-#include <gneiss/engine/core/meta/cap/optional.hpp>
-#include <gneiss/engine/core/meta/cap/associative.hpp>
+#include <gneiss/meta/view.hpp>
+#include <gneiss/meta/cap/variant.hpp>
+#include <gneiss/meta/cap/reference.hpp>
+#include <gneiss/meta/cap/optional.hpp>
+#include <gneiss/meta/cap/associative.hpp>
 #include <cstdint>
 #include <future>
-#include <gneiss/engine/core/meta/any.hpp>
-#include <gneiss/engine/core/meta/cap/enumeration.hpp>
-#include <gneiss/engine/core/meta/cap/object.hpp>
-#include <gneiss/engine/core/meta/cap/sequence.hpp>
-#include <gneiss/engine/core/meta/instance.hpp>
-#include <gneiss/engine/core/meta/object_type.hpp>
-#include <gneiss/engine/core/meta/registration.hpp>
-#include <gneiss/engine/core/meta/resolve.hpp>
-#include <gneiss/engine/core/meta/resolve_path.hpp>
-#include <gneiss/engine/core/meta/value_ref.hpp>
-#include <gneiss/engine/core/serialization/builtin_registration.hpp>
-#include <gneiss/engine/core/serialization/json.hpp>
-#include <gneiss/engine/core/serialization/policy.hpp>
-#include <gneiss/engine/core/serialization/value.hpp>
+#include <gneiss/meta/any.hpp>
+#include <gneiss/meta/cap/enumeration.hpp>
+#include <gneiss/meta/cap/object.hpp>
+#include <gneiss/meta/cap/sequence.hpp>
+#include <gneiss/meta/instance.hpp>
+#include <gneiss/meta/object_type.hpp>
+#include <gneiss/meta/registration.hpp>
+#include <gneiss/meta/resolve.hpp>
+#include <gneiss/meta/resolve_path.hpp>
+#include <gneiss/meta/value_ref.hpp>
+#include <gneiss/serialization/builtin_registration.hpp>
+#include <gneiss/serialization/json.hpp>
+#include <gneiss/serialization/policy.hpp>
+#include <gneiss/serialization/value.hpp>
 #include <stdexcept>
 namespace e = gneiss;
 namespace m = e::meta;

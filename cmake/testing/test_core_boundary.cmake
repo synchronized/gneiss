@@ -27,14 +27,14 @@ file(MAKE_DIRECTORY "${fixture}/engine/src/api")
 file(WRITE "${fixture}/engine/src/api/probe.cpp" "")
 # 每次先恢复合法内容，避免上次中断的反例污染其他检查。
 file(WRITE "${fixture}/engine/src/platform/probe.cpp" "#include <gneiss/core/result.hpp>\n")
-file(MAKE_DIRECTORY "${fixture}/engine/src/core" "${fixture}/engine/src/function/scene" "${fixture}/runtime" "${fixture}/engine/src/core/meta" "${fixture}/engine/src/function/render" "${fixture}/engine/src/resource")
+file(MAKE_DIRECTORY "${fixture}/engine/src/core" "${fixture}/engine/src/function/scene" "${fixture}/runtime" "${fixture}/engine/meta/src" "${fixture}/engine/src/function/render" "${fixture}/engine/src/resource")
 # 清除上一次失败用例遗留的内容，保证反例可重复执行。
 file(WRITE "${fixture}/engine/src/resource/probe.cpp" "#include <gneiss/core/result.h>\n")
 file(WRITE "${fixture}/engine/src/function/render/probe.cpp" "#include <gneiss/render.h>\n")
 file(WRITE "${fixture}/engine/src/function/asset/detail/asset_decode.cpp" "#include <gneiss/core/result.h>\n")
 file(WRITE "${fixture}/engine/src/function/asset/loaders/texture_decoder.hpp" "#include <gneiss/core/result.h>\n")
 file(WRITE "${fixture}/engine/src/function/asset/loaders/png_decoder.cpp" "#include <gneiss/core/result.h>\n")
-file(WRITE "${fixture}/engine/src/core/meta/probe.cpp" "#include <gneiss/reflection.h>\n")
+file(WRITE "${fixture}/engine/meta/src/probe.cpp" "#include <gneiss/reflection.h>\n")
 file(WRITE "${fixture}/engine/src/function/scene/probe.cpp" "#include <gneiss/render.h>\n")
 file(WRITE "${fixture}/runtime/probe.cpp" "#include <gneiss/application.h>\n")
 file(MAKE_DIRECTORY "${fixture}/engine/base/src")
@@ -102,7 +102,7 @@ endif()
 file(WRITE "${fixture}/engine/src/function/scene/probe.cpp" "#include <gneiss/render.h>\n")
 
 foreach(content IN ITEMS "extern \"C\" int forbidden();" "#include <gneiss/reflection.hpp>")
-  file(WRITE "${fixture}/engine/src/core/meta/probe.cpp" "${content}\n")
+  file(WRITE "${fixture}/engine/meta/src/probe.cpp" "${content}\n")
   execute_process(COMMAND "${CMAKE_COMMAND}" "-DGNEISS_SOURCE_DIR=${fixture}"
     -P "${GNEISS_SOURCE_DIR}/cmake/testing/check_core_boundary.cmake"
     RESULT_VARIABLE status OUTPUT_QUIET ERROR_QUIET)
@@ -110,7 +110,7 @@ foreach(content IN ITEMS "extern \"C\" int forbidden();" "#include <gneiss/refle
     message(FATAL_ERROR "Reflection 边界检查未拒绝违规输入：${content}")
   endif()
 endforeach()
-file(WRITE "${fixture}/engine/src/core/meta/probe.cpp" "#include <gneiss/reflection.h>\n")
+file(WRITE "${fixture}/engine/meta/src/probe.cpp" "#include <gneiss/reflection.h>\n")
 
 foreach(layer IN ITEMS world scene application)
   file(WRITE "${fixture}/engine/src/function/render/probe.cpp" "#include \"${layer}/state.hpp\"\n")
@@ -509,9 +509,9 @@ if(NOT status EQUAL 0)
 endif()
 
 file(MAKE_DIRECTORY "${fixture}/engine/src/resource")
-foreach(header IN ITEMS "engine/core/meta/registry.hpp"
-    "engine/core/meta/registration.hpp" "engine/core/serialization/json.hpp"
-    "engine/core/serialization/serialization.hpp"
+foreach(header IN ITEMS "gneiss/meta/registry.hpp"
+    "gneiss/meta/registration.hpp" "gneiss/serialization/json.hpp"
+    "gneiss/serialization/serialization.hpp"
     "engine/function/scene/prefab_property_override.hpp" "engine/function/scene/world.hpp")
   file(WRITE "${fixture}/engine/src/resource/scene/scene_description.hpp" "#include <${header}>\n")
   execute_process(COMMAND "${CMAKE_COMMAND}" "-DGNEISS_SOURCE_DIR=${fixture}"
@@ -719,39 +719,40 @@ endif()
 file(WRITE "${fixture}/editor/probe.cpp" "")
 
 # 共享遍历必须独立于 JSON 后端。
-file(MAKE_DIRECTORY "${fixture}/engine/src/core/serialization")
-file(WRITE "${fixture}/engine/src/core/serialization/traversal.cpp" "#include <yyjson.h>\n")
+file(MAKE_DIRECTORY "${fixture}/engine/serialization/src")
+file(WRITE "${fixture}/engine/serialization/src/traversal.cpp" "#include <yyjson.h>\n")
 execute_process(COMMAND "${CMAKE_COMMAND}" "-DGNEISS_SOURCE_DIR=${fixture}"
   -P "${GNEISS_SOURCE_DIR}/cmake/testing/check_core_boundary.cmake"
   RESULT_VARIABLE status OUTPUT_QUIET ERROR_QUIET)
 if(status EQUAL 0)
   message(FATAL_ERROR "边界检查未拒绝共享遍历依赖 JSON")
 endif()
-file(WRITE "${fixture}/engine/src/core/serialization/traversal.cpp" "// 通用遍历\n")
+file(WRITE "${fixture}/engine/serialization/src/traversal.cpp" "// 通用遍历\n")
 
 # Value 编码与类型注册也不能反向依赖 JSON。
-foreach(path IN ITEMS "serialization/policy.hpp" "meta/type_definition.hpp")
-  file(WRITE "${fixture}/engine/src/core/${path}" "struct yyjson_val;\n")
+foreach(path IN ITEMS "serialization/include/gneiss/serialization/policy.hpp" "meta/include/gneiss/meta/type_definition.hpp"
+    "serialization/include/gneiss/serialization/json.hpp")
+  file(WRITE "${fixture}/engine/${path}" "struct yyjson_val;\n")
   execute_process(COMMAND "${CMAKE_COMMAND}" "-DGNEISS_SOURCE_DIR=${fixture}"
     -P "${GNEISS_SOURCE_DIR}/cmake/testing/check_core_boundary.cmake"
     RESULT_VARIABLE status OUTPUT_QUIET ERROR_QUIET)
   if(status EQUAL 0)
     message(FATAL_ERROR "边界检查未拒绝 ${path} 依赖 JSON")
   endif()
-  file(WRITE "${fixture}/engine/src/core/${path}" "// 已清理探针\n")
+  file(WRITE "${fixture}/engine/${path}" "// 已清理探针\n")
 endforeach()
 
 # 注册与内存访问仅使用通用扩展元数据，不可反向依赖序列化策略。
 foreach(path IN ITEMS "registration.hpp" "registry.cpp" "type_definition.hpp" "instance.hpp"
     "builtin_registration.cpp" "math_registration.cpp" "cap/sequence.hpp")
-  file(WRITE "${fixture}/engine/src/core/meta/${path}" "#include <engine/core/serialization/policy.hpp>\n")
+  file(WRITE "${fixture}/engine/meta/src/${path}" "#include <gneiss/serialization/policy.hpp>\n")
   execute_process(COMMAND "${CMAKE_COMMAND}" "-DGNEISS_SOURCE_DIR=${fixture}"
     -P "${GNEISS_SOURCE_DIR}/cmake/testing/check_core_boundary.cmake"
     RESULT_VARIABLE status OUTPUT_QUIET ERROR_QUIET)
   if(status EQUAL 0)
     message(FATAL_ERROR "边界检查未拒绝 Meta ${path} 依赖序列化")
   endif()
-  file(WRITE "${fixture}/engine/src/core/meta/${path}" "// 已清理探针\n")
+  file(WRITE "${fixture}/engine/meta/src/${path}" "// 已清理探针\n")
 endforeach()
 
 # 批次不得获得共享资产管理器的推进与关闭责任。
@@ -826,15 +827,14 @@ check_current_boundary("engine/core/include/gneiss/core/current_probe.hpp"
   "#include <gneiss/engine/function/scene/world.hpp>" "Core 不得依赖平台或上层实现")
 check_current_boundary("engine/base/include/gneiss/base/current_probe.hpp"
   "#include <gneiss/engine/function/scene/world.hpp>" "Core 不得依赖平台或上层实现")
+foreach(root IN ITEMS engine/meta/include/gneiss/meta engine/meta/src)
+  check_current_boundary("${root}/current_probe.hpp"
+    "#include <gneiss/serialization/policy.hpp>" "Meta 不得依赖 Serialization")
+  check_current_boundary("${root}/current_probe.hpp" "#include <gneiss/base/guid.hpp>" "")
+endforeach()
 foreach(root IN ITEMS engine/include/gneiss/engine engine/src)
-  foreach(header IN ITEMS gneiss/engine/core/serialization/policy.hpp core/serialization/policy.hpp)
-    check_current_boundary("${root}/core/meta/current_probe.hpp"
-      "#include <${header}>" "Meta 不得依赖 Serialization")
-  endforeach()
   check_current_boundary("${root}/function/render/current_probe.hpp"
     "#include <gneiss/engine/function/scene/world.hpp>" "Render 不得反向包含")
-  check_current_boundary("${root}/core/meta/current_probe.hpp"
-    "#include <gneiss/base/guid.hpp>" "")
 endforeach()
 foreach(root IN ITEMS editor runtime tooling/src project/src protocol/src)
   check_current_boundary("${root}/current_probe.cpp"

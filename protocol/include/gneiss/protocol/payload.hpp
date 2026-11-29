@@ -4,7 +4,7 @@
 #pragma once
 
 #include <cstdint>
-#include <gneiss/engine/core/serialization/json.hpp>
+#include <gneiss/serialization/json.hpp>
 
 namespace gneiss::protocol {
 /** 编码独立 JSON 负载；limit 为协议域允许的字节上限。保留反射诊断。 */
