@@ -3,10 +3,10 @@
 
 #pragma once
 
-#include <gneiss/engine/core/math/export.hpp>
+#include <gneiss/math/export.hpp>
 
-#include <gneiss/engine/core/math/transform.hpp>
 #include <gneiss/base/error.hpp>
+#include <gneiss/math/transform.hpp>
 
 namespace gneiss::math {
 /** 透视投影参数；是否作为活动相机由应用选择。 */
@@ -25,3 +25,12 @@ struct GNEISS_MATH_API camera_settings {
 [[nodiscard]] GNEISS_MATH_API error perspective_rh_zo(const camera_settings& camera, float aspect,
                                                       matrix4& output) noexcept;
 } // namespace gneiss::math
+
+namespace gneiss {
+template <> struct type_identity<math::camera_settings> {
+  static constexpr std::string_view name() noexcept { return "camera_settings"; }
+  static constexpr gneiss::guid guid() noexcept {
+    return gneiss::guid::literal("9b432c67-043e-4af8-9614-244f92c57781");
+  }
+};
+} // namespace gneiss

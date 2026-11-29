@@ -12,7 +12,7 @@
 #include <gneiss/engine/function/scene/scene_types.hpp>
 
 #include <gneiss/base/error.hpp>
-#include <gneiss/engine/core/math/transform.hpp>
+#include <gneiss/math/transform.hpp>
 
 #include <array>
 #include <chrono>

@@ -7,10 +7,10 @@
 #include <gneiss/base/error.hpp>
 #include <gneiss/base/guid.hpp>
 #include <gneiss/base/rid.hpp>
-#include <gneiss/engine/core/math/camera.hpp>
-#include <gneiss/engine/core/math/transform.hpp>
 #include <gneiss/engine/function/scene/scene_instance.hpp>
 #include <gneiss/engine/resource/scene/component_description.hpp>
+#include <gneiss/math/camera.hpp>
+#include <gneiss/math/transform.hpp>
 #include <gneiss/protocol/ipc_inspection_protocol.hpp>
 
 #include <gneiss/base/rid.hpp>

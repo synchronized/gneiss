@@ -6,9 +6,7 @@
 #define GNEISS_ENGINE_TYPE_IDENTITY_HPP_
 
 #include <gneiss/base/guid.hpp>
-#include <gneiss/engine/core/math/camera.hpp>
-#include <gneiss/engine/core/math/types.hpp>
-#include <gneiss/engine/core/traits/type_name.hpp>
+#include <gneiss/base/type_name.hpp>
 
 #include <cstdint>
 #include <string>
@@ -51,42 +49,6 @@ template <class T>
 struct type_identity<T> : type_identity<std::remove_cvref_t<T>> {};
 
 /** 当前内建反射字段的持久化身份，沿用既有 GUID。 */
-template <> struct type_identity<math::vector3> {
-  static constexpr std::string_view name() noexcept { return "vec3"; }
-  static constexpr gneiss::guid guid() noexcept {
-    return gneiss::guid::literal("90bcc813-a53c-4196-aa35-93f8946e82cb");
-  }
-};
-template <> struct type_identity<math::vector2> {
-  static constexpr std::string_view name() noexcept { return "vec2"; }
-  static constexpr gneiss::guid guid() noexcept {
-    return gneiss::guid::literal("1e1a6eaf-f385-409c-b365-d98be45f47d4");
-  }
-};
-template <> struct type_identity<math::vector4> {
-  static constexpr std::string_view name() noexcept { return "vec4"; }
-  static constexpr gneiss::guid guid() noexcept {
-    return gneiss::guid::literal("f4cae1c0-3da1-4fe7-ac62-a0711b4c9919");
-  }
-};
-template <> struct type_identity<math::matrix3> {
-  static constexpr std::string_view name() noexcept { return "matrix3"; }
-  static constexpr gneiss::guid guid() noexcept {
-    return gneiss::guid::literal("6d5184fd-12b1-468f-ab48-f6584b83436c");
-  }
-};
-template <> struct type_identity<math::matrix4> {
-  static constexpr std::string_view name() noexcept { return "matrix4"; }
-  static constexpr gneiss::guid guid() noexcept {
-    return gneiss::guid::literal("67dec1c6-2a38-4f05-af43-5233bdc8713c");
-  }
-};
-template <> struct type_identity<math::quaternion> {
-  static constexpr std::string_view name() noexcept { return "quaternion"; }
-  static constexpr gneiss::guid guid() noexcept {
-    return gneiss::guid::literal("21c111bd-d754-44f0-89c1-f7cc2775d91e");
-  }
-};
 template <> struct type_identity<float> {
   static constexpr std::string_view name() noexcept { return "float"; }
   static constexpr gneiss::guid guid() noexcept {
@@ -128,13 +90,6 @@ template <> struct type_identity<gneiss::guid> {
   static constexpr std::string_view name() noexcept { return "guid"; }
   static constexpr gneiss::guid guid() noexcept {
     return gneiss::guid::literal("5f7ad29c-1aa6-434f-9ec8-80ecdf59e182");
-  }
-};
-
-template <> struct type_identity<math::camera_settings> {
-  static constexpr std::string_view name() noexcept { return "camera_settings"; }
-  static constexpr gneiss::guid guid() noexcept {
-    return gneiss::guid::literal("9b432c67-043e-4af8-9614-244f92c57781");
   }
 };
 

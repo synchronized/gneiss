@@ -253,6 +253,7 @@ set_tests_properties(gneiss.native-draw-submission PROPERTIES LABELS "cpu;integr
 
 # 仅编译接口，不链接后端，也不执行 GPU 测试。
 add_library(gneiss_render_service_header_check OBJECT render_service_header_check.cpp)
+target_include_directories(gneiss_render_service_header_check PRIVATE "${PROJECT_SOURCE_DIR}/engine/include")
 target_link_libraries(gneiss_render_service_header_check PRIVATE gneiss_math gneiss_base)
 target_compile_features(gneiss_render_service_header_check PRIVATE cxx_std_20)
 gneiss_target_compile_warnings(gneiss_render_service_header_check)

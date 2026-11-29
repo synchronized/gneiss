@@ -4,10 +4,10 @@
 #pragma once
 #include <gneiss/engine/core/data/export.hpp>
 
-#include <gneiss/engine/core/math/types.hpp>
+#include <gneiss/base/error.hpp>
 #include <gneiss/base/guid.hpp>
 #include <gneiss/base/ref.hpp>
-#include <gneiss/base/error.hpp>
+#include <gneiss/math/types.hpp>
 
 #include <algorithm>
 #include <array>

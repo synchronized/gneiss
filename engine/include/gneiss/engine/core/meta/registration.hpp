@@ -3,11 +3,11 @@
 #pragma once
 #include <gneiss/engine/core/meta/export.hpp>
 
+#include <gneiss/base/type_identity.hpp>
 #include <gneiss/engine/core/meta/object_type.hpp>
 #include <gneiss/engine/core/meta/ops/type_ops.hpp>
 #include <gneiss/engine/core/meta/registry.hpp>
 #include <gneiss/engine/core/meta/type_definition.hpp>
-#include <gneiss/engine/core/traits/type_identity.hpp>
 
 #include <functional>
 #include <new>

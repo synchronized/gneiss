@@ -8,9 +8,9 @@
 #include <gneiss/engine/resource/scene/component_description.hpp>
 #include <gneiss/protocol/message.hpp>
 
-#include <gneiss/engine/core/math/camera.hpp>
-#include <gneiss/engine/core/math/transform.hpp>
 #include <gneiss/base/error.hpp>
+#include <gneiss/math/camera.hpp>
+#include <gneiss/math/transform.hpp>
 
 #include <cstdint>
 #include <span>

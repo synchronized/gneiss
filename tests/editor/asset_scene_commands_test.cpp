@@ -19,7 +19,7 @@
 #include <gneiss/engine/function/scene/world.hpp>
 #include <thread>
 
-#include <gneiss/engine/core/math/transform.hpp>
+#include <gneiss/math/transform.hpp>
 
 #include <stdexcept>
 #include <string>

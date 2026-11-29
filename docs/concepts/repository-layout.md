@@ -3,8 +3,8 @@
 
 # 源码目录与模块所有权
 
-本文描述当前目录与构建归属。设计依据见 [ADR-128](../decisions/ADR-128-foundation-modules.md)，
-迁移验收见 [PLAN-124](../plans/PLAN-124-foundation-modules.md)。
+本文描述当前目录与构建归属。模块目录的设计依据见 [ADR-135](../decisions/ADR-135-engine-module-layout.md)，
+迁移验收见 [PLAN-134](../plans/PLAN-134-engine-module-layout.md)。
 
 ## 顶层目录
 
@@ -12,6 +12,7 @@
 | --- | --- |
 | engine/include/gneiss/engine | 仓内 C++ 模块契约；不是已发布的对象 SDK |
 | engine/base | Base 的构建入口、仓内头 include/gneiss/base 和私有实现 src |
+| engine/math | Math 的构建入口、仓内头 include/gneiss/math 和私有实现 src |
 | engine/src | 实现、私有结构和后端适配 |
 | runtime | 游戏宿主与运行进程入口 |
 | editor | 编辑器、项目选择界面、文档与 UI |
@@ -30,7 +31,7 @@
 | 层 | 内容 | 构建所有者 |
 | --- | --- | --- |
 | base | GUID、字符串身份、类型 ID、引用、RID、UTF-8、路径校验、哈希 | gneiss_base |
-| core/math | 数学值、相机参数与变换算法 | gneiss_math |
+| math | 数学值、相机参数与变换算法 | gneiss_math |
 | core/data | value、值编辑操作、属性地址数据 | gneiss_data |
 | core/meta | 类型反射、注册表、能力与借用视图 | gneiss_meta |
 | core/serialization | 格式无关遍历与 JSON 适配 | gneiss_serialization / gneiss_serialization_json |
@@ -49,7 +50,7 @@
 被下一模块依赖。Files 依赖 Base/IO，窗口依赖 Base 与私有 Granit 适配；平台不依赖运行世界。
 
 Base 消费者链接 `gneiss::base`，通过 `<gneiss/base/...>` 包含仓内接口。
-类型身份 traits 位于 core/traits；当前文件包含数学类型的身份适配，不属于纯 Base 契约。
+通用类型名称和身份定制点由 Base 提供。数学类型的身份特化随对应的 Math 类型头提供。
 Data 的属性路径保留 meta 命名空间，但仅定义地址数据；反射解析与 variant traits 留在 Meta。
 资源编辑策略属于 Resource，实体 ID 与运行对象接口属于 Function/Scene。
 

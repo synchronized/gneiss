@@ -6,8 +6,8 @@
 #include <array>
 #include <gneiss/base/guid.hpp>
 #include <gneiss/base/result.hpp>
-#include <gneiss/engine/core/math/types.hpp>
 #include <gneiss/engine/core/meta/cap/representation/contract.hpp>
+#include <gneiss/math/types.hpp>
 #include <memory>
 #include <optional>
 #include <string>

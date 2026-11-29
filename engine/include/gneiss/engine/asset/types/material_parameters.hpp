@@ -2,9 +2,9 @@
 // Copyright (c) 2026 Gneiss contributors
 #pragma once
 #include <array>
-#include <gneiss/engine/asset/types/texture_sampling.hpp>
 #include <gneiss/base/guid.hpp>
-#include <gneiss/engine/core/math/types.hpp>
+#include <gneiss/engine/asset/types/texture_sampling.hpp>
+#include <gneiss/math/types.hpp>
 #include <string_view>
 namespace gneiss {
 /** 材质纯值语义；资产与渲染共用，不持有资源或后端对象。 */

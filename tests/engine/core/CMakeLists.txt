@@ -104,7 +104,7 @@ set_tests_properties(gneiss.native_result PROPERTIES LABELS "cpu;unit")
 
 # 基础身份类型通过 Engine 链接，避免消费者自行编译出第二张字符串表。
 add_executable(gneiss_core_identity_test core_identity_test.cpp)
-target_link_libraries(gneiss_core_identity_test PRIVATE gneiss_base gneiss_math)
+target_link_libraries(gneiss_core_identity_test PRIVATE gneiss_base)
 if(BUILD_SHARED_LIBS)
   add_library(gneiss_identity_module SHARED identity_module.cpp)
   target_link_libraries(gneiss_identity_module PRIVATE gneiss_meta)
@@ -189,6 +189,7 @@ if(NOT EMSCRIPTEN)
   add_executable(gneiss_value_allocation_test value_allocation_test.cpp
     "${PROJECT_SOURCE_DIR}/engine/src/core/data/value.cpp"
     "${PROJECT_SOURCE_DIR}/engine/src/core/data/value_edit.cpp")
+  target_include_directories(gneiss_value_allocation_test PRIVATE "${PROJECT_SOURCE_DIR}/engine/include")
   target_link_libraries(gneiss_value_allocation_test PRIVATE gneiss_math gneiss_base)
   target_compile_definitions(gneiss_value_allocation_test PRIVATE GNEISS_DATA_STATIC_DEFINE)
   target_compile_features(gneiss_value_allocation_test PRIVATE cxx_std_20)

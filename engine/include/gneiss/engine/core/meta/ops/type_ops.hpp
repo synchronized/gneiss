@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <gneiss/base/type_identity.hpp>
 #include <gneiss/engine/core/meta/cap/associative/model.hpp>
 #include <gneiss/engine/core/meta/cap/binding.hpp>
 #include <gneiss/engine/core/meta/cap/optional/model.hpp>
@@ -12,7 +13,6 @@
 #include <gneiss/engine/core/meta/cap/variant/model.hpp>
 #include <gneiss/engine/core/meta/object.hpp>
 #include <gneiss/engine/core/meta/ops/value_ops.hpp>
-#include <gneiss/engine/core/traits/type_identity.hpp>
 
 #include <cstddef>
 #include <memory>

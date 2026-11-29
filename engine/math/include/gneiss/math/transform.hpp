@@ -3,10 +3,10 @@
 
 #pragma once
 
-#include <gneiss/engine/core/math/export.hpp>
+#include <gneiss/math/export.hpp>
 
-#include <gneiss/engine/core/math/functions.hpp>
 #include <gneiss/base/guid.hpp>
+#include <gneiss/math/functions.hpp>
 
 #include <algorithm>
 #include <string_view>

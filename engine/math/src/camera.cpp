@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include <gneiss/engine/core/math/camera.hpp>
+#include <gneiss/math/camera.hpp>
 
 #include <cmath>
 #include <glm/ext/matrix_clip_space.hpp>

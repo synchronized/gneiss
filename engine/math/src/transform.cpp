@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include <gneiss/engine/core/math/transform.hpp>
+#include <gneiss/math/transform.hpp>
 
 namespace gneiss::math {
 vector3 transform_normal(const vector3& normal, const math::transform& transform) noexcept {

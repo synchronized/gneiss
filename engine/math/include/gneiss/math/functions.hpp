@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include <gneiss/engine/core/math/types.hpp>
+#include <gneiss/math/types.hpp>
 
 #include <algorithm>
 #include <cmath>

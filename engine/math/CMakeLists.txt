@@ -1,11 +1,10 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Gneiss contributors
 
-add_library(gneiss_math transform.cpp camera.cpp)
+add_library(gneiss_math src/transform.cpp src/camera.cpp)
 add_library(gneiss::math ALIAS gneiss_math)
-get_filename_component(math_include_dir "${CMAKE_CURRENT_SOURCE_DIR}/../../../include" ABSOLUTE)
 target_include_directories(gneiss_math PUBLIC
-  "$<BUILD_INTERFACE:${math_include_dir}>")
+  "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>")
 target_compile_features(gneiss_math PUBLIC cxx_std_20)
 target_link_libraries(gneiss_math PUBLIC gneiss_base "$<BUILD_INTERFACE:gneiss_math_dependency>")
 target_compile_definitions(gneiss_math

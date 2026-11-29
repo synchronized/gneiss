@@ -11,12 +11,12 @@
 #include <gneiss/base/error.hpp>
 #include <gneiss/base/guid.hpp>
 #include <gneiss/base/rid.hpp>
-#include <gneiss/engine/core/math/transform.hpp>
 #include <gneiss/engine/function/files/service.hpp>
 #include <gneiss/engine/function/scene/entity_id.hpp>
 #include <gneiss/engine/function/scene/scene_instance.hpp>
 #include <gneiss/engine/function/scene/world.hpp>
 #include <gneiss/engine/resource/scene/scene_description.hpp>
+#include <gneiss/math/transform.hpp>
 namespace gneiss::app {
 class application;
 }

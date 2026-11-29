@@ -7,7 +7,7 @@ if(NOT DEFINED GNEISS_SOURCE_DIR)
 endif()
 # 只扫描自有模块，排除 tests、生成目录和第三方依赖。
 set(sources)
-foreach(root IN ITEMS engine/base/include engine/base/src engine/include engine/src editor runtime tooling project protocol)
+foreach(root IN ITEMS engine/base/include engine/base/src engine/math/include engine/math/src engine/include engine/src editor runtime tooling project protocol)
   file(GLOB_RECURSE module_sources
     "${GNEISS_SOURCE_DIR}/${root}/*.cpp" "${GNEISS_SOURCE_DIR}/${root}/*.h"
     "${GNEISS_SOURCE_DIR}/${root}/*.hpp" "${GNEISS_SOURCE_DIR}/${root}/*.inl")
@@ -23,6 +23,7 @@ foreach(source IN LISTS sources)
   file(RELATIVE_PATH source "${GNEISS_SOURCE_DIR}" "${source_file}")
   string(REGEX REPLACE "^engine/(include/gneiss/engine|src)/" "engine/" source "${source}")
   string(REGEX REPLACE "^engine/base/(src|include/gneiss/base)/" "engine/core/base/" source "${source}")
+  string(REGEX REPLACE "^engine/math/(src|include/gneiss/math)/" "engine/core/math/" source "${source}")
   set(source "/${source}")
   # 契约 include 与私有 include 使用同一逻辑前缀参与边界判断。
   string(REGEX REPLACE "gneiss/engine/(core|resource|function|platform)/" [=[engine/\1/]=] content "${content}")

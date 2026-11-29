@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 #pragma once
 
-#include <gneiss/engine/core/math/functions.hpp>
+#include <gneiss/math/functions.hpp>
 
 #include <numeric>
 

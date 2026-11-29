@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #pragma once
-#include <gneiss/engine/resource/export.hpp>
+#include <algorithm>
+#include <functional>
+#include <gneiss/base/type_identity.hpp>
 #include <gneiss/engine/core/meta/cap/sequence/model.hpp>
 #include <gneiss/engine/core/meta/instance.hpp>
 #include <gneiss/engine/core/meta/object.hpp>
 #include <gneiss/engine/core/serialization/json.hpp>
 #include <gneiss/engine/core/serialization/value.hpp>
-#include <gneiss/engine/core/traits/type_identity.hpp>
-#include <algorithm>
-#include <functional>
+#include <gneiss/engine/resource/export.hpp>
 #include <initializer_list>
 #include <stdexcept>
 #include <type_traits>

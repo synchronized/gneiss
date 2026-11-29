@@ -7,14 +7,14 @@
 #if defined(_MSC_VER) && defined(_DEBUG) && defined(_DLL)
 #include <crtdbg.h>
 #endif
-#include <gneiss/engine/core/math/camera.hpp>
 #include <gneiss/engine/core/meta/cap/object.hpp>
-#include <gneiss/engine/core/meta/value_ref.hpp>
 #include <gneiss/engine/core/meta/cap/sequence.hpp>
 #include <gneiss/engine/core/meta/registration.hpp>
 #include <gneiss/engine/core/meta/resolve.hpp>
+#include <gneiss/engine/core/meta/value_ref.hpp>
 #include <gneiss/engine/core/serialization/builtin_registration.hpp>
 #include <gneiss/engine/core/serialization/json.hpp>
+#include <gneiss/math/camera.hpp>
 #include <optional>
 #include <stdexcept>
 #include <string>

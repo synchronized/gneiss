@@ -3,11 +3,11 @@
 
 #pragma once
 
-#include <gneiss/engine/core/math/types.hpp>
 #include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <gneiss/math/types.hpp>
 #include <span>
 #include <vector>
 

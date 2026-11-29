@@ -5,8 +5,8 @@
 #define GNEISS_APPS_EDITOR_EDITOR_CAMERA_H_
 
 #include <gneiss/base/error.hpp>
-#include <gneiss/engine/core/math/camera.hpp>
-#include <gneiss/engine/core/math/transform.hpp>
+#include <gneiss/math/camera.hpp>
+#include <gneiss/math/transform.hpp>
 
 namespace gneiss::editor {
 

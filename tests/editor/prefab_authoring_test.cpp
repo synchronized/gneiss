@@ -13,7 +13,7 @@
 #include <gneiss/engine/resource/asset_file.hpp>
 
 #include <gneiss/base/error.hpp>
-#include <gneiss/engine/core/math/transform.hpp>
+#include <gneiss/math/transform.hpp>
 
 #include <yyjson.h>
 

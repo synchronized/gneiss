@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Gneiss contributors
 
-add_subdirectory(math)
 add_subdirectory(data)
 add_subdirectory(meta)
 add_subdirectory(serialization)

@@ -3,11 +3,11 @@
 
 #pragma once
 
-#include <gneiss/engine/core/math/camera.hpp>
+#include <gneiss/base/result.hpp>
 #include <gneiss/engine/function/scene/scene_types.hpp>
 #include <gneiss/engine/resource/material.hpp>
 #include <gneiss/engine/resource/mesh.hpp>
-#include <gneiss/base/result.hpp>
+#include <gneiss/math/camera.hpp>
 
 namespace gneiss {
 /** 相机参数为普通数据；调用方使用 settings.valid() 校验，修改后显式通知对象。

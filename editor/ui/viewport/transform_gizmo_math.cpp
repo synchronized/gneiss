@@ -2,9 +2,9 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "ui/viewport/transform_gizmo_math.hpp"
-#include <gneiss/engine/core/math/camera.hpp>
 #include <algorithm>
 #include <cmath>
+#include <gneiss/math/camera.hpp>
 #include <numbers>
 namespace gneiss::editor {
 namespace {

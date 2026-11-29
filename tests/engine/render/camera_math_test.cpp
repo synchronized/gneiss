@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include <gneiss/base/error.hpp>
-#include <gneiss/engine/core/math/camera.hpp>
+#include <gneiss/math/camera.hpp>
 
 #include <array>
 #include <cmath>
