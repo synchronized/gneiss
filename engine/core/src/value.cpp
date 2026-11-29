@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Gneiss contributors
 #include <algorithm>
 #include <cmath>
-#include <gneiss/engine/core/data/value.hpp>
 #include <gneiss/base/utf8.hpp>
+#include <gneiss/core/value.hpp>
 #include <unordered_set>
 namespace gneiss {
 namespace {

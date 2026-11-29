@@ -9,8 +9,8 @@
 
 #include <gneiss/protocol/message.hpp>
 
-#include <gneiss/engine/core/data/value.hpp>
 #include <gneiss/base/guid.hpp>
+#include <gneiss/core/value.hpp>
 
 #include <array>
 #include <cstdint>

@@ -163,7 +163,7 @@ Mesh JSON 使用 `mesh_description` 注册字段，由 `asset_file` 处理 `gnei
 
 ## 结构化属性值
 
-`core/value.hpp` 的 record、sequence、map、optional、variant 分支共享只读节点，构造时复制输入，
+`<gneiss/core/value.hpp>` 的 record、sequence、map、optional、variant 分支共享只读节点，构造时复制输入，
 不暴露可写内容地址。修改需构造替换节点；旧值保持不变。资产身份保存类型 GUID 与 URI，
 文档对象身份保存 document/object GUID；二者都不持有运行时对象。运行时 object 分支仍共享对象，
 不能直接进入持久化文档；`validate_persistent_value` 检查嵌套引用、重复字段/键、非法键和深度。

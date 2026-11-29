@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #pragma once
-#include <gneiss/engine/core/data/property_id.hpp>
+#include <gneiss/core/property_id.hpp>
 #include <gneiss/engine/core/meta/access_mode.hpp>
 #include <gneiss/engine/core/meta/export.hpp>
 
@@ -11,7 +11,7 @@
 #include <gneiss/base/ref.hpp>
 #include <gneiss/base/result.hpp>
 #include <gneiss/base/type_id.hpp>
-#include <gneiss/engine/core/data/value.hpp>
+#include <gneiss/core/value.hpp>
 #include <gneiss/engine/core/meta/metadata.hpp>
 #include <gneiss/engine/core/meta/registry_fwd.hpp>
 #include <gneiss/engine/core/meta/type_types.hpp>

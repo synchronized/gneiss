@@ -12,6 +12,7 @@
 | --- | --- |
 | engine/include/gneiss/engine | 仓内 C++ 模块契约；不是已发布的对象 SDK |
 | engine/base | Base 的构建入口、仓内头 include/gneiss/base 和私有实现 src |
+| engine/core | 值与编辑模块的构建入口、仓内头 include/gneiss/core 和私有实现 src |
 | engine/math | Math 的构建入口、仓内头 include/gneiss/math 和私有实现 src |
 | engine/src | 实现、私有结构和后端适配 |
 | runtime | 游戏宿主与运行进程入口 |
@@ -32,7 +33,7 @@
 | --- | --- | --- |
 | base | GUID、字符串身份、类型 ID、引用、RID、UTF-8、路径校验、哈希 | gneiss_base |
 | math | 数学值、相机参数与变换算法 | gneiss_math |
-| core/data | value、值编辑操作、属性地址数据 | gneiss_data |
+| core | value、值编辑操作、属性地址数据 | gneiss_data |
 | core/meta | 类型反射、注册表、能力与借用视图 | gneiss_meta |
 | core/serialization | 格式无关遍历与 JSON 适配 | gneiss_serialization / gneiss_serialization_json |
 | core/events | 类型化信号 | gneiss_events（头文件） |
@@ -46,12 +47,12 @@
 | function/asset、scene、render、input、application | 资产装配、运行世界与服务协调 | gneiss_engine |
 | function/diagnostics | 主循环阶段与业务诊断 | 运行领域使用的契约 |
 
-核心依赖方向为 Base → Math → Data → Meta → Serialization → JSON → Resource，箭头表示
+核心依赖方向为 Base → Math → Core → Meta → Serialization → JSON → Resource，箭头表示
 被下一模块依赖。Files 依赖 Base/IO，窗口依赖 Base 与私有 Granit 适配；平台不依赖运行世界。
 
 Base 消费者链接 `gneiss::base`，通过 `<gneiss/base/...>` 包含仓内接口。
 通用类型名称和身份定制点由 Base 提供。数学类型的身份特化随对应的 Math 类型头提供。
-Data 的属性路径保留 meta 命名空间，但仅定义地址数据；反射解析与 variant traits 留在 Meta。
+Core 在 `gneiss` 命名空间定义属性地址数据，反射解析与 variant traits 归 Meta。
 资源编辑策略属于 Resource，实体 ID 与运行对象接口属于 Function/Scene。
 
 ## 所有权与部署
@@ -92,10 +93,10 @@ Meta 的 `type.hpp` 是类型能力汇总入口，统一包含内置 capability�
 
 ## 属性路径与值编辑
 
-`core/data/property_id.hpp`、`property_path.hpp` 在 `gneiss` 命名空间定义字段身份和路径数据，
+`<gneiss/core/property_id.hpp>`、`property_path.hpp` 在 `gneiss` 命名空间定义字段身份和路径数据，
 `value_edit.hpp` 提供值树差异、整组应用和容错重放；它们不依赖反射注册表。
 `core/meta/resolve_path.hpp` 提供 `meta::resolve_path()`，通过反射能力定位实际对象成员。
-保存路径的资源或编辑器数据头只依赖 Data；实际解析反射对象的实现文件显式包含 Meta 解析头。
+保存路径的资源或编辑器数据头通过 `gneiss::data` 使用 Core 值模块；实际解析反射对象的实现文件显式包含 Meta 解析头。
 Prefab 与文档编辑复用这些能力，目标定位、撤销和业务冲突处理仍由各自领域承担。
 
 ## 构建与验证

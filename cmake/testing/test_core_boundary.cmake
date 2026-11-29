@@ -822,6 +822,8 @@ ${diagnostic}")
 ${diagnostic}")
   endif()
 endfunction()
+check_current_boundary("engine/core/include/gneiss/core/current_probe.hpp"
+  "#include <gneiss/engine/function/scene/world.hpp>" "Core 不得依赖平台或上层实现")
 check_current_boundary("engine/base/include/gneiss/base/current_probe.hpp"
   "#include <gneiss/engine/function/scene/world.hpp>" "Core 不得依赖平台或上层实现")
 foreach(root IN ITEMS engine/include/gneiss/engine engine/src)

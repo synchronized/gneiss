@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #pragma once
-#include <gneiss/engine/core/data/export.hpp>
-#include <gneiss/engine/core/data/property_path.hpp>
-#include <gneiss/engine/core/data/value.hpp>
 #include <gneiss/base/result.hpp>
+#include <gneiss/core/export.hpp>
+#include <gneiss/core/property_path.hpp>
+#include <gneiss/core/value.hpp>
 
 namespace gneiss {
 struct set_value_operation {

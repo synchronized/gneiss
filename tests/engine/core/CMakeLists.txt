@@ -176,7 +176,7 @@ add_test(NAME gneiss.utf8 COMMAND gneiss_utf8_test)
 set_tests_properties(gneiss.utf8 PROPERTIES LABELS "cpu;unit")
 
 add_executable(gneiss_value_edit_test value_edit_test.cpp)
-target_link_libraries(gneiss_value_edit_test PRIVATE gneiss_data)
+target_link_libraries(gneiss_value_edit_test PRIVATE gneiss::data)
 target_compile_features(gneiss_value_edit_test PRIVATE cxx_std_20)
 gneiss_target_compile_warnings(gneiss_value_edit_test)
 gneiss_target_output_directories(gneiss_value_edit_test)
@@ -187,9 +187,9 @@ set_tests_properties(gneiss.value_edit PROPERTIES LABELS "cpu;unit")
 # 本地替换分配器只用于故障注入，不影响 Engine 或其他测试进程。
 if(NOT EMSCRIPTEN)
   add_executable(gneiss_value_allocation_test value_allocation_test.cpp
-    "${PROJECT_SOURCE_DIR}/engine/src/core/data/value.cpp"
-    "${PROJECT_SOURCE_DIR}/engine/src/core/data/value_edit.cpp")
-  target_include_directories(gneiss_value_allocation_test PRIVATE "${PROJECT_SOURCE_DIR}/engine/include")
+    "${PROJECT_SOURCE_DIR}/engine/core/src/value.cpp"
+    "${PROJECT_SOURCE_DIR}/engine/core/src/value_edit.cpp")
+  target_include_directories(gneiss_value_allocation_test PRIVATE "${PROJECT_SOURCE_DIR}/engine/core/include")
   target_link_libraries(gneiss_value_allocation_test PRIVATE gneiss_math gneiss_base)
   target_compile_definitions(gneiss_value_allocation_test PRIVATE GNEISS_DATA_STATIC_DEFINE)
   target_compile_features(gneiss_value_allocation_test PRIVATE cxx_std_20)

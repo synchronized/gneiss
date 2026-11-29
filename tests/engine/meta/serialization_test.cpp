@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #include "../../support/throws.hpp"
-#include <gneiss/engine/core/meta/view.hpp>
-#include <gneiss/engine/core/meta/cap/sequence.hpp>
-#include <gneiss/engine/core/meta/cap/variant.hpp>
 #include "../../support/value_result.hpp"
 #include <array>
-#include <gneiss/engine/core/data/value_edit.hpp>
+#include <gneiss/core/value_edit.hpp>
 #include <gneiss/engine/core/meta/cap/object.hpp>
-#include <gneiss/engine/core/meta/value_ref.hpp>
+#include <gneiss/engine/core/meta/cap/sequence.hpp>
+#include <gneiss/engine/core/meta/cap/variant.hpp>
 #include <gneiss/engine/core/meta/object_type.hpp>
 #include <gneiss/engine/core/meta/registration.hpp>
+#include <gneiss/engine/core/meta/resolve.hpp>
+#include <gneiss/engine/core/meta/value_ref.hpp>
+#include <gneiss/engine/core/meta/view.hpp>
 #include <gneiss/engine/core/serialization/builtin_registration.hpp>
 #include <gneiss/engine/core/serialization/json.hpp>
 #include <gneiss/engine/core/serialization/policy.hpp>
@@ -24,7 +25,6 @@
 #include <memory>
 #include <optional>
 #include <stdexcept>
-#include <gneiss/engine/core/meta/resolve.hpp>
 namespace e = gneiss;
 std::span<const std::byte> bytes(std::string_view text) {
   return std::as_bytes(std::span{text.data(), text.size()});

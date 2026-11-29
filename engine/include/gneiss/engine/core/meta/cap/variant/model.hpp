@@ -3,8 +3,8 @@
 #pragma once
 
 #include <array>
-#include <gneiss/engine/core/data/value.hpp>
-#include <gneiss/engine/core/data/value_edit.hpp>
+#include <gneiss/core/value.hpp>
+#include <gneiss/core/value_edit.hpp>
 #include <gneiss/engine/core/meta/cap/variant/contract.hpp>
 #include <memory>
 #include <type_traits>

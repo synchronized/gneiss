@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #pragma once
-#include <gneiss/engine/core/data/export.hpp>
+#include <gneiss/core/export.hpp>
 
 #include <gneiss/base/error.hpp>
 #include <gneiss/base/guid.hpp>

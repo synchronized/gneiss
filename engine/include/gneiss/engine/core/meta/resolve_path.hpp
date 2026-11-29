@@ -8,7 +8,7 @@
 #include <gneiss/engine/core/meta/instance.hpp>
 #include <gneiss/engine/core/meta/value_ref.hpp>
 
-#include <gneiss/engine/core/data/property_path.hpp>
+#include <gneiss/core/property_path.hpp>
 
 namespace gneiss::meta {
 /** 按路径读取 value；计算属性的临时存储在内部管理，不向外返回临时借用。 */

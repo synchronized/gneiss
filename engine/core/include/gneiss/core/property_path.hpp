@@ -3,7 +3,7 @@
 #pragma once
 
 #include <gneiss/base/guid.hpp>
-#include <gneiss/engine/core/data/property_id.hpp>
+#include <gneiss/core/property_id.hpp>
 #include <span>
 #include <string>
 #include <variant>

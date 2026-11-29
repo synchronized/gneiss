@@ -7,7 +7,7 @@ if(NOT DEFINED GNEISS_SOURCE_DIR)
 endif()
 # 只扫描自有模块，排除 tests、生成目录和第三方依赖。
 set(sources)
-foreach(root IN ITEMS engine/base/include engine/base/src engine/math/include engine/math/src engine/include engine/src editor runtime tooling project protocol)
+foreach(root IN ITEMS engine/base/include engine/base/src engine/math/include engine/math/src engine/core/include engine/core/src engine/include engine/src editor runtime tooling project protocol)
   file(GLOB_RECURSE module_sources
     "${GNEISS_SOURCE_DIR}/${root}/*.cpp" "${GNEISS_SOURCE_DIR}/${root}/*.h"
     "${GNEISS_SOURCE_DIR}/${root}/*.hpp" "${GNEISS_SOURCE_DIR}/${root}/*.inl")

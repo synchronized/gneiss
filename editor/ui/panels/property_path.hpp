@@ -3,8 +3,8 @@
 #pragma once
 #include <gneiss/base/ref.hpp>
 #include <gneiss/base/type_id.hpp>
-#include <gneiss/engine/core/data/property_path.hpp>
-#include <gneiss/engine/core/data/value.hpp>
+#include <gneiss/core/property_path.hpp>
+#include <gneiss/core/value.hpp>
 #include <variant>
 namespace gneiss::editor {
 using gneiss::property_path;
