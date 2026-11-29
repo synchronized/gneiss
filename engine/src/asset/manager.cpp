@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #include <gneiss/engine/asset/manager.hpp>
-#include <gneiss/engine/async/shared_operation.hpp>
+#include <gneiss/async/shared_operation.hpp>
 #include <gneiss/meta/registry.hpp>
 #include <gneiss/meta/resolve.hpp>
 #include <limits>

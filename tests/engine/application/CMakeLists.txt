@@ -48,7 +48,7 @@ set_tests_properties(gneiss.loop_timing PROPERTIES LABELS "cpu;unit")
 if(NOT EMSCRIPTEN AND GNEISS_TASK_THREADS)
   add_executable(gneiss_main_loop_wakeup_test main_loop_wakeup_test.cpp)
   target_include_directories(gneiss_main_loop_wakeup_test PRIVATE
-    "${PROJECT_SOURCE_DIR}/engine/src")
+    "${PROJECT_SOURCE_DIR}/engine/src" "${PROJECT_SOURCE_DIR}/engine/include")
   target_link_libraries(gneiss_main_loop_wakeup_test PRIVATE gneiss_tasks Threads::Threads)
   gneiss_target_compile_warnings(gneiss_main_loop_wakeup_test)
   gneiss_target_output_directories(gneiss_main_loop_wakeup_test)

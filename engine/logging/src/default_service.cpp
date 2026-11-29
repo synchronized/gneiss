@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
-#include <gneiss/engine/core/logging/default_service.hpp>
+#include <gneiss/logging/default_service.hpp>
 
 #include "detail/service_state.hpp"
 namespace gneiss::logging {

@@ -4,7 +4,7 @@
 #include "../../support/async_input.hpp"
 #include "../../support/engine_registry.hpp"
 #include "../../support/value_result.hpp"
-#include <gneiss/engine/core/tasks/scheduler.hpp>
+#include <gneiss/async/scheduler.hpp>
 #include <gneiss/engine/function/application/application.hpp>
 #include <gneiss/engine/function/input/service.hpp>
 #include <gneiss/engine/function/scene/entity_id.hpp>

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 #pragma once
 #include <filesystem>
-#include <gneiss/engine/core/logging/sink.hpp>
+#include <gneiss/logging/sink.hpp>
 #include <gneiss/base/result.hpp>
 #include <memory>
 

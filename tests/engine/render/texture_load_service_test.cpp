@@ -9,7 +9,7 @@
 #include <algorithm>
 #include <gneiss/base/error.hpp>
 #include <gneiss/serialization/json.hpp>
-#include <gneiss/engine/core/tasks/scheduler.hpp>
+#include <gneiss/async/scheduler.hpp>
 #include <gneiss/engine/function/asset/asset_manager.hpp>
 #include <gneiss/engine/function/asset/loaders/mesh_decoder.hpp>
 #include <gneiss/engine/function/files/backend.hpp>

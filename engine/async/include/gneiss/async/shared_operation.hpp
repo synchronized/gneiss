@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #pragma once
-#include <gneiss/engine/async/task.hpp>
+#include <gneiss/async/task.hpp>
 #include <gneiss/base/result.hpp>
 #include <list>
 #include <stop_token>

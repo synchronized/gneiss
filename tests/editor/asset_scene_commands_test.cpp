@@ -13,7 +13,7 @@
 #include <gneiss/base/error.hpp>
 #include <gneiss/base/guid.hpp>
 #include <gneiss/base/rid.hpp>
-#include <gneiss/engine/core/tasks/scheduler.hpp>
+#include <gneiss/async/scheduler.hpp>
 #include <gneiss/engine/function/application/application.hpp>
 #include <gneiss/engine/function/scene/component_registration.hpp>
 #include <gneiss/engine/function/scene/world.hpp>

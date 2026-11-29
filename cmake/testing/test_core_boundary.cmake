@@ -347,11 +347,11 @@ foreach(module IN ITEMS application game)
 endforeach()
 
 # 日志模块只允许原生接口及基础值类型。
-file(MAKE_DIRECTORY "${fixture}/engine/src/core/log")
+file(MAKE_DIRECTORY "${fixture}/engine/logging/src")
 foreach(content IN ITEMS "#include <gneiss/engine/log.h>"
     "#include <gneiss/engine/log.hpp>" "auto level = GNEISS_LOG_INFO;"
     "gneiss_log_message value;" "#include \"engine/api/log_validation.hpp\"")
-  file(WRITE "${fixture}/engine/src/core/logging/probe.cpp" "${content}\n")
+  file(WRITE "${fixture}/engine/logging/src/probe.cpp" "${content}\n")
   execute_process(COMMAND "${CMAKE_COMMAND}" "-DGNEISS_SOURCE_DIR=${fixture}"
     -P "${GNEISS_SOURCE_DIR}/cmake/testing/check_core_boundary.cmake"
     RESULT_VARIABLE status OUTPUT_QUIET ERROR_QUIET)
@@ -359,7 +359,7 @@ foreach(content IN ITEMS "#include <gneiss/engine/log.h>"
     message(FATAL_ERROR "日志边界检查未拒绝违规输入：${content}")
   endif()
 endforeach()
-file(WRITE "${fixture}/engine/src/core/logging/probe.cpp" "#include <gneiss/engine/core/result.hpp>\n")
+file(WRITE "${fixture}/engine/logging/src/probe.cpp" "#include <gneiss/engine/core/result.hpp>\n")
 execute_process(COMMAND "${CMAKE_COMMAND}" "-DGNEISS_SOURCE_DIR=${fixture}"
   -P "${GNEISS_SOURCE_DIR}/cmake/testing/check_core_boundary.cmake" RESULT_VARIABLE status)
 if(NOT status EQUAL 0)
@@ -825,8 +825,10 @@ ${diagnostic}")
 endfunction()
 check_current_boundary("engine/core/include/gneiss/core/current_probe.hpp"
   "#include <gneiss/engine/function/scene/world.hpp>" "Core 不得依赖平台或上层实现")
-check_current_boundary("engine/base/include/gneiss/base/current_probe.hpp"
-  "#include <gneiss/engine/function/scene/world.hpp>" "Core 不得依赖平台或上层实现")
+foreach(module IN ITEMS base events async)
+  check_current_boundary("engine/${module}/include/gneiss/${module}/current_probe.hpp"
+    "#include <gneiss/engine/function/scene/world.hpp>" "Core 不得依赖平台或上层实现")
+endforeach()
 foreach(root IN ITEMS engine/meta/include/gneiss/meta engine/meta/src)
   check_current_boundary("${root}/current_probe.hpp"
     "#include <gneiss/serialization/policy.hpp>" "Meta 不得依赖 Serialization")

@@ -4,7 +4,7 @@
 #ifndef GNEISS_ENGINE_LOGGING_DETAIL_ASYNC_QUEUE_HPP
 #define GNEISS_ENGINE_LOGGING_DETAIL_ASYNC_QUEUE_HPP
 
-#include <gneiss/engine/core/logging/record.hpp>
+#include <gneiss/logging/record.hpp>
 
 #include <condition_variable>
 #include <cstddef>

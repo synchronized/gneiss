@@ -7,7 +7,7 @@
 #include <gneiss/base/rid.hpp>
 #include <gneiss/base/utf8.hpp>
 #include <gneiss/engine/core/diagnostics/profiling.hpp>
-#include <gneiss/engine/core/logging/logger.hpp>
+#include <gneiss/logging/logger.hpp>
 #include <gneiss/meta/registry.hpp>
 #include <gneiss/engine/function/application/application.hpp>
 #include <gneiss/engine/function/asset/asset_manager.hpp>

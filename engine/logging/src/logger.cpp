@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #include <chrono>
-#include <gneiss/engine/core/logging/logger.hpp>
+#include <gneiss/logging/logger.hpp>
 #include <gneiss/base/utf8.hpp>
 #include <thread>
 

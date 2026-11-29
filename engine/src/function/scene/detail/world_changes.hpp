@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #pragma once
-#include <gneiss/engine/core/events/signal.hpp>
+#include <gneiss/events/signal.hpp>
 #include <gneiss/engine/function/scene/object_change.hpp>
 namespace gneiss::detail {
 /** World 集中合并，宿主在逻辑修改结束后发布；回调不得修改 World。 */

@@ -9,7 +9,7 @@
 #include <future>
 #include <gneiss/base/error.hpp>
 #include <gneiss/meta/registration.hpp>
-#include <gneiss/engine/core/tasks/scheduler.hpp>
+#include <gneiss/async/scheduler.hpp>
 #include <gneiss/engine/function/application/application.hpp>
 #include <gneiss/engine/function/asset/asset_manager.hpp>
 #include <gneiss/engine/function/input/service.hpp>

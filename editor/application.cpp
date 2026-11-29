@@ -8,7 +8,7 @@
 #include <gneiss/base/error.hpp>
 #include <gneiss/base/rid.hpp>
 #include <gneiss/meta/resolve.hpp>
-#include <gneiss/engine/core/tasks/scheduler.hpp>
+#include <gneiss/async/scheduler.hpp>
 #include <gneiss/engine/function/scene/components.hpp>
 #include <gneiss/engine/function/scene/scene_types.hpp>
 #include <gneiss/engine/function/scene/world.hpp>
@@ -47,9 +47,9 @@
 #include "ui/viewport/transform_gizmo_math.hpp"
 #include "ui/viewport/transform_gizmo_view.hpp"
 #include "viewport/scene_viewport.hpp"
-#include <gneiss/engine/core/logging/default_service.hpp>
-#include <gneiss/engine/core/logging/service.hpp>
-#include <gneiss/engine/core/logging/sinks/console.hpp>
+#include <gneiss/logging/default_service.hpp>
+#include <gneiss/logging/service.hpp>
+#include <gneiss/logging/sinks/console.hpp>
 #include <gneiss/engine/function/render/service.hpp>
 #include <gneiss/engine/function/scene/component_registration.hpp>
 #include <gneiss/engine/function/scene/rendering/render_camera.hpp>

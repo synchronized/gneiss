@@ -5,7 +5,7 @@
 #include "../support/value_result.hpp"
 #include "assets/author_asset_service.hpp"
 #include <gneiss/base/error.hpp>
-#include <gneiss/engine/core/tasks/scheduler.hpp>
+#include <gneiss/async/scheduler.hpp>
 #include <gneiss/engine/function/application/application.hpp>
 #include <gneiss/engine/function/files/backend.hpp>
 

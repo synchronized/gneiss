@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include <gneiss/engine/core/logging/record.hpp>
+#include <gneiss/logging/record.hpp>
 
 namespace gneiss::logging {
 /** 同步输出端，由日志运行时串行调用；不保存借用记录，不建立队列、不重入日志。

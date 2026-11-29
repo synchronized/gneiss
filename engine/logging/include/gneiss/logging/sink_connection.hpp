@@ -2,9 +2,9 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #pragma once
-#include <gneiss/engine/core/logging/export.hpp>
+#include <gneiss/logging/export.hpp>
 
-#include <gneiss/engine/core/logging/record.hpp>
+#include <gneiss/logging/record.hpp>
 
 #include <memory>
 #include <utility>

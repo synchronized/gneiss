@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
-#include <gneiss/engine/core/logging/sink_connection.hpp>
+#include <gneiss/logging/sink_connection.hpp>
 
 #include "detail/service_state.hpp"
 #include <stdexcept>

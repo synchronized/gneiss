@@ -7,7 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <gneiss/base/assert.hpp>
-#include <gneiss/engine/core/logging/logger.hpp>
+#include <gneiss/logging/logger.hpp>
 #include <gneiss/engine/function/render/service.hpp>
 #include <limits>
 #include <mutex>

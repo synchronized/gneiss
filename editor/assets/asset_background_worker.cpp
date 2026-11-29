@@ -3,7 +3,7 @@
 
 #include "assets/asset_background_worker.hpp"
 #include <gneiss/base/error.hpp>
-#include <gneiss/engine/core/tasks/scheduler.hpp>
+#include <gneiss/async/scheduler.hpp>
 #include <gneiss/tooling/build/loose_build.hpp>
 
 #include <deque>

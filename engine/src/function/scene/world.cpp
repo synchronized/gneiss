@@ -6,7 +6,7 @@
 #include <gneiss/base/assert.hpp>
 #include <gneiss/base/error.hpp>
 #include <gneiss/base/rid.hpp>
-#include <gneiss/engine/core/logging/logger.hpp>
+#include <gneiss/logging/logger.hpp>
 #include <gneiss/engine/function/scene/world.hpp>
 namespace gneiss {
 world_state& state_of(world& owner) noexcept {

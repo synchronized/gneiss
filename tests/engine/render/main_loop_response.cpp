@@ -5,7 +5,7 @@
 #include "../../support/engine_registry.hpp"
 #include "../../support/value_result.hpp"
 #include <gneiss/base/error.hpp>
-#include <gneiss/engine/core/tasks/scheduler.hpp>
+#include <gneiss/async/scheduler.hpp>
 
 #include "../../support/async_application.hpp"
 #include "../../support/render_scene.hpp"

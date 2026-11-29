@@ -7,7 +7,7 @@
 #include "viewport/scene_viewport.hpp"
 #include <chrono>
 #include <cstdio>
-#include <gneiss/engine/core/tasks/scheduler.hpp>
+#include <gneiss/async/scheduler.hpp>
 #include <gneiss/engine/function/application/application.hpp>
 #include <gneiss/engine/function/scene/rendering/render_camera.hpp>
 #include <gneiss/engine/platform/window/service.hpp>

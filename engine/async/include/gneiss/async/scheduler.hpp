@@ -2,9 +2,9 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #pragma once
-#include <gneiss/engine/core/tasks/export.hpp>
+#include <gneiss/async/export.hpp>
 
-#include <gneiss/engine/core/tasks/wakeup_signal.hpp>
+#include <gneiss/async/wakeup_signal.hpp>
 
 #include <atomic>
 #include <chrono>

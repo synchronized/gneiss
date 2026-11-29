@@ -13,7 +13,7 @@ set_tests_properties(gneiss.file-log-sink PROPERTIES LABELS "cpu;integration")
 set_tests_properties(gneiss.file-log-sink PROPERTIES TIMEOUT 15)
 
 add_executable(gneiss_signal_test signal_test.cpp)
-target_link_libraries(gneiss_signal_test PRIVATE gneiss_events)
+target_link_libraries(gneiss_signal_test PRIVATE gneiss::events)
 if(NOT EMSCRIPTEN AND GNEISS_TASK_THREADS)
   target_link_libraries(gneiss_signal_test PRIVATE Threads::Threads)
   target_compile_definitions(gneiss_signal_test PRIVATE GNEISS_SIGNAL_TEST_THREADS)

@@ -2,11 +2,11 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #pragma once
-#include <gneiss/engine/core/logging/export.hpp>
+#include <gneiss/logging/export.hpp>
 
-#include <gneiss/engine/core/logging/logger.hpp>
-#include <gneiss/engine/core/logging/sink.hpp>
-#include <gneiss/engine/core/logging/sink_connection.hpp>
+#include <gneiss/logging/logger.hpp>
+#include <gneiss/logging/sink.hpp>
+#include <gneiss/logging/sink_connection.hpp>
 
 namespace gneiss::logging {
 

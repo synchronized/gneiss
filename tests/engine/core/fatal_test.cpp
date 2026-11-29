@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 #include <chrono>
 #include <gneiss/base/error.hpp>
-#include <gneiss/engine/core/tasks/scheduler.hpp>
+#include <gneiss/async/scheduler.hpp>
 #include <new>
 #include <stdexcept>
 #include <string_view>

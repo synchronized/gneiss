@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
-#include <gneiss/engine/core/logging/sinks/file.hpp>
+#include <gneiss/logging/sinks/file.hpp>
 #include <chrono>
 #include <fstream>
 #include <iostream>

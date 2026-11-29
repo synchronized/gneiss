@@ -4,7 +4,7 @@
 
 #include <functional>
 #include <gneiss/base/result.hpp>
-#include <gneiss/engine/core/tasks/wakeup_signal.hpp>
+#include <gneiss/async/wakeup_signal.hpp>
 #include <gneiss/engine/export.hpp>
 #include <gneiss/engine/function/render/capture_request.hpp>
 #include <gneiss/engine/function/render/commands.hpp>

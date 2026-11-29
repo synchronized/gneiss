@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Gneiss contributors
 #include <cstdlib>
 #include <gneiss/base/assert.hpp>
-#include <gneiss/engine/core/logging/default_service.hpp>
-#include <gneiss/engine/core/logging/service.hpp>
+#include <gneiss/logging/default_service.hpp>
+#include <gneiss/logging/service.hpp>
 #include <iostream>
 #include <stdexcept>
 #include <thread>

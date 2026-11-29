@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include <gneiss/base/error.hpp>
-#include "core/logging/detail/async_queue.hpp"
+#include "detail/async_queue.hpp"
 #include <new>
 #include <string_view>
 

@@ -32,7 +32,7 @@
 
 - **D 至 E，诊断。** `diagnostics/timing.hpp` 和 `profiling.hpp` 同时服务于调度器和主循环。迁移时区分共用计时工具和 Application 的主循环统计，验证 Async 可独立构建。
 - **E，资产与运行世界。** 沿 Mesh、Texture 和资产索引的读写链路确定 `binary_reader.hpp`、`binary_writer.hpp` 的归属。沿 World 和 Render 两处资源表的创建与销毁核对 `rid_table.hpp` 的共享归属，以二进制往返和过期 RID 检查验收。
-- **F，版本与构建收尾。** 一起核对 `version.hpp`、`version.cpp`、`build_version.h.in`、生成头路径和部署清单，验证版本消费者。所有子目标及剩余文件都有构建入口后，移除旧 `engine/src/core/CMakeLists.txt` 并检查旧根路径的引用。
+- **F，版本与构建收尾。** 一起核对 `version.hpp`、`version.cpp`、`build_version.h.in`、生成头路径和部署清单，验证版本消费者，检查旧根路径的剩余引用。
 
 ## 迁移边界
 
@@ -60,4 +60,12 @@ B2 已完成。值、属性路径和批量编辑由 `engine/core/` 构建，五�
 
 阶段 C 已完成。桌面和独立 Meta Web 工程从 `engine/meta/`、`engine/serialization/` 构建。消费者通过 `<gneiss/meta/...>`、`<gneiss/serialization/...>` 取得仓内头。Serialization 私有使用 Meta 的实例读写协议，资产文件适配器和分配失败夹具私有使用 JSON 适配头。内存归档测试单独链接 `gneiss::serialization`，JSON 往返由独立适配目标提供。
 
-59 个仓内头均通过 C++20 单头编译。Windows Clang Debug 共享构建通过 218 项 CPU 和 25 项 GPU 测试，静态构建通过 9 项定向测试，覆盖类型注册、反射路径、格式无关归档及 JSON 往返。独立 Meta Web 宿主通过 3 项测试。下一阶段按 D 迁移基础服务。
+59 个仓内头均通过 C++20 单头编译。Windows Clang Debug 共享构建通过 218 项 CPU 和 25 项 GPU 测试，静态构建通过 9 项定向测试，覆盖类型注册、反射路径、格式无关归档及 JSON 往返。独立 Meta Web 宿主通过 3 项测试。
+
+## 阶段 D 进度
+
+Events、Logging 与 Async 已分别迁入 `engine/events/`、`engine/logging/` 和 `engine/async/`。World 与编辑器使用同一 Signal 接口，日志服务和输出适配仍分别构建。调度器与协程共用 Async 的仓内头目录，沿用 `gneiss::tasks` 链接入口。调度器实现私有包含与主循环共用的诊断头。旧 `engine/src/core/CMakeLists.txt` 的最后三个模块已移出，版本实现仍由 Engine 直接构建。
+
+15 个仓内头通过 C++20 单头编译。Windows Clang Debug 共享构建通过 218 项 CPU 与 25 项 GPU 测试，静态配置通过 10 项定向测试，覆盖信号连接寿命、日志队列与关闭、任务取消及主循环唤醒。独立 Emscripten 任务宿主在 Chrome 中通过协作调度测试。
+
+下一批迁移窗口、子进程、动态库和 IPC，再沿挂载与文件请求链路处理 IO、VFS 的归属。

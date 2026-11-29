@@ -38,9 +38,9 @@
 | core | value、值编辑操作、属性地址数据 | gneiss_data |
 | meta | 类型反射、注册表、能力与借用视图 | gneiss_meta |
 | serialization | 格式无关遍历与 JSON 适配 | gneiss_serialization / gneiss_serialization_json |
-| core/events | 类型化信号 | gneiss_events（头文件） |
-| core/tasks | 调度器、任务与唤醒契约 | gneiss_tasks |
-| core/logging | 日志服务、默认绑定与订阅 | gneiss_logging；输出适配 gneiss_logging_sinks |
+| events | 类型化信号 | gneiss_events（头文件） |
+| async | 协程、共享操作、调度器与唤醒契约 | gneiss_tasks |
+| logging | 日志服务、默认绑定与订阅 | gneiss_logging；输出适配 gneiss_logging_sinks |
 | platform/io | 平台异步执行器 | gneiss_io |
 | platform/window | 窗口、原始输入、窗口 ID 和原生句柄 | gneiss_window |
 | platform/process、dynamic_library | 子进程与动态库能力 | gneiss_child_process / gneiss_dynamic_library |
@@ -50,7 +50,7 @@
 | function/diagnostics | 主循环阶段与业务诊断 | 运行领域使用的契约 |
 
 核心依赖方向为 Base → Math → Core → Meta → Serialization → JSON → Resource，箭头表示
-被下一模块依赖。Files 依赖 Base/IO，窗口依赖 Base 与私有 Granit 适配；平台不依赖运行世界。
+被下一模块依赖。Files 使用 Base 和 Async，原生线程后端另依赖 IO。窗口依赖 Base 与私有 Granit 适配；平台不依赖运行世界。
 
 Base 消费者链接 `gneiss::base`，通过 `<gneiss/base/...>` 包含仓内接口。
 通用类型名称和身份定制点由 Base 提供。数学类型的身份特化随对应的 Math 类型头提供。
@@ -110,7 +110,7 @@ Prefab 与文档编辑复用这些能力，目标定位、撤销和业务冲突�
 
 ## 仓内头路径
 
-Base、Math、Core、Meta 和 Serialization 从各自的 `include/` 提供 `<gneiss/模块名/...>`。
+Base、Math、Core、Meta、Serialization、Events、Logging 和 Async 从各自的 `include/` 提供 `<gneiss/模块名/...>`。
 其余引擎模块暂用 `engine/include` 下的 `<gneiss/engine/...>`。链接对应目标即可取得仓内头路径。
 
 ## 资源目录

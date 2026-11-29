@@ -9,6 +9,7 @@ endif()
 set(sources)
 foreach(root IN ITEMS engine/base/include engine/base/src engine/math/include engine/math/src engine/core/include engine/core/src
     engine/meta/include engine/meta/src engine/serialization/include engine/serialization/src
+    engine/events/include engine/logging/include engine/logging/src engine/async/include engine/async/src
     engine/include engine/src editor runtime tooling project protocol)
   file(GLOB_RECURSE module_sources
     "${GNEISS_SOURCE_DIR}/${root}/*.cpp" "${GNEISS_SOURCE_DIR}/${root}/*.h"
@@ -24,7 +25,7 @@ foreach(source IN LISTS sources)
   set(source_file "${source}")
   file(RELATIVE_PATH source "${GNEISS_SOURCE_DIR}" "${source_file}")
   string(REGEX REPLACE "^engine/(include/gneiss/engine|src)/" "engine/" source "${source}")
-  foreach(module IN ITEMS base math meta serialization)
+  foreach(module IN ITEMS base math meta serialization events async logging)
     string(REGEX REPLACE "^engine/${module}/(src|include/gneiss/${module})/" "engine/core/${module}/" source "${source}")
   endforeach()
   set(source "/${source}")

@@ -5,7 +5,7 @@
 #include <algorithm>
 #include <atomic>
 #include <gneiss/base/assert.hpp>
-#include <gneiss/engine/core/logging/service.hpp>
+#include <gneiss/logging/service.hpp>
 #include <mutex>
 #include <vector>
 namespace gneiss::logging::detail {

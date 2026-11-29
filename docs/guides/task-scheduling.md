@@ -5,13 +5,13 @@
 
 ## 接口范围
 
-此处描述 `engine/include/gneiss/engine/core/tasks` 与 `function/application/application.hpp` 的内部 C++ 接口，不属于安装 SDK
+此处描述 `engine/async/include/gneiss/async` 与 `function/application/application.hpp` 的内部 C++ 接口，不属于安装 SDK
 或公共 C ABI。调度器安排执行，Service 管理请求、资源身份与事务；渲染仍由专用渲染执行器拥有。
 设计取舍见 [ADR-047](../decisions/ADR-047-cooperative-task-execution.md) 和
 [ADR-048](../decisions/ADR-048-runtime-asset-preparation.md)。
 
 任务类型由 `gneiss::tasks` 命名空间限定，统一包含
-`<gneiss/engine/core/tasks/scheduler.hpp>`：`scheduler` 为实现，`executor` 为借用接口，
+`<gneiss/async/scheduler.hpp>`：`scheduler` 为实现，`executor` 为借用接口，
 `handle`、`scope` 表示任务与作用域身份，`description`、`context`、`outcome`、`completion`
 表达提交、执行和完成数据。`state`、`priority` 保留原有枚举值；名称调整不改变调度语义。
 

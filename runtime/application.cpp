@@ -6,8 +6,8 @@
 #include <deque>
 #include <gneiss/base/error.hpp>
 #include <gneiss/base/rid.hpp>
-#include <gneiss/engine/core/logging/default_service.hpp>
-#include <gneiss/engine/core/tasks/scheduler.hpp>
+#include <gneiss/logging/default_service.hpp>
+#include <gneiss/async/scheduler.hpp>
 #include <gneiss/engine/function/scene/scene_instance.hpp>
 #include <gneiss/engine/resource/environment.hpp>
 #include <gneiss/engine/resource/input/action_map.hpp>
@@ -30,7 +30,7 @@
 #include "ipc/runtime_ipc_session.hpp"
 #include "runtime_logging.hpp"
 #include "scene/runtime_scene_loader.hpp"
-#include <gneiss/engine/core/logging/sinks/file.hpp>
+#include <gneiss/logging/sinks/file.hpp>
 
 #include <algorithm>
 #include <charconv>
@@ -48,7 +48,7 @@
 #include <vector>
 
 #include <gneiss/engine/asset/builtin_loaders.hpp>
-#include <gneiss/engine/async/shared_operation.hpp>
+#include <gneiss/async/shared_operation.hpp>
 
 namespace {
 // 一个开发会话共用同一 Manager。在途任务保活会话状态，关闭后禁止再次创建 Manager。

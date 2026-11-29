@@ -15,7 +15,7 @@
 #include <gneiss/protocol/ipc_statistics_protocol.hpp>
 #include <gneiss/engine/function/ipc/transport.hpp>
 
-#include <gneiss/engine/core/logging/record.hpp>
+#include <gneiss/logging/record.hpp>
 #include <chrono>
 #include <memory>
 #include <string>

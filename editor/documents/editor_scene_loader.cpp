@@ -4,7 +4,7 @@
 #include "documents/editor_scene_loader.hpp"
 #include <gneiss/base/error.hpp>
 #include <gneiss/base/rid.hpp>
-#include <gneiss/engine/core/logging/logger.hpp>
+#include <gneiss/logging/logger.hpp>
 #include <gneiss/engine/function/application/application.hpp>
 #include <gneiss/engine/function/asset/asset_manager.hpp>
 #include <gneiss/engine/function/scene/camera_selection.hpp>

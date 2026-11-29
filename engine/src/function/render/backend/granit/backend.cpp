@@ -27,7 +27,7 @@
 #include <unordered_map>
 #include <vector>
 
-#include <gneiss/engine/core/logging/logger.hpp>
+#include <gneiss/logging/logger.hpp>
 
 #include <granit/core/version.h>
 #include <granit/renderer/native_surface.hpp>
