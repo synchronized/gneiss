@@ -15,6 +15,25 @@
 | E 资产与运行世界 | 先迁 CPU 资产和加载，再迁场景组合、World 实例化、Render 上传与释放，最后接入 Input 和 Application。每条链迁完后清除对应旧源文件与链接依赖。 | 场景及 Prefab 加载、项目组件编辑、Runtime 快照、资源释放和 Editor 联调通过，宿主无需直接包含后端头。 |
 | F 总验收 | 清理旧构建路径、生成规则与安装脚本，逐项对照仓内头、部署清单和独立工具。更新现状说明。 | 全量构建与 CPU/GPU 回归、共享/静态消费端、可用平台的独立构建通过。记录实际验证平台与剩余缺口。 |
 
+## 旧 core 目录迁移清单
+
+阶段 A 完成时（`e8121b4f`），旧仓内头位于 `engine/include/gneiss/engine/core/`，实现和构建入口位于 `engine/src/core/`。下表中的旧路径相对这两个根目录。迁移后由所属模块提供 `engine/<模块>/include/gneiss/<模块>/` 下的仓内头，私有实现随目标进入该模块的 `src/`。
+
+| 阶段 | 旧入口 | 迁移工作与验收 |
+| --- | --- | --- |
+| B1 | `math/`、`traits/` | 将数学头、相机与变换实现及 `gneiss_math` 构建入口迁到 `engine/math/`。拆分 `type_identity.hpp` 对数学头的依赖，通用名称和身份定制点归 Base，数学特化随 Math 提供。检查使用特化的翻译单元，验证 `gneiss.math`、`gneiss.core-identity` 及渲染数学消费者，确认 Base 可独立包含。 |
+| B2 | `data/` | 将 `value.cpp`、`value_edit.cpp`、值与编辑接口、`property_id.hpp`、`property_path.hpp` 和导出头迁到 `engine/core/`。由新目录构建同一份实现，保留现有 `gneiss::data` 链接入口、导出宏和数学值依赖。切换 Meta、值测试及独立 Meta Web 工程，连同直接编译两个实现的分配失败夹具一起更新。 |
+| C | `meta/`、`serialization/` | 分别迁到 `engine/meta/` 和 `engine/serialization/`。逻辑值路径由 Core 提供，原生对象的路径解析随 Meta 迁移。保留 JSON 独立目标，以反射路径访问、JSON 往返及独立宿主验证。 |
+| D | `events/`、`logging/`、`tasks/` | Signal 与接口目标迁到 `engine/events/`，日志服务和直接编译日志实现的测试夹具改用 `engine/logging/`，调度器与协程归 `engine/async/`。同步切换独立任务 Web 工程，验证事件连接、日志关闭与任务取消。 |
+
+阶段 B 按 B1、B2 顺序实施。B2 退出前，用只链接值模块目标的消费者在共享和静态配置下编译、链接并执行一次路径编辑。运行 `gneiss.value`、`gneiss.value_edit` 及适用配置的分配失败测试，验证整批编辑失败后原值保持完整。检查桌面和 Meta Web 构建、单头编译清单与边界检查，确认均已移除旧 Math、Data 的源码和包含路径。新值模型、Storage 和 Arena 仍按各自功能设计实施。
+
+以下旧入口跨越多个消费者，随对应阶段确定最终位置。
+
+- **D 至 E，诊断。** `diagnostics/timing.hpp` 和 `profiling.hpp` 同时服务于调度器和主循环。迁移时区分共用计时工具和 Application 的主循环统计，验证 Async 可独立构建。
+- **E，资产与运行世界。** 沿 Mesh、Texture 和资产索引的读写链路确定 `binary_reader.hpp`、`binary_writer.hpp` 的归属。沿 World 和 Render 两处资源表的创建与销毁核对 `rid_table.hpp` 的共享归属，以二进制往返和过期 RID 检查验收。
+- **F，版本与构建收尾。** 一起核对 `version.hpp`、`version.cpp`、`build_version.h.in`、生成头路径和部署清单，验证版本消费者。所有子目标及剩余文件都有构建入口后，移除旧 `engine/src/core/CMakeLists.txt` 并检查旧根路径的引用。
+
 ## 迁移边界
 
 阶段 A 的首个可独立提交单元是让新模块目录拥有生产实现与 CMake 目标，然后切换头和所有 include 消费者；中间状态须保留旧头所在目录的传播。每次移动同步修改生产和夹具构建，防止单例状态被重复编入宿主。
