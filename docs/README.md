@@ -71,6 +71,7 @@
 
 ## 架构与原理
 
+- [Editor 当前行为与对象设计：文档、视口、资产和运行会话](design/editor-current-design.md)
 - [R09 核心重构设计导读：现状、目标与迁移差异](design/r09/README.md)
 - [Core/Base 基础对象与实现设计](design/core-base-design.md)
 - [Meta 核心对象与实现设计](design/meta-core-design.md)
