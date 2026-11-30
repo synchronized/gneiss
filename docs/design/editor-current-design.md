@@ -183,6 +183,8 @@ document_actions.discard(); document_actions.cancel();
 
 ## 9. Play、远程检视与写回
 
+子进程从启动到退出的调用链、场景采样范围和同步失败处理见 [Runtime 当前设计](runtime-current-design.md)。
+
 **启动与控制。** `inspect_runtime_launch(document, project_root, out)` 返回 blocked、requires_save 或 ready。未打开文档或缺少工程根目录时阻止启动；场景脏或尚无 URI 时先保存。ready 的 `runtime_launch_request` 携带工程根目录。子进程按工程配置从磁盘启动；对已连接 Runtime 切换场景则有独立的 `load_scene(uri)`。两条操作的输入不同。
 
 ```cpp
