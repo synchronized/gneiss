@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #include <cstdio>
+#include <gneiss/meta/cap/variant/model.hpp>
+#include <gneiss/meta/view.hpp>
 #include <deque>
-#include <gneiss/engine/core/meta/capabilities/representation.hpp>
-#include <gneiss/engine/core/meta/object_type.hpp>
-#include <gneiss/engine/core/meta/registration.hpp>
-#include <gneiss/engine/core/serialization/builtin_registration.hpp>
-#include <gneiss/engine/core/serialization/policy.hpp>
-#include <gneiss/engine/core/serialization/serialization.hpp>
+#include <gneiss/meta/cap/representation.hpp>
+#include <gneiss/meta/cap/representation/model.hpp>
+#include <gneiss/meta/object_type.hpp>
+#include <gneiss/meta/registration.hpp>
+#include <gneiss/serialization/builtin_registration.hpp>
+#include <gneiss/serialization/policy.hpp>
+#include <gneiss/serialization/serialization.hpp>
 #include <map>
-#include <gneiss/engine/core/meta/resolve.hpp>
+#include <gneiss/meta/resolve.hpp>
 namespace e = gneiss;
 namespace m = e::meta;
 namespace s = e::serialization;
@@ -120,7 +123,7 @@ struct derived : m::object_type<derived, base> {
 };
 using choice = std::variant<std::int64_t, std::string>;
 namespace gneiss::meta {
-template <> struct variant_case_traits<choice> {
+template <> struct cap::variant_case_traits<choice> {
   static constexpr std::array<std::string_view, 2> names{"number", "text"};
 };
 }
@@ -159,7 +162,8 @@ struct external_holder {
   }
 };
 namespace gneiss::meta {
-template <> struct representation_traits<represented_derived> {
+template <> struct cap::representation_traits<represented_derived> {
+  using value_type = represented_derived;
   static constexpr bool enabled = true;
   using representation_type = std::int64_t;
   static representation_type encode(const represented_derived& source) { return source.number; }
@@ -169,7 +173,8 @@ template <> struct representation_traits<represented_derived> {
     return output;
   }
 };
-template <> struct representation_traits<external_id> {
+template <> struct cap::representation_traits<external_id> {
+  using value_type = external_id;
   static constexpr bool enabled = true;
   using representation_type = std::optional<std::int64_t>;
   static representation_type encode(const external_id& source) {
@@ -190,7 +195,8 @@ struct recursive_id {
   std::int64_t number{};
 };
 namespace gneiss::meta {
-template <> struct representation_traits<recursive_id> {
+template <> struct cap::representation_traits<recursive_id> {
+  using value_type = recursive_id;
   static constexpr bool enabled = true;
   using representation_type = std::optional<recursive_id>;
   static result<representation_type> encode(const recursive_id& id) {

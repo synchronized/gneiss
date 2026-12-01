@@ -7,10 +7,10 @@
 #include <cstring>
 #include <emscripten/fetch.h>
 #include <emscripten/threading.h>
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 #include <limits>
 #include <memory>
-#include <gneiss/engine/core/base/path.hpp>
+#include <gneiss/base/path.hpp>
 #include <stdexcept>
 namespace gneiss::files {
 namespace {

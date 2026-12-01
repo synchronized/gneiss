@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #pragma once
-#include <gneiss/engine/core/math/types.hpp>
-#include <gneiss/engine/core/base/rid.hpp>
+#include <gneiss/base/rid.hpp>
 #include <gneiss/engine/function/render/debug_draw_list.hpp>
 #include <gneiss/engine/function/render/ui_draw_list.hpp>
 #include <gneiss/engine/platform/window/surface_state.hpp>
+#include <gneiss/math/types.hpp>
 #include <vector>
 namespace gneiss::render {
 /** 固定尺寸 RGBA8 离屏输出；改变尺寸通过创建新目标替换，旧帧继续使用旧目标。 */

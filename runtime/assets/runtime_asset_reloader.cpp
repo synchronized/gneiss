@@ -3,7 +3,7 @@
 
 #include "assets/runtime_asset_reloader.hpp"
 
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 
 #include <algorithm>
 #include <utility>
@@ -42,10 +42,12 @@ gneiss::error runtime_asset_reloader::execute(const ipc_asset_reload_request& re
     return gneiss::error::success;
   }
   auto applied = gneiss::error::success;
-  if (std::ranges::all_of(request.assets,
+  if ((request.assets.size() == 1 && request.assets.front().type == ipc_asset_type::material &&
+       request.assets.front().asset_id && request.assets.front().uri.empty()) ||
+      std::ranges::all_of(request.assets,
                           [](const auto& item) {
                             return item.type == ipc_asset_type::texture ||
-                                   item.type == ipc_asset_type::material ||
+                                   item.type == ipc_asset_type::render_material ||
                                    item.type == ipc_asset_type::static_mesh;
                           }) ||
       (request.assets.size() == 1U && (request.assets.front().type == ipc_asset_type::scene ||
@@ -126,6 +128,11 @@ gneiss::error runtime_asset_reloader::advance(ipc_asset_reload_result& response,
   }
   if (applied == gneiss::error::success) {
     applied_revision_ = pending_->revision;
+    if (pending_->assets.front().type == ipc_asset_type::material) {
+      response.status = ipc_asset_apply_status::cpu_ready;
+      response.message = "材质 CPU 版本已就绪";
+      response.completed_assets = 1;
+    }
   }
   pending_.reset();
   ready = true;

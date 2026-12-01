@@ -7,13 +7,13 @@
 #include <array>
 #include <atomic>
 #include <deque>
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/rid.hpp>
-#include <gneiss/engine/core/math/transform.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/rid.hpp>
 #include <gneiss/engine/function/render/debug_draw_list.hpp>
 #include <gneiss/engine/function/render/statistics.hpp>
 #include <gneiss/engine/function/render/ui_draw_list.hpp>
 #include <gneiss/engine/platform/window/native_handle.hpp>
+#include <gneiss/math/transform.hpp>
 #include <granit/granit.hpp>
 #include <granit/pipeline/canvas_draw_list.hpp>
 #include <granit/pipeline/debug_draw_list.hpp>
@@ -27,7 +27,7 @@
 #include <unordered_map>
 #include <vector>
 
-#include <gneiss/engine/core/logging/logger.hpp>
+#include <gneiss/logging/logger.hpp>
 
 #include <granit/core/version.h>
 #include <granit/renderer/native_surface.hpp>

@@ -4,7 +4,7 @@
 #pragma once
 #include <gneiss/engine/platform/io/export.hpp>
 
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 
 namespace gneiss::io::detail {
 

@@ -6,7 +6,7 @@ namespace gneiss::editor {
 error session::initialize() {
   if (world_)
     return error::invalid_state;
-  auto created = create_native();
+  auto created = create_native(application_.registry());
   if (!created)
     return created.error();
   world_ = std::move(*created);

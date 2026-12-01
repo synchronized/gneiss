@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include <gneiss/engine/core/meta/registration.hpp>
-#include <gneiss/engine/core/serialization/policy.hpp>
+#include <gneiss/meta/registration.hpp>
+#include <gneiss/serialization/policy.hpp>
 #include <gneiss/protocol/ipc_asset_protocol.hpp>
 #include <gneiss/protocol/ipc_control_protocol.hpp>
 #include <gneiss/protocol/ipc_log_protocol.hpp>
@@ -13,10 +13,10 @@
 #include <gneiss/protocol/registration.hpp>
 
 namespace gneiss::protocol {
-error register_types() {
+error register_types(meta::registry_builder& registry) {
   using statistics = host::ipc_runtime_statistics;
   using state = host::ipc_control_state;
-  auto status = meta::registration::enumeration<state>()
+  auto status = meta::registration::enumeration<state>(registry)
                     .name("gneiss.protocol.control_state")
                     .guid(guid::literal("6fa0d3eb-b56e-4bb5-aea6-779e43ad3cba"))
                     .value("loading", state::loading)
@@ -28,7 +28,7 @@ error register_types() {
   if (status.failed())
     return status;
   using message = host::ipc_control_state_message;
-  status = meta::registration::type<message>()
+  status = meta::registration::type<message>(registry)
                .name("gneiss.protocol.control_state_message")
                .guid(guid::literal("f731345f-7eb2-4fb6-9b74-165754178031"))
                .property<&message::state>(gneiss::property_id{1},
@@ -37,7 +37,7 @@ error register_types() {
   if (status.failed())
     return status;
   using phase = host::ipc_scene_phase;
-  status = meta::registration::enumeration<phase>()
+  status = meta::registration::enumeration<phase>(registry)
                .name("gneiss.protocol.scene_phase")
                .guid(guid::literal("b59fd712-d6f1-488a-93ea-c3b984a14ff8"))
                .value("preparing", phase::preparing)
@@ -50,7 +50,7 @@ error register_types() {
                .commit();
   if (status.failed())
     return status;
-  status = meta::registration::type<host::ipc_scene_request>()
+  status = meta::registration::type<host::ipc_scene_request>(registry)
                .property<&host::ipc_scene_request::session>(gneiss::property_id{1}, "session")(
                    serialization::field_policy{.required = true})
                .property<&host::ipc_scene_request::revision>(gneiss::property_id{2}, "revision")(
@@ -60,7 +60,7 @@ error register_types() {
                .commit();
   if (status.failed())
     return status;
-  status = meta::registration::type<host::ipc_scene_budget>()
+  status = meta::registration::type<host::ipc_scene_budget>(registry)
                .property<&host::ipc_scene_budget::candidate_logical_bytes>(
                    gneiss::property_id{1},
                    "candidate_logical_bytes")(serialization::field_policy{.required = true})
@@ -86,7 +86,7 @@ error register_types() {
   if (status.failed())
     return status;
   status =
-      meta::registration::type<host::ipc_scene_progress>()
+      meta::registration::type<host::ipc_scene_progress>(registry)
           .property<&host::ipc_scene_progress::source>(gneiss::property_id{1}, "source")(
               serialization::field_policy{.required = true})
           .property<&host::ipc_scene_progress::phase>(gneiss::property_id{2}, "phase")(
@@ -104,10 +104,11 @@ error register_types() {
           .commit();
   if (status.failed())
     return status;
-  status = meta::registration::enumeration<host::ipc_asset_type>()
+  status = meta::registration::enumeration<host::ipc_asset_type>(registry)
                .name("gneiss.protocol.ipc_asset_type")
                .guid(guid::literal("a4af4397-04d0-4c88-8d9a-c2033e05fa36"))
                .value("texture", host::ipc_asset_type::texture)
+               .value("render_material", host::ipc_asset_type::render_material)
                .value("material", host::ipc_asset_type::material)
                .value("static_mesh", host::ipc_asset_type::static_mesh)
                .value("scene", host::ipc_asset_type::scene)
@@ -115,7 +116,7 @@ error register_types() {
                .commit();
   if (status.failed())
     return status;
-  status = meta::registration::enumeration<host::ipc_asset_apply_status>()
+  status = meta::registration::enumeration<host::ipc_asset_apply_status>(registry)
                .name("gneiss.protocol.ipc_asset_apply_status")
                .guid(guid::literal("06910b77-0bab-4db5-80d4-bf787c425029"))
                .value("applied", host::ipc_asset_apply_status::applied)
@@ -125,19 +126,20 @@ error register_types() {
                .value("preparing", host::ipc_asset_apply_status::preparing)
                .value("uploading", host::ipc_asset_apply_status::uploading)
                .value("cancelled", host::ipc_asset_apply_status::cancelled)
+               .value("cpu_ready", host::ipc_asset_apply_status::cpu_ready)
                .commit();
   if (status.failed())
     return status;
-  status = meta::registration::type<host::ipc_asset_revision>()
-               .property<&host::ipc_asset_revision::uri>(gneiss::property_id{1}, "uri")(
-                   serialization::field_policy{.required = true})
+  status = meta::registration::type<host::ipc_asset_revision>(registry)
+               .property<&host::ipc_asset_revision::uri>(gneiss::property_id{1}, "uri")
+               .property<&host::ipc_asset_revision::asset_id>(gneiss::property_id{3}, "asset_id")
                .property<&host::ipc_asset_revision::type>(gneiss::property_id{2}, "type")(
                    serialization::field_policy{.required = true, .enum_name = true})
                .commit();
   if (status.failed())
     return status;
   status =
-      meta::registration::type<host::ipc_asset_reload_request>()
+      meta::registration::type<host::ipc_asset_reload_request>(registry)
           .property<&host::ipc_asset_reload_request::session_id>(
               gneiss::property_id{1}, "session_id")(serialization::field_policy{.required = true})
           .property<&host::ipc_asset_reload_request::revision>(gneiss::property_id{2}, "revision")(
@@ -148,7 +150,7 @@ error register_types() {
   if (status.failed())
     return status;
   status =
-      meta::registration::type<host::ipc_asset_cancel_request>()
+      meta::registration::type<host::ipc_asset_cancel_request>(registry)
           .property<&host::ipc_asset_cancel_request::session_id>(
               gneiss::property_id{1}, "session_id")(serialization::field_policy{.required = true})
           .property<&host::ipc_asset_cancel_request::revision>(gneiss::property_id{2}, "revision")(
@@ -156,7 +158,7 @@ error register_types() {
           .commit();
   if (status.failed())
     return status;
-  status = meta::registration::type<host::ipc_asset_item_result>()
+  status = meta::registration::type<host::ipc_asset_item_result>(registry)
                .property<&host::ipc_asset_item_result::asset>(gneiss::property_id{1}, "asset")(
                    serialization::field_policy{.required = true})
                .property<[](const host::ipc_asset_item_result& v) { return v.operation.code(); },
@@ -170,7 +172,7 @@ error register_types() {
   if (status.failed())
     return status;
   status =
-      meta::registration::type<host::ipc_asset_reload_result>()
+      meta::registration::type<host::ipc_asset_reload_result>(registry)
           .property<&host::ipc_asset_reload_result::session_id>(
               gneiss::property_id{1}, "session_id")(serialization::field_policy{.required = true})
           .property<&host::ipc_asset_reload_result::revision>(gneiss::property_id{2}, "revision")(
@@ -192,7 +194,7 @@ error register_types() {
   if (status.failed())
     return status;
   status =
-      meta::registration::type<host::ipc_property_write>()
+      meta::registration::type<host::ipc_property_write>(registry)
           .name("gneiss.protocol.ipc_property_write")
           .guid(guid::literal("20930a84-d37e-49ad-94bc-f1accaea65ad"))
           .property<&host::ipc_property_write::session_id>(gneiss::property_id{1}, "session_id")(
@@ -216,7 +218,7 @@ error register_types() {
   if (status.failed())
     return status;
   status =
-      meta::registration::type<host::ipc_property_write_result>()
+      meta::registration::type<host::ipc_property_write_result>(registry)
           .name("gneiss.protocol.ipc_property_write_result")
           .guid(guid::literal("c7efae25-8eda-460b-86bc-400306e20c9f"))
           .property<&host::ipc_property_write_result::session_id>(
@@ -233,7 +235,7 @@ error register_types() {
   if (status.failed())
     return status;
   status =
-      meta::registration::type<host::runtime_log_record>()
+      meta::registration::type<host::runtime_log_record>(registry)
           .name("gneiss.protocol.runtime_log_record")
           .guid(guid::literal("3e2a92e9-3643-42b7-a0a7-74879e3b4960"))
           .property<&host::runtime_log_record::version>(gneiss::property_id{1}, "version")(
@@ -262,7 +264,7 @@ error register_types() {
           .commit();
   if (status.failed())
     return status;
-  status = meta::registration::enumeration<host::ipc_inspection_change_type>()
+  status = meta::registration::enumeration<host::ipc_inspection_change_type>(registry)
                .name("gneiss.protocol.ipc_inspection_change_type")
                .guid(guid::literal("6195049f-08dd-44e8-bc89-4b4e498d28b6"))
                .value("upsert", host::ipc_inspection_change_type::upsert)
@@ -271,7 +273,7 @@ error register_types() {
   if (status.failed())
     return status;
   status =
-      meta::registration::type<host::ipc_runtime_object_id>()
+      meta::registration::type<host::ipc_runtime_object_id>(registry)
           .property<&host::ipc_runtime_object_id::value>(gneiss::property_id{1}, "value")(
               serialization::field_policy{.required = true})
           .property<&host::ipc_runtime_object_id::generation>(gneiss::property_id{2}, "generation")(
@@ -280,7 +282,7 @@ error register_types() {
   if (status.failed())
     return status;
   status =
-      meta::registration::type<host::ipc_inspection_stamp>()
+      meta::registration::type<host::ipc_inspection_stamp>(registry)
           .property<&host::ipc_inspection_stamp::session_id>(gneiss::property_id{1}, "session_id")(
               serialization::field_policy{.required = true})
           .property<&host::ipc_inspection_stamp::sequence>(gneiss::property_id{2}, "sequence")(
@@ -289,7 +291,7 @@ error register_types() {
   if (status.failed())
     return status;
   status =
-      meta::registration::type<host::ipc_inspection_node>()
+      meta::registration::type<host::ipc_inspection_node>(registry)
           .property<&host::ipc_inspection_node::id>(gneiss::property_id{1}, "id")(
               serialization::field_policy{.required = true})
           .property<&host::ipc_inspection_node::parent>(gneiss::property_id{2}, "parent")(
@@ -312,7 +314,7 @@ error register_types() {
           .commit();
   if (status.failed())
     return status;
-  status = meta::registration::type<host::ipc_inspection_change>()
+  status = meta::registration::type<host::ipc_inspection_change>(registry)
                .property<&host::ipc_inspection_change::type>(gneiss::property_id{1}, "type")(
                    serialization::field_policy{.required = true, .enum_name = true})
                .property<&host::ipc_inspection_change::id>(gneiss::property_id{2}, "id")(
@@ -323,7 +325,7 @@ error register_types() {
   if (status.failed())
     return status;
   status =
-      meta::registration::type<host::ipc_inspection_batch>()
+      meta::registration::type<host::ipc_inspection_batch>(registry)
           .property<&host::ipc_inspection_batch::stamp>(gneiss::property_id{1}, "stamp")(
               serialization::field_policy{.required = true})
           .property<&host::ipc_inspection_batch::is_full>(gneiss::property_id{2}, "is_full")(
@@ -337,7 +339,7 @@ error register_types() {
           .commit();
   if (status.failed())
     return status;
-  status = meta::registration::type<domain_capability>()
+  status = meta::registration::type<domain_capability>(registry)
                .property<&domain_capability::domain>(gneiss::property_id{1}, "domain")(
                    serialization::field_policy{.required = true})
                .property<&domain_capability::version>(gneiss::property_id{2}, "version")(
@@ -345,7 +347,7 @@ error register_types() {
                .commit();
   if (status.failed())
     return status;
-  status = meta::registration::type<host::ipc_session_hello>()
+  status = meta::registration::type<host::ipc_session_hello>(registry)
                .name("gneiss.protocol.ipc_session_hello")
                .guid(guid::literal("a25b43eb-0cd3-4610-bd93-6fa230846421"))
                .property<&host::ipc_session_hello::token>(gneiss::property_id{1}, "token")(
@@ -355,7 +357,7 @@ error register_types() {
                .commit();
   if (status.failed())
     return status;
-  status = meta::registration::type<host::ipc_session_heartbeat>()
+  status = meta::registration::type<host::ipc_session_heartbeat>(registry)
                .name("gneiss.protocol.ipc_session_heartbeat")
                .guid(guid::literal("a575680b-2093-4cb6-b88f-0e07b31cff36"))
                .property<&host::ipc_session_heartbeat::nonce>(gneiss::property_id{1}, "nonce")(
@@ -363,7 +365,7 @@ error register_types() {
                .commit();
   if (status.failed())
     return status;
-  status = meta::registration::type<host::ipc_session_error>()
+  status = meta::registration::type<host::ipc_session_error>(registry)
                .name("gneiss.protocol.ipc_session_error")
                .guid(guid::literal("a5af8ce9-8988-4b80-8487-bc8b44877317"))
                .property<&host::ipc_session_error::code>(gneiss::property_id{1}, "code")(
@@ -374,7 +376,7 @@ error register_types() {
   if (status.failed())
     return status;
   status =
-      meta::registration::type<host::ipc_session_shutdown>()
+      meta::registration::type<host::ipc_session_shutdown>(registry)
           .name("gneiss.protocol.ipc_session_shutdown")
           .guid(guid::literal("f489891e-7db1-435a-a54e-8958279501dc"))
           .property<&host::ipc_session_shutdown::exit_code>(gneiss::property_id{1}, "exit_code")(
@@ -382,7 +384,7 @@ error register_types() {
           .commit();
   if (status.failed())
     return status;
-  return meta::registration::type<statistics>()
+  return meta::registration::type<statistics>(registry)
       .name("gneiss.protocol.runtime_statistics")
       .guid(guid::literal("fc508023-b243-42c5-9ab8-5fd54aa863d5"))
       .property<&statistics::session_id>(gneiss::property_id{1}, "session_id")(

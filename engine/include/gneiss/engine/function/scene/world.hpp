@@ -3,10 +3,11 @@
 
 #pragma once
 #include <functional>
-#include <gneiss/engine/core/base/frame_time.hpp>
-#include <gneiss/engine/core/base/result.hpp>
-#include <gneiss/engine/core/base/rid.hpp>
-#include <gneiss/engine/core/events/signal.hpp>
+#include <gneiss/base/frame_time.hpp>
+#include <gneiss/base/result.hpp>
+#include <gneiss/base/rid.hpp>
+#include <gneiss/events/signal.hpp>
+#include <gneiss/meta/registry_fwd.hpp>
 #include <gneiss/engine/export.hpp>
 #include <gneiss/engine/function/scene/entity_id.hpp>
 #include <gneiss/engine/function/scene/game_object.hpp>
@@ -58,6 +59,8 @@ public:
   world(const world&) = delete;
   world& operator=(const world&) = delete;
   [[nodiscard]] GNEISS_ENGINE_API bool is_owner_thread() const noexcept;
+  /** 借用宿主已发布的类型表，句柄引用有效期与本对象相同。 */
+  [[nodiscard]] GNEISS_ENGINE_API const meta::registry_ref& registry() const noexcept;
   /** 批次仅在回调期间借用；回调只接收记录，不得修改 World。 */
   [[nodiscard]] GNEISS_ENGINE_API events::sink<void(const object_changes&)> changes() const;
   /** 宿主在本轮修改后于所属线程调用；独立于 Render，异常不作为可重试广播事务。 */
@@ -95,6 +98,6 @@ struct world_deleter {
   GNEISS_ENGINE_API void operator()(gneiss::world* state) const noexcept;
 };
 using world_owner = std::unique_ptr<gneiss::world, world_deleter>;
-/** 创建独立 World 的拥有者；必须在所属线程析构。 */
-[[nodiscard]] GNEISS_ENGINE_API result<world_owner> create_native();
+/** 以宿主表创建独立 World，空或未发布的表返回 invalid_argument。须在所属线程析构。 */
+[[nodiscard]] GNEISS_ENGINE_API result<world_owner> create_native(meta::registry_ref registry);
 }

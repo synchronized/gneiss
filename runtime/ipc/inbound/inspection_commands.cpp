@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 #include "ipc/runtime_commands.hpp"
 
 #include <gneiss/protocol/ipc_inspection_protocol.hpp>

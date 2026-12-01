@@ -2,9 +2,10 @@
 // Copyright (c) 2026 Gneiss contributors
 #pragma once
 #include "function/scene/world_state.hpp"
+#include <gneiss/meta/cap/sequence/model.hpp>
 #include "value_result.hpp"
-#include <gneiss/engine/core/meta/object_type.hpp>
-#include <gneiss/engine/core/meta/registration.hpp>
+#include <gneiss/meta/object_type.hpp>
+#include <gneiss/meta/registration.hpp>
 #include <gneiss/engine/function/scene/component_registration.hpp>
 #include <stdexcept>
 namespace gneiss::test_support {
@@ -26,7 +27,7 @@ struct waypoint {
 };
 }
 namespace gneiss::meta {
-template <> struct sequence_identity_traits<std::vector<gneiss::test_support::waypoint>> {
+template <> struct cap::sequence_identity_traits<std::vector<gneiss::test_support::waypoint>> {
   static constexpr bool enabled = true;
   static guid identity(const gneiss::test_support::waypoint& v) { return v.uuid; }
 };
@@ -86,26 +87,26 @@ inline e::component_operations<movement_description> operations() {
       .properties = e::component_property_operations<movement_description>{}};
 }
 
-inline e::error register_movement_meta() {
-  auto status = e::meta::registration::enumeration<movement_mode>()
+inline e::error register_movement_meta(e::meta::registry_builder& builder) {
+  auto status = e::meta::registration::enumeration<movement_mode>(builder)
                     .value("Walk", movement_mode::walk)
                     .value("Run", movement_mode::run)
                     .commit();
   if (status.failed())
     return status;
-  status = e::meta::registration::type<movement_settings>()
+  status = e::meta::registration::type<movement_settings>(builder)
                .property<&movement_settings::acceleration>(e::property_id{1}, "acceleration")
                .property<&movement_settings::maximum>(e::property_id{2}, "maximum")
                .commit();
   if (status.failed())
     return status;
-  status = e::meta::registration::type<waypoint>()
+  status = e::meta::registration::type<waypoint>(builder)
                .property<&waypoint::uuid>(e::property_id{1}, "uuid")
                .property<&waypoint::distance>(e::property_id{2}, "distance")
                .commit();
   if (status.failed())
     return status;
-  return e::meta::registration::type<movement_description>()
+  return e::meta::registration::type<movement_description>(builder)
       .base<e::component_description_base>()
       .property<&movement_description::speed>(e::property_id{1}, "speed")
       .property<&movement_description::mode>(e::property_id{2}, "mode")

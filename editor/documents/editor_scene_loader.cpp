@@ -2,9 +2,9 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "documents/editor_scene_loader.hpp"
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/rid.hpp>
-#include <gneiss/engine/core/logging/logger.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/rid.hpp>
+#include <gneiss/logging/logger.hpp>
 #include <gneiss/engine/function/application/application.hpp>
 #include <gneiss/engine/function/asset/asset_manager.hpp>
 #include <gneiss/engine/function/scene/camera_selection.hpp>
@@ -92,16 +92,16 @@ gneiss::error editor_scene_loader::advance(app::application& application, docume
     return fail(loaded.error().error);
   if (!content)
     content = (*loaded)->content();
-  auto initial = make_scene_document_snapshot(uri_, *content, *loaded);
+  auto initial = make_scene_document_snapshot(world.registry(), uri_, *content, *loaded);
   if (!initial)
     return fail(initial.error());
   std::map<std::string, const gneiss::prefab_description*, std::less<>> sources;
   for (const auto& [uri, source] : content->prefabs)
     sources.emplace(uri, source.description.get());
-  auto composed = gneiss::compose_scene(*content->description, sources);
+  auto composed = gneiss::compose_scene(world.registry(), *content->description, sources);
   if (!composed)
     return fail(composed.error());
-  auto dependencies = gneiss::scene_dependencies(*composed);
+  auto dependencies = gneiss::scene_dependencies(world.registry(), *composed);
   if (!dependencies)
     return fail(dependencies.error());
   auto visual_request = application.assets().load_batch(*dependencies);

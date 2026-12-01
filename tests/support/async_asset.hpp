@@ -4,7 +4,7 @@
 #include "memory_file_fixture.hpp"
 #include "value_result.hpp"
 #include <chrono>
-#include <gneiss/engine/core/tasks/scheduler.hpp>
+#include <gneiss/async/scheduler.hpp>
 #include <gneiss/engine/function/asset/asset_manager.hpp>
 #include <gneiss/engine/function/files/service.hpp>
 #include <gneiss/engine/resource/prefab.hpp>

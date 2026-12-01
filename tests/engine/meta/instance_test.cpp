@@ -1,18 +1,27 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
+#include <cstddef>
+#include <gneiss/meta/view.hpp>
+#include <gneiss/meta/cap/variant.hpp>
+#include <gneiss/meta/cap/reference.hpp>
+#include <gneiss/meta/cap/optional.hpp>
+#include <gneiss/meta/cap/associative.hpp>
+#include <cstdint>
 #include <future>
-#include <gneiss/engine/core/meta/capabilities/enumeration.hpp>
-#include <gneiss/engine/core/meta/capabilities/object.hpp>
-#include <gneiss/engine/core/meta/capabilities/sequence.hpp>
-#include <gneiss/engine/core/meta/instance.hpp>
-#include <gneiss/engine/core/meta/object_type.hpp>
-#include <gneiss/engine/core/meta/registration.hpp>
-#include <gneiss/engine/core/meta/resolve.hpp>
-#include <gneiss/engine/core/meta/resolve_path.hpp>
-#include <gneiss/engine/core/serialization/builtin_registration.hpp>
-#include <gneiss/engine/core/serialization/json.hpp>
-#include <gneiss/engine/core/serialization/policy.hpp>
-#include <gneiss/engine/core/serialization/value.hpp>
+#include <gneiss/meta/any.hpp>
+#include <gneiss/meta/cap/enumeration.hpp>
+#include <gneiss/meta/cap/object.hpp>
+#include <gneiss/meta/cap/sequence.hpp>
+#include <gneiss/meta/instance.hpp>
+#include <gneiss/meta/object_type.hpp>
+#include <gneiss/meta/registration.hpp>
+#include <gneiss/meta/resolve.hpp>
+#include <gneiss/meta/resolve_path.hpp>
+#include <gneiss/meta/value_ref.hpp>
+#include <gneiss/serialization/builtin_registration.hpp>
+#include <gneiss/serialization/json.hpp>
+#include <gneiss/serialization/policy.hpp>
+#include <gneiss/serialization/value.hpp>
 #include <stdexcept>
 namespace e = gneiss;
 namespace m = e::meta;
@@ -74,7 +83,7 @@ bool object_values() {
   if (!field || field->type().kind() != m::type_kind::reference)
     return false;
   // 显式保活独立于槽位；错误类型赋值不得改变原引用。
-  auto slot = field->as_reference();
+  auto slot = field->try_borrow().as_reference();
   if (!slot || view.registry() != registry ||
       slot->actual_type().id() != e::runtime_type_of<shared_probe>())
     return false;
@@ -101,11 +110,11 @@ bool object_values() {
   if (dynamic_cast<shared_probe*>(owner.get())->number != 19)
     return false;
   e::value wrong{e::ref<m::object>{e::make_ref<unrelated_probe>()}};
-  if (field->assign(wrong) != e::error::invalid_argument || holder.item->number != 19 ||
-      field->assign(e::value{true}) != e::error::invalid_argument)
+  if (field->set(wrong) != e::error::invalid_argument || holder.item->number != 19 ||
+      field->set(e::value{true}) != e::error::invalid_argument)
     return false;
   e::value empty{e::ref<m::object>{}};
-  if (field->assign(empty).failed() || holder.item || field->assign(copy).failed() ||
+  if (field->set(empty).failed() || holder.item || field->set(copy).failed() ||
       holder.item.get() != owner.get())
     return false;
   e::ref<const shared_probe> readonly = holder.item;
@@ -297,8 +306,8 @@ bool enum_registration() {
   auto field = view.template capability<m::cap::object>()->member("left");
   if (!field || !field->type().is_enum() ||
       field->type().capability<m::cap::enumeration>().entries().empty() ||
-      field->assign(e::value{std::int64_t{2}}).failed() || object.left != mode::second ||
-      field->assign(e::value{std::int64_t{128}}) != e::error::invalid_argument ||
+      field->set(e::value{std::int64_t{2}}).failed() || object.left != mode::second ||
+      field->set(e::value{std::int64_t{128}}) != e::error::invalid_argument ||
       object.left != mode::second)
     return false;
   return m::registration::enumeration<mode>(registry).value("late", mode::first).commit() ==
@@ -341,8 +350,8 @@ static_assert(sizeof(m::instance) == sizeof(m::const_instance));
 template <class T>
 concept can_write_instance = requires(T target, const e::value& input) { target.assign(input); };
 static_assert(can_write_instance<m::instance> && !can_write_instance<m::const_instance>);
-static_assert(std::same_as<m::instance, m::basic_instance<true>>);
-static_assert(std::same_as<m::const_instance, m::basic_instance<false>>);
+static_assert(std::same_as<m::instance, m::basic_instance<m::access_mode::read_write>>);
+static_assert(std::same_as<m::const_instance, m::basic_instance<m::access_mode::read_only>>);
 static_assert(std::same_as<decltype(m::view(std::declval<const object&>())), m::const_instance>);
 static_assert(
     std::same_as<decltype(m::view(std::declval<const m::registry_ref&>(), std::declval<object&>())),
@@ -372,8 +381,8 @@ bool type_queries() {
   if (m::freeze().failed())
     return false;
   auto default_float = m::resolve<float>();
-  if (!default_float || !m::resolve(e::runtime_type_of<float>()) ||
-      !m::resolve(default_float.guid()))
+  if (!default_float || m::resolve(e::runtime_type_of<float>()) ||
+      m::resolve(default_float.guid()))
     return false;
   auto typed = m::resolve<const query_model&>(registry);
   auto by_id = m::resolve(registry, e::runtime_type_of<query_model>());
@@ -404,7 +413,7 @@ bool type_queries() {
           enumeration.capability<m::cap::enumeration>().entries().data())
     return false;
   auto scalar = m::resolve<float>(registry);
-  if (!scalar || !m::resolve(registry, scalar.guid()) || !m::resolve<settings>(registry) ||
+  if (!scalar || m::resolve(registry, scalar.guid()) || !m::resolve<settings>(registry) ||
       m::resolve(registry, e::runtime_type_of<settings>()) || m::resolve(registry, e::guid{}) ||
       m::resolve(m::registry_ref{}, e::runtime_type_of<float>()))
     return false;
@@ -426,13 +435,13 @@ bool type_queries() {
       m::type{}.capability<m::cap::object>() || scalar.capability<m::cap::object>() ||
       !object_capability.bind(source_view) ||
       object_capability.bind(other_view).error() != e::error::invalid_argument ||
-      m::cap::object{}.bind(source_view).error() != e::error::unsupported ||
+      m::cap::object_facade{}.bind(source_view).error() != e::error::unsupported ||
       object_capability.bind(m::const_instance{}).error() != e::error::invalid_state)
     return false;
   static_assert(std::same_as<decltype(source_view.as_const().capability<m::cap::object>()),
-                             e::result<m::const_object_view>>);
+                             e::result<m::cap::const_object_view>>);
   static_assert(
-      std::same_as<decltype(source_view.capability<m::cap::object>()), e::result<m::object_view>>);
+      std::same_as<decltype(source_view.capability<m::cap::object>()), e::result<m::cap::object_view>>);
   // 类型视图保活注册表，但不要求对象实例存活。
   std::weak_ptr<m::type_registry_state> weak = registry;
   registry.reset();
@@ -495,9 +504,9 @@ bool registered_native_queries() {
       runtime.kind() != m::type_kind::object)
     return false;
   const auto types = m::registered_types(registry);
-  if (!types)
+  if (types.empty())
     return false;
-  for (const auto entry : *types) {
+  for (const auto entry : types) {
     if (entry.id() == e::runtime_type_of<sequence>() &&
         (!entry.capability<m::cap::sequence>().is_fixed_size() ||
          entry.capability<m::cap::sequence>().element_type() != m::resolve<float>(registry)))
@@ -543,7 +552,7 @@ bool reference_properties() {
   auto root = m::view(registry, owner);
   auto field = root.template capability<m::cap::object>()->member("target");
   if (!field || field->type().kind() != m::type_kind::reference ||
-      field->as_reference()->get().error() != e::error::not_found ||
+      field->try_borrow().as_reference()->get().error() != e::error::not_found ||
       field->read_value().error() != e::error::unsupported)
     return false;
   auto target_type = field->type().capability<m::cap::reference>().element_type();
@@ -551,21 +560,21 @@ bool reference_properties() {
     return false;
   auto target = e::make_ref<reference_target>();
   auto source = m::view(registry, std::as_const(target));
-  if (field->assign(source).failed() || owner.target.get() != target.get())
+  if (field->set(source).failed() || owner.target.get() != target.get())
     return false;
-  auto pointed = field->as_reference()->get();
+  auto pointed = field->try_borrow().as_reference()->get();
   if (!pointed)
     return false;
   auto number = pointed->template capability<m::cap::object>()->member("number");
-  if (!number || number->assign(e::value{std::int64_t{42}}).failed() || target->number != 42)
+  if (!number || number->set(e::value{std::int64_t{42}}).failed() || target->number != 42)
     return false;
   owner.readonly = target;
   auto readonly = root.template capability<m::cap::object>()->member("readonly");
-  if (!readonly || readonly->as_reference()->get().error() != e::error::unsupported ||
-      !readonly->as_const().as_reference()->get() ||
-      field->assign(readonly->as_const()) != e::error::invalid_argument)
+  if (!readonly || readonly->try_borrow().as_reference()->get().error() != e::error::unsupported ||
+      !readonly->try_borrow_const().as_reference()->get() ||
+      field->set(readonly->try_borrow_const()) != e::error::invalid_argument)
     return false;
-  auto reference = field->as_reference();
+  auto reference = field->try_borrow().as_reference();
   if (!reference || !reference->has_value() ||
       root.as_reference().error() != e::error::unsupported ||
       m::const_instance{}.as_reference().error() != e::error::invalid_state)
@@ -575,7 +584,7 @@ bool reference_properties() {
   auto copied_view = copied_instance.as_reference();
   if (!copied_view || copied_view->has_value() ||
       copied_view->assign(reference->as_const()).failed() || copied.get() != target.get() ||
-      copied_view->assign(readonly->as_reference()->as_const()) != e::error::invalid_argument)
+      copied_view->assign(readonly->try_borrow().as_reference()->as_const()) != e::error::invalid_argument)
     return false;
   copied_view->reset();
   if (copied || !owner.target)
@@ -621,12 +630,12 @@ bool reference_properties() {
       std::as_bytes(std::span{input.data(), input.size()}));
   if (!decoded || decoded->target || decoded->readonly)
     return false;
-  field->as_reference()->reset();
+  field->try_borrow().as_reference()->reset();
   if (owner.target || !owner.readonly || target->number != 42)
     return false;
-  if (field->as_reference()->get().error() != e::error::not_found)
+  if (field->try_borrow().as_reference()->get().error() != e::error::not_found)
     return false;
-  readonly->as_reference()->reset();
+  readonly->try_borrow().as_reference()->reset();
   return !owner.readonly;
 }
 struct polymorphic_base : m::object {
@@ -823,13 +832,19 @@ bool bound_property_contract() {
   auto root = m::view(registry, object);
   auto values = root.template capability<m::cap::object>()->member("values"),
        child = root.template capability<m::cap::object>()->member("child");
-  if (!values || !child || values->as_sequence().error() != e::error::unsupported ||
-      child->object_data().error() != e::error::unsupported ||
-      child->capability<m::cap::object>().error() != e::error::unsupported ||
-      !values->as_const().as_sequence() ||
-      !child->as_const().template capability<m::cap::object>()->member("number"))
+  if (!values || !child || bool(values->try_borrow().type()) ||
+      bool(child->try_borrow().type()) ||
+      !values->try_borrow_const().as_sequence() ||
+      !child->try_borrow_const().template capability<m::cap::object>()->member("number"))
     return false;
-  auto decode = [&](const m::instance& target, std::string_view json) {
+  auto location = root.type().capability<m::cap::object>().find_property("values").bind(root);
+  if (!location || location->try_borrow().type() ||
+      !location->try_borrow_const().as_sequence())
+    return false;
+  auto stable = location->get();
+  if (!stable || stable->owns_value() || stable->try_borrow().type())
+    return false;
+  auto decode = [&](const m::value_ref& target, std::string_view json) {
     return gneiss::serialization::json::read_into(
         gneiss::serialization::read_context{registry}, target,
         std::as_bytes(std::span{json.data(), json.size()}));
@@ -850,13 +865,13 @@ bool bound_property_contract() {
     return false;
   std::vector<std::int64_t> next{5};
   auto source = m::view(registry, std::as_const(next));
-  if (values->assign(source).failed() || object.values != next)
+  if (location->set(source).failed() || object.values != next)
     return false;
   next[0] = -5;
-  if (values->assign(source) != e::error::invalid_argument || object.values[0] != 5)
+  if (location->set(source) != e::error::invalid_argument || object.values[0] != 5)
     return false;
   std::vector<float> wrong{1};
-  if (values->assign(m::view(registry, std::as_const(wrong))) != e::error::invalid_argument)
+  if (values->set(m::view(registry, std::as_const(wrong))) != e::error::invalid_argument)
     return false;
   auto encoded = gneiss::serialization::json::encode_bytes(
       gneiss::serialization::write_context{registry}, object);
@@ -901,18 +916,29 @@ bool property_handles() {
   if (field.declaring_type() != type ||
       field.declaring_type() == m::resolve<shared_probe>(second) || m::property{}.declaring_type())
     return false;
-  auto member = field.get(view);
-  if (!member || member->assign(23).failed() || probe.number != 23)
+  auto member = field.bind(view);
+  if (!member || member->set(23).failed() || probe.number != 23)
     return false;
-  if (field.get(foreign).error() != e::error::invalid_argument ||
-      field.get(unrelated).error() != e::error::invalid_argument || !field || m::property{} ||
-      m::property{}.get(view.as_const()).error() != e::error::invalid_state)
+  if (field.bind(foreign).error() != e::error::invalid_argument ||
+      field.bind(unrelated).error() != e::error::invalid_argument || !field || m::property{} ||
+      m::property{}.bind(view.as_const()).error() != e::error::invalid_state)
     return false;
   {
     property_child child;
     auto derived = m::view(first, child);
-    auto inherited = field.get(derived);
-    if (!inherited || inherited->assign(e::value{std::int64_t{42}}).failed() || child.number != 42)
+    auto inherited = field.bind(derived);
+    auto readonly = field.bind(derived.as_const());
+    static_assert(std::is_same_v<decltype(readonly), e::result<m::const_value_ref>>);
+    if (!inherited || !readonly || !inherited->try_borrow().type() ||
+        inherited->set(e::value{std::int64_t{42}}).failed() || child.number != 42)
+      return false;
+    auto borrowed = readonly->get();
+    if (!borrowed || borrowed->owns_value() || borrowed->try_borrow().type())
+      return false;
+    auto current = borrowed->try_borrow_const().read_value();
+    auto wrong_registry = field.bind(foreign);
+    if (!current || *current != e::value{std::int64_t{42}} || wrong_registry ||
+        wrong_registry.error() != e::error::invalid_argument)
       return false;
     auto inherited_fields =
         derived.as_const().type().template capability<m::cap::object>().properties();
@@ -951,7 +977,7 @@ bool capability_binding() {
     return false;
   auto mutable_view = capability.bind(source);
   auto readonly_view = capability.bind(source.as_const());
-  static_assert(std::is_same_v<decltype(readonly_view), e::result<m::const_sequence_view>>);
+  static_assert(std::is_same_v<decltype(readonly_view), e::result<m::cap::const_sequence_view>>);
   if (!mutable_view || !readonly_view || mutable_view->resize(3).failed() ||
       readonly_view->size() != 3)
     return false;
@@ -968,6 +994,9 @@ bool capability_binding() {
 
 // 移动入口处理对象内容；复制入口不应悄悄消耗不可复制的来源。
 struct move_probe {
+  static constexpr auto type_guid = e::guid::from_bytes({95, 41});
+  int get_number() const { return *payload; }
+  void set_number(int next) { *payload = next; }
   std::unique_ptr<int> payload;
 };
 bool move_instances() {
@@ -1013,8 +1042,9 @@ struct computed_owner {
     return e::error::success;
   }
   std::vector<int> get_numbers() const { return numbers; }
-  move_probe get_move() const { return {std::make_unique<int>(11)}; }
-  void set_move(const move_probe&) {}
+  int move_number = 11;
+  move_probe get_move() const { return {std::make_unique<int>(move_number)}; }
+  void set_move(const move_probe& next) { move_number = *next.payload; }
   void set_numbers(const std::vector<int>& next) { numbers = next; }
 };
 struct computed_envelope {
@@ -1032,11 +1062,224 @@ struct computed_envelope {
     return e::error::success;
   }
 };
+
+struct alignas(128) immovable_getter_value {
+  static constexpr auto type_guid = e::guid::from_bytes({95, 34});
+  static inline int live = 0;
+  // 大小与对齐相同，使该夹具的对齐要求独立于编译器填充。
+  std::byte storage[128]{};
+  immovable_getter_value() { ++live; }
+  immovable_getter_value(const immovable_getter_value&) = delete;
+  immovable_getter_value(immovable_getter_value&&) = delete;
+  ~immovable_getter_value() { --live; }
+};
+
+struct immovable_getter_owner {
+  static constexpr auto type_guid = e::guid::from_bytes({95, 35});
+  [[nodiscard]] immovable_getter_value get() const { return {}; }
+};
+
+template <class T> concept temporary_borrow = requires(T value) { std::move(value).try_borrow(); };
+static_assert(!temporary_borrow<m::any>);
+static_assert(!temporary_borrow<const m::any>);
+
+struct copy_policy_owner {
+  static constexpr auto type_guid = e::guid::from_bytes({131, 35});
+  mutable int stored = 4;
+  int writes = 0;
+  int& stable() const { return stored; }
+  e::result<void> set(const int& value) {
+    if (value < 0)
+      return e::error::invalid_argument;
+    stored = value;
+    ++writes;
+    return {};
+  }
+};
+struct inline_probe {
+  static inline int live{};
+  int value;
+  explicit inline_probe(int x) : value(x) { ++live; }
+  inline_probe(const inline_probe& other) : inline_probe(other.value) {}
+  inline_probe(inline_probe&& other) noexcept : inline_probe(other.value) {}
+  ~inline_probe() { --live; }
+};
+// 即使对象很小，可能抛出的移动构造也不能用于 any 的 noexcept 迁移。
+struct throwing_probe {
+  static inline int live{};
+  explicit throwing_probe(bool fail) {
+    if (fail)
+      throw std::runtime_error{"构造失败"};
+    ++live;
+  }
+  throwing_probe(const throwing_probe&) : throwing_probe(true) {}
+  throwing_probe(throwing_probe&&) noexcept(false) : throwing_probe(true) {}
+  ~throwing_probe() { --live; }
+};
+template <class T>
+concept rvalue_castable = requires(T&& value) { std::move(value).template try_cast<int>(); };
+static_assert(!rvalue_castable<m::any> && !rvalue_castable<const m::any>);
+
+bool throwing_any(const m::registry_ref& registry) {
+  try {
+    (void)m::any::make<throwing_probe>(registry, true);
+    return false;
+  } catch (const std::runtime_error&) {
+  }
+  auto source = m::any::make<throwing_probe>(registry, false);
+  if (!source || throwing_probe::live != 1)
+    return false;
+  auto* address = source->try_cast<throwing_probe>();
+  auto moved = std::move(*source);
+  if (source->valid() || moved.try_cast<throwing_probe>() != address)
+    return false;
+  try {
+    (void)moved.clone();
+    return false;
+  } catch (const std::runtime_error&) {
+  }
+  if (throwing_probe::live != 1 || moved.try_cast<throwing_probe>() != address)
+    return false;
+  moved.reset();
+  return throwing_probe::live == 0;
+}
+bool complete_value_protocol() {
+  auto registry = m::create_registry();
+  using owner = copy_policy_owner;
+  if (m::registration::type<owner>(registry)
+          .name("copy_policy_owner")
+          .property<&owner::stable, &owner::set>(e::property_id{1}, "candidate",
+                                                 m::property_access::read_write,
+                                                 m::property_borrow::copy)
+          .property<&owner::stable, &owner::set>(e::property_id{2}, "stable",
+                                                 m::property_access::read_write,
+                                                 m::property_borrow::mutable_borrow)
+          .writeonly<int, &owner::set>(e::property_id{3}, "sink")
+          .commit()
+          .failed() ||
+      m::freeze(registry).failed())
+    return false;
+  owner host;
+  auto root = m::view(registry, host);
+  auto object = root.capability<m::cap::object>();
+  auto candidate = object->member("candidate");
+  auto stable = object->member("stable");
+  auto sink = object->member("sink");
+  if (!candidate || !stable || !sink || candidate->const_borrowable() || !stable->borrowable() ||
+      !sink->writable() || sink->readable() || sink->get().error() != e::error::unsupported)
+    return false;
+  if (sink->set(8).failed() || host.writes != 1 || !stable->try_borrow().try_cast<int>())
+    return false;
+  if (stable->set(9).failed() || host.writes != 2)
+    return false;
+  auto failed_edit = [](m::instance value) -> e::result<void> {
+    *value.try_cast<int>() = 17;
+    return e::error::invalid_argument;
+  };
+  if (candidate->modify_copy(failed_edit).ok() || host.stored != 9 ||
+      stable->modify(failed_edit).ok() || host.stored != 17)
+    return false;
+  auto info = root.type().capability<m::cap::object>().find_property("candidate");
+  auto independent = info.copy(root.as_const());
+  if (!independent || !independent->owns_value() || *independent->try_cast<int>() != 17 ||
+      info.try_borrow_const(root).valid() || info.borrowable<m::access_mode::read_write>())
+    return false;
+  auto separate = m::create_registry();
+  auto other = m::any::make<int>(separate, 18);
+  if (!other || candidate->set(other->try_borrow_const()) != e::error::invalid_argument)
+    return false;
+  {
+    auto value = m::any::make<inline_probe>(registry, 21);
+    if (!value || inline_probe::live != 1 || value->storage_kind() != m::any_storage_kind::owned)
+      return false;
+    auto old_address = reinterpret_cast<std::uintptr_t>(value->try_cast<inline_probe>());
+    auto moved = std::move(*value);
+    if (value->valid() || inline_probe::live != 1 ||
+        reinterpret_cast<std::uintptr_t>(moved.try_cast<inline_probe>()) == old_address ||
+        moved.try_cast<inline_probe>()->value != 21 || moved.try_cast<int>())
+      return false;
+    auto large =
+        m::any::generate<immovable_getter_value>(registry, [] { return immovable_getter_value{}; });
+    if (!large || !large->try_cast<immovable_getter_value>() ||
+        large->clone().error() != e::error::unsupported)
+      return false;
+    moved = std::move(*large);
+    if (inline_probe::live != 0 || large->valid())
+      return false;
+  }
+  return inline_probe::live == 0 && immovable_getter_value::live == 0 && throwing_any(registry);
+}
+
+bool native_any() {
+  if (!complete_value_protocol())
+    return false;
+  auto registry = m::create_registry();
+  if (m::registration::type<immovable_getter_value>(registry)
+          .name("immovable_getter_value")
+          .commit()
+          .failed() ||
+      m::registration::type<immovable_getter_owner>(registry)
+          .name("immovable_getter_owner")
+          .readonly<&immovable_getter_owner::get>(e::property_id{1}, "value")
+          .commit()
+          .failed() ||
+      m::freeze(registry).failed())
+    return false;
+
+  immovable_getter_owner owner;
+  auto object = m::view(registry, std::as_const(owner)).capability<m::cap::object>();
+  if (!object)
+    return false;
+  auto field = object->member("value");
+  if (!field || field->try_borrow().type())
+    return false;
+  auto owned = field->get();
+  if (!owned || owned->access() != m::access_mode::read_write || !owned->owns_value() ||
+      immovable_getter_value::live != 1)
+    return false;
+  auto clone = owned->clone();
+  if (clone || clone.error() != e::error::unsupported)
+    return false;
+  m::any moved = std::move(*owned);
+  auto address = moved.try_borrow().object_data();
+  if (*owned || owned->access() != m::access_mode::read_only || !address ||
+      reinterpret_cast<std::uintptr_t>(*address) % alignof(immovable_getter_value) != 0)
+    return false;
+  int number = 7;
+  moved = m::any::borrow(m::view(registry, std::as_const(number)));
+  if (!moved || moved.access() != m::access_mode::read_only || moved.owns_value() ||
+      moved.try_borrow().type() || immovable_getter_value::live != 0)
+    return false;
+  auto borrowed = m::any::borrow(m::view(registry, number));
+  auto snapshot = moved.clone();
+  if (!borrowed || borrowed.access() != m::access_mode::read_write || borrowed.owns_value() ||
+      !snapshot || !snapshot->owns_value() || borrowed.try_borrow().assign(9).failed() ||
+      number != 9)
+    return false;
+  auto copied = snapshot->try_borrow_const().read_value();
+  if (!copied || *copied != e::value{std::int64_t{7}})
+    return false;
+
+  auto separate = m::create_registry();
+  if (m::freeze(separate).failed())
+    return false;
+  const auto lifetime = std::weak_ptr<m::type_registry_state>{separate};
+  auto retained = m::any::materialize(m::view(separate, std::as_const(number)));
+  separate.reset();
+  if (!retained || lifetime.expired())
+    return false;
+  retained->reset();
+  return lifetime.expired();
+}
+
 bool computed_properties() {
   auto registry = m::create_registry();
-  if (m::registration::type<move_probe>(registry).name("move_probe").commit().failed())
-    return false;
-  if (m::registration::type<computed_record>(registry)
+  if (m::registration::type<move_probe>(registry)
+          .name("move_probe")
+          .property<&move_probe::get_number, &move_probe::set_number>(e::property_id{1}, "number")
+          .commit()
+          .failed() ||
+      m::registration::type<computed_record>(registry)
           .property<&computed_record::first>(e::property_id{1}, "first")
           .property<&computed_record::second>(e::property_id{2}, "second")
           .commit()
@@ -1061,10 +1304,10 @@ bool computed_properties() {
   auto field = root.capability<m::cap::object>()->member("data");
   auto move_only = root.capability<m::cap::object>()->member("move");
   const e::property_path move_path{e::property_id{3}, e::property_id{1}};
-  if (!move_only ||
-      m::write_path(root, move_path, e::value{std::int64_t{1}}) != e::error::unsupported)
+  if (!move_only || m::write_path(root, move_path, e::value{std::int64_t{1}}).failed() ||
+      owner.move_number != 1)
     return false;
-  if (!field || field->capability<m::cap::object>().error() != e::error::unsupported)
+  if (!field || field->try_borrow().type())
     return false;
   const e::property_path path{e::property_id{1}, e::property_id{1}};
   if (m::write_path(root, path, e::value{std::int64_t{7}}).failed() || owner.data.first != 7 ||
@@ -1121,6 +1364,36 @@ bool computed_properties() {
   envelope.data.data.second = 61;
   auto outer = m::view(registry, envelope);
   const e::property_path nested{e::property_id{1}, e::property_id{1}, e::property_id{1}};
+  {
+    const auto outer_property = outer.type().capability<m::cap::object>().find_property("data");
+    auto outer_field = outer_property.bind(outer);
+    if (!outer_field || outer_field->try_borrow().type() || outer_field->try_borrow_const().type())
+      return false;
+    auto outer_candidate = outer_field->get();
+    if (!outer_candidate || !outer_candidate->owns_value())
+      return false;
+    auto outer_object = outer_candidate->try_borrow();
+    const auto inner_property =
+        outer_object.type().capability<m::cap::object>().find_property("data");
+    auto inner_field = inner_property.bind(outer_object);
+    if (!inner_field)
+      return false;
+    auto inner_candidate = inner_field->get();
+    if (!inner_candidate || !inner_candidate->owns_value())
+      return false;
+    auto inner_object = inner_candidate->try_borrow();
+    const auto first_property =
+        inner_object.type().capability<m::cap::object>().find_property("first");
+    auto first = first_property.bind(inner_object);
+    if (!first || first->set(e::value{std::int64_t{5}}).failed() ||
+        inner_field->set(inner_candidate->try_borrow_const()).failed() ||
+        envelope.data.data.first == 5 ||
+        outer_field->set(outer_candidate->try_borrow_const()).failed() ||
+        envelope.data.data.first != 5 || envelope.data.data.second != 61 || envelope.writes != 1)
+      return false;
+  }
+  envelope.data.data.first = 0;
+  envelope.writes = 0;
   if (m::write_path(outer, nested, e::value{std::int64_t{5}}).failed() ||
       envelope.data.data.first != 5 || envelope.data.data.second != 61 || envelope.writes != 1)
     return false;
@@ -1131,10 +1404,27 @@ bool computed_properties() {
   if (m::write_path(outer, nested, e::value{std::int64_t{6}}) != e::error::invalid_argument ||
       envelope.data.data.first != 5 || envelope.writes != 1)
     return false;
-  return true;
+
+  auto decode_envelope = [&](std::string_view json) {
+    return e::serialization::json::read_into(
+        e::serialization::read_context{registry}, outer,
+        std::as_bytes(std::span{json.data(), json.size()}));
+  };
+  envelope.reject = false;
+  auto inner_rejected = decode_envelope(R"({"data":{"data":{"first":-1}}})");
+  if (inner_rejected || inner_rejected.error().error != e::error::invalid_argument ||
+      inner_rejected.error().path != "/data/data" || envelope.writes != 1)
+    return false;
+  envelope.reject = true;
+  auto outer_rejected = decode_envelope(R"({"data":{"data":{"first":6}}})");
+  return !outer_rejected && outer_rejected.error().error == e::error::invalid_argument &&
+         outer_rejected.error().path == "/data" && envelope.data.data.first == 5 &&
+         envelope.data.data.second == 61 && envelope.writes == 1;
 }
 
 int main() try {
+  if (!native_any())
+    return 51;
   if (!computed_properties() || computed_record::live != 0)
     return 50;
   if (!move_instances())
@@ -1183,41 +1473,50 @@ int main() try {
     return 5;
   {
     auto writable_root = m::view(registry, source);
-    if (!entries[2].get(root) || entries[2].get(writable_root).error() != e::error::unsupported)
+    if (!entries[2].bind(root) ||
+        entries[2].bind(writable_root)->set(gneiss::value{true}) != e::error::unsupported)
       return 44;
   }
   auto config = root.template capability<m::cap::object>()->member("config");
   if (!config || config->type().guid() != settings::type_guid ||
       config->type().kind() != m::type_kind::object)
     return 6;
-  auto speed = config->template capability<m::cap::object>()->member(gneiss::property_id{1});
+  auto speed = config->try_borrow().template capability<m::cap::object>()->member(gneiss::property_id{1});
   if (!speed || speed->type().kind() != m::type_kind::scalar ||
       speed->type().scalar_kind() != e::value_kind::float32 ||
       std::get<float>(speed->read_value()->payload) != 1)
     return 7;
-  if (speed->capability<m::cap::object>().error() != e::error::unsupported ||
-      root.template capability<m::cap::object>()->member("missing").error() !=
-          e::error::not_found ||
-      root.read_value().error() != e::error::unsupported ||
-      speed->object_data().error() != e::error::unsupported)
-    return 8;
+  {
+    auto stored_speed = speed->get();
+    if (!stored_speed)
+      return 8;
+    const auto speed_value = stored_speed->try_borrow_const();
+    if (speed_value.capability<m::cap::object>().error() != e::error::unsupported ||
+        root.template capability<m::cap::object>()->member("missing").error() !=
+            e::error::not_found ||
+        root.read_value().error() != e::error::unsupported ||
+        speed_value.object_data().error() != e::error::unsupported)
+      return 8;
+  }
   auto writable = m::view(registry, source);
   auto editable_config = writable.template capability<m::cap::object>()->member("config");
   if (!editable_config)
     return 10;
-  auto editable_speed = editable_config->template capability<m::cap::object>()->member("speed");
-  if (!editable_speed || editable_speed->assign(e::value{3.0F}).failed() ||
+  auto editable_speed = editable_config->try_borrow().template capability<m::cap::object>()->member("speed");
+  if (!editable_speed || editable_speed->set(e::value{3.0F}).failed() ||
       source.config.speed != 3)
     return 11;
-  if (editable_speed->assign(e::value{-1.0F}) != e::error::invalid_argument ||
+  if (editable_speed->set(e::value{-1.0F}) != e::error::invalid_argument ||
       source.config.speed != 3 ||
-      editable_speed->assign(e::value{true}) != e::error::invalid_argument)
+      editable_speed->set(e::value{true}) != e::error::invalid_argument)
     return 12;
-  if (writable.template capability<m::cap::object>()->member("computed").error() !=
-      e::error::unsupported)
+  if (writable.template capability<m::cap::object>()
+          ->member("computed")
+          ->set(gneiss::value{true}) != e::error::unsupported)
     return 13;
-  if (writable.template capability<m::cap::object>()->member("readonly_config").error() !=
-      e::error::unsupported)
+  if (writable.template capability<m::cap::object>()
+          ->member("readonly_config")
+          ->set(gneiss::value{true}) != e::error::unsupported)
     return 28;
   auto computed = writable.as_const().template capability<m::cap::object>()->member("computed");
   if (!computed || std::get<float>(computed->read_value()->payload) != 6)
@@ -1233,20 +1532,20 @@ int main() try {
       std::get<std::string>(label->read_value()->payload) != "new!")
     return 17;
   auto edit_label = writable.template capability<m::cap::object>()->member("label");
-  if (!edit_label || edit_label->assign(e::value{std::string("written")}).failed() ||
+  if (!edit_label || edit_label->set(e::value{std::string("written")}).failed() ||
       source.label != "written")
     return 18;
   settings replacement{9};
-  if (editable_config->move_from(writable) != e::error::invalid_argument ||
-      editable_config->move_from(m::view(registry, replacement)).failed() ||
+  if (editable_config->try_borrow().move_from(writable) != e::error::invalid_argument ||
+      editable_config->try_borrow().move_from(m::view(registry, replacement)).failed() ||
       source.config.speed != 9)
     return 19;
   {
     settings other{7};
     auto borrowed = m::view(registry, std::as_const(other));
-    if (editable_config->assign(borrowed).failed() || source.config.speed != 7 ||
-        other.speed != 7 || editable_config->assign(root) != e::error::invalid_argument ||
-        editable_speed->assign(borrowed) != e::error::invalid_argument)
+    if (editable_config->set(borrowed).failed() || source.config.speed != 7 ||
+        other.speed != 7 || editable_config->set(root) != e::error::invalid_argument ||
+        editable_speed->set(borrowed) != e::error::invalid_argument)
       return 25;
     object copy;
     auto destination = m::view(registry, copy);

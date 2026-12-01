@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "assets/author_asset_service.hpp"
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/tasks/scheduler.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/async/scheduler.hpp>
 
 #include <algorithm>
 #include <deque>

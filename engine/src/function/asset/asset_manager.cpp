@@ -12,11 +12,11 @@
 #include "resource/mesh/detail/mesh_resource_access.hpp"
 #include "resource/scene/detail/scene_asset_access.hpp"
 #include "resource/texture/detail/texture_resource_access.hpp"
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/type_id.hpp>
-#include <gneiss/engine/core/meta/registration.hpp>
-#include <gneiss/engine/core/meta/registry.hpp>
-#include <gneiss/engine/core/tasks/scheduler.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/type_id.hpp>
+#include <gneiss/meta/registration.hpp>
+#include <gneiss/meta/registry.hpp>
+#include <gneiss/async/scheduler.hpp>
 #include <gneiss/engine/function/asset/asset_manager.hpp>
 #include <gneiss/engine/function/asset/loaders/texture_decoder.hpp>
 #include <gneiss/engine/function/files/service.hpp>
@@ -58,10 +58,12 @@ struct asset_manager::implementation {
   std::unique_ptr<detail::asset_construction> construction;
   void advance(asset_manager& owner);
   void collect_unused();
+  meta::registry_ref registry;
   resource_cache cache;
   std::vector<std::unique_ptr<resource_load_group>> batches;
   struct operation : detail::load_operation {
     cache_conversion conversion;
+    meta::registry_ref registry;
     std::shared_ptr<asset_loader> loader;
     gneiss::files::request_id read_request;
     gneiss::tasks::handle task;
@@ -76,7 +78,8 @@ struct asset_manager::implementation {
     std::shared_ptr<const void> previous;
     std::atomic_bool settled{false};
     error status{error::not_ready};
-    explicit operation(std::shared_ptr<asset_loader> parser) : loader(std::move(parser)) {}
+    operation(meta::registry_ref types, std::shared_ptr<asset_loader> parser)
+        : registry(std::move(types)), loader(std::move(parser)) {}
     void decode() {
       const auto started = std::chrono::steady_clock::now();
       if (bytes.size() > std::numeric_limits<std::size_t>::max() - loader->input_bytes) {
@@ -88,7 +91,7 @@ struct asset_manager::implementation {
         loader->metrics.sources.back().bytes = bytes.size();
         loader->metrics.sources.back().digest = sha256(bytes);
       }
-      loader->decode(bytes);
+      loader->decode(registry, bytes);
       source_bytes = loader->input_bytes;
       status = loader->status;
       value = loader->value;
@@ -269,10 +272,14 @@ result<asset_identity> asset_manager::identify(std::string_view uri, std::uint32
   }
 }
 
-asset_manager::asset_manager(std::shared_ptr<gneiss::files::service> files)
+asset_manager::asset_manager(std::shared_ptr<gneiss::files::service> files,
+                             meta::registry_ref registry)
     : impl_(std::make_unique<implementation>()) {
   if (!files)
     throw std::invalid_argument("文件服务不能为空");
+  if (!registry || !meta::is_frozen(registry))
+    throw std::invalid_argument("资源 Registry 必须冻结");
+  impl_->registry = std::move(registry);
   impl_->files = std::move(files);
   const auto bind = [&]<class T>() {
     impl_->references.emplace(runtime_type_of<T>(), reference_factory_for<T>());
@@ -284,13 +291,10 @@ asset_manager::asset_manager(std::shared_ptr<gneiss::files::service> files)
   bind.template operator()<prefab>();
   bind.template operator()<gneiss::input::action_map>();
   bind.template operator()<environment>();
-  auto frozen = meta::is_frozen();
-  if (!frozen)
-    throw std::invalid_argument("资源 Registry 必须冻结");
 }
 error asset_manager::store_erased(type_id type, std::string_view uri,
-                                  std::shared_ptr<const asset> value,
-                                  std::shared_ptr<const asset>& output,
+                                  std::shared_ptr<const asset_object> value,
+                                  std::shared_ptr<const asset_object>& output,
                                   asset_load_options options) {
   auto& state = *impl_;
   if (state.stopped)
@@ -304,8 +308,8 @@ error asset_manager::store_erased(type_id type, std::string_view uri,
   const auto parameters = asset_load_parameters(options);
   auto record = cache().acquire({domain, std::string(uri), type, parameters});
   auto stored = cache().load(
-      uri, type, [&]() -> result<std::shared_ptr<const asset>> { return value; }, domain, true, 0,
-      parameters);
+      uri, type, [&]() -> result<std::shared_ptr<const asset_object>> { return value; }, domain,
+      true, 0, parameters);
   if (!stored)
     return stored.error();
   state.frozen = true;
@@ -359,8 +363,8 @@ error asset_manager::attach_render(gneiss::render::service& render) {
   return error::success;
 }
 texture_prepare_profile asset_manager::profile() const noexcept { return impl_->profile; }
-result<asset_request<asset>> asset_manager::load(type_id type, std::string_view uri,
-                                                 asset_load_options options) {
+result<asset_request<asset_object>> asset_manager::load(type_id type, std::string_view uri,
+                                                        asset_load_options options) {
   const auto found = impl_->references.find(type);
   if (found == impl_->references.end())
     return error::unsupported;
@@ -416,7 +420,7 @@ error asset_manager::resolve_decoder(type_id type, decoder_factory fallback,
     output = found->second;
     return error::success;
   }
-  auto decoded = fallback();
+  auto decoded = fallback(state.registry);
   if (!decoded)
     return decoded.error();
   output = std::move(*decoded);
@@ -489,7 +493,7 @@ error asset_manager::request(type_id type, std::string_view uri, asset_load_opti
     }
   }
   // 内部解码由父资产操作持有；不另建身份、弱缓存或在途索引。
-  auto work = std::make_shared<implementation::operation>(std::move(*task));
+  auto work = std::make_shared<implementation::operation>(state.registry, std::move(*task));
   work->entry = entry;
   work->conversion = conversion;
   work->previous = cached ? conversion.to_value(cached->resource) : nullptr;
@@ -528,7 +532,7 @@ error asset_manager::request(type_id type, std::string_view uri, asset_load_opti
   return error::success;
 }
 error asset_manager::find_erased(type_id type, std::string_view uri,
-                                 std::shared_ptr<const asset>& output,
+                                 std::shared_ptr<const asset_object>& output,
                                  asset_load_options options) const {
   if (impl_->stopped || !impl_->files)
     return error::invalid_state;
@@ -691,7 +695,7 @@ void asset_manager::implementation::advance(asset_manager& owner) {
               work->loader->reject(std::move(dependencies));
             }
             if (work->status.ok())
-              work->status = work->loader->finish();
+              work->status = work->loader->finish(work->registry);
             work->loader->dependencies.clear();
             work->value = work->loader->value;
             work->diagnostic = work->loader->diagnostic;
@@ -706,7 +710,7 @@ void asset_manager::implementation::advance(asset_manager& owner) {
             const auto& [domain, uri, type, parameters] = entry->identity;
             auto cached = cache.load(
                 uri, type,
-                [&]() -> result<std::shared_ptr<const asset>> {
+                [&]() -> result<std::shared_ptr<const asset_object>> {
                   return work->conversion.to_asset(work->value);
                 },
                 domain, true, work->source_bytes, parameters, work->loader->metrics);
@@ -820,7 +824,7 @@ result<ref<const scene>> asset_manager::create(scene_content content) {
     return error::invalid_state;
   if (!content.description)
     return error::invalid_argument;
-  auto valid = validate_scene_description(*content.description);
+  auto valid = validate_scene_description(impl_->registry, *content.description);
   if (valid.error.failed())
     return valid.error;
   for (const auto& object : content.description->objects) {
@@ -841,7 +845,7 @@ result<ref<const scene>> asset_manager::create(scene_description content) {
 result<ref<const prefab>> asset_manager::create(prefab_description content) {
   if (stop_requested())
     return error::invalid_state;
-  auto valid = validate_prefab_description(content);
+  auto valid = validate_prefab_description(impl_->registry, content);
   if (valid.error.failed())
     return valid.error;
   return ref<const prefab>{detail::scene_asset_access::make<prefab>(
@@ -930,28 +934,28 @@ result<render_resource_ref> asset_manager::acquire_resource(const render_resourc
     auto identity = std::move(*identified);
     auto cached = cache().load(
         source.uri, cache_type(source.type),
-        [&]() -> result<std::shared_ptr<const asset>> {
+        [&]() -> result<std::shared_ptr<const asset_object>> {
           switch (source.type) {
           case render_resource_kind::mesh: {
             auto value = impl_->construction->reserve_mesh();
             if (!value)
               return value.error();
             detail::mesh_resource_access::set_source(**value, identity);
-            return std::shared_ptr<const asset>(value->shared());
+            return std::shared_ptr<const asset_object>(value->shared());
           }
           case render_resource_kind::texture: {
             auto value = impl_->construction->reserve_texture();
             if (!value)
               return value.error();
             detail::texture_resource_access::set_source(**value, identity);
-            return std::shared_ptr<const asset>(value->shared());
+            return std::shared_ptr<const asset_object>(value->shared());
           }
           case render_resource_kind::material: {
             auto value = impl_->construction->reserve_material();
             if (!value)
               return value.error();
             detail::material_resource_access::set_source(**value, identity);
-            return std::shared_ptr<const asset>(value->shared());
+            return std::shared_ptr<const asset_object>(value->shared());
           }
           default:
             return error::invalid_argument;

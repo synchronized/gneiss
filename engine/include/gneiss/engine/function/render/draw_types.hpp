@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #pragma once
-#include <gneiss/engine/core/math/types.hpp>
-#include <gneiss/engine/resource/texture.hpp>
 #include <cstdint>
+#include <gneiss/engine/resource/texture.hpp>
+#include <gneiss/math/types.hpp>
 #include <variant>
 namespace gneiss {
 struct debug_line {

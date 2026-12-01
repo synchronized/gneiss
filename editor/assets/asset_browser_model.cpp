@@ -4,6 +4,7 @@
 #include "assets/asset_browser_model.hpp"
 
 #include <gneiss/tooling/import/asset_index.hpp>
+#include <gneiss/tooling/import/asset_sidecar.hpp>
 
 #include <algorithm>
 #include <map>
@@ -114,8 +115,13 @@ asset_browser_result asset_browser_model::refresh(const std::filesystem::path& p
                          .status = asset_browser_status::missing});
     }
 
-    for (const auto& item : std::filesystem::recursive_directory_iterator(canonical_assets)) {
-      if (!item.is_regular_file()) {
+    for (std::filesystem::recursive_directory_iterator it(canonical_assets), end; it != end; ++it) {
+      const auto& item = *it;
+      if (item.path() == canonical_assets / asset::project_loose_directory) {
+        it.disable_recursion_pending();
+        continue;
+      }
+      if (!item.is_regular_file() || item.path().extension() == ".meta") {
         continue;
       }
       const auto canonical = std::filesystem::weakly_canonical(item.path());
@@ -124,13 +130,25 @@ asset_browser_result asset_browser_model::refresh(const std::filesystem::path& p
       }
       const auto relative = path_utf8(canonical.lexically_relative(canonical_assets));
       const auto imported = std::string_view(relative).starts_with("imported/");
+      guid id;
+      if ((relative.ends_with(".png") || relative.ends_with(".ktx2") ||
+           relative.ends_with(".material.json")) &&
+          std::filesystem::exists(std::filesystem::path{canonical} += ".meta")) {
+        auto identity = tooling::read_asset_identity(canonical);
+        if (!identity) {
+          diagnostic_ = identity.error();
+          return asset_browser_result::invalid_index;
+        }
+        id = *identity;
+      }
       pending.push_back({.id = "asset:" + relative,
                          .display_name = path_utf8(canonical.filename()),
                          .relative_path = relative,
                          .asset_uri = "asset://" + relative,
                          .kind = imported ? asset_browser_kind::imported_output
                                           : asset_browser_kind::authored_asset,
-                         .status = asset_browser_status::ready});
+                         .status = asset_browser_status::ready,
+                         .asset_id = id});
     }
     std::ranges::sort(pending, {}, &asset_browser_entry::id);
     if (!selection_.empty() && std::ranges::none_of(pending, [this](const auto& entry) {
@@ -173,11 +191,11 @@ find_material_for_mesh(const std::vector<asset_browser_entry>& entries,
       models == std::string::npos ? std::string{} : mesh.asset_uri.substr(0U, models);
   const auto preferred = prefix + "/materials/material-0.material.json";
   const auto exact = std::ranges::find(entries, preferred, &asset_browser_entry::asset_uri);
-  if (exact != entries.end()) {
+  if (exact != entries.end() && !exact->asset_id) {
     return &*exact;
   }
   const auto found = std::ranges::find_if(entries, [&prefix](const auto& entry) {
-    return is_material_asset(entry) &&
+    return is_material_asset(entry) && !entry.asset_id &&
            (prefix.empty() || entry.asset_uri.starts_with(prefix + "/materials/"));
   });
   return found == entries.end() ? nullptr : &*found;

@@ -10,8 +10,9 @@ struct object_loader final : asset_loader {
       : asset_loader(std::move(uri)), decoder(std::move(parser)) {}
   asset_reference_context references;
   std::vector<std::byte> deferred_bytes;
-  void decode(const std::vector<std::byte>& bytes) override {
-    diagnostic = references.collect([&](const serialization::read_context& context) {
+  void decode(const gneiss::meta::registry_ref& registry,
+              const std::vector<std::byte>& bytes) override {
+    diagnostic = references.collect(registry, [&](const serialization::read_context& context) {
       auto decoded = decoder->decode(context, bytes);
       if (decoded)
         value = *decoded;
@@ -24,10 +25,10 @@ struct object_loader final : asset_loader {
     }
     metrics.bytes = input_bytes;
   }
-  error finish() override {
+  error finish(const gneiss::meta::registry_ref& registry) override {
     if (deferred_bytes.empty())
       return error::success;
-    serialization::read_context context{references};
+    serialization::read_context context{registry, references};
     auto decoded = decoder->decode(context, deferred_bytes);
     if (!decoded) {
       diagnostic = std::move(decoded).error();

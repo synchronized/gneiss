@@ -5,7 +5,7 @@
 #define GNEISS_ASSET_PNG_DECODER_HPP_
 
 #include <gneiss/engine/export.hpp>
-#include <gneiss/engine/core/base/result.hpp>
+#include <gneiss/base/result.hpp>
 #include <gneiss/engine/resource/asset_diagnostic.hpp>
 
 #include <cstddef>
@@ -19,6 +19,7 @@ struct decoded_png final {
   std::uint32_t width{};
   std::uint32_t height{};
   std::vector<std::byte> pixels;
+  bool has_srgb_chunk{};
 };
 
 /** CPU 解码并返回独立像素数据；失败仅返回诊断。

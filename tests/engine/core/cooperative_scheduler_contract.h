@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include <gneiss/engine/core/tasks/scheduler.hpp>
+#include <gneiss/async/scheduler.hpp>
 
 #include <stdexcept>
 

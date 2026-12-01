@@ -13,7 +13,7 @@ set_tests_properties(gneiss.file-log-sink PROPERTIES LABELS "cpu;integration")
 set_tests_properties(gneiss.file-log-sink PROPERTIES TIMEOUT 15)
 
 add_executable(gneiss_signal_test signal_test.cpp)
-target_link_libraries(gneiss_signal_test PRIVATE gneiss_events)
+target_link_libraries(gneiss_signal_test PRIVATE gneiss::events)
 if(NOT EMSCRIPTEN AND GNEISS_TASK_THREADS)
   target_link_libraries(gneiss_signal_test PRIVATE Threads::Threads)
   target_compile_definitions(gneiss_signal_test PRIVATE GNEISS_SIGNAL_TEST_THREADS)
@@ -26,7 +26,7 @@ set_tests_properties(gneiss.signal PROPERTIES LABELS "cpu;unit")
 set_tests_properties(gneiss.signal PROPERTIES TIMEOUT 15)
 
 add_executable(gneiss_profiling_disabled_test profiling_disabled_test.cpp)
-target_link_libraries(gneiss_profiling_disabled_test PRIVATE gneiss_base)
+target_include_directories(gneiss_profiling_disabled_test PRIVATE "${PROJECT_SOURCE_DIR}/engine/include")
 target_compile_features(gneiss_profiling_disabled_test PRIVATE cxx_std_20)
 gneiss_target_compile_warnings(gneiss_profiling_disabled_test)
 gneiss_target_output_directories(gneiss_profiling_disabled_test)
@@ -104,7 +104,7 @@ set_tests_properties(gneiss.native_result PROPERTIES LABELS "cpu;unit")
 
 # 基础身份类型通过 Engine 链接，避免消费者自行编译出第二张字符串表。
 add_executable(gneiss_core_identity_test core_identity_test.cpp)
-target_link_libraries(gneiss_core_identity_test PRIVATE gneiss_base gneiss_math)
+target_link_libraries(gneiss_core_identity_test PRIVATE gneiss_base)
 if(BUILD_SHARED_LIBS)
   add_library(gneiss_identity_module SHARED identity_module.cpp)
   target_link_libraries(gneiss_identity_module PRIVATE gneiss_meta)
@@ -176,7 +176,7 @@ add_test(NAME gneiss.utf8 COMMAND gneiss_utf8_test)
 set_tests_properties(gneiss.utf8 PROPERTIES LABELS "cpu;unit")
 
 add_executable(gneiss_value_edit_test value_edit_test.cpp)
-target_link_libraries(gneiss_value_edit_test PRIVATE gneiss_data)
+target_link_libraries(gneiss_value_edit_test PRIVATE gneiss::data)
 target_compile_features(gneiss_value_edit_test PRIVATE cxx_std_20)
 gneiss_target_compile_warnings(gneiss_value_edit_test)
 gneiss_target_output_directories(gneiss_value_edit_test)
@@ -187,8 +187,9 @@ set_tests_properties(gneiss.value_edit PROPERTIES LABELS "cpu;unit")
 # 本地替换分配器只用于故障注入，不影响 Engine 或其他测试进程。
 if(NOT EMSCRIPTEN)
   add_executable(gneiss_value_allocation_test value_allocation_test.cpp
-    "${PROJECT_SOURCE_DIR}/engine/src/core/data/value.cpp"
-    "${PROJECT_SOURCE_DIR}/engine/src/core/data/value_edit.cpp")
+    "${PROJECT_SOURCE_DIR}/engine/core/src/value.cpp"
+    "${PROJECT_SOURCE_DIR}/engine/core/src/value_edit.cpp")
+  target_include_directories(gneiss_value_allocation_test PRIVATE "${PROJECT_SOURCE_DIR}/engine/core/include")
   target_link_libraries(gneiss_value_allocation_test PRIVATE gneiss_math gneiss_base)
   target_compile_definitions(gneiss_value_allocation_test PRIVATE GNEISS_DATA_STATIC_DEFINE)
   target_compile_features(gneiss_value_allocation_test PRIVATE cxx_std_20)

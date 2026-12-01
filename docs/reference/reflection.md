@@ -5,7 +5,7 @@
 
 ## 当前范围
 
-反射注册与查询使用 `engine/include/gneiss/engine/core/meta/registration.hpp` 和
+反射注册与查询使用 `<gneiss/meta/registration.hpp>` 和
 `registry.hpp` 中的原生接口。Registry 的 C 函数、公共句柄表及 C 元数据缓存已删除。
 旧 `reflection.h`、C 属性值布局和转换头已删除；Editor/Runtime 属性命令直接持有原生 `guid`。
 IPC 使用 guid::string 的标准带连字符字符串编码 GUID，不传输原生对象布局。
@@ -28,6 +28,7 @@ Meta 的类型与函数统一位于 `gneiss::meta`，不保留旧命名空间别
 | `meta/type_types.hpp` | 类型分类与枚举项 |
 | `meta/property.hpp` | 属性 ID、内存访问约束、注册描述与借用句柄 |
 | `meta/type.hpp` | `type` 查询句柄 |
+| `meta/view.hpp` | 从原生左值创建 `instance` 或 `const_instance` |
 | `meta/type_definition.hpp` | 注册输入，组合对象能力与不透明扩展元数据 |
 | `meta/ops/object_ops.hpp` | 构造、基类指针转换和反射对象转换 |
 | `meta/registry_fwd.hpp` | 注册表前置声明与 `registry_ref` 所有者 |
@@ -58,12 +59,9 @@ GUID 字节顺序与规范 UUID 文本去掉连字符后的顺序一致，不按
 注册名称不得为空或包含内嵌空字符，必须是合法 UTF-8；重复字段编号或名称也会被拒绝。
 
 注册时一次提交字段描述和绑定；无独立 bind_property 阶段，失败不留下部分类型。
-`freeze` 按 GUID 字节顺序和字段编号排序，之后禁止注册与绑定。重复冻结幂等成功。
-独立表创建、字段绑定与冻结不吞掉 C++ 异常；冻结使用临时索引，失败或抛异常均不发布半成品。
-冻结时同时建立包含继承属性的名称槽位索引，准备完成后统一提交；失败保留原注册内容，允许补齐后重试。
-冻结后的已注册对象按 GUID 二分查询或运行期 ID 索引查询，属性按 ID/名称二分查询。
-无 GUID 类型按进程类型 ID 排序，此顺序只用于当前进程枚举，不得持久化。
-基础值、枚举及容器类型继续使用各自的既有解析路径，不承诺所有类型查找都已索引化。
+冻结准备阶段按字段编号和名称建立索引，并检查继承关系及直接字段类型。成功后发布全部索引；失败时可保留原 builder，补齐依赖后重新冻结。
+`registry_builder::freeze()` 成功时消费 builder。旧入口 `freeze(r)` 在已冻结表上重复调用仍返回成功。
+冻结后的运行时身份查询读取 ID 或 GUID 索引。字段按 ID 或名称二分查询。
 
 无静态身份的外部类型可通过 `registration::type<T>().name("名称").guid(id)` 补充身份；
 名称由注册器复制持有，再由 commit 深拷贝到注册表。与非空 traits 身份冲突时返回
@@ -77,11 +75,14 @@ invalid_argument。注册器只在显式 commit 时提交，重复 commit 返回
 `cap::object::find_property(property_id)` / `cap::object::find_property(name)` 直接返回可判空的属性句柄，
 缺少记录或属性时返回空句柄，不复制整份属性列表。
 空类型、非对象类型和不存在的属性均返回空属性句柄；需要数据的实际读写操作继续返回错误。
-属性句柄可继续查询类型、访问能力或通过 `get(instance)` 访问对象。
+属性句柄可继续查询类型、访问能力或通过 `bind(instance)` 取得属性位置。
 名称、属性范围与借用对象寿命分别遵循其所属句柄和实例的约束。
 
-`registered_types()` 返回 `result<type_range>`，一次检查冻结状态后直接遍历，保持 GUID 字节顺序；
-范围保活注册表且不复制列表，包含注册对象，不包含枚举条目；下标必须小于 size()。
+`registered_types(r)` 直接返回 `type_range`，可用于 `for (auto type : registered_types(r))`。正式记录包含枚举类型，遍历顺序未指定。只登记原生身份的类型可按键查询。空句柄、尚未发布的表和没有正式记录的冻结表都产生空范围。
+类型与字段范围均满足 C++20 `forward_range` 和 `borrowed_range`。范围、迭代器和取出的句柄分别保活注册表；`it->name()` 的箭头代理只在当前表达式内使用。范围下标必须小于 `size()`。
+
+`resolve(r, source_type)` 用同一原生类型查询目标注册表；传空表可取得纯原生句柄。只有运行时描述的类型只可沿用来源表，跨表或移除上下文返回空类型。
+`view(r, source_instance)` 返回相同访问模式的 `result<basic_instance<A>>`，保留对象地址，继续由调用方保活对象。对空实例返回 `invalid_state`，对跨表的纯动态描述返回 `invalid_argument`，即使目标表也登记了相同 GUID。能力配置和关联元素类型随新句柄切换；原视图继续使用原表。
 `type::schema_version()` 返回注册版本，无注册版本时为零。
 字段查询统一使用 `type.capability<cap::object>().find_property(id/name)`。
 
@@ -134,7 +135,7 @@ return gneiss::meta::registration::type<math::transform>()
   显式注册应由宿主执行边界覆盖。纯身份设置、句柄构造等不分配操作仍保留 noexcept。
   builder 只允许提交一次；多个类型的注册不组成整体事务。
 - 直接成员适用于无需额外约束的属性；带约束的 setter 必须先校验再修改。
-  任意原生属性通过类型能力访问；只有 read_value/assign(value) 依赖 value 的表达范围。
+  任意原生属性通过值位置访问；只有 `read_value()` 和基于 `value` 的赋值依赖其表达范围。
 
 底层 `register_type(registry, definition, bindings)` 的非空 bindings 必须与 properties 等长、顺序对应。
 空 bindings 仅登记描述，不允许后续追加绑定；需要访问实例时随类型一起提交完整绑定。
@@ -160,11 +161,12 @@ resolve(id/guid)/find_property 返回可判空句柄，resolve<T> 提供未注�
 字段专属范围和四元数归一化由 setter 校验，失败不得留下部分修改。
 
 属性访问表统一借用原生类型存储，value 转换由 type_ops 的值能力负责。
-instance::read_value() 返回 result<value>；instance::assign(value) 先转换为属性原生类型，
-受约束属性再调用 setter。value 不承载任意 C++ 对象。
+`instance::read_value()` 和 `instance::assign(value)` 直接操作借用对象。
+`value_ref::read_value()` 和 `value_ref::set(value)` 负责属性转换及 setter 调用。
+`value` 具有固定的数据类型范围。
 
-property_ops 包含静态 type_ops 指针、借用上下文 state，以及 const_borrow、borrow、
-read_construct、write 四个可选回调。注册表复制访问表；上下文、类型表与模块代码须覆盖使用期。
+property_ops 保存静态 type_ops 指针、可写借用许可和四个可选回调：const_borrow、borrow、
+read_construct、write。回调的首个参数是宿主地址。注册表复制访问表，类型表与模块代码须覆盖使用期。
 直接成员提供借用；getter 返回稳定左值时提供只读借用，返回值时在临时存储构造结果。
 read_construct 成功必须构造正确类型，失败或抛异常不得留下活对象；这是类型擦除适配器契约，
 不能通过运行期检查任意 void* 自动验证。write 不得保存输入引用。
@@ -172,8 +174,8 @@ read_construct 成功必须构造正确类型，失败或抛异常不得留下�
 未绑定字段或缺少对应方向能力返回 unsupported。数值非有限或文本非法返回 invalid_argument；
 getter 显式失败保留原始错误码。访问器异常（包括 bad_alloc）沿执行边界传播，不转换为普通属性错误。
 计算属性的临时存储、候选复制与 setter 提交由 Meta 私有实现管理，调用方不接收回调。
-按值 getter 无稳定借用时，直接获取 object/container view 返回 unsupported；
-使用 read_path/write_path 读取或修改路径叶值，序列化自动处理对象和容器。
+按值 getter 无稳定地址。可用 `get()` 持有值后再借用和绑定视图，或通过
+`read_path/write_path` 读写路径叶值。序列化自动处理对象和容器。
 
 基础 getter 接收 `const void* object`，setter 接收 `void* object`。对象仅在调用期间借用，Registry
 不复制、不持有对象，也不解释 World/Entity 标识。调用方必须保证对象实际类型、寿命及线程访问合法。
@@ -181,11 +183,51 @@ getter 显式失败保留原始错误码。访问器异常（包括 bad_alloc）
 setter 应先校验再修改，Core 不回滚第三方回调已经产生的副作用。Prefab 临时数据使用同一 setter，
 跨字段联合校验由提交数据的调用方负责。
 
+### 原生拥有值
+
+`value_ref::get()` 将按值 getter 结果直接构造到拥有存储中。
+`meta::any::materialize(const_instance)` 对已有对象调用原生复制构造，缺少相应原生操作时
+返回 `unsupported`。
+`meta::any::borrow(instance)` 或 `borrow(const_instance)` 可显式借用可寻址对象，并保留访问权限。
+`clone()` 采用原生复制语义，返回拥有值。
+
+`any::access()` 从存储模式推导权限，空值及只读借用返回 `read_only`，拥有值及可写借用返回 `read_write`。
+`any::make<T>(registry, args...)` 原地构造，`generate<T>(registry, factory)` 接受精确返回 T 的工厂。
+拥有值在尺寸不超过 32 字节、对齐不超过 `max_align_t` 且可无异常迁移时内联；其余使用匹配对齐的堆存储。
+`storage_kind()` 对两种存储统一返回 `owned`。左值 `try_cast<T>()` 校验精确原生身份并传播权限。
+`any` 只支持移动。通过 `try_borrow()` 或 `try_borrow_const()` 可取得反射实例。
+空值或可写权限不足时返回空实例。借用的宿主由调用方保活；
+持有者移动、重置或销毁后，应重新取得借用。修改拥有的 getter 结果后，
+调用原属性位置的 `set()` 显式写回。容器子项也可通过 `write_path()` 修改。
+
+### 属性位置
+
+包含 `meta/value_ref.hpp` 后，可以通过 `property.bind(instance)` 取得保留访问权限的属性位置。
+位置保活属性元数据，宿主对象由调用方保活。`get()` 对稳定地址返回只读借用，对按值 getter
+返回拥有值。`set(const_instance)` 替换整个原生属性，`set(value)` 沿用数据值转换与校验。
+只读位置没有 `set()`。可写位置上的 `try_borrow()` 只在可以直接修改实际对象时成功，
+带 setter 的引用 getter 可以通过 `try_borrow_const()` 读取。
+
+可写宿主上的只读字段也可取得位置，`writable()` 返回 false。独立副本用 `copy()` 取得；
+`modify_copy(f)` 仅在 f 成功时提交，`modify(f)` 可直接修改稳定元素。跨非空 registry 的
+整值赋值返回 `invalid_argument`。属性句柄的 get、copy、set 与借用操作复用绑定后的位置。
+注册时 `property_borrow::copy` 强制独立读取，`const_borrow` 要求稳定只读地址；
+`mutable_borrow` 要求可写稳定左值，显式取得借用可以绕过 setter，整体 set 仍经 setter。
+`writeonly<Value, Setter>` 可单独登记只写位置。
+
+序列的 `element(index)` 返回逻辑位置，每次使用重新检查当前范围。普通 vector 的借用随容器重分配失效，
+位置可重新取得当前下标对应的对象。`vector<bool>` 的 get 返回拥有的 bool，set 写回该位，at 及直接借用均不提供位地址。
+越界返回 `not_found`，结构编辑后的下标定位不保证原元素身份。
+
+路径读写同样以值位置为访问单位。读取保活按值 getter 的结果直至子路径读取完成。
+写入沿用候选值与 setter 的逐层提交规则。`property.bind()` 和 `object_view.member()`
+都返回逻辑位置。需要直接操作实际对象时，在位置上借用或持有读取值。
+
 ## 内建组件与生命周期
 
 `serialization::register_builtin_types` 注册基础值以及 `math::transform`、`math::camera_settings`，
 支持默认表和显式独立表，不冻结注册表；重复注册返回 `invalid_argument`。
-数学注册实现集中在 `core/serialization/math_registration.cpp`，不依赖 World 或资源模块。
+数学注册实现集中在 `engine/serialization/src/math_registration.cpp`，不依赖 World 或资源模块。
 `camera_description` 等业务描述由资源内置注册负责，应用初始化依次注册基础类型及其序列化策略、资源类型。
 稳定身份使用 `math::transform::type_guid`、`camera_description::type_guid`。
 
@@ -214,7 +256,11 @@ Registry 使用原生共享引用管理，不经全局句柄表。独立表在�
 `serialization/diagnostic.hpp` 提供拥有错误位置文本的 `serialization::diagnostic`。能力与类型、字段一起登记到同一 Registry，不依赖资源层。
 `registration::type<T>().extend(serialization::codec<Encode, Decode>)` 推导类型适配；任一函数可为 nullptr，
 但至少具备一个方向。同一 builder 不允许重复设置。
-每个类型当前只登记一组编解码函数，自定义文件格式标识及版本由 codec 自行校验，不提供任意 capability 或通用对象工厂。
+每个类型当前只登记一组编解码函数，自定义文件格式标识及版本由 codec 自行校验。
+
+资源引用的默认快照通过目标类型的 `serialization::cap::reference_snapshot` 能力捕获。
+该能力在已绑定的资源对象上读取外部引用描述。恢复快照仍经读取上下文的解析器校验并绑定强引用。
+显式字段引用策略覆盖类型级策略，自定义 `reference_policy::capture` 继续支持独立的捕获行为。
 
 `serialization::find_policies` 按运行期 type_id 查询冻结 Registry 中的扩展函数表，不登记重复的格式名称。
 `serialization::json::encode_bytes<T>` 返回 `result<vector<byte>, serialization::diagnostic>`，`deserialize<T>` 返回
@@ -283,9 +329,7 @@ Camera / Mesh 组件与 Scene / Prefab 的描述字段通过反射注册。Scene
 ## 注册表创建与状态查询
 
 隔离测试可用 Meta 核心 `create_registry()` 创建空表，自行注册测试类型。
-`is_frozen(registry)` 要求有效注册表并直接返回 `bool`，`registered_types(registry)` 返回 `result<type_range>`；
-`is_frozen` 的空表参数触发契约断言；类型范围查询对空表返回 invalid_handle，未冻结时返回 not_ready。
-false 表示尚未冻结；成功的空范围表示没有注册对象。
+需要区分尚未发布和已发布的空表时，先确认句柄有效，再调用 `is_frozen(registry)`。空句柄传给 `is_frozen` 会触发契约断言。
 默认表首次创建、查询锁和自定义类型能力查询产生的 C++ 异常向外传播，不伪装为查询未命中。
 `resolve`、`property.type()`、`element_type()`、`dynamic_type()` 与实例创建不承诺 noexcept；
 直接读取既有句柄的名称、身份、属性范围等操作仍保持不抛异常。
@@ -315,23 +359,29 @@ getter 显式失败或数值/文本内容非法时返回错误；成功却返回
 
 `meta::default_registry()` 返回进程共享的 `registry_ref`，只创建表，不登记内置类型、不冻结。
 定义位于 engine 编译单元；各模块应链接同一引擎，不能把引擎静态复制到多个动态库后期待共享状态。
-未冻结时 `resolve` 返回空句柄，`registered_types` 与需要冻结表的序列化入口返回 `not_ready`；
+未冻结时按 ID 或 GUID 调用 `resolve` 返回空句柄，`registered_types` 返回空范围，需要冻结表的序列化入口返回 `not_ready`；
 静态 `resolve<T>` 与 `view(T&)` 仍可使用原生类型能力。
 `meta::registration::type<T>()`、`register_type<T>(definition)`、
 `resolve<T>()`、属性访问和 `serialization::json::encode(object)` / `serialization::json::decode<T>(bytes)` 使用默认表；
 显式 registry 重载保持原行为。
 
-业务模块不得直接调用 `meta::default_registry()`；默认表获取集中在 Meta 内部，
-普通调用使用无 registry 的查询、注册、序列化及视图入口。
+业务模块需要已登记字段或策略时，可将宿主发布的表传给查询、序列化及视图入口。
+迁移期间旧的无参入口仍在 Meta 或 Serialization 内部取得默认表。
 `const_instance::from_object(type, address)` 和可写版本接收已解析的 `meta::type`，错误按 result 返回。
 `serialization::json::encode_instance(view)`、`serialization::json::read_into(view, bytes)` 使用
 视图自身绑定的注册表，不重新获取默认表，因此独立表的字段与 codec 语义保持不变。
 Meta 内部递归与 codec 回调仍保留显式上下文；注册表机制测试允许直接验证默认表。
 
-`engine/function/meta_registration.hpp` 的 `gneiss::initialize_meta(callback = nullptr)` 在启动阶段
-串行登记内置 World 属性、资源 codec、项目类型，再冻结。callback 不带参数，
-可直接使用默认 builder。需要自定义类型的宿主在首次 `application::create` 前调用带 callback 的入口；
-application 自动调用无参入口，重复无参调用返回首次结果。独立工具应显式完成初始化。
+独立宿主用 `create_engine_registry(register_project)` 取得含序列化内置类型、资源及场景组件的冻结表。
+可选回调签名为 `error(meta::registry_builder&)`，在内置类型登记后同步执行。每次调用构建一张新表，
+失败时只丢弃本次构建。资产导入与 cook 将该句柄传入文件写出与纹理设置读取；每个读写上下文只在本次操作内复用。
+
+`app::application::create(config, registry)` 接收冻结表，空句柄或尚未发布返回 `invalid_argument`。
+应用保活表至关闭，首次 step/run 装配的资产管理器及在途加载任务使用这张表。调用者可在 create 成功后释放自己的句柄。
+
+旧宿主入口 `gneiss::initialize_meta(callback)` 返回 `result<meta::registry_ref>`。它先登记内置类型和资源，
+再同步执行无参项目回调并冻结默认表。Runtime 和 Editor 启动时各自通过
+`create_engine_registry(protocol::register_types)` 发布本地表，并将句柄交给 Application 和 IPC 会话。
 初始化期间不得并行修改或手动冻结默认表，callback 不得重入初始化函数。
 
 首次注册返回预期错误会保留失败结果，表不冻结；后续无参调用返回原错误。
@@ -384,13 +434,13 @@ World 运行期属性与 IPC 仍保留既有名称，这些协议不等于资产
 ```cpp
 auto fields = root->type().capability<meta::cap::object>().properties();
 for (auto property : fields) {
-  auto member = property.get(*root);
+  auto member = property.bind(*root);
   if (!member) return member.error();
   // property.name()/type()/capabilities() 查询同一份冻结定义。
 }
 ```
 
-`property::get` 校验注册表及字段声明类型；即使属性 ID 相同，也不能用于不相关类型。
+`property::bind` 校验注册表及字段声明类型；即使属性 ID 相同，也不能用于不相关类型。
 派生对象上的继承属性继续通过实例访问完成基类地址调整。
 句柄不持有目标对象；只读访问、getter 临时值与可写访问规则同下述实例视图。
 实例现命名为只读 const_instance、可写 instance；旧 mutable_instance 名称与静态 from 模板工厂已移除。
@@ -398,9 +448,9 @@ for (auto property : fields) {
 
 ## 实例视图
 
-`meta/instance.hpp` 提供 `basic_instance<Mutable>`；只读 `const_instance` 与可写 `instance`
-分别是 false/true 特化。两者共用类型句柄及访问位置布局，不新增对象所有者或注册表。
-写操作仅在 Mutable 为 true 时可用；as_const() 借用原位置，不复制业务对象。
+`meta/instance.hpp` 提供 `basic_instance<Access>`；只读 `const_instance` 与可写 `instance`
+分别是 false/true 特化。两者保存类型句柄和实际对象地址。
+`access_mode::read_write` 允许请求写操作，具体支持情况取决于操作表。实例和值位置通过 `as_const()` 借出同一对象或位置的只读句柄。自定义 Contract 用 `template<meta::access_mode Access> using view_type = ...` 传播权限；能力 View 降级时复用已选绑定。
 根视图通过 `meta::view(registry, object)` 创建，也可省略 registry 使用默认表；
 可写对象直接返回 `instance`，const 对象直接返回 `const_instance`；需要主动只读时传 `std::as_const(object)`。仅接受实际对象的左值，
 不接受临时对象。模板 view 可访问未注册类型的原生能力；属性访问需要已发布的注册数据。
@@ -415,14 +465,16 @@ auto object = root.capability<meta::cap::object>();
 if (!object) return object.error();
 auto settings = object->member("settings");
 if (!settings) return settings.error();
-auto settings_object = settings->capability<meta::cap::object>();
+auto stored = settings->get();
+if (!stored) return stored.error();
+auto settings_object = stored->try_borrow_const().capability<meta::cap::object>();
 if (!settings_object) return settings_object.error();
 auto near = settings_object->member("near");
 if (!near) return near.error();
 auto snapshot = near->read_value(); // result<value>，拥有读取结果
 ```
 
-对象视图的 `member(name)` 和 `member(property_id)` 返回同一种实例借用。对象能力支持 `properties()` 枚举。
+对象视图的 `member(name)` 和 `member(property_id)` 返回同一种值位置。对象能力支持 `properties()` 枚举。
 
 `read_value()` 要求有效且仍存活的借用实例，默认空实例读取触发断言。
 已绑定对象访问器必须返回成员存储地址；空强引用仍是合法值，不等于空成员地址。
@@ -609,8 +661,8 @@ read_only 与 setter 校验，不需要在每个派生类重复注册。
 
 ### 跨进程组件描述
 
-Meta 注册表仅属于当前进程。通过 IPC 接收场景组件描述的宿主，也必须在解码前完成
-`initialize_meta`；启动的 Runtime 子进程初始化不能替代 Editor 接收端初始化。
+Runtime 和 Editor 分别通过 `create_engine_registry(protocol::register_types)` 发布本端的表。
+IPC 会话用本端的表解码组件描述，两端都需要登记消息中使用的项目类型。
 独立运行的 IPC 集成测试同样需要遵循此启动约定。协议解码本身不隐式初始化或冻结注册表。
 
 ### GUID 的 JSON 表达
@@ -675,7 +727,7 @@ instance::assign 对可直接访问的引用槽接受兼容对象或空引用，
 
 ## 序列化格式边界
 
-序列化实现位于 `engine/core/serialization/json.cpp`，普通调用包含 `serialization/json.hpp`。
+序列化实现位于 `engine/serialization/src/json/json.cpp`，普通调用包含 `<gneiss/serialization/json.hpp>`。
 `serialization::json::encode` 返回 JSON 文本，`encode_bytes` 返回相同 JSON 的字节；
 `decode<T>` 接受文本或字节。两种入口均提供 context-first 和默认上下文版本。
 Meta 不再提供含糊的 serialize/deserialize 入口。
@@ -754,7 +806,7 @@ value 分支；本能力不等于任意 C++ 类型均可存入 value。
 
 ## 静态类型表示
 
-representation_traits<T> 与 value_traits<T> 分别提供原生表示转换和整体 value 转换，
+cap::representation_traits<T> 与 value_traits<T> 分别提供原生表示转换和整体 value 转换，
 都是独立于注册数据的可选能力。type::capability<cap::representation>() 返回可判空的能力；
 其 encode(source, consume) 与 decode(read, consume) 同步访问表示和候选临时值，
 借用只在回调中有效。具体约束及用法见[序列化参考](serialization.md#值类型的文件表示适配)。
@@ -799,12 +851,45 @@ if (!elements)
 auto same_elements = source.capability<meta::cap::sequence>();
 ```
 
-能力缺失时查询返回空 capability。bind 对无效源返回 invalid_state，能力缺失或不可访问的
-属性代理返回 unsupported，类型或注册表不匹配返回 invalid_argument。已有 as_sequence 等
+能力缺失时查询返回空 capability。bind 对无效源返回 invalid_state，能力缺失返回
+unsupported，类型或注册表不匹配返回 invalid_argument。已有 as_sequence 等
 实例便捷入口复用该绑定规则；可读借用不会自动升级为可写访问。
 
-容器能力共享 cap::container 绑定实现，不增加注册表、能力 key 或独立状态。
+八个内置 Contract 共享类型查询与 Facade 基类。带实例操作的能力通过 View 基类复用已选绑定。
 视图继续遵循实例借用及容器结构修改后的失效规则，持有 capability 不保活被绑定的对象。
+
+### 模板能力与注册配置
+
+Meta 定义的序列和表示能力分别使用 `cap::sequence` 和 `cap::representation` 作为 Contract。类型查询返回相应的 Facade；sequence 的 bind 返回保留访问权限的 `cap::basic_sequence_view<Access>`。序列化模块定义 `serialization::cap::reference_snapshot`，资源模块负责其适配。
+
+```cpp
+template <gneiss::meta::cap::contract C>
+auto query(gneiss::meta::type t) {
+  return t.capability<C>();
+}
+
+std::vector<int> values{1, 2};
+auto source = gneiss::meta::view(gneiss::meta::registry_ref{}, values);
+auto sequence = query<gneiss::meta::cap::sequence>(source.type());
+auto view = sequence.bind(source);
+```
+
+原生序列类别和表示槽各指向一份静态绑定，查询直接取得其 Ops。通用静态能力使用 Contract 身份查询，注册能力从当前类型记录取得配置。结构类别和固定表示的来源在编译期确定。移动能力命名空间后，各模块须用相同头文件重新编译；自定义序列及表示 Traits 需在 `meta::cap` 命名空间特化，并声明 `using value_type = 被适配类型`。
+
+类型所有者通过 `static_capability_traits<T>` 提供能力，其他模块可通过
+`capability_models<Module, T>` 为同一类型族提供不同 Contract。集成头用
+`capability_modules<T>` 选定模块。凡会实例化该类型原生描述的目标都须先看见相同声明。
+未注册类型支持 `resolve<T>().capability<C>()`；builtin 序列继续直接从原生类别取得操作表。
+
+随类型登记的 `registration::type<T>(registry).capability<C>(settings).commit()` 在冻结后
+通过同一查询入口读取。配置由该 registry 的类型记录持有。独立模块可用 `registration::extend_type<T>(registry).capability<C>(settings).commit()`
+向既有记录增补多项能力。提交在写锁内检查冻结、目标和已有键；重复冲突保留原记录。可信模型也可传入具体 Ops 与配置。
+`capability_list<C>` 选用 Contract 的默认 Traits，`capability_binding<C, Traits>` 指定适配；
+`provides<C, Model>` 可直接提供 Model。六项具有原生模型的能力支持显式 Traits，生成的绑定进入对应的 builtin 槽。
+Facade 和 View 保活冻结元数据，
+目标对象由调用方保活；跨目标的类型键遵循同工具链、同 ABI 及相同类型定义的约定。
+完整的双模块模板适配和实例调用见[跨目标夹具](../../tests/engine/meta/capability_fixture.hpp)
+与[能力测试](../../tests/engine/meta/type_ops_test.cpp)。
 
 ### 元素类型与枚举项
 
@@ -825,10 +910,15 @@ if (enumeration) {
 
 ### 能力头文件依赖
 
-`type.hpp` 只提供通用类型查询入口，不包含具体 capability。使用方按需显式包含
-`meta/capabilities/sequence.hpp`、`meta/capabilities/enumeration.hpp` 或
-`meta/capabilities/representation.hpp`；关联、可选、引用和 variant 能力定义在
-`meta/capabilities/container.hpp`。实例绑定还需包含 `instance.hpp`。仅声明友元不需要包含能力实现。
+`meta/cap/<能力名>.hpp` 提供类型外观及适用的实例视图。对于 sequence、associative、optional、
+reference、variant 和 representation，调用头与同目录下的 `<能力名>/model.hpp` 分别依赖
+`<能力名>/contract.hpp`。Contract 负责能力身份及 Ops 布局，模型头负责 Traits、标准类型适配和 Ops 生成。
+例如，编辑器访问已擦除的序列包含 `meta/cap/sequence.hpp`，为自定义容器提供序列适配则包含
+`meta/cap/sequence/model.hpp`。object 和 enumeration 各自保留单头，元数据由类型描述提供。
+`type.hpp` 和 `instance.hpp` 分别提供类型句柄和借用句柄。查询具体能力时包含其领域头。
+将原生对象转为借用时包含 `meta/view.hpp`，从 C++ 类型取得描述符时包含 `meta/resolve.hpp`。
+这两个模板入口通过 `type_ops` 装配内置模型，已擦除的句柄可以独立使用。
+对象字段、构造和枚举项从当前类型的冻结注册记录读取。
 
 ### 对象字段能力
 
@@ -836,7 +926,7 @@ if (enumeration) {
 properties/find_property，instance 不再提供 properties/member。
 
 ```cpp
-#include <gneiss/engine/core/meta/capabilities/object.hpp>
+#include <gneiss/meta/cap/object.hpp>
 
 auto fields = type.capability<meta::cap::object>();
 for (auto field : fields.properties()) {
@@ -845,7 +935,7 @@ for (auto field : fields.properties()) {
 auto object = source.capability<meta::cap::object>();
 if (object) {
   auto position = object->member("position");
-  // position 是 instance 或 const_instance，沿用源实例的可写性。
+  // position 包装 value_ref 或 const_value_ref，沿用源实例的可写性。
 }
 ```
 
@@ -863,12 +953,12 @@ if (object) {
 
 `assign(const_instance)` 复制来源，`move_from(instance)` 允许移动可直接写入的来源对象。
 自移动不改变对象；来源类型不匹配返回 invalid_argument，缺少直接可写存储返回 unsupported。
-受约束目标仍通过 setter 完成替换，因此 move_from 不保证消耗来源。
+受 setter 约束的属性位置通过 `set(const_instance)` 替换，输入由调用方持有。
 
 ## 属性路径读写与内部候选
 
 type_ops 管理原生类型的构造、析构与复制；property_ops 管理宿主属性的 getter/setter。
-instance 保留属性定位所需的内部状态，但不拥有业务对象，不公开临时访问或候选提交回调。
+instance 借用实际对象，value_ref 保存宿主及属性或索引的定位信息。按值读取产生的对象由 any 持有。
 
 调用方直接表达操作：
 
@@ -880,12 +970,12 @@ auto status = meta::write_path(root, path, value{std::int64_t{7}});
 ~~~
 
 read_path 返回 value，支持的叶值范围与 read_value 相同；不引入任意 C++ 拥有型容器。
-write_path 穿过受约束属性时，内部复制当前候选；成功后逐层经 setter 写回，保留未修改字段。
+write_path 穿过受约束属性时直接编辑 getter 产生的拥有值，借用来源则先复制候选。成功后逐层经 setter 写回，保留未修改字段。
 路径错误、转换错误、getter/setter 失败沿调用链返回；内部修改失败不调用外层 setter。
-不可复制类型不支持穿过该属性局部修改，返回 unsupported；整项 assign 仍可使用原生值。
+受保护的借用值缺少复制能力时局部修改返回 unsupported；整项 `set()` 仍可使用原生值。
 persistent 参数沿用 resolve_path 规则，拒绝可变序列的位置索引。
 
-resolve_path 继续用于稳定借用，不会返回计算临时值内部的悬空实例。
+resolve_path 返回末端值位置。中间步骤要求稳定借用，穿过按值 getter 时可使用 read_path/write_path。
 JSON 与 value 快照在私有协议内同步读取计算属性；完整解码使用默认候选，
 缺失字段遵循默认值规则，与保留其他字段的路径修改区别明确。
 

@@ -3,7 +3,7 @@
 #pragma once
 #include "scene/runtime_scene_loader.hpp"
 #include <chrono>
-#include <gneiss/engine/core/tasks/scheduler.hpp>
+#include <gneiss/async/scheduler.hpp>
 #include <gneiss/engine/function/application/application.hpp>
 #include <thread>
 namespace gneiss::test_support {

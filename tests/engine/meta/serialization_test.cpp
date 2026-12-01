@@ -3,23 +3,28 @@
 #include "../../support/throws.hpp"
 #include "../../support/value_result.hpp"
 #include <array>
-#include <gneiss/engine/core/data/value_edit.hpp>
-#include <gneiss/engine/core/meta/capabilities/object.hpp>
-#include <gneiss/engine/core/meta/object_type.hpp>
-#include <gneiss/engine/core/meta/registration.hpp>
-#include <gneiss/engine/core/serialization/builtin_registration.hpp>
-#include <gneiss/engine/core/serialization/json.hpp>
-#include <gneiss/engine/core/serialization/policy.hpp>
-#include <gneiss/engine/core/serialization/serialization.hpp>
-#include <gneiss/engine/core/serialization/value.hpp>
+#include <gneiss/core/value_edit.hpp>
+#include <gneiss/meta/cap/object.hpp>
+#include <gneiss/meta/cap/sequence.hpp>
+#include <gneiss/meta/cap/variant.hpp>
+#include <gneiss/meta/object_type.hpp>
+#include <gneiss/meta/registration.hpp>
+#include <gneiss/meta/resolve.hpp>
+#include <gneiss/meta/value_ref.hpp>
+#include <gneiss/meta/view.hpp>
+#include <gneiss/serialization/builtin_registration.hpp>
+#include <gneiss/serialization/json.hpp>
+#include <gneiss/serialization/policy.hpp>
+#include <gneiss/serialization/serialization.hpp>
+#include <gneiss/serialization/value.hpp>
 #include <gneiss/engine/resource/asset_decoder.hpp>
 #include <gneiss/engine/resource/builtin_resource_registration.hpp>
 #include <gneiss/engine/resource/material/material_description.hpp>
 #include <limits>
 #include <map>
+#include <memory>
 #include <optional>
 #include <stdexcept>
-#include <gneiss/engine/core/meta/resolve.hpp>
 namespace e = gneiss;
 std::span<const std::byte> bytes(std::string_view text) {
   return std::as_bytes(std::span{text.data(), text.size()});
@@ -97,42 +102,60 @@ struct inherited_leaf : unrelated_base, e::meta::object_type<inherited_leaf, inh
   static constexpr e::guid type_guid = e::guid::literal("3d36e83d-41b0-4e49-81f9-772489155c85");
   int leaf = 6;
 };
+// 通过载荷控制块观察是否为继承字段复制了 metadata，无需公开记录地址。
+struct inherited_field_marker : std::enable_shared_from_this<inherited_field_marker> {
+  inherited_field_marker() = default;
+};
 bool inherited_properties() {
   using namespace e::meta;
-  auto created = create_registry();
-  if (!created)
-    return false;
-  auto registry = created;
-  if (registration::type<captured_data>(registry)
+  registry_builder builder;
+  if (registration::type<captured_data>(builder)
           .property<&captured_data::values>(e::property_id{1}, "values")
           .property<&captured_data::groups>(e::property_id{2}, "groups")
           .commit()
           .failed())
     return false;
   // 先注册派生类；冻结缺少基类时失败，补齐后可以重试。
-  if (registration::type<inherited_leaf>(registry)
+  if (registration::type<inherited_leaf>(builder)
           .base<inherited_middle>()
           .property<&inherited_leaf::leaf>(e::property_id{4}, "leaf")
           .metadata(gneiss::serialization::object_policy{.reject_unknown_fields = true})
           .commit()
           .failed() ||
-      freeze(registry) != e::error::not_found ||
-      registration::type<inherited_middle>(registry)
+      builder.freeze().error() != e::error::not_found ||
+      registration::type<inherited_middle>(builder)
           .base<inherited_base>()
           .property<&inherited_middle::middle>(e::property_id{3}, "middle")
           .commit()
           .failed() ||
-      registration::type<inherited_base>(registry)
+      registration::type<inherited_base>(builder)
           .metadata(gneiss::serialization::reference_policy{.polymorphic = true})
           .property<&inherited_base::number>(e::property_id{1}, "number")(
-              gneiss::serialization::field_policy{.required = true})
+              gneiss::serialization::field_policy{.required = true})(inherited_field_marker{})
           .property<&inherited_base::values>(e::property_id{2}, "values")
           .property<&inherited_base::get_nested, &inherited_base::set_nested>(e::property_id{5},
                                                                               "nested")
           .commit()
-          .failed() ||
-      freeze(registry).failed() || freeze(registry).failed())
+          .failed())
     return false;
+  auto published = builder.freeze();
+  if (!published)
+    return false;
+  auto registry = *published;
+  auto base_type = resolve<inherited_base>(registry);
+  const inherited_field_marker* marker = nullptr;
+  for (auto type :
+       {base_type, resolve<inherited_middle>(registry), resolve<inherited_leaf>(registry)}) {
+    const auto fields = type.capability<cap::object>();
+    const auto by_name = fields.find_property("number");
+    const auto by_id = fields.find_property(e::property_id{1});
+    auto* current = by_name.extension<inherited_field_marker>();
+    if (!current || current->weak_from_this().use_count() != 1 || (marker && marker != current) ||
+        current != by_id.extension<inherited_field_marker>() ||
+        by_name.declaring_type() != base_type || by_id.declaring_type() != base_type)
+      return false;
+    marker = current;
+  }
   inherited_leaf input;
   if (static_cast<void*>(&input) == static_cast<void*>(static_cast<inherited_base*>(&input)))
     return false;
@@ -143,14 +166,14 @@ bool inherited_properties() {
     return false;
   auto number = view.template capability<gneiss::meta::cap::object>()->member("number");
   auto values = view.template capability<gneiss::meta::cap::object>()->member("values");
-  if (!number || !values || number->assign(e::value{std::int64_t{42}}).failed() ||
-      input.number != 42 || input.sentinel != 123 || !values->as_sequence())
+  if (!number || !values || number->set(e::value{std::int64_t{42}}).failed() ||
+      input.number != 42 || input.sentinel != 123 || !values->try_borrow().as_sequence())
     return false;
   auto read = number->read_value();
   if (!read || *read != e::value{std::int64_t{42}} ||
-      number->assign(e::value{std::int64_t{43}}).failed() || input.number != 43)
+      number->set(e::value{std::int64_t{43}}).failed() || input.number != 43)
     return false;
-  auto sequence = values->as_sequence();
+  auto sequence = values->try_borrow().as_sequence();
   if (!sequence || sequence->resize(3).failed())
     return false;
   auto element = sequence->at(2);
@@ -159,14 +182,14 @@ bool inherited_properties() {
   auto nested = view.template capability<gneiss::meta::cap::object>()->member("nested");
   captured_data candidate{{7}, {{"entry", {8}}}};
   auto candidate_view = gneiss::meta::view(registry, std::as_const(candidate));
-  if (!nested || nested->assign(candidate_view).failed() || input.nested != candidate)
+  if (!nested || nested->set(candidate_view).failed() || input.nested != candidate)
     return false;
   auto nested_values =
-      nested->as_const().template capability<gneiss::meta::cap::object>()->member("values");
-  if (!nested_values || !nested_values->as_sequence())
+      nested->try_borrow_const().template capability<gneiss::meta::cap::object>()->member("values");
+  if (!nested_values || !nested_values->try_borrow().as_sequence())
     return false;
   candidate.values.clear();
-  if (nested->assign(candidate_view) != e::error::invalid_argument ||
+  if (nested->set(candidate_view) != e::error::invalid_argument ||
       input.nested.values.size() != 1)
     return false;
   e::serialization::write_context ctx{registry};
@@ -593,13 +616,14 @@ int main() {
   if (!weak_object.expired())
     return 26;
   // value 使用通用 codec，也可以作为 JSON 资产解码目标。
-  auto value_decoder = e::detail::make_reflected_decoder<e::value>();
+  auto value_decoder =
+      e::detail::make_reflected_decoder<e::value>(gneiss::meta::default_registry());
   if (!value_decoder)
     return 36;
   auto decoded_value = (*value_decoder)->decode(*encoded);
   if (!decoded_value || *std::static_pointer_cast<const e::value>(*decoded_value) != source)
     return 37;
-  auto decoder = e::detail::make_reflected_decoder<move_only>();
+  auto decoder = e::detail::make_reflected_decoder<move_only>(gneiss::meta::default_registry());
   if (!decoder)
     return 22;
   auto input = bytes(R"({"number":42})");

@@ -8,7 +8,7 @@
 #include <gneiss/engine/resource/texture/texture_data.hpp>
 
 #include <gneiss/engine/export.hpp>
-#include <gneiss/engine/core/base/result.hpp>
+#include <gneiss/base/result.hpp>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -16,8 +16,6 @@
 #include <vector>
 
 namespace gneiss {
-
-enum class texture_transfer : std::uint8_t { linear, srgb };
 
 struct texture_ktx2 final {
   texture_transfer transfer{texture_transfer::srgb};

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/error.hpp>
+#include "support/black_png.hpp"
+#include <gneiss/base/error.hpp>
 #include <gneiss/engine/function/asset/loaders/png_decoder.hpp>
+#include <span>
 
 #include <array>
 #include <cstddef>
@@ -40,12 +41,7 @@ void operator delete(void* memory, [[maybe_unused]] std::size_t size) noexcept {
 
 int main() {
   gneiss::install_fatal_handler();
-  constexpr std::array<std::uint8_t, 68> png{
-      0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
-      0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x04, 0x00, 0x00,
-      0x00, 0xB5, 0x1C, 0x0C, 0x02, 0x00, 0x00, 0x00, 0x0B, 0x49, 0x44, 0x41, 0x54, 0x78,
-      0xDA, 0x63, 0x64, 0xF8, 0x0F, 0x00, 0x01, 0x05, 0x01, 0x01, 0x27, 0x18, 0xE3, 0x66,
-      0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82};
+  const auto& png = gneiss::tests::black_png;
   std::vector<std::byte> bytes;
   bytes.reserve(png.size());
   for (const auto value : png) {
@@ -55,6 +51,16 @@ int main() {
   auto image = decode_png(bytes);
   if (!image || image->width != 1U || image->height != 1U || image->pixels.size() != 4U)
     return 1;
+  // 在 IHDR 后插入 intent=0 的 sRGB 块，解码保持相同的 RGBA8 样本。
+  constexpr std::array<std::uint8_t, 13> srgb_chunk{0,   0, 0,    1,    's',  'R', 'G',
+                                                    'B', 0, 0xae, 0xce, 0x1c, 0xe9};
+  auto tagged = bytes;
+  auto chunk = std::as_bytes(std::span{srgb_chunk});
+  tagged.insert(tagged.begin() + 33, chunk.begin(), chunk.end());
+  auto tagged_image = decode_png(tagged);
+  if (image->has_srgb_chunk || !tagged_image || !tagged_image->has_srgb_chunk ||
+      tagged_image->pixels != image->pixels)
+    return 2;
   auto limited = decode_png(bytes, 3U);
   if (limited || limited.error().error != error::out_of_memory || limited.error().message.empty())
     return 3;

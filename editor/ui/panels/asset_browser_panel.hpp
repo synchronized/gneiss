@@ -5,7 +5,7 @@
 
 #include "assets/asset_browser_model.hpp"
 
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 
 #include <array>
 #include <cstddef>
@@ -81,9 +81,10 @@ struct asset_scene_load_view final {
 };
 
 struct asset_reload_item_view final {
-  std::string_view uri;
+  std::string uri;
   gneiss::error operation{gneiss::error::not_ready};
   bool applied{};
+  bool cpu_ready{};
 };
 struct asset_reload_view final {
   gneiss::error publish_result = gneiss::error::success;

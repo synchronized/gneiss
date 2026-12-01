@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "../support/document_prefab.hpp"
+#include "../support/engine_registry.hpp"
 #include "../support/scene_query.hpp"
 #include "../support/value_result.hpp"
 #include "documents/commands/editor_asset_edit.hpp"
@@ -9,16 +10,16 @@
 #include "documents/editor_scene_loader.hpp"
 #include <chrono>
 #include <cstdio>
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/guid.hpp>
-#include <gneiss/engine/core/base/rid.hpp>
-#include <gneiss/engine/core/tasks/scheduler.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/guid.hpp>
+#include <gneiss/base/rid.hpp>
+#include <gneiss/async/scheduler.hpp>
 #include <gneiss/engine/function/application/application.hpp>
 #include <gneiss/engine/function/scene/component_registration.hpp>
 #include <gneiss/engine/function/scene/world.hpp>
 #include <thread>
 
-#include <gneiss/engine/core/math/transform.hpp>
+#include <gneiss/math/transform.hpp>
 
 #include <stdexcept>
 #include <string>
@@ -39,9 +40,13 @@ int main() try {
   auto& history = editing.history();
   editor_camera camera;
   editor_scene_loader loader;
-  if (gneiss::error{gneiss::test_support::assign_value(gneiss::app::application::create(desc), app)}
+  if (gneiss::error{
+          gneiss::test_support::assign_value(
+              gneiss::app::application::create(desc, gneiss::test_support::make_engine_registry()),
+              app)}
           .failed() ||
-      gneiss::test_support::assign_value(gneiss::create_native(), world_owner).failed() ||
+      gneiss::test_support::assign_value(gneiss::create_native(app->registry()), world_owner)
+          .failed() ||
       (world = world_owner.get()) == nullptr || camera.initialize().failed() || !app->step() ||
       loader.request(*app, editing, "asset://scenes/triangle.scene.json").failed()) {
     return 1;

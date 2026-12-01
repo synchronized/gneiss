@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include <gneiss/engine/core/base/result.hpp>
+#include <gneiss/base/result.hpp>
 #include <limits>
 #include <memory>
 #include <string>

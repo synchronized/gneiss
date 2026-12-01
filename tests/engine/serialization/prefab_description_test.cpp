@@ -4,10 +4,10 @@
 #include "../../support/async_asset.hpp"
 #include "../../support/memory_file_fixture.hpp"
 #include "../../support/value_result.hpp"
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/guid.hpp>
-#include <gneiss/engine/core/base/rid.hpp>
-#include <gneiss/engine/core/serialization/json.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/guid.hpp>
+#include <gneiss/base/rid.hpp>
+#include <gneiss/serialization/json.hpp>
 #include <gneiss/engine/function/asset/asset_manager.hpp>
 #include <gneiss/engine/function/meta_registration.hpp>
 #include <gneiss/engine/resource/asset_file.hpp>
@@ -95,7 +95,7 @@ bool prepared_description_contract() {
   auto backend = std::make_shared<memory_file_system>(std::string(valid_prefab));
   if (files.mount("asset://prefabs/", backend) != error::success)
     return false;
-  asset_manager assets(gneiss::test_support::test_files(files));
+  asset_manager assets(gneiss::test_support::test_files(files), gneiss::meta::default_registry());
   constexpr std::string_view uri = "asset://prefabs/lamp.prefab.json";
   ref<const prefab> loaded;
   if (gneiss::test_support::load_asset(assets, uri, loaded).failed())
@@ -322,7 +322,8 @@ int main() try {
   gneiss::test_support::fixture_files file_system;
   if (file_system.mount("asset://prefabs/", mounted).failed())
     return 7;
-  gneiss::asset_manager assets(gneiss::test_support::test_files(file_system));
+  gneiss::asset_manager assets(gneiss::test_support::test_files(file_system),
+                               gneiss::meta::default_registry());
   auto& cache = assets;
   gneiss::ref<const gneiss::prefab> first;
   gneiss::ref<const gneiss::prefab> second;

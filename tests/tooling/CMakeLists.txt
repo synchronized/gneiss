@@ -178,6 +178,11 @@ if(GNEISS_BUILD_TESTING AND BUILD_TESTING)
       -P "${PROJECT_SOURCE_DIR}/cmake/testing/check_assetc_cook.cmake"
   )
   set_tests_properties(gneiss.tooling.assetc_cook PROPERTIES LABELS "cpu;integration")
+  add_test(NAME gneiss.tooling.assetc_sidecars
+    COMMAND "${CMAKE_COMMAND}" "-DGNEISS_ASSETC=$<TARGET_FILE:gneiss_assetc>"
+      "-DGNEISS_OUTPUT=${PROJECT_BINARY_DIR}/tests/assetc-sidecars"
+      -P "${PROJECT_SOURCE_DIR}/cmake/testing/check_assetc_sidecars.cmake")
+  set_tests_properties(gneiss.tooling.assetc_sidecars PROPERTIES LABELS "cpu;integration")
   set_tests_properties(
     gneiss.tooling.assetc_inspect
     PROPERTIES PASS_REGULAR_EXPRESSION "场景=1 节点=1 网格=1 图元=1 材质=1 图像=1"

@@ -2,18 +2,19 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "../support/async_document.hpp"
+#include "../support/engine_registry.hpp"
 #include "../support/value_result.hpp"
 #include "assets/asset_background_worker.hpp"
 #include "assets/author_asset_service.hpp"
 #include "documents/scene_edit_session.hpp"
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/rid.hpp>
-#include <gneiss/engine/core/tasks/scheduler.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/rid.hpp>
+#include <gneiss/async/scheduler.hpp>
 #include <gneiss/engine/function/application/application.hpp>
 #include <gneiss/engine/function/scene/world.hpp>
 
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/math/transform.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/math/transform.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -81,11 +82,14 @@ void run(const std::filesystem::path& root, const std::filesystem::path& source)
   gneiss::world_owner world_owner;
   gneiss::world* world{};
   scene_edit_session session;
-  require(gneiss::error{gneiss::test_support::assign_value(gneiss::app::application::create(desc),
-                                                           app)} == gneiss::error::success &&
-              gneiss::test_support::assign_value(gneiss::create_native(), world_owner).ok() &&
-              (world = world_owner.get()) != nullptr,
-          "基准应用创建失败");
+  require(
+      gneiss::error{gneiss::test_support::assign_value(
+          gneiss::app::application::create(desc, gneiss::test_support::make_engine_registry()),
+          app)} == gneiss::error::success &&
+          gneiss::test_support::assign_value(gneiss::create_native(app->registry()), world_owner)
+              .ok() &&
+          (world = world_owner.get()) != nullptr,
+      "基准应用创建失败");
   require(app->step().ok(), "基准应用启动失败");
   require(authors.initialize(app->async_files()) == gneiss::error::success, "作者服务启动失败");
   const auto baseline_start = clock_type::now();

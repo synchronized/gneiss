@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "ipc/outbound/runtime_ipc_outbound.hpp"
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 
 #include <gneiss/protocol/ipc_log_protocol.hpp>
 
@@ -13,7 +13,8 @@
 
 namespace gneiss::host {
 
-gneiss::error make_log_event(const gneiss::logging::record_view& event,
+gneiss::error make_log_event(const meta::registry_ref& registry,
+                             const gneiss::logging::record_view& event,
                              gneiss::ipc::envelope& output) {
   const runtime_log_record record{.version = 2U,
                                   .severity = static_cast<std::uint32_t>(event.message.severity),
@@ -25,7 +26,7 @@ gneiss::error make_log_event(const gneiss::logging::record_view& event,
                                   .category = std::string(event.message.category),
                                   .message = std::string(event.message.message),
                                   .operation = event.message.result};
-  auto encoded = protocol::encode(log_record, record);
+  auto encoded = protocol::encode(registry, log_record, record);
   if (!encoded)
     return encoded.error().error;
   output = std::move(*encoded);

@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
+#include "../support/engine_registry.hpp"
 #include "documents/editor_scene_loader.hpp"
 #include "session.hpp"
 #include "ui/viewport/scene_picking.hpp"
 #include "viewport/scene_viewport.hpp"
 #include <chrono>
 #include <cstdio>
-#include <gneiss/engine/core/tasks/scheduler.hpp>
+#include <gneiss/async/scheduler.hpp>
 #include <gneiss/engine/function/application/application.hpp>
 #include <gneiss/engine/function/scene/rendering/render_camera.hpp>
 #include <gneiss/engine/platform/window/service.hpp>
@@ -27,10 +28,10 @@ int main() try {
   config.enable_window = true;
   config.window.visible = false;
   config.window.width = config.window.height = 64;
-  auto application = app::application::create(config);
+  auto application = app::application::create(config, gneiss::test_support::make_engine_registry());
   check(bool(application));
   auto& app = **application;
-  auto created = create_native();
+  auto created = create_native((*application)->registry());
   check(bool(created));
   auto world = std::move(*created);
   document_editing editing;

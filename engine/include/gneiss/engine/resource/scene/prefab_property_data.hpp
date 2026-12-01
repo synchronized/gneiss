@@ -3,8 +3,8 @@
 
 #pragma once
 #include <cstdint>
-#include <gneiss/engine/core/base/guid.hpp>
-#include <gneiss/engine/core/data/value_edit.hpp>
+#include <gneiss/base/guid.hpp>
+#include <gneiss/core/value_edit.hpp>
 #include <string>
 #include <string_view>
 #include <variant>

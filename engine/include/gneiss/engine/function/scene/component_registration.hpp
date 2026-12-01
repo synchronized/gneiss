@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #pragma once
+#include <gneiss/meta/value_ref.hpp>
+#include <gneiss/meta/view.hpp>
 #include <gneiss/engine/export.hpp>
 #include <functional>
-#include <gneiss/engine/core/meta/capabilities/object.hpp>
+#include <gneiss/meta/cap/object.hpp>
 #include <gneiss/engine/function/asset/render_resource.hpp>
 #include <gneiss/engine/function/scene/world.hpp>
 #include <gneiss/engine/resource/scene/object_address.hpp>
@@ -24,11 +26,15 @@ struct component_context {
 struct component_property_adapter {
   /** 可选属性身份；未指定时使用组件描述类型。 */
   guid property_type;
-  std::function<result<value>(const component_description&, guid, gneiss::property_id)> read;
-  std::function<result<component_description>(const component_description&, guid,
+  std::function<result<value>(const meta::registry_ref&, const component_description&, guid,
+                              gneiss::property_id)>
+      read;
+  std::function<result<component_description>(const meta::registry_ref&,
+                                              const component_description&, guid,
                                               gneiss::property_id, const value&)>
       edit;
-  std::function<result<component_description>(const component_description&,
+  std::function<result<component_description>(const meta::registry_ref&,
+                                              const component_description&,
                                               const std::function<error(meta::instance)>&)>
       modify;
 };
@@ -125,21 +131,22 @@ template <class T> component_adapter make_component_adapter(component_operations
     return registration;
   registration.properties = {
       .property_type = ops.properties->property_type,
-      .read = [ops](const component_description& source, guid type,
-                    gneiss::property_id property) -> result<value> {
+      .read = [ops](const meta::registry_ref& registry, const component_description& source,
+                    guid type, gneiss::property_id property) -> result<value> {
         const auto* typed = source ? source->get<T>() : nullptr;
         if (!typed)
           return error::invalid_argument;
         if (ops.properties->read)
           return ops.properties->read(*typed, type, property);
-        auto root = meta::view(std::as_const(*typed));
+        auto root = meta::view(registry, std::as_const(*typed));
         auto object = root.template capability<meta::cap::object>();
         if (!object)
           return object.error();
         auto field = object->member(property);
         return field ? field->read_value() : result<value>{field.error()};
       },
-      .edit = [ops](const component_description& source, guid type, gneiss::property_id property,
+      .edit = [ops](const meta::registry_ref& registry, const component_description& source,
+                    guid type, gneiss::property_id property,
                     const value& input) -> result<component_description> {
         if (!source || !source->get<T>())
           return error::invalid_argument;
@@ -147,12 +154,12 @@ template <class T> component_adapter make_component_adapter(component_operations
         auto status = [&]() -> error {
           if (ops.properties->edit)
             return ops.properties->edit(copy, type, property, input);
-          auto root = meta::view(copy);
+          auto root = meta::view(registry, copy);
           auto object = root.template capability<meta::cap::object>();
           if (!object)
             return object.error();
           auto field = object->member(property);
-          return field ? field->assign(input) : field.error();
+          return field ? field->set(input) : field.error();
         }();
         if (status.ok())
           status = ops.validate(copy);
@@ -160,13 +167,13 @@ template <class T> component_adapter make_component_adapter(component_operations
           return status;
         return make_component_description(std::move(copy));
       },
-      .modify = [ops](const component_description& source,
+      .modify = [ops](const meta::registry_ref& registry, const component_description& source,
                       const std::function<error(meta::instance)>& change)
           -> result<component_description> {
         if (!source || !source->get<T>())
           return error::invalid_argument;
         auto copy = *source->get<T>();
-        auto view = meta::view(copy);
+        auto view = meta::view(registry, copy);
         auto status = change(view);
         if (status.ok())
           status = ops.validate(copy);
@@ -180,8 +187,9 @@ template <class T> component_adapter make_component_adapter(component_operations
 template <class T> error register_scene_component(component_operations<T> ops) {
   return register_scene_component(make_component_adapter(ops));
 }
-GNEISS_ENGINE_API result<component_description>
-modify_component(const component_description&, const std::function<error(meta::instance)>&);
+[[nodiscard]] GNEISS_ENGINE_API result<component_description>
+modify_component(const meta::registry_ref& registry, const component_description& source,
+                 const std::function<error(meta::instance)>& change);
 /** 未注册身份原样返回；已注册运行属性身份统一映射到描述身份。 */
 GNEISS_ENGINE_API guid component_description_type(guid property_type) noexcept;
 /** 已注册运行适配器的类型身份，不包含编辑器策略。 */
@@ -190,14 +198,19 @@ GNEISS_ENGINE_API std::vector<guid> component_types();
 GNEISS_ENGINE_API error add_component(component_context, const component_description&, guid identity = {});
 GNEISS_ENGINE_API error remove_component(component_context, guid type);
 GNEISS_ENGINE_API error resolve_component_references(component_context, const component_descriptions&);
-GNEISS_ENGINE_API error validate_components(const component_descriptions&);
+GNEISS_ENGINE_API error validate_components(const meta::registry_ref& registry,
+                                            const component_descriptions&);
 GNEISS_ENGINE_API result<component_descriptions> capture_components(world&, entity_id);
 /** 同步替换组件集合；失败由调用方用捕获快照恢复，不改变节点身份。 */
 GNEISS_ENGINE_API error replace_components(component_context, const component_descriptions&);
-GNEISS_ENGINE_API bool equal_components(const component_descriptions&, const component_descriptions&);
+GNEISS_ENGINE_API bool equal_components(const meta::registry_ref& registry,
+                                        const component_descriptions&,
+                                        const component_descriptions&);
 GNEISS_ENGINE_API result<std::vector<render_resource_source>>
-component_dependencies(const component_descriptions&);
-GNEISS_ENGINE_API error edit_component(component_descriptions&, guid, gneiss::property_id, const value&);
+component_dependencies(const meta::registry_ref& registry, const component_descriptions&);
+[[nodiscard]] GNEISS_ENGINE_API error edit_component(const meta::registry_ref& registry,
+                                                     component_descriptions& values, guid type,
+                                                     property_id property, const value& input);
 GNEISS_ENGINE_API result<value> read_runtime_component(world&, entity_id, guid, gneiss::property_id);
 GNEISS_ENGINE_API error edit_runtime_component(component_context, guid, gneiss::property_id, const value&);
 /** 在 World 所属线程定位节点组件；读出副本后访问，写入成功才提交。不会保留对象指针。

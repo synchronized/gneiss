@@ -3,9 +3,9 @@
 
 #pragma once
 
-#include <gneiss/engine/core/math/types.hpp>
 #include <gneiss/engine/resource/material/material_description.hpp>
 #include <gneiss/engine/resource/texture/texture_description.hpp>
+#include <gneiss/math/types.hpp>
 
 #include <array>
 #include <cstddef>

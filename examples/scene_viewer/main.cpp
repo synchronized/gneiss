@@ -2,11 +2,12 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "../support/scene_activation.hpp"
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/tasks/scheduler.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/async/scheduler.hpp>
 #include <gneiss/engine/function/application/application.hpp>
 #include <gneiss/engine/function/asset/asset_manager.hpp>
 #include <gneiss/engine/function/input/service.hpp>
+#include <gneiss/engine/function/meta_registration.hpp>
 #include <gneiss/engine/function/render/service.hpp>
 #include <gneiss/engine/function/scene/camera_selection.hpp>
 #include <gneiss/engine/function/scene/rendering/render_camera.hpp>
@@ -217,7 +218,12 @@ int run_sample(std::string_view executable_path, bool smoke, bool measure, bool 
   config.window.title = title;
   config.asset_root = asset_root;
   config.executor = &scheduler;
-  auto created = gneiss::app::application::create(config);
+  auto registry = gneiss::create_engine_registry();
+  if (!registry) {
+    report_failure("创建 Meta 注册表", registry.error());
+    return 1;
+  }
+  auto created = gneiss::app::application::create(config, *registry);
   if (!created) {
     report_failure("创建 Application", created.error());
     return 1;
@@ -266,7 +272,7 @@ int run_sample(std::string_view executable_path, bool smoke, bool measure, bool 
                       app->request_exit();
                   });
   app->on_start("create_world", [&]() -> gneiss::result<void> {
-    auto world = gneiss::create_native();
+    auto world = gneiss::create_native(app->registry());
     if (!world)
       return world.error();
     world_owner = std::move(*world);

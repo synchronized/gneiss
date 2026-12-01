@@ -13,9 +13,10 @@ set_tests_properties(gneiss.diagnostic_log PROPERTIES LABELS "cpu;integration")
 add_executable(
   gneiss_log_queue_test
   async_queue_test.cpp
-  "${PROJECT_SOURCE_DIR}/engine/src/core/logging/detail/async_queue.cpp"
+  "${PROJECT_SOURCE_DIR}/engine/logging/src/detail/async_queue.cpp"
 )
-target_include_directories(gneiss_log_queue_test PRIVATE "${PROJECT_SOURCE_DIR}/engine/src")
+target_include_directories(gneiss_log_queue_test PRIVATE "${PROJECT_SOURCE_DIR}/engine/logging/src")
+target_include_directories(gneiss_log_queue_test PRIVATE "${PROJECT_SOURCE_DIR}/engine/logging/include")
 target_link_libraries(gneiss_log_queue_test PRIVATE gneiss_base gneiss_libassert Threads::Threads)
 target_compile_features(gneiss_log_queue_test PRIVATE cxx_std_20)
 gneiss_target_compile_warnings(gneiss_log_queue_test)
@@ -46,12 +47,13 @@ set_tests_properties(gneiss.logging-duplicate-binding-contract PROPERTIES LABELS
 # libassert 以静态库构建；失败处理器必须与被测断言在同一模块。
 # 仅此死亡测试夹具编译本地实现，普通服务测试链接生产 logging 模块。
 add_executable(gneiss_logging_contract_test logging_service_test.cpp
-  "${PROJECT_SOURCE_DIR}/engine/src/core/logging/service.cpp"
-  "${PROJECT_SOURCE_DIR}/engine/src/core/logging/logger.cpp"
-  "${PROJECT_SOURCE_DIR}/engine/src/core/logging/sink_connection.cpp"
-  "${PROJECT_SOURCE_DIR}/engine/src/core/logging/default_service.cpp"
-  "${PROJECT_SOURCE_DIR}/engine/src/core/logging/detail/async_queue.cpp")
+  "${PROJECT_SOURCE_DIR}/engine/logging/src/service.cpp"
+  "${PROJECT_SOURCE_DIR}/engine/logging/src/logger.cpp"
+  "${PROJECT_SOURCE_DIR}/engine/logging/src/sink_connection.cpp"
+  "${PROJECT_SOURCE_DIR}/engine/logging/src/default_service.cpp"
+  "${PROJECT_SOURCE_DIR}/engine/logging/src/detail/async_queue.cpp")
 target_compile_definitions(gneiss_logging_contract_test PRIVATE GNEISS_LOGGING_STATIC_DEFINE)
+target_include_directories(gneiss_logging_contract_test PRIVATE "${PROJECT_SOURCE_DIR}/engine/logging/include")
 target_link_libraries(gneiss_logging_contract_test PRIVATE gneiss_base gneiss_libassert Threads::Threads)
 gneiss_target_compile_warnings(gneiss_logging_contract_test)
 gneiss_target_output_directories(gneiss_logging_contract_test)

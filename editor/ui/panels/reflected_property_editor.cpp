@@ -1,30 +1,39 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #include "ui/panels/reflected_property_editor.hpp"
+#include "assets/asset_browser_model.hpp"
 #include "ui/viewport/editor_rotation_math.hpp"
 #include <cstring>
-#include <gneiss/engine/core/meta/capabilities/enumeration.hpp>
-#include <gneiss/engine/core/meta/capabilities/object.hpp>
-#include <gneiss/engine/core/meta/resolve.hpp>
-#include <gneiss/engine/core/meta/resolve_path.hpp>
-#include <gneiss/engine/core/serialization/json.hpp>
+#include <gneiss/engine/asset/cap/reference.hpp>
+#include <gneiss/engine/asset/type_guids.hpp>
+#include <gneiss/meta/cap/enumeration.hpp>
+#include <gneiss/meta/cap/object.hpp>
+#include <gneiss/meta/cap/reference.hpp>
+#include <gneiss/meta/cap/sequence.hpp>
+#include <gneiss/meta/cap/variant.hpp>
+#include <gneiss/meta/resolve.hpp>
+#include <gneiss/meta/resolve_path.hpp>
+#include <gneiss/serialization/json.hpp>
 #include <gneiss/engine/resource/property_edit_policy.hpp>
 #include <imgui.h>
 namespace gneiss::editor {
 using namespace gneiss;
-result<value> edit_reference_snapshot(const value& source, const property_edit& edit) {
+result<value> edit_reference_snapshot(const meta::registry_ref& registry, const value& source,
+                                      const property_edit& edit) {
   if (source.kind() != value_kind::object)
     return error::invalid_argument;
-  auto encoded = gneiss::serialization::json::encode_bytes(source);
+  auto encoded =
+      gneiss::serialization::json::encode_bytes(serialization::write_context{registry}, source);
   if (!encoded)
     return encoded.error().error;
-  auto copy = gneiss::serialization::json::decode<value>(*encoded);
+  auto copy =
+      gneiss::serialization::json::decode<value>(serialization::read_context{registry}, *encoded);
   if (!copy)
     return copy.error().error;
   auto owner = std::get<ref<meta::object>>(copy->payload);
   if (!owner)
     return error::not_found;
-  auto root = meta::instance::from_object(owner->dynamic_type(),
+  auto root = meta::instance::from_object(owner->dynamic_type(registry),
                                           const_cast<void*>(owner->dynamic_address()));
   if (!root)
     return root.error();
@@ -33,14 +42,15 @@ result<value> edit_reference_snapshot(const value& source, const property_edit& 
     return target.error();
   auto status = [&]() -> error {
     if (!edit.object)
-      return target->assign(edit.data);
-    auto replacement = meta::const_instance::from_object(gneiss::meta::resolve(edit.object_type),
-                                                         edit.object.get());
-    return replacement ? target->assign(*replacement) : replacement.error();
+      return target->set(edit.data);
+    auto replacement = meta::const_instance::from_object(
+        gneiss::meta::resolve(registry, edit.object_type), edit.object.get());
+    return replacement ? target->set(*replacement) : replacement.error();
   }();
   if (status.failed())
     return status;
-  auto checked = gneiss::serialization::json::encode_bytes(*copy);
+  auto checked =
+      gneiss::serialization::json::encode_bytes(serialization::write_context{registry}, *copy);
   return checked ? result<value>{std::move(*copy)} : result<value>{checked.error().error};
 }
 
@@ -60,6 +70,41 @@ void draw_value(const meta::const_instance& view, const std::string& name, prope
     return;
   }
   const auto value_type = view.type();
+  if (auto reference = view.capability<asset::cap::reference>()) {
+    auto current = reference->get();
+    if (!current) {
+      status = current.error();
+      return;
+    }
+    char buffer[64]{};
+    if (*current) {
+      const auto text = current->string();
+      std::copy(text.begin(), text.end(), buffer);
+    }
+    if (ImGui::InputTextWithHint(name.c_str(), "Asset GUID", buffer, sizeof(buffer),
+                                 ImGuiInputTextFlags_EnterReturnsTrue)) {
+      auto id = buffer[0] ? guid::parse(buffer) : std::optional<guid>{guid{}};
+      if (id) {
+        ++serial;
+        pending = property_edit{.path = path, .data = value{*id}};
+      } else {
+        status = error::invalid_argument;
+      }
+    }
+    if (value_type.capability<asset::cap::reference>().target_type().guid() ==
+            asset::texture_type_guid &&
+        ImGui::BeginDragDropTarget()) {
+      if (const auto* payload = ImGui::AcceptDragDropPayload(texture_guid_payload);
+          payload && payload->DataSize == sizeof(guid)) {
+        guid id;
+        std::memcpy(&id, payload->Data, sizeof(id));
+        ++serial;
+        pending = property_edit{.path = path, .data = value{id}};
+      }
+      ImGui::EndDragDropTarget();
+    }
+    return;
+  }
   auto held = view.read_value();
   if (value_type.kind() == meta::type_kind::reference ||
       (held && held->kind() == value_kind::object)) {
@@ -72,13 +117,15 @@ void draw_value(const meta::const_instance& view, const std::string& name, prope
     } else if (editable) {
       const auto& owner = std::get<ref<meta::object>>(held->payload);
       if (owner)
-        target = meta::const_instance::from_object(owner->dynamic_type(), owner->dynamic_address());
+        target = meta::const_instance::from_object(owner->dynamic_type(view.registry()),
+                                                   owner->dynamic_address());
     }
     const bool expanded = ImGui::TreeNodeEx(name.c_str(), ImGuiTreeNodeFlags_DefaultOpen);
     if (ImGui::BeginPopupContextItem()) {
       ImGui::BeginDisabled(!editable);
       if (ImGui::MenuItem("Copy Object Reference Content")) {
-        auto bytes = gneiss::serialization::json::encode_bytes(*held);
+        auto bytes = gneiss::serialization::json::encode_bytes(
+            serialization::write_context{view.registry()}, *held);
         if (bytes) {
           auto text = std::string{"gneiss-reference:\n"} +
                       std::string(reinterpret_cast<const char*>(bytes->data()), bytes->size());
@@ -93,6 +140,7 @@ void draw_value(const meta::const_instance& view, const std::string& name, prope
                           text.starts_with(prefix))) {
         const auto body = text.substr(prefix.size());
         auto decoded = gneiss::serialization::json::decode<value>(
+            serialization::read_context{view.registry()},
             std::as_bytes(std::span{body.data(), body.size()}));
         if (!decoded || decoded->kind() != value_kind::object)
           status = decoded ? error::invalid_argument : decoded.error().error;
@@ -113,7 +161,7 @@ void draw_value(const meta::const_instance& view, const std::string& name, prope
       draw_value(*target, "Object", local_path, local, serial, status, {}, nullptr, depth + 1);
       ImGui::EndDisabled();
       if (local && editable) {
-        auto changed = edit_reference_snapshot(*held, *local);
+        auto changed = edit_reference_snapshot(view.registry(), *held, *local);
         if (changed)
           pending = property_edit{.path = path, .data = std::move(*changed)};
         else
@@ -134,10 +182,11 @@ void draw_value(const meta::const_instance& view, const std::string& name, prope
       const auto prefix = "gneiss-object:" + value_type.guid().string() + "\n";
       if (ImGui::MenuItem("Copy Object")) {
         auto address = view.object_data();
-        auto bytes =
-            address ? gneiss::serialization::json::encode_object(value_type.id(), *address)
-                    : result<std::vector<std::byte>, serialization::diagnostic>{
-                          serialization::diagnostic{.error = address.error()}};
+        auto bytes = address ? gneiss::serialization::json::encode_object(
+                                   serialization::write_context{value_type.registry()},
+                                   value_type.id(), *address)
+                             : result<std::vector<std::byte>, serialization::diagnostic>{
+                                   serialization::diagnostic{.error = address.error()}};
         if (bytes) {
           auto text =
               prefix + std::string(reinterpret_cast<const char*>(bytes->data()), bytes->size());
@@ -152,7 +201,8 @@ void draw_value(const meta::const_instance& view, const std::string& name, prope
       if (paste || reset) {
         const auto content = reset ? std::string_view{"{}"} : text.substr(prefix.size());
         auto decoded = gneiss::serialization::json::decode_object(
-            value_type.id(), std::as_bytes(std::span{content.data(), content.size()}));
+            serialization::read_context{value_type.registry()}, value_type.id(),
+            std::as_bytes(std::span{content.data(), content.size()}));
         if (!decoded)
           status = decoded.error().error;
         else
@@ -169,7 +219,12 @@ void draw_value(const meta::const_instance& view, const std::string& name, prope
         status = error::not_found;
       else
         for (const auto& property : properties) {
-          auto child = property.get(view);
+          auto field = property.bind(view);
+          if (!field) {
+            status = field.error();
+            continue;
+          }
+          auto child = field->get();
           if (!child) {
             status = child.error();
             continue;
@@ -181,17 +236,21 @@ void draw_value(const meta::const_instance& view, const std::string& name, prope
               !gneiss::is_edit_read_only(property) &&
               meta::has_flags(property.capabilities(), meta::property_capabilities::writable);
           ImGui::BeginDisabled(!writable);
-          std::optional<meta::const_instance> original;
+          std::optional<meta::any> original;
           if (source && writable) {
             auto object = source->capability<meta::cap::object>();
             if (object) {
               auto member = object->member(property.id());
-              if (member)
-                original = *member;
+              if (member) {
+                auto current = member->get();
+                if (current)
+                  original.emplace(std::move(*current));
+              }
             }
           }
-          draw_value(*child, std::string(property.name()), path, pending, serial, status, readonly,
-                     original ? &*original : nullptr, depth + 1);
+          const auto original_view = original ? original->try_borrow_const() : meta::const_instance{};
+          draw_value(child->try_borrow_const(), std::string(property.name()), path, pending, serial,
+                     status, readonly, original ? &original_view : nullptr, depth + 1);
           ImGui::EndDisabled();
           ImGui::PopID();
           path.pop_back();
@@ -203,24 +262,29 @@ void draw_value(const meta::const_instance& view, const std::string& name, prope
       else {
         auto size = sequence->size();
         for (std::size_t i = 0; i < size; ++i) {
-          auto child = sequence->at(i);
+          auto element = sequence->element(i);
+          auto child = element ? element->get() : result<meta::any>{element.error()};
           if (!child) {
             status = child.error();
             continue;
           }
           path.emplace_back(i);
           ImGui::PushID(static_cast<int>(i));
-          std::optional<meta::const_instance> original;
+          std::optional<meta::any> original;
           if (source) {
             auto sequence_source = source->as_sequence();
             if (sequence_source) {
-              auto value = sequence_source->at(i);
-              if (value)
-                original = *value;
+              auto location = sequence_source->element(i);
+              if (location) {
+                auto value = location->get();
+                if (value)
+                  original.emplace(std::move(*value));
+              }
             }
           }
-          draw_value(*child, "[" + std::to_string(i) + "]", path, pending, serial, status, readonly,
-                     original ? &*original : nullptr, depth + 1);
+          auto original_view = original ? original->try_borrow_const() : meta::const_instance{};
+          draw_value(child->try_borrow_const(), "[" + std::to_string(i) + "]", path, pending,
+                     serial, status, readonly, original ? &original_view : nullptr, depth + 1);
           ImGui::PopID();
           path.pop_back();
         }

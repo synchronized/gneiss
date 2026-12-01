@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Gneiss contributors
 #include <array>
 #include <cstdlib>
-#include <gneiss/engine/core/data/value_edit.hpp>
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/core/value_edit.hpp>
 #include <new>
 
 // 独立编译待测实现，避免依赖跨 DLL 的 operator new 替换行为。

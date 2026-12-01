@@ -4,10 +4,10 @@
 #ifndef GNEISS_APPS_EDITOR_IMGUI_ADAPTER_H_
 #define GNEISS_APPS_EDITOR_IMGUI_ADAPTER_H_
 
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/frame_time.hpp>
-#include <gneiss/engine/core/base/result.hpp>
-#include <gneiss/engine/core/base/rid.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/frame_time.hpp>
+#include <gneiss/base/result.hpp>
+#include <gneiss/base/rid.hpp>
 #include <gneiss/engine/function/render/draw_types.hpp>
 #include <gneiss/engine/function/render/ui_draw_list.hpp>
 #include <gneiss/engine/platform/window/input.hpp>

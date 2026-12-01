@@ -2,9 +2,9 @@
 // Copyright (c) 2026 Gneiss contributors
 #pragma once
 #include <functional>
-#include <gneiss/engine/core/base/frame_time.hpp>
-#include <gneiss/engine/core/base/result.hpp>
-#include <gneiss/engine/core/base/type_id.hpp>
+#include <gneiss/base/frame_time.hpp>
+#include <gneiss/base/result.hpp>
+#include <gneiss/base/type_id.hpp>
 #include <string>
 #include <string_view>
 #include <type_traits>

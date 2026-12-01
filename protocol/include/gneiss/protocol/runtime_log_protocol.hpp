@@ -3,8 +3,8 @@
 
 #pragma once
 
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/logging/record.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/logging/record.hpp>
 
 #include <cstdint>
 #include <string>

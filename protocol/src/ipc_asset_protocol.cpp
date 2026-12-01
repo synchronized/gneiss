@@ -10,11 +10,14 @@ namespace {
   if (assets.empty()) {
     return false;
   }
+  if (assets.front().type == ipc_asset_type::material)
+    return assets.size() == 1;
   const bool structural =
       assets.front().type == ipc_asset_type::scene || assets.front().type == ipc_asset_type::prefab;
   return std::ranges::all_of(assets, [&](const auto& asset) {
     if (!structural) {
-      return asset.type == ipc_asset_type::texture || asset.type == ipc_asset_type::material ||
+      return asset.type == ipc_asset_type::texture ||
+             asset.type == ipc_asset_type::render_material ||
              asset.type == ipc_asset_type::static_mesh;
     }
     return asset.type == assets.front().type;
@@ -25,26 +28,36 @@ bool valid_uri(std::string_view uri) {
   return uri.starts_with("asset://") && uri.size() <= 2048 &&
          uri.find("..") == std::string_view::npos;
 }
+bool valid_identity(const ipc_asset_revision& asset) {
+  if (asset.type == ipc_asset_type::material)
+    return asset.asset_id && asset.uri.empty();
+  return asset.type <= ipc_asset_type::prefab && !asset.asset_id && valid_uri(asset.uri);
+}
 bool valid_request(const ipc_asset_reload_request& v) {
   if (!v.session_id || !v.revision || v.assets.size() > 1024 || !valid_asset_group(v.assets))
     return false;
   std::set<std::string_view> uris;
   for (const auto& a : v.assets)
-    if (!valid_uri(a.uri) || a.type > ipc_asset_type::prefab || !uris.insert(a.uri).second)
+    if (!valid_identity(a) || !uris.insert(a.uri).second)
       return false;
   return true;
 }
 bool valid_result(const ipc_asset_reload_result& v) {
-  if (!v.session_id || !v.revision || v.status > ipc_asset_apply_status::cancelled ||
+  if (!v.session_id || !v.revision || v.status > ipc_asset_apply_status::cpu_ready ||
       v.message.size() > 4096 || v.completed_assets > v.total_assets || v.total_assets > 256 ||
       v.items.size() > 256 || (v.can_cancel && v.status != ipc_asset_apply_status::preparing))
     return false;
   std::set<std::string_view> uris;
   for (const auto& i : v.items)
-    if (!valid_uri(i.asset.uri) || i.asset.type > ipc_asset_type::prefab ||
-        !uris.insert(i.asset.uri).second || (i.applied && i.operation.failed()) ||
-        i.operation.code() > error::success.code() || i.operation.code() < error::io.code())
+    if (!valid_identity(i.asset) || !uris.insert(i.asset.uri).second ||
+        (i.asset.asset_id &&
+         (v.items.size() != 1 || i.applied || v.status == ipc_asset_apply_status::applied)) ||
+        (i.applied && i.operation.failed()) || i.operation.code() > error::success.code() ||
+        i.operation.code() < error::cancelled.code())
       return false;
+  if (v.status == ipc_asset_apply_status::cpu_ready)
+    return v.items.size() == 1 && v.items.front().asset.type == ipc_asset_type::material &&
+           v.items.front().operation.ok() && v.completed_assets == 1 && v.total_assets == 1;
   return true;
 }
 bool progressing(const ipc_asset_reload_result& v) {

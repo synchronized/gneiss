@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #include "gneiss/engine/function/files/backends/memory.hpp"
+#include <gneiss/meta/view.hpp>
 #include "ui/panels/material_editor_panel.hpp"
 #include <cstdio>
-#include <gneiss/engine/core/meta/capabilities/enumeration.hpp>
-#include <gneiss/engine/core/meta/capabilities/object.hpp>
-#include <gneiss/engine/core/serialization/json.hpp>
-#include <gneiss/engine/function/meta_registration.hpp>
+#include <gneiss/meta/cap/enumeration.hpp>
+#include <gneiss/meta/cap/object.hpp>
+#include <gneiss/serialization/json.hpp>
 #include <gneiss/engine/resource/asset_file.hpp>
 #include <gneiss/engine/resource/material/material_description.hpp>
 #include <imgui.h>
 #include <stdexcept>
-#include <gneiss/engine/core/meta/resolve.hpp>
+#include <gneiss/meta/resolve.hpp>
 namespace e = gneiss;
 namespace ed = gneiss::editor;
 void check(bool good, const char* message) {
@@ -22,7 +22,6 @@ std::string text(const std::vector<std::byte>& bytes) {
   return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
 }
 int main() try {
-  check(e::initialize_meta().ok(), "initialize");
   e::files::service files;
   auto backend = e::files::create_backend_memory();
   check(files.mount({.prefix = "asset://", .readers = {backend}, .writer = backend}).ok(), "mount");
@@ -32,9 +31,7 @@ int main() try {
         files.dispatch_completions(64).failed() || initialized.failed())
       throw std::runtime_error("文件服务初始化失败");
   }
-  auto encoded = gneiss::asset_file::serialize_bytes(e::material_description{});
-  check(bool(encoded), "encode fixture");
-  const auto original = text(*encoded);
+  const std::string original = "{}";
   const std::string uri = "asset://materials/test.material.json";
   auto write = [&](const std::string& content) {
     bool done = false;
@@ -79,7 +76,7 @@ int main() try {
   {
     auto parameters = model.description().parameters;
     parameters.roughness = 0.6F;
-    auto source = e::meta::view(std::as_const(parameters));
+    auto source = e::meta::view(model.registry(), std::as_const(parameters));
     check(model.replace_object({p{1}}, source).ok(), "replace object");
     check(model.description().parameters.roughness == 0.6F && parameters.roughness == 0.6F,
           "copy does not consume source");
@@ -90,25 +87,27 @@ int main() try {
     check(model.replace_object({p{1}}, source).failed() &&
               model.description().parameters.roughness == 0.6F,
           "invalid replacement atomic");
-    auto wrong = e::meta::view(std::as_const(model.description()));
+    auto wrong = e::meta::view(model.registry(), std::as_const(model.description()));
     check(model.replace_object({p{1}}, wrong) == e::error::invalid_argument, "wrong type");
     check(model.replace_object({p{1}, p{3}}, source) == e::error::unsupported,
           "scalar replacement rejected");
     auto defaults = gneiss::serialization::json::decode<e::material_parameters>(
+        e::serialization::read_context{model.registry()},
         std::as_bytes(std::span{"{}", std::size_t{2}}));
     check(bool(defaults), "decode defaults");
-    auto default_view = e::meta::view(std::as_const(*defaults));
+    auto default_view = e::meta::view(model.registry(), std::as_const(*defaults));
     check(model.replace_object({p{1}}, default_view).ok() && !model.is_dirty(),
           "reset object defaults");
     check(model.undo().ok() && model.description().parameters.roughness == 0.6F, "reset undo");
     e::texture_sampling sampling;
     sampling.uv_set = 1;
-    auto sampling_view = e::meta::view(std::as_const(sampling));
+    auto sampling_view = e::meta::view(model.registry(), std::as_const(sampling));
     check(model.replace_object({p{1}, p{10}, std::size_t{2}}, sampling_view).ok() &&
               model.description().parameters.sampling[2].uv_set == 1,
           "replace array object");
     check(model.discard().ok(), "restore fixture");
-    auto metadata = e::meta::resolve(e::runtime_type_of<e::material_parameters>());
+    auto metadata =
+        e::meta::resolve(model.registry(), e::runtime_type_of<e::material_parameters>());
     check(bool(metadata), "material metadata");
     auto alpha_entries = metadata.template capability<gneiss::meta::cap::object>()
                              .properties()[6]
@@ -116,7 +115,8 @@ int main() try {
                              .capability<e::meta::cap::enumeration>()
                              .entries();
     check(alpha_entries.size() == 3 && alpha_entries[2].name == "blend", "owned enum metadata");
-    auto sampling_type = e::meta::resolve(e::runtime_type_of<e::texture_sampling>());
+    auto sampling_type =
+        e::meta::resolve(model.registry(), e::runtime_type_of<e::texture_sampling>());
     check(bool(sampling_type), "sampling metadata");
     auto min_filter = sampling_type.template capability<gneiss::meta::cap::object>()
                           .properties()[1]
@@ -161,11 +161,11 @@ int main() try {
         "nested array");
   check(model.set_value({p{1}, p{1}}, e::value{e::math::vector4{0.2F, 0.3F, 0.4F, 1}}).ok(),
         "color");
-  check(model
-            .set_value({p{2}, std::size_t{0}},
-                       e::value{std::string{"asset://textures/a.texture.json"}})
-            .ok(),
-        "texture URI");
+  const auto texture = e::guid::literal("a78cd8e2-864b-4004-8a40-e14db9da5407");
+  check(model.set_value({p{2}, std::size_t{0}}, e::value{texture}).ok(), "texture GUID");
+  check(model.set_value({p{2}, std::size_t{0}}, e::value{e::guid{}}).ok() &&
+            !model.description().textures[0].id() && model.undo().ok(),
+        "clear texture and undo");
   check(model.set_value({p{2}, std::size_t{0}}, e::value{std::string{"../outside"}}).failed(),
         "invalid URI");
   check(model.open("asset://other", original).failed(), "dirty switch rejected");
@@ -179,11 +179,11 @@ int main() try {
   check(!model.saving() && model.save_status().ok() && model.is_dirty(),
         "save does not clear newer edits");
   auto disk = read();
-  auto disk_material = gneiss::asset_file::deserialize<e::material_description>(
-      std::as_bytes(std::span{disk.data(), disk.size()}));
-  check(disk_material && disk_material->parameters.roughness == 0.4F &&
-            disk_material->texture_uris[0] == "asset://textures/a.texture.json",
-        "saved snapshot content");
+  ed::material_editor_model reopened;
+  check(reopened.open(uri, disk).ok() && reopened.description().parameters.roughness == 0.4F &&
+            reopened.description().textures[0].id() == texture &&
+            !reopened.description().textures[1].id() && !reopened.is_dirty(),
+        "reopen preserves GUID without loading the missing texture");
   check(model.undo().ok() && !model.is_dirty(), "undo to saved snapshot");
   check(model.redo().ok() && model.is_dirty(), "redo newer edit");
   write(original);

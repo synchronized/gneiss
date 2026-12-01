@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #pragma once
-#include <gneiss/engine/core/base/type_id.hpp>
+#include <gneiss/base/type_id.hpp>
 #include <gneiss/engine/function/asset/asset_loading.hpp>
-#include <gneiss/engine/resource/asset.hpp>
+#include <gneiss/engine/resource/asset_object.hpp>
 #include <memory>
 #include <optional>
 #include <tuple>
@@ -15,7 +15,7 @@ using asset_key =
 /** 一次查询取得的强引用与统计副本；不创建控制块，不承担资产身份。 */
 struct cached_asset {
   type_id type{runtime_type_of<void>()};
-  std::shared_ptr<const asset> resource;
+  std::shared_ptr<const asset_object> resource;
   asset_load_metrics metrics;
   std::size_t source_bytes{};
   bool ready{true};
@@ -32,7 +32,7 @@ struct asset_edge {
 };
 struct asset_entry {
   asset_key identity;
-  std::optional<std::weak_ptr<const asset>> cached;
+  std::optional<std::weak_ptr<const asset_object>> cached;
   asset_load_metrics metrics;
   std::size_t source_bytes{};
   std::vector<asset_edge> owned_dependencies;

@@ -4,8 +4,8 @@
 #ifndef GNEISS_RENDER_CAMERA_HPP_
 #define GNEISS_RENDER_CAMERA_HPP_
 
-#include <gneiss/engine/core/math/camera.hpp>
 #include <cstdint>
+#include <gneiss/math/camera.hpp>
 
 namespace gneiss {
 

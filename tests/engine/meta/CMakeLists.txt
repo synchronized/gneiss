@@ -48,7 +48,7 @@ set_target_properties(gneiss_serialization_test PROPERTIES FOLDER "Tests")
 add_test(NAME gneiss.serialization COMMAND gneiss_serialization_test)
 
 add_executable(gneiss_serialization_archive_test archive_test.cpp)
-target_link_libraries(gneiss_serialization_archive_test PRIVATE gneiss_serialization_json)
+target_link_libraries(gneiss_serialization_archive_test PRIVATE gneiss::serialization)
 target_compile_features(gneiss_serialization_archive_test PRIVATE cxx_std_20)
 gneiss_target_compile_warnings(gneiss_serialization_archive_test)
 gneiss_target_output_directories(gneiss_serialization_archive_test)
@@ -57,8 +57,8 @@ add_test(NAME gneiss.serialization-archive COMMAND gneiss_serialization_archive_
 
 add_executable(gneiss_reflection_json_test reflection_json_test.cpp nested_json_test.cpp)
 # JSON 分配失败注入需要私有适配器；不重复编译其实现，也不扩大生产导出。
-target_include_directories(gneiss_reflection_json_test PRIVATE "${PROJECT_SOURCE_DIR}/engine/src")
-target_link_libraries(gneiss_reflection_json_test PRIVATE gneiss_serialization_json gneiss_yyjson)
+target_include_directories(gneiss_reflection_json_test PRIVATE "${PROJECT_SOURCE_DIR}/engine/serialization/src/json")
+target_link_libraries(gneiss_reflection_json_test PRIVATE gneiss_resource gneiss_serialization_json gneiss_yyjson)
 target_compile_features(gneiss_reflection_json_test PRIVATE cxx_std_20)
 gneiss_target_compile_warnings(gneiss_reflection_json_test)
 gneiss_target_output_directories(gneiss_reflection_json_test)
@@ -81,13 +81,25 @@ gneiss_target_output_directories(gneiss_meta_container_test)
 set_target_properties(gneiss_meta_container_test PROPERTIES FOLDER "Tests")
 add_test(NAME gneiss.meta-container COMMAND gneiss_meta_container_test)
 
+add_library(gneiss_meta_capability_fixture capability_fixture.cpp)
+include(GenerateExportHeader)
+generate_export_header(gneiss_meta_capability_fixture EXPORT_MACRO_NAME GNEISS_CAPABILITY_FIXTURE_API)
+target_include_directories(gneiss_meta_capability_fixture PUBLIC "${CMAKE_CURRENT_BINARY_DIR}")
+target_link_libraries(gneiss_meta_capability_fixture PUBLIC gneiss_meta)
+target_compile_features(gneiss_meta_capability_fixture PUBLIC cxx_std_20)
+gneiss_target_compile_warnings(gneiss_meta_capability_fixture)
+gneiss_target_output_directories(gneiss_meta_capability_fixture)
+set_target_properties(gneiss_meta_capability_fixture PROPERTIES FOLDER "Tests"
+  CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN YES)
+
 add_executable(gneiss_meta_type_ops_test type_ops_test.cpp)
-target_link_libraries(gneiss_meta_type_ops_test PRIVATE gneiss_serialization_json)
+target_link_libraries(gneiss_meta_type_ops_test PRIVATE gneiss_serialization_json gneiss_meta_capability_fixture)
 target_compile_features(gneiss_meta_type_ops_test PRIVATE cxx_std_20)
 gneiss_target_compile_warnings(gneiss_meta_type_ops_test)
 gneiss_target_output_directories(gneiss_meta_type_ops_test)
 set_target_properties(gneiss_meta_type_ops_test PROPERTIES FOLDER "Tests")
 add_test(NAME gneiss.meta-type-ops COMMAND gneiss_meta_type_ops_test)
+set_tests_properties(gneiss.meta-type-ops PROPERTIES LABELS "cpu;integration")
 
 add_executable(gneiss_default_registry_test default_registry_test.cpp)
 target_link_libraries(gneiss_default_registry_test PRIVATE gneiss::engine)
@@ -111,7 +123,7 @@ endif()
 set_tests_properties(
   gneiss.property_access gneiss.reflection-boundary gneiss.type_registry gneiss.type_builder
   gneiss.serialization gneiss.serialization-archive gneiss.reflection-json
-  gneiss.meta-instance gneiss.meta-container gneiss.meta-type-ops
+  gneiss.meta-instance gneiss.meta-container
   PROPERTIES LABELS "cpu;unit")
 # 默认注册表覆盖内建资源注册与序列化装配；异常用例由子进程验证终止诊断。
 set_tests_properties(gneiss.meta-default-registry gneiss.meta-default-registry-failure

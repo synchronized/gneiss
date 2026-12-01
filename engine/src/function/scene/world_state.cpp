@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 #include "function/scene/world_state.hpp"
 #include <algorithm>
-#include <gneiss/engine/core/base/assert.hpp>
+#include <gneiss/base/assert.hpp>
 namespace gneiss {
 world_state::~world_state() noexcept {
   try {

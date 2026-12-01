@@ -199,7 +199,7 @@ game_object_description 使用通用反射编解码，不再注册专用 encode/
 `not_found`，无法捕获的自定义 codec 类型返回 `unsupported`，意外异常直接传播。
 失败保留原集合；成功也不会保留回调传入的可写引用别名。直接 `set` 接收整项引用，调用方负责其共享语义。
 
-解析/编码前由宿主完成 `initialize_meta`。文件解析只生成 CPU 描述，不创建 World 或 GPU 对象。
+解析或编码时可以在读写上下文中传入宿主的冻结表。场景与 Prefab 的多态组件及新增组件覆盖使用同一张表查询领域校验规则。使用默认上下文的宿主仍须先完成 `initialize_meta`。文件解析只生成 CPU 描述，不创建 World 或 GPU 对象。
 场景功能层解析资产依赖并安装运行时组件；Meta 不依赖 World。
 未发布格式直接迁移为数组，不再接受旧的 components 对象形式。
 

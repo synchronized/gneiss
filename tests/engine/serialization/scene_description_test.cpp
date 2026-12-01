@@ -2,14 +2,18 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "../../support/async_asset.hpp"
+#include <gneiss/meta/view.hpp>
+#include <gneiss/meta/cap/sequence.hpp>
+#include <gneiss/meta/cap/optional.hpp>
 #include "../../support/memory_file_fixture.hpp"
 #include "../../support/value_result.hpp"
-#include <gneiss/engine/core/meta/capabilities/object.hpp>
-#include <gneiss/engine/core/meta/registration.hpp>
-#include <gneiss/engine/core/serialization/json.hpp>
-#include <gneiss/engine/core/serialization/policy.hpp>
-#include <gneiss/engine/core/base/guid.hpp>
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/meta/cap/object.hpp>
+#include <gneiss/meta/value_ref.hpp>
+#include <gneiss/meta/registration.hpp>
+#include <gneiss/serialization/json.hpp>
+#include <gneiss/serialization/policy.hpp>
+#include <gneiss/base/guid.hpp>
+#include <gneiss/base/error.hpp>
 #include <gneiss/engine/function/asset/asset_manager.hpp>
 #include <gneiss/engine/function/meta_registration.hpp>
 #include <gneiss/engine/resource/asset_file.hpp>
@@ -50,6 +54,20 @@ bool format_node_contract() {
     return false;
   e::serialization::write_context ctx{registry};
   e::serialization::read_context read_ctx{registry};
+
+  // 输入视图属于另一张表时，在执行文件的领域校验前拒绝。
+  auto other = e::create_engine_registry();
+  if (!other)
+    return false;
+  format_probe sample{"foreign"};
+  auto foreign = m::view(*other, std::as_const(sample));
+  auto format = probe_format;
+  format.validate = [](const m::const_instance&) -> e::serialization::diagnostic {
+    return {.error = e::error::unsupported};
+  };
+  auto rejected = e::asset_file::serialize_instance(ctx, format, foreign);
+  if (rejected || rejected.error().error != e::error::invalid_argument)
+    return false;
 
   const auto encode = [&](const format_probe& object) {
     auto view = m::view(registry, std::as_const(object));
@@ -113,22 +131,28 @@ constexpr std::string_view prefab_scene =
 
 bool component_validation_contract() {
   namespace e = gneiss;
-  const auto rejects_domain = [](const e::component_description& input) {
+  const auto registry = e::create_engine_registry();
+  if (!registry)
+    return false;
+  const e::serialization::read_context reader{*registry};
+  const e::serialization::write_context writer{*registry};
+  const auto rejects_domain = [&](const e::component_description& input) {
     // 通用快照与 JSON 允许尚未采用的描述，领域边界负责拒绝。
-    auto snapshot = e::serialization::capture_value(input);
-    auto text = e::serialization::json::encode_bytes(input);
+    auto snapshot = e::serialization::capture_value(writer, input);
+    auto text = e::serialization::json::encode_bytes(writer, input);
     if (!snapshot || !text)
       return false;
-    auto decoded = e::serialization::json::decode<e::component_description>(*text);
-    auto restored = e::serialization::restore_value<e::component_description>(*snapshot);
-    if (!decoded || !restored || e::validate_component_description(*decoded).error.ok() ||
-        e::validate_component_description(*restored).error.ok())
+    auto decoded = e::serialization::json::decode<e::component_description>(reader, *text);
+    auto restored = e::serialization::restore_value<e::component_description>(reader, *snapshot);
+    if (!decoded || !restored ||
+        e::validate_component_description(*registry, *decoded).error.ok() ||
+        e::validate_component_description(*registry, *restored).error.ok())
       return false;
     e::prefab_component_override added{.source_node_uuid = e::guid::generate(),
-                                       .type_guid = input->guid(),
+                                       .type_guid = input->guid(*registry),
                                        .added = input,
                                        .component_uuid = input->uuid};
-    return e::validate_component_override(added).error == e::error::invalid_argument;
+    return e::validate_component_override(*registry, added).error == e::error::invalid_argument;
   };
   return rejects_domain(e::make_component_description(e::camera_description{{1, 10, 1}})) &&
          rejects_domain(e::make_component_description(e::mesh_component_description{"bad", ""}));
@@ -304,7 +328,8 @@ bool domain_validation_boundary_contract() {
       R"({"format":"gneiss.scene","version":5,"scene_uuid":null,"objects":[]})");
   if (invalid_save || invalid_load || invalid_save.error().path != "/scene_uuid" ||
       invalid_load.error().path != "/scene_uuid" ||
-      e::restore_scene_record(e::scene_record{e::scene_record_data{}}))
+      e::restore_scene_record(gneiss::meta::default_registry(),
+                              e::scene_record{e::scene_record_data{}}))
     return false;
   e::prefab_description prefab;
   prefab.uuid = e::guid::generate();
@@ -318,7 +343,8 @@ bool domain_validation_boundary_contract() {
   auto prefab_load = e::asset_file::deserialize<e::prefab_description>(prefab_text);
   if (prefab_save || prefab_load || prefab_save.error().path != "/root_uuid" ||
       prefab_load.error().path != "/root_uuid" ||
-      e::restore_prefab_record(e::prefab_record{e::prefab_record_data{prefab.uuid, {}, {}}}))
+      e::restore_prefab_record(gneiss::meta::default_registry(),
+                               e::prefab_record{e::prefab_record_data{prefab.uuid, {}, {}}}))
     return false;
   // 局部对象和 Prefab 引用也由领域递归校验；通用内容可以暂时不合法。
   scene.uuid = e::guid::generate();
@@ -533,7 +559,7 @@ int main() try {
       return 97;
     auto slot = meta::view(std::as_const(scene.objects[1]));
     auto reference =
-        slot.template capability<gneiss::meta::cap::object>()->member("prefab")->as_optional();
+        slot.template capability<gneiss::meta::cap::object>()->member("prefab")->try_borrow().as_optional();
     if (!reference || !reference->has_value())
       return 98;
     auto contents = reference->get();
@@ -542,7 +568,7 @@ int main() try {
             3 ||
         contents->template capability<gneiss::meta::cap::object>()
                 ->member("overrides")
-                ->as_sequence()
+                ->try_borrow().as_sequence()
                 ->size() != 1)
       return 98;
     auto copied = scene.objects[1];
@@ -712,7 +738,8 @@ int main() try {
   if (file_system.mount("asset://scenes/", std::make_shared<memory_file_system>(std::string(
                                                valid_scene))) != gneiss::error::success)
     return 6;
-  gneiss::asset_manager assets(gneiss::test_support::test_files(file_system));
+  gneiss::asset_manager assets(gneiss::test_support::test_files(file_system),
+                               gneiss::meta::default_registry());
   gneiss::asset_ref<const gneiss::scene_description> loaded;
   if (gneiss::test_support::load_scene_snapshot(assets, "asset://scenes/main.scene.json", loaded)
           .failed() ||

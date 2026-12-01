@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 #include "inspection/runtime_property_edits.hpp"
 #include "inspection/runtime_scene_mirror.hpp"
 
@@ -33,7 +33,8 @@ struct runtime_inspector_actions final {
 selected_runtime_node(const runtime_scene_mirror& mirror,
                       const runtime_scene_selection& selection) noexcept;
 void draw_runtime_hierarchy(const runtime_scene_mirror& mirror, runtime_scene_selection& selection);
-void draw_runtime_inspector(const runtime_scene_node& node,
+void draw_runtime_inspector(const gneiss::meta::registry_ref& registry,
+                            const runtime_scene_node& node,
                             const runtime_inspector_actions& actions);
 
 } // namespace gneiss::editor

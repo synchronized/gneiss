@@ -8,12 +8,13 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/guid.hpp>
-#include <gneiss/engine/core/base/rid.hpp>
-#include <gneiss/engine/core/meta/capabilities/object.hpp>
-#include <gneiss/engine/core/meta/registry.hpp>
-#include <gneiss/engine/core/tasks/scheduler.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/guid.hpp>
+#include <gneiss/base/rid.hpp>
+#include <gneiss/meta/cap/object.hpp>
+#include <gneiss/meta/value_ref.hpp>
+#include <gneiss/meta/registry.hpp>
+#include <gneiss/async/scheduler.hpp>
 #include <gneiss/engine/function/application/application.hpp>
 #include <gneiss/engine/function/asset/asset_manager.hpp>
 #include <gneiss/engine/function/meta_registration.hpp>
@@ -35,7 +36,7 @@ bool open_scene(gneiss::tasks::scheduler& scheduler, std::string_view root,
   gneiss::app::configuration config;
   config.asset_root = root;
   config.executor = &scheduler;
-  auto created = gneiss::app::application::create(config);
+  auto created = gneiss::app::application::create(config, world.registry());
   if (!created)
     return false;
   app = std::move(*created);
@@ -83,12 +84,13 @@ bool target_for(gneiss::world& world, std::span<const gneiss::scene_object_bindi
 }
 int main() try {
   gneiss::install_fatal_handler();
-  if (gneiss::initialize_meta().failed())
+  const auto registry = gneiss::create_engine_registry();
+  if (!registry)
     return 99;
-  auto types = gneiss::meta::registered_types();
-  if (!types)
+  auto types = gneiss::meta::registered_types(*registry);
+  if (types.empty())
     return 1;
-  for (const auto type : *types) {
+  for (const auto type : types) {
     std::printf("类型 %.*s\n", static_cast<int>(type.name().size()), type.name().data());
     auto properties = type.template capability<gneiss::meta::cap::object>().properties();
     for (const auto& field : properties)
@@ -98,7 +100,7 @@ int main() try {
   gneiss::tasks::scheduler scheduler(
       {.workers = 0, .mode = gneiss::tasks::execution_mode::cooperative});
   std::shared_ptr<gneiss::app::application> app;
-  auto world = gneiss::create_native();
+  auto world = gneiss::create_native(*registry);
   if (!world)
     return 2;
   gneiss::scene_instance scene{};
@@ -129,18 +131,18 @@ int main() try {
   auto components = gneiss::capture_components(**world, node->entity());
   if (!components)
     return 3;
-  auto camera = components->find(gneiss::camera_description::type_guid);
+  auto camera = components->find(*registry, gneiss::camera_description::type_guid);
   if (!camera)
     return 3;
-  auto changed =
-      gneiss::modify_component(*camera, [](gneiss::meta::instance root) -> gneiss::error {
+  auto changed = gneiss::modify_component(
+      *registry, *camera, [](gneiss::meta::instance root) -> gneiss::error {
         auto settings =
             root.template capability<gneiss::meta::cap::object>()->member(gneiss::property_id{1});
         if (!settings)
           return settings.error();
-        auto near = settings->template capability<gneiss::meta::cap::object>()->member(
+        auto near = settings->try_borrow().template capability<gneiss::meta::cap::object>()->member(
             gneiss::property_id{2});
-        return near ? near->assign(gneiss::value{0.25F}) : near.error();
+        return near ? near->set(gneiss::value{0.25F}) : near.error();
       });
   if (!changed)
     return 3;
@@ -158,7 +160,8 @@ int main() try {
     return 4;
   author->transform = local->local_transform();
   author->components = *components;
-  auto serialized = gneiss::asset_file::serialize(description);
+  auto serialized =
+      gneiss::asset_file::serialize(gneiss::serialization::write_context{*registry}, description);
   if (!serialized || !scene.is_valid())
     return 4;
   scene.unload();

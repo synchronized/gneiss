@@ -2,13 +2,15 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include <cmath>
-#include <gneiss/engine/core/math/aabb3.hpp>
-#include <gneiss/engine/core/math/camera.hpp>
-#include <gneiss/engine/core/math/transform.hpp>
+#include <gneiss/math/aabb3.hpp>
+#include <gneiss/math/camera.hpp>
+#include <gneiss/math/transform.hpp>
 #include <limits>
 #include <type_traits>
 
-static_assert(std::is_same_v<gneiss::math::vector3, gneiss::math::vector3>);
+static_assert(gneiss::type_identity<const gneiss::math::vector3&>::guid() ==
+              gneiss::guid::literal("90bcc813-a53c-4196-aa35-93f8946e82cb"));
+static_assert(gneiss::type_identity<gneiss::math::camera_settings>::name() == "camera_settings");
 static_assert(std::is_same_v<gneiss::math::quaternion, gneiss::math::quaternion>);
 
 int main() {

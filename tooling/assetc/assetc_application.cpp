@@ -2,9 +2,12 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "assetc_application.hpp"
+#include <gneiss/engine/function/meta_registration.hpp>
 #include <gneiss/tooling/build/asset_build.hpp>
 #include <gneiss/tooling/build/ktx2_probe.hpp>
+#include <gneiss/tooling/build/loose_build.hpp>
 #include <gneiss/tooling/build/runtime_texture_probe.hpp>
+#include <gneiss/tooling/import/asset_sidecar.hpp>
 #include <gneiss/tooling/import/asset_writer.hpp>
 #include <gneiss/tooling/import/gltf_importer.hpp>
 
@@ -20,6 +23,9 @@ namespace {
 
 void print_usage() {
   std::cerr << "用法：\n"
+               "  gneiss_assetc register <material.material.json|texture.png|texture.ktx2>\n"
+               "  gneiss_assetc scan <source-directory>\n"
+               "  gneiss_assetc build-loose <source-directory> --output <directory>\n"
                "  gneiss_assetc inspect <source.gltf|source.glb>\n"
                "  gneiss_assetc inspect <mesh.gneiss-mesh>\n"
                "  gneiss_assetc inspect <texture.ktx2>\n"
@@ -82,6 +88,37 @@ int inspect_ktx2(const std::filesystem::path& path) {
 } // namespace
 
 int gneiss::host::run(int argc, char** argv) { // NOLINT(bugprone-exception-escape)
+  if (argc == 5 && std::string_view{argv[1]} == "build-loose" &&
+      std::string_view{argv[3]} == "--output") {
+    const auto built = tooling::build_loose_assets(argv[2], argv[4]);
+    if (!built) {
+      std::cerr << built.error() << '\n';
+      return 1;
+    }
+    std::cout << "构建索引已发布：" << built->path() << '\n';
+    return 0;
+  }
+  if (argc == 3 && std::string_view{argv[1]} == "register") {
+    const auto result = tooling::register_asset_source(std::filesystem::path{argv[2]});
+    if (result) {
+      std::cout << result->string() << '\n';
+      return 0;
+    }
+    std::cerr << result.error() << '\n';
+    return 1;
+  }
+  if (argc == 3 && std::string_view{argv[1]} == "scan") {
+    const auto result = tooling::scan_asset_sources(std::filesystem::path{argv[2]});
+    if (result) {
+      for (const auto& [id, source] : *result) {
+        const auto utf8 = source.path.generic_u8string();
+        std::cout << id.string() << '\t' << std::string(utf8.begin(), utf8.end()) << '\n';
+      }
+      return 0;
+    }
+    std::cerr << result.error() << '\n';
+    return 1;
+  }
   const bool inspect = argc == 3 && std::string_view{argv[1]} == "inspect";
   const bool import =
       argc == 5 && std::string_view{argv[1]} == "import" && std::string_view{argv[3]} == "--output";
@@ -98,6 +135,11 @@ int gneiss::host::run(int argc, char** argv) { // NOLINT(bugprone-exception-esca
 
   const auto source = std::filesystem::path{argv[2]};
   if (cook) {
+    auto types = gneiss::create_engine_registry();
+    if (!types) {
+      std::cerr << "初始化资产类型失败\n";
+      return 1;
+    }
     const auto registry = gneiss::tooling::make_default_registry();
     const auto report =
         gneiss::tooling::build_assets({.source_root = source,
@@ -120,7 +162,7 @@ int gneiss::host::run(int argc, char** argv) { // NOLINT(bugprone-exception-esca
 #endif
                                        .profile = gneiss::tooling::build_profile::development,
                                        .progress = {}},
-                                      registry);
+                                      registry, *types);
     if (report.result != gneiss::tooling::build_result::success) {
       std::cerr << report.diagnostic << '\n';
       return 1;
@@ -155,7 +197,13 @@ int gneiss::host::run(int argc, char** argv) { // NOLINT(bugprone-exception-esca
   if (!report.diagnostic.empty())
     std::cerr << report.diagnostic << '\n';
   if (import) {
-    const auto written = gneiss::tooling::write_assets(report.data, std::filesystem::path{argv[4]});
+    auto types = gneiss::create_engine_registry();
+    if (!types) {
+      std::cerr << "初始化资产类型失败\n";
+      return 1;
+    }
+    const auto written =
+        gneiss::tooling::write_assets(*types, report.data, std::filesystem::path{argv[4]});
     if (!written.success) {
       std::cerr << written.diagnostic << '\n';
       return 1;

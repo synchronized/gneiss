@@ -4,7 +4,7 @@
 #ifndef GNEISS_APPS_COMMON_IPC_CORE_IPC_ROUTER_H_
 #define GNEISS_APPS_COMMON_IPC_CORE_IPC_ROUTER_H_
 
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 #include <gneiss/protocol/ipc_protocol_domains.hpp>
 
 #include <algorithm>
@@ -27,9 +27,10 @@ template <typename Message> struct ipc_route_result final {
 /** 将通用协议校验、域路由和强类型消息输出组合为单一入口。 */
 template <typename Message> class ipc_router final {
 public:
-  using decoder = gneiss::error (*)(const gneiss::ipc::envelope&, Message&);
+  using decoder = gneiss::error (*)(const meta::registry_ref& registry,
+                                    const gneiss::ipc::envelope&, Message&);
 
-  ipc_router() {
+  explicit ipc_router(meta::registry_ref registry) : registry_(std::move(registry)) {
     initialized_ = register_ipc_v2_domains(accept, this, dispatcher_) == gneiss::error::success;
   }
 
@@ -82,13 +83,14 @@ private:
       return gneiss::error::unsupported;
     }
     Message message;
-    const auto operation = match->decode(envelope, message);
+    const auto operation = match->decode(self.registry_, envelope, message);
     if (operation == gneiss::error::success) {
       self.pending_ = std::move(message);
     }
     return operation;
   }
 
+  meta::registry_ref registry_;
   gneiss::protocol::dispatcher dispatcher_;
   bool initialized_{};
   std::vector<binding> bindings_;
@@ -104,7 +106,7 @@ template <typename Context> class ipc_operation_router final {
 public:
   using handler = gneiss::error (*)(const gneiss::ipc::envelope&, Context&);
 
-  ipc_operation_router() {
+  explicit ipc_operation_router(meta::registry_ref registry) : registry_(std::move(registry)) {
     initialized_ = register_ipc_v2_domains(accept, this, dispatcher_) == gneiss::error::success;
   }
 
@@ -134,8 +136,8 @@ public:
       return error::invalid_argument;
     bindings_.push_back(
         {message.domain, message.operation,
-         [message, handle](const ipc::envelope& envelope, Context& context) -> error {
-           auto value = protocol::decode(message, envelope);
+         [this, message, handle](const ipc::envelope& envelope, Context& context) -> error {
+           auto value = protocol::decode(registry_, message, envelope);
            if (!value)
              return value.error().error;
            return handle(context, protocol::request_context{envelope.request_id},
@@ -179,6 +181,7 @@ private:
 
   static error accept(void*, const ipc::envelope&) { return error::unsupported; }
 
+  meta::registry_ref registry_;
   gneiss::protocol::dispatcher dispatcher_;
   bool initialized_{};
   std::vector<binding> bindings_;

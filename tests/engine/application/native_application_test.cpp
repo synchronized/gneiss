@@ -5,11 +5,12 @@
 #include "../../support/value_result.hpp"
 #include <array>
 #include <chrono>
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/tasks/scheduler.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/async/scheduler.hpp>
 #include <gneiss/engine/function/application/application.hpp>
 #include <gneiss/engine/function/asset/asset_manager.hpp>
 #include <gneiss/engine/function/asset/render_resource.hpp>
+#include <gneiss/engine/function/meta_registration.hpp>
 #include <gneiss/engine/function/scene/world.hpp>
 #include <gneiss/engine/resource/scene.hpp>
 
@@ -28,12 +29,12 @@ void check(bool condition, std::source_location where = std::source_location::cu
 }
 
 namespace {
-void test_loop_callback_exceptions() {
+void test_loop_callback_exceptions(const gneiss::meta::registry_ref& registry) {
   using namespace gneiss;
   for (bool startup : {true, false}) {
     bool acquired{};
     unsigned released{};
-    auto created = app::application::create({});
+    auto created = app::application::create({}, registry);
     check(bool(created));
     auto app = std::move(*created);
     app->on_start("acquire", [&] {
@@ -62,11 +63,11 @@ void test_loop_callback_exceptions() {
   }
 }
 
-void test_asset_request_boundaries() {
+void test_asset_request_boundaries(const gneiss::meta::registry_ref& registry) {
   using namespace gneiss;
   app::configuration config;
   std::shared_ptr<app::application> app;
-  check(gneiss::test_support::assign_value(app::application::create(config), app) ==
+  check(gneiss::test_support::assign_value(app::application::create(config, registry), app) ==
         gneiss::error::success);
   gneiss::asset_batch_request empty_assets;
   check(!empty_assets.progress() && empty_assets.cancel() == gneiss::error::invalid_state);
@@ -81,14 +82,14 @@ void test_asset_request_boundaries() {
   check(!app->accepts_requests());
 }
 
-void test_loading_request_lifetime() {
+void test_loading_request_lifetime(const gneiss::meta::registry_ref& registry) {
   using namespace gneiss;
   gneiss::tasks::scheduler tasks(
       {.workers = 1, .mode = gneiss::tasks::execution_mode::cooperative});
   app::configuration config;
   config.asset_root = ".";
   config.executor = &tasks;
-  auto created = app::application::create(config);
+  auto created = app::application::create(config, registry);
   check(bool(created));
   auto app = std::move(*created);
   check(app->step().ok());
@@ -117,7 +118,7 @@ void test_loading_request_lifetime() {
   // 每个 Application 的批次独立；关闭一个不会使另一个的请求失效。
   app::configuration other_config;
   other_config.executor = &tasks;
-  auto other_created = app::application::create(other_config);
+  auto other_created = app::application::create(other_config, registry);
   check(bool(other_created));
   check((*other_created)->step().ok());
   auto independent = (*other_created)->assets().load_batch({});
@@ -135,7 +136,8 @@ void test_loading_request_lifetime() {
   request.reset();
 }
 
-void asynchronous_shutdown(gneiss::tasks::execution_mode mode) {
+void asynchronous_shutdown(const gneiss::meta::registry_ref& registry,
+                           gneiss::tasks::execution_mode mode) {
   for (int stage = 0; stage < 3; ++stage) {
     gneiss::tasks::scheduler scheduler({.workers = 1U, .mode = mode});
     gneiss::app::configuration config;
@@ -143,7 +145,9 @@ void asynchronous_shutdown(gneiss::tasks::execution_mode mode) {
     config.executor = &scheduler;
     unsigned closed{};
     std::shared_ptr<gneiss::app::application> app;
-    check(gneiss::test_support::assign_value(gneiss::app::application::create(config), app).ok());
+    check(
+        gneiss::test_support::assign_value(gneiss::app::application::create(config, registry), app)
+            .ok());
     app->on_stop("closed", [&] { ++closed; });
     if (stage != 0)
       check(app->step().ok());
@@ -195,10 +199,10 @@ void asynchronous_shutdown(gneiss::tasks::execution_mode mode) {
   }
 }
 
-void test_startup_failure() {
+void test_startup_failure(const gneiss::meta::registry_ref& registry) {
   using namespace gneiss;
   unsigned initialized{}, closed{}, updates{};
-  auto created = app::application::create({});
+  auto created = app::application::create({}, registry);
   check(bool(created));
   auto app = std::move(*created);
   check(!app->async_files() && !app->window());
@@ -217,9 +221,13 @@ void test_startup_failure() {
 } // namespace
 
 int main() try {
+  const auto published = gneiss::create_engine_registry();
+  if (!published)
+    return 1;
+  const auto& registry = *published;
   using namespace gneiss;
   unsigned starts{}, frames{}, stops{};
-  auto created = app::application::create({});
+  auto created = app::application::create({}, registry);
   check(bool(created));
   auto app = std::move(*created);
   app->on_start("start", [&] { ++starts; });
@@ -228,7 +236,7 @@ int main() try {
   app::configuration invalid;
   invalid.enable_window = true;
   invalid.window.width = 0;
-  check(app::application::create(invalid).error() == error::invalid_argument);
+  check(app::application::create(invalid, registry).error() == error::invalid_argument);
   check(starts == 0 && !app->async_files());
   for (unsigned frame = 0; frame < 3; ++frame)
     check(app->step().ok());
@@ -242,12 +250,12 @@ int main() try {
   check(*app->step() == app::lifecycle::stopped);
   app.reset();
   check(stops == 1);
-  test_asset_request_boundaries();
-  test_loading_request_lifetime();
-  asynchronous_shutdown(tasks::execution_mode::thread_pool);
-  asynchronous_shutdown(tasks::execution_mode::cooperative);
-  test_startup_failure();
-  test_loop_callback_exceptions();
+  test_asset_request_boundaries(registry);
+  test_loading_request_lifetime(registry);
+  asynchronous_shutdown(registry, tasks::execution_mode::thread_pool);
+  asynchronous_shutdown(registry, tasks::execution_mode::cooperative);
+  test_startup_failure(registry);
+  test_loop_callback_exceptions(registry);
   return 0;
 } catch (...) {
   gneiss::fatal_current_exception();

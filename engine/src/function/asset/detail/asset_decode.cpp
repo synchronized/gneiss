@@ -36,8 +36,9 @@ bool invalid_prepared_mesh(const mesh_data& mesh) {
 }
 } // namespace
 
-result<decoded_asset, asset_diagnostic> decode_mesh_asset(std::string_view uri,
-                                                          const std::vector<std::byte>& bytes) {
+result<decoded_asset, asset_diagnostic>
+decode_mesh_asset(const serialization::read_context& context, std::string_view uri,
+                  const std::vector<std::byte>& bytes) {
   asset_diagnostic diagnostic;
   const auto failure = [&](error code) {
     diagnostic.error = code;
@@ -45,7 +46,7 @@ result<decoded_asset, asset_diagnostic> decode_mesh_asset(std::string_view uri,
       diagnostic.path = uri;
     return std::move(diagnostic);
   };
-  auto parsed = is_mesh_binary(bytes) ? parse_binary_mesh(bytes) : parse_mesh(bytes);
+  auto parsed = is_mesh_binary(bytes) ? parse_binary_mesh(bytes) : parse_mesh(context, bytes);
   if (!parsed) {
     diagnostic = std::move(parsed).error();
     return failure(diagnostic.error);

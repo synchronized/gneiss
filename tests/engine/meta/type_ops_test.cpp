@@ -1,25 +1,61 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
-#include <gneiss/engine/core/meta/resolve.hpp>
-#include <gneiss/engine/core/meta/type.hpp>
+#include <gneiss/meta/instance.hpp>
 
-// 在其他 Meta 头之前检查汇总入口，防止依赖间接 include 才能取得完整能力类型。
-static_assert(sizeof(gneiss::meta::cap::object) + sizeof(gneiss::meta::cap::enumeration) +
-                  sizeof(gneiss::meta::cap::representation) + sizeof(gneiss::meta::cap::sequence) +
-                  sizeof(gneiss::meta::cap::associative) + sizeof(gneiss::meta::cap::optional) +
-                  sizeof(gneiss::meta::cap::reference) + sizeof(gneiss::meta::cap::variant) >
-              0);
+// 只传递类型和借用句柄时，原生模型表和具体视图应保持不完整。
+namespace header_boundary {
+template <class T> concept complete = requires { sizeof(T); };
+static_assert(!complete<gneiss::meta::type_ops>);
+static_assert(!complete<gneiss::meta::cap::basic_sequence_view<gneiss::meta::access_mode::read_only>>);
+}
+
+#include <gneiss/meta/view.hpp>
+
+// 原生装配能生成 vector 模型，类型访问外观仍只需前置声明。
+static_assert(gneiss::meta::cap::sequence_traits<std::vector<int>>::enabled);
+static_assert(!header_boundary::complete<gneiss::meta::cap::sequence_facade>);
+
+#include <gneiss/meta/cap/representation.hpp>
+#include <gneiss/meta/cap/sequence.hpp>
+#include <gneiss/meta/cap/sequence/model.hpp>
+#include <gneiss/meta/cap/enumeration.hpp>
+#include <gneiss/meta/cap/object.hpp>
+#include <gneiss/meta/cap/variant.hpp>
+#include <gneiss/meta/cap/variant/model.hpp>
+#include <gneiss/meta/cap/reference.hpp>
+#include <gneiss/meta/cap/optional.hpp>
+#include <gneiss/meta/cap/associative.hpp>
+#include <gneiss/meta/cap/associative/model.hpp>
 
 #include "../../support/throws.hpp"
+#include "capability_fixture.hpp"
 #include <cstdio>
-#include <gneiss/engine/core/meta/instance.hpp>
-#include <gneiss/engine/core/meta/registration.hpp>
-#include <gneiss/engine/core/serialization/json.hpp>
-#include <gneiss/engine/core/serialization/policy.hpp>
+#include <gneiss/meta/registration.hpp>
+#include <gneiss/meta/resolve.hpp>
+#include <gneiss/meta/value_ref.hpp>
+#include <gneiss/serialization/json.hpp>
+#include <gneiss/serialization/policy.hpp>
+#include <gneiss/serialization/reference_snapshot.hpp>
 #include <stdexcept>
 
 namespace e = gneiss;
 namespace m = e::meta;
+template <m::cap::contract C> auto query(m::type type) { return type.capability<C>(); }
+template <class C>
+concept builtin_contract =
+    m::cap::contract<C> && !m::cap::extension_contract<C> &&
+    std::derived_from<typename C::facade_type, m::cap::type_capability_base<C>> &&
+    std::same_as<decltype(query<C>({})), typename C::facade_type>;
+static_assert(builtin_contract<m::cap::associative>);
+static_assert(builtin_contract<m::cap::optional>);
+static_assert(builtin_contract<m::cap::reference>);
+static_assert(builtin_contract<m::cap::variant>);
+static_assert(builtin_contract<m::cap::object>);
+static_assert(builtin_contract<m::cap::enumeration>);
+static_assert(builtin_contract<m::cap::sequence>);
+static_assert(builtin_contract<m::cap::representation>);
+static_assert(std::same_as<decltype(query<e::serialization::cap::reference_snapshot>({})),
+                           e::serialization::cap::reference_snapshot_facade>);
 #define CHECK(expression)                                                                          \
   do {                                                                                             \
     if (!(expression)) {                                                                           \
@@ -28,6 +64,32 @@ namespace m = e::meta;
     }                                                                                              \
   } while (false)
 
+struct projected_sequence {
+  std::array<int, 2> values{4, 7};
+};
+namespace gneiss::meta {
+template <> struct cap::sequence_traits<projected_sequence> {
+  using value_type = projected_sequence;
+  using element = int;
+  static constexpr bool enabled = true;
+  static std::size_t size(const projected_sequence& s) { return s.values.size(); }
+  static const int* at(const projected_sequence& s, std::size_t i) { return &s.values[i]; }
+};
+struct projected_tail : cap::sequence_traits<projected_sequence> {
+  using value_type = projected_sequence;
+  static std::size_t size(const value_type&) { return 1; }
+  static const int* at(const value_type& s, std::size_t) { return &s.values.back(); }
+  static error set(value_type& s, std::size_t, int value) {
+    if (value < 0)
+      return error::invalid_argument;
+    s.values.back() = value;
+    return error::success;
+  }
+};
+template <> struct cap::static_capability_traits<projected_sequence> {
+  using type = cap::capability_list<cap::capability_binding<cap::sequence, projected_tail>>;
+};
+}
 struct numbers {
   std::vector<float> values{1, 2};
   bool fail_resize = false;
@@ -72,7 +134,8 @@ template <> struct value_traits<mapped_value> {
   }
 };
 
-template <> struct sequence_traits<numbers> {
+template <> struct cap::sequence_traits<numbers> {
+  using value_type = numbers;
   static constexpr bool enabled = true;
   using element = float;
   static std::size_t size(const numbers& v) { return v.values.size(); }
@@ -86,13 +149,15 @@ template <> struct sequence_traits<numbers> {
     v.values.resize(n);
   }
 };
-template <> struct sequence_traits<readonly_numbers> {
+template <> struct cap::sequence_traits<readonly_numbers> {
+  using value_type = readonly_numbers;
   static constexpr bool enabled = true;
   using element = float;
   static std::size_t size(const readonly_numbers& v) { return v.values.size(); }
   static const float* at(const readonly_numbers& v, std::size_t i) { return &v.values[i]; }
 };
-template <bool Mutable> struct associative_traits<dictionary<Mutable>> {
+template <bool Mutable> struct cap::associative_traits<dictionary<Mutable>> {
+  using value_type = dictionary<Mutable>;
   static constexpr bool enabled = true;
   using element = float;
   static std::size_t size(const dictionary<Mutable>& v) { return v.values.size(); }
@@ -130,7 +195,8 @@ struct represented_value {
   std::int64_t number;
 };
 namespace gneiss::meta {
-template <> struct representation_traits<represented_value> {
+struct represented_traits {
+  using value_type = represented_value;
   static constexpr bool enabled = true;
   using representation_type = std::int64_t;
   static result<representation_type> encode(const represented_value& source) {
@@ -139,6 +205,10 @@ template <> struct representation_traits<represented_value> {
   static result<represented_value> decode(const representation_type& source) {
     return represented_value{source};
   }
+};
+template <> struct cap::static_capability_traits<represented_value> {
+  using type =
+      cap::capability_list<cap::capability_binding<cap::representation, represented_traits>>;
 };
 }
 
@@ -166,13 +236,13 @@ using throwing_choice = std::variant<int, throwing_value>;
 using choice = std::variant<std::int32_t, std::string>;
 using reordered_choice = std::variant<std::string, std::int32_t>;
 namespace gneiss::meta {
-template <> struct variant_case_traits<throwing_choice> {
+template <> struct cap::variant_case_traits<throwing_choice> {
   static constexpr std::array<std::string_view, 2> names{"number", "throwing"};
 };
-template <> struct variant_case_traits<choice> {
+template <> struct cap::variant_case_traits<choice> {
   static constexpr std::array<std::string_view, 2> names{"number", "text"};
 };
-template <> struct variant_case_traits<reordered_choice> {
+template <> struct cap::variant_case_traits<reordered_choice> {
   static constexpr std::array<std::string_view, 2> names{"text", "number"};
 };
 }
@@ -184,7 +254,332 @@ struct variant_document {
   std::optional<choice> selected;
 };
 
+namespace {
+using capability_test::capability_subject;
+using capability_test::probe_contract;
+struct capability_property_owner {
+  capability_subject subject{7};
+  capability_subject get() const { return subject; }
+  e::error set(const capability_subject& candidate) {
+    if (candidate.value < 0)
+      return e::error::invalid_argument;
+    subject = candidate;
+    return e::error::success;
+  }
+};
+}
+
+template <class Instance, class C>
+concept can_query_instance_capability =
+    requires(const Instance& target) { target.template capability<C>(); };
+static_assert(!can_query_instance_capability<m::instance, probe_contract<4>>);
+
+template <class V>
+concept can_set_probe = requires(const V& view) { view.set(1); };
+using writable_probe = probe_contract<1>::view_type<m::access_mode::read_write>;
+using readonly_probe_type = probe_contract<1>::view_type<m::access_mode::read_only>;
+static_assert(can_set_probe<writable_probe> && !can_set_probe<readonly_probe_type>);
+static_assert(
+    std::same_as<decltype(std::declval<writable_probe>().as_const()), readonly_probe_type>);
+static_assert(!std::constructible_from<writable_probe, readonly_probe_type>);
+static_assert(std::same_as<m::access_pointer_t<const int, m::access_mode::read_write>, const int*>);
+
+static int cross_module_capabilities() {
+  capability_test::subject_sequence values(2);
+  auto local = m::view(m::registry_ref{}, values);
+  auto remote = capability_test::sequence_type_from_module();
+  const auto resolved = m::resolve<capability_test::subject_sequence>({});
+  CHECK(!remote.registered() && remote == resolved);
+  CHECK(resolved.capability<probe_contract<1>>() && local.type().capability<probe_contract<2>>());
+  auto empty = remote.capability<probe_contract<1>>().bind(local);
+  auto multiple = remote.capability<probe_contract<2>>().bind(local);
+  CHECK(empty && multiple);
+  auto readonly = multiple->as_const();
+  const auto empty_before = empty->get();
+  const auto multiple_before = readonly.get();
+  CHECK(empty_before && *empty_before == 0 && multiple_before && *multiple_before == 1);
+  CHECK(multiple->set(0) == e::error::unsupported);
+  auto sequence = query<m::cap::sequence>(remote).bind(local);
+  CHECK(sequence && sequence->size() == 2 && sequence->resize(0).ok());
+  const auto empty_after = empty->get();
+  const auto multiple_after = readonly.get();
+  CHECK(empty_after && *empty_after == 1 && multiple_after && *multiple_after == 0);
+  return 0;
+}
+
+static int configured_binding_lifetime() {
+  using contract = probe_contract<5, std::shared_ptr<const int>>;
+  capability_subject object{19};
+  std::weak_ptr<const int> config_lifetime;
+  std::weak_ptr<m::type_registry_state> registry_lifetime;
+  std::optional<contract::view_type<m::access_mode::read_only>> readonly;
+  {
+    auto registry = m::create_registry();
+    registry_lifetime = registry;
+    auto settings = std::make_shared<const int>(31);
+    config_lifetime = settings;
+    CHECK((m::registration::type<capability_subject>(registry)
+               .name("capability_subject")
+               .guid(capability_subject::type_guid)
+               .capability<contract, capability_test::probe_model<5>>(settings)
+               .commit())
+              .ok());
+    CHECK(m::freeze(registry).ok());
+    CHECK((m::registration::type<capability_subject>(registry)
+               .name("capability_subject")
+               .guid(capability_subject::type_guid)
+               .capability<contract, capability_test::probe_model<5>>(settings)
+               .commit()) == e::error::invalid_state);
+    settings.reset();
+    auto facade = m::resolve<capability_subject>(registry).capability<contract>();
+    auto view = facade.bind(m::view(registry, object));
+    CHECK(view);
+    auto copy = facade;
+    auto retained = std::move(copy);
+    registry.reset();
+    CHECK(retained && *retained.binding->data == 31);
+    auto view_copy = *view;
+    auto retained_view = std::move(view_copy);
+    readonly.emplace(retained_view.as_const());
+  }
+  CHECK(!config_lifetime.expired() && !registry_lifetime.expired());
+  auto value = readonly->get();
+  CHECK(value && *value == 19 && *readonly->configuration() == 31);
+  readonly.reset();
+  CHECK(config_lifetime.expired() && registry_lifetime.expired());
+  return 0;
+}
+
+template <class T>
+concept can_view_in_registry =
+    requires(m::registry_ref r, T&& value) { m::view(r, std::forward<T>(value)); };
+static_assert(!can_view_in_registry<int> && !can_view_in_registry<const int>);
+static_assert(!can_view_in_registry<volatile int&> && can_view_in_registry<const int&>);
+static_assert(can_view_in_registry<m::instance> && can_view_in_registry<const m::const_instance&>);
+static_assert(std::same_as<decltype(m::view(std::declval<m::registry_ref>(),
+                                            std::declval<const m::instance&>())),
+                           e::result<m::instance>>);
+
+static int registry_reassociation(const m::registry_ref& configured,
+                                  const m::registry_ref& separate) {
+  capability_subject object;
+  const auto original = m::view(configured, object);
+  auto rebound = m::view(separate, original);
+  CHECK(rebound && rebound->data() == original.data() && rebound->registry() == separate);
+  auto new_probe = rebound->capability<probe_contract<3>>();
+  CHECK(new_probe && new_probe->configuration() == 29 && new_probe->set(23).ok() &&
+        object.value == 23);
+  CHECK(original.registry() == configured &&
+        original.capability<probe_contract<3>>()->configuration() == 17);
+  auto encoded = e::serialization::json::encode_instance(rebound->as_const());
+  CHECK(encoded);
+  auto copy = e::serialization::json::decode<capability_subject>(
+      e::serialization::read_context{separate}, *encoded);
+  CHECK(copy && copy->value == object.value);
+  auto readonly = m::view({}, rebound->as_const());
+  static_assert(std::same_as<decltype(readonly), e::result<m::const_instance>>);
+  CHECK(readonly && readonly->try_cast<capability_subject>() == &object && !readonly->registry());
+  CHECK(!readonly->type().registered() && !readonly->type().capability<probe_contract<3>>());
+  CHECK(m::resolve(configured, readonly->type()) == m::resolve<capability_subject>(configured));
+  CHECK(m::view(separate, m::instance{}).error() == e::error::invalid_state);
+  CHECK(!m::resolve(configured, m::type{}));
+
+  auto sequence_type =
+      m::resolve(separate, m::resolve<std::vector<capability_subject>>(configured));
+  CHECK(!sequence_type.registered() && sequence_type.registry() == separate);
+  auto element_type = sequence_type.capability<m::cap::sequence>().element_type();
+  CHECK(element_type == m::resolve<capability_subject>(separate));
+  CHECK(element_type.capability<probe_contract<3>>().binding->data == 29);
+  auto variant_type =
+      m::resolve(separate, m::resolve<std::variant<int, capability_subject>>(configured));
+  auto branch = variant_type.capability<m::cap::variant>().alternative(1);
+  CHECK(branch && *branch == element_type);
+  return 0;
+}
+
 int main() {
+  static_assert(!std::is_copy_constructible_v<m::registry_builder>);
+  static_assert(std::is_nothrow_move_constructible_v<m::registry_builder>);
+  m::registry_builder initial;
+  auto extension = m::registration::extend_type<capability_subject>(initial);
+  extension.capability<probe_contract<3>>(7);
+  CHECK(extension.commit() == e::error::not_found);
+  m::registry_builder builder = std::move(initial);
+  CHECK(!initial && initial.freeze().error() == e::error::invalid_state);
+  CHECK(!builder.contains<capability_subject>());
+  CHECK((m::registration::type<capability_property_owner>(builder)
+             .name("capability_property_owner")
+             .property<&capability_property_owner::get, &capability_property_owner::set>(
+                 e::property_id{1}, "subject")
+             .commit()
+             .ok()));
+  CHECK(builder.freeze().error() == e::error::not_found && builder.valid());
+  CHECK(m::registration::type<capability_subject>(builder)
+            .name("capability_subject")
+            .guid(capability_subject::type_guid)
+            .property<&capability_subject::value>(e::property_id{1}, "value")
+            .commit()
+            .ok());
+  CHECK(builder.contains<capability_subject>() && builder.contains(capability_subject::type_guid));
+  CHECK(extension.commit().ok() && extension.commit() == e::error::invalid_state);
+  auto conflicting = m::registration::extend_type<capability_subject>(builder);
+  CHECK(conflicting.capability<probe_contract<5>>(9).capability<probe_contract<3>>(8).commit() ==
+        e::error::invalid_argument);
+  CHECK(conflicting.commit() == e::error::invalid_argument);
+  CHECK(m::registration::extend_type<capability_subject>(builder)
+            .capability<probe_contract<1>>()
+            .commit() == e::error::invalid_argument);
+  CHECK(m::registration::extend_type<capability_subject>(builder)
+            .capability<probe_contract<6>>(probe_contract<6>::ops_type{}, 10)
+            .commit() == e::error::invalid_argument);
+  CHECK(m::registration::extend_type<capability_subject>(builder)
+            .capability<probe_contract<6>>(capability_test::probe_model<6>::ops, 10)
+            .commit()
+            .ok());
+  auto pending = m::registration::type<int>(builder);
+  auto published = builder.freeze();
+  CHECK(published && !builder && builder.freeze().error() == e::error::invalid_state);
+  CHECK(pending.commit() == e::error::invalid_state);
+  auto orphan = [] {
+    m::registry_builder owner;
+    return m::registration::type<int>(owner);
+  }();
+  CHECK(orphan.commit() == e::error::invalid_state);
+  m::registry_builder replaced;
+  auto detached = m::registration::type<int>(replaced);
+  replaced = m::registry_builder{};
+  CHECK(detached.commit() == e::error::invalid_state && replaced.freeze());
+  const auto& plugins = *published;
+  const auto fields =
+      m::resolve<capability_subject>(plugins).capability<m::cap::object>().properties();
+  CHECK(fields.size() == 1 && (*fields.begin()).name() == "value");
+  auto json = e::serialization::json::encode(e::serialization::write_context{plugins},
+                                             capability_subject{42});
+  CHECK(json && json->find("value") != std::string::npos);
+  auto copy = e::serialization::json::decode<capability_subject>(
+      e::serialization::read_context{plugins}, *json);
+  CHECK(copy && copy->value == 42);
+  auto plugin_type = m::resolve<capability_subject>(plugins);
+  CHECK(plugin_type.capability<probe_contract<3>>().binding->data == 7);
+  CHECK(plugin_type.capability<probe_contract<6>>().binding->data == 10);
+  CHECK(!plugin_type.capability<probe_contract<5>>());
+  CHECK(m::registration::extend_type<capability_subject>(builder)
+            .capability<probe_contract<5>>()
+            .commit() == e::error::invalid_state);
+  CHECK(configured_binding_lifetime() == 0);
+  auto native = m::resolve<capability_subject>({});
+  CHECK(native.capability<probe_contract<1>>().binding->data == 1);
+  CHECK(native.capability<probe_contract<2>>().binding->data == 2);
+  CHECK(!native.capability<probe_contract<3>>().binding);
+  CHECK(native.capability<probe_contract<4>>().binding->data == 4);
+  CHECK(cross_module_capabilities() == 0);
+  std::vector<int> plain{2, 3};
+  const auto native_vector = m::view(m::registry_ref{}, plain);
+  auto plain_view = query<m::cap::sequence>(native_vector.type()).bind(native_vector);
+  CHECK(plain_view && plain_view->size() == 2 && !native_vector.type().registered());
+  CHECK(!m::detail::ops_of<std::vector<int>>().query_static_capability);
+  projected_sequence projected;
+  auto tail = m::view(std::as_const(projected)).as_sequence();
+  CHECK(tail && tail->size() == 1 && *tail->at(0)->try_cast<int>() == 7);
+  CHECK(!m::detail::ops_of<projected_sequence>().query_static_capability);
+  auto element = m::view(projected).as_sequence()->element(0);
+  CHECK(element && !element->borrowable() && element->const_borrowable());
+  CHECK(element->set(-1) == e::error::invalid_argument && projected.values.back() == 7);
+  CHECK(element->set(11).ok() && projected.values.back() == 11);
+
+  auto configured = m::create_registry();
+  constexpr auto subject_guid = capability_subject::type_guid;
+  CHECK((m::registration::type<capability_subject>(configured)
+             .name("capability_subject")
+             .guid(subject_guid)
+             .capability<probe_contract<3>>(17)
+             .property<&capability_subject::value>(e::property_id{1}, "local_value")
+             .commit())
+            .ok());
+  CHECK((m::registration::type<capability_property_owner>(configured)
+             .name("capability_property_owner")
+             .guid(e::guid::from_bytes({130, 2}))
+             .property<&capability_property_owner::get, &capability_property_owner::set>(
+                 e::property_id{1}, "subject")
+             .commit())
+            .ok());
+  CHECK(m::freeze(configured).ok());
+  const auto registered = m::resolve(configured, subject_guid);
+  CHECK(registered.capability<probe_contract<1>>().binding->data == 1);
+  CHECK(registered.capability<probe_contract<3>>().binding->data == 17);
+  capability_subject object;
+  auto bound = m::view(configured, object).capability<probe_contract<3>>();
+  CHECK(bound && bound->configuration() == 17);
+  CHECK(bound->set(12).ok() && object.value == 12);
+  auto readonly_probe =
+      registered.capability<probe_contract<3>>().bind(m::view(configured, std::as_const(object)));
+  CHECK(readonly_probe && readonly_probe->configuration() == 17);
+  auto read_direct = readonly_probe->get();
+  CHECK(read_direct && *read_direct == 12);
+
+  capability_property_owner proxy_owner;
+  auto proxy_owner_view = m::view(configured, proxy_owner).capability<m::cap::object>();
+  CHECK(proxy_owner_view);
+  auto property = proxy_owner_view->member("subject");
+  CHECK(property);
+  CHECK(!property->try_borrow().type());
+  auto candidate = property->get();
+  CHECK(candidate && candidate->owns_value());
+  auto proxy = candidate->try_borrow().capability<probe_contract<3>>();
+  CHECK(proxy);
+  auto read_proxy = proxy->get();
+  CHECK(read_proxy && *read_proxy == 7);
+  CHECK(proxy->set(14).ok() && proxy_owner.subject.value == 7);
+  CHECK(property->set(candidate->try_borrow_const()).ok() && proxy_owner.subject.value == 14);
+  CHECK(proxy->set(-1).ok());
+  CHECK(property->set(candidate->try_borrow_const()) == e::error::invalid_argument &&
+        proxy_owner.subject.value == 14);
+  auto empty_source = registered.capability<probe_contract<3>>().bind(m::const_instance{});
+  CHECK(!empty_source && empty_source.error() == e::error::invalid_state);
+  int wrong_object = 0;
+  auto mismatch =
+      registered.capability<probe_contract<3>>().bind(m::view(configured, wrong_object));
+  CHECK(!mismatch && mismatch.error() == e::error::invalid_argument);
+  CHECK(m::resolve(configured, registered.id()).capability<probe_contract<3>>().binding->data ==
+        17);
+
+  auto separate = m::create_registry();
+  CHECK(m::registration::type<capability_subject>(separate)
+            .name("capability_subject")
+            .guid(subject_guid)
+            .capability<probe_contract<3>>(29)
+            .property<&capability_subject::value>(e::property_id{1}, "remote_value")
+            .commit()
+            .ok());
+  CHECK(m::freeze(separate).ok());
+  CHECK(m::resolve<capability_subject>(separate).capability<probe_contract<3>>().binding->data ==
+        29);
+  CHECK(registered.capability<probe_contract<3>>().binding->data == 17);
+  auto cross_registry = registered.capability<probe_contract<3>>().bind(m::view(separate, object));
+  CHECK(!cross_registry && cross_registry.error() == e::error::invalid_argument);
+
+  CHECK(registry_reassociation(configured, separate) == 0);
+
+  auto duplicate = m::create_registry();
+  CHECK(m::registration::type<capability_subject>(duplicate)
+            .name("capability_subject")
+            .guid(subject_guid)
+            .capability<probe_contract<3>>(17)
+            .capability<probe_contract<3>>(29)
+            .commit() == e::error::invalid_argument);
+  CHECK(m::freeze(duplicate).ok());
+  CHECK(!m::resolve(duplicate, subject_guid));
+
+  auto rejected = m::create_registry();
+  CHECK(m::registration::type<capability_subject>(rejected)
+            .name("capability_subject")
+            .guid(subject_guid)
+            .capability<probe_contract<3>>(42)
+            .capability<probe_contract<1>>(0)
+            .commit() == e::error::invalid_argument);
+  CHECK(m::freeze(rejected).ok());
+  CHECK(!m::resolve(rejected, subject_guid));
+
   auto registry = m::create_registry();
   CHECK(registry);
   CHECK(m::registration::type<document>(registry)
@@ -215,9 +610,9 @@ int main() {
   auto owner_view = m::view(registry, owner);
   auto item = owner_view.template capability<gneiss::meta::cap::object>()->member("item");
   CHECK(item);
-  CHECK(item->assign(e::value{std::int64_t{-1}}) == e::error::invalid_argument);
+  CHECK(item->set(e::value{std::int64_t{-1}}) == e::error::invalid_argument);
   CHECK(owner.stored.number == 7);
-  CHECK(item->assign(e::value{std::int64_t{12}}).ok());
+  CHECK(item->set(e::value{std::int64_t{12}}).ok());
   CHECK(owner.stored.number == 12);
 
   // 整体转换不改变结构类别，也不改变默认 JSON 的对象格式。
@@ -243,6 +638,10 @@ int main() {
   CHECK(native_registry && m::freeze(native_registry).ok());
   e::serialization::write_context adapted_write{native_registry};
   e::serialization::read_context adapted_read{native_registry};
+  auto represented = m::resolve<represented_value>(native_registry);
+  CHECK(query<m::cap::representation>(represented));
+  CHECK(!query<e::serialization::cap::reference_snapshot>(represented));
+  CHECK(!m::detail::ops_of<represented_value>().query_static_capability);
   auto adapted_bytes = e::serialization::json::encode_bytes(adapted_write, represented_value{9});
   CHECK(adapted_bytes);
   CHECK(std::string(reinterpret_cast<const char*>(adapted_bytes->data()), adapted_bytes->size()) ==
@@ -253,8 +652,10 @@ int main() {
 
   document source;
   auto view = m::view(registry, source);
-  auto sequence =
-      view.template capability<gneiss::meta::cap::object>()->member("sequence")->as_sequence();
+  auto sequence = view.template capability<gneiss::meta::cap::object>()
+                      ->member("sequence")
+                      ->try_borrow()
+                      .as_sequence();
   CHECK(sequence && sequence->resize(3).ok());
   CHECK(sequence->at(2)->assign(e::value{9.0F}).ok());
   CHECK(sequence->at(3).error() == e::error::not_found);
@@ -270,8 +671,10 @@ int main() {
   auto bounded_view = m::view(registry, bounded);
   CHECK(bounded_view.as_sequence()->resize(bounded.max_size() + 1) == e::error::invalid_argument);
   CHECK(bounded.size() == 1);
-  auto mapping =
-      view.template capability<gneiss::meta::cap::object>()->member("mapping")->as_associative();
+  auto mapping = view.template capability<gneiss::meta::cap::object>()
+                     ->member("mapping")
+                     ->try_borrow()
+                     .as_associative();
   CHECK(mapping && *mapping->keys() == std::vector<std::string>({"a", "z"}));
   CHECK(mapping->find("missing").error() == e::error::not_found);
   auto encoded = gneiss::serialization::json::encode_bytes(

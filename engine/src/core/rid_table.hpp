@@ -3,8 +3,8 @@
 
 #pragma once
 
-#include <gneiss/engine/core/base/result.hpp>
-#include <gneiss/engine/core/base/rid.hpp>
+#include <gneiss/base/result.hpp>
+#include <gneiss/base/rid.hpp>
 
 #include <cstddef>
 #include <cstdint>

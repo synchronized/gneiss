@@ -4,16 +4,16 @@
 #ifndef GNEISS_APPS_RUNTIME_RUNTIME_SCENE_INSPECTION_H_
 #define GNEISS_APPS_RUNTIME_RUNTIME_SCENE_INSPECTION_H_
 
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/guid.hpp>
-#include <gneiss/engine/core/base/rid.hpp>
-#include <gneiss/engine/core/math/camera.hpp>
-#include <gneiss/engine/core/math/transform.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/guid.hpp>
+#include <gneiss/base/rid.hpp>
 #include <gneiss/engine/function/scene/scene_instance.hpp>
 #include <gneiss/engine/resource/scene/component_description.hpp>
+#include <gneiss/math/camera.hpp>
+#include <gneiss/math/transform.hpp>
 #include <gneiss/protocol/ipc_inspection_protocol.hpp>
 
-#include <gneiss/engine/core/base/rid.hpp>
+#include <gneiss/base/rid.hpp>
 
 #include <array>
 #include <cstdint>
@@ -50,7 +50,8 @@ class runtime_scene_inspection final {
 public:
   explicit runtime_scene_inspection(std::uint64_t session_id) noexcept;
 
-  [[nodiscard]] gneiss::error capture(std::span<const runtime_scene_source_node> nodes,
+  [[nodiscard]] gneiss::error capture(const meta::registry_ref& registry,
+                                      std::span<const runtime_scene_source_node> nodes,
                                       bool force_full, runtime_scene_snapshot& output);
   [[nodiscard]] gneiss::error capture_scene(gneiss::scene_instance scene, bool force_full,
                                             runtime_scene_snapshot& output);

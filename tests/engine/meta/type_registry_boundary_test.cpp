@@ -2,19 +2,20 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "../../support/throws.hpp"
-#include "../../support/value_result.hpp"
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/meta/capabilities/object.hpp>
-#include <gneiss/engine/core/meta/registration.hpp>
-#include <gneiss/engine/core/meta/resolve.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/meta/cap/object.hpp>
+#include <gneiss/meta/value_ref.hpp>
+#include <gneiss/meta/registration.hpp>
+#include <gneiss/meta/resolve.hpp>
 
 #include <array>
 #include <stdexcept>
 #include <string>
+#include <atomic>
 #include <thread>
 
 namespace {
-gneiss::error set_object(void*, void* target, const void* value) {
+gneiss::error set_object(void* target, const void* value) {
   if (*static_cast<const float*>(value) < 0) {
     return gneiss::error::invalid_argument;
   }
@@ -24,7 +25,7 @@ gneiss::error set_object(void*, void* target, const void* value) {
   *static_cast<float*>(target) = *static_cast<const float*>(value);
   return gneiss::error::success;
 }
-gneiss::error throwing_getter(void* /*context*/, const void* /*object*/, void* /*output*/) {
+gneiss::error throwing_getter(const void* /*object*/, void* /*output*/) {
   throw std::runtime_error("test callback failure");
 }
 } // namespace
@@ -44,13 +45,13 @@ bool native_values() {
   const gneiss::meta::property_ops binding{
       .access = &gneiss::meta::detail::ops_of<std::string>(),
       .read_construct =
-          [](void*, const void* object, void* output) {
+          [](const void* object, void* output) {
             const auto& value = *static_cast<const std::string*>(object);
             std::construct_at(static_cast<std::string*>(output), value);
             return gneiss::error::success;
           },
       .write =
-          [](void*, void* object, const void* value) {
+          [](void* object, const void* value) {
             static_cast<std::string*>(object)->assign(*static_cast<const std::string*>(value));
             return gneiss::error::success;
           }};
@@ -66,7 +67,6 @@ bool native_values() {
       !field.name().empty()) {
     return false;
   }
-  gneiss::value snapshot{.payload = std::string{"旧输出"}};
   if (gneiss::meta::resolve(registry, native_id) || gneiss::meta::freeze(registry).failed())
     return false;
   auto root =
@@ -74,8 +74,13 @@ bool native_values() {
   if (!root)
     return false;
   auto member = root->capability<gneiss::meta::cap::object>()->member("text");
-  if (!member || gneiss::test_support::assign_value(member->read_value(), snapshot).failed())
+  if (!member) {
     return false;
+  }
+  auto snapshot = member->read_value();
+  if (!snapshot) {
+    return false;
+  }
   if (!(field = gneiss::meta::resolve(registry, native_id)
                     .capability<gneiss::meta::cap::object>()
                     .find_property(gneiss::property_id{1})) ||
@@ -107,13 +112,13 @@ bool native_values() {
     return false;
   }
   text.assign(2000, 'x');
-  auto copy = snapshot;
+  auto copy = *snapshot;
   if (std::get<std::string>(copy.payload) != "初始文本") {
     return false;
   }
   const gneiss::value invalid{.payload = 1.0F};
-  if (member->assign(invalid) != gneiss::error::invalid_argument || text.size() != 2000 ||
-      member->assign(copy).failed() || text != "初始文本") {
+  if (member->set(invalid) != gneiss::error::invalid_argument || text.size() != 2000 ||
+      member->set(copy).failed() || text != "初始文本") {
     return false;
   }
   gneiss::meta::type metadata;
@@ -133,17 +138,44 @@ bool native_values() {
     return false;
   }
   auto types = gneiss::meta::registered_types(registry);
-  if (!types || types->size() != 1 || (*types)[0].guid() != native_id ||
-      gneiss::meta::registered_types({}).error() != gneiss::error::invalid_handle)
+  if (types.size() != 1 || types[0].guid() != native_id ||
+      !gneiss::meta::registered_types({}).empty())
     return false;
   registry.reset();
-  return gneiss::test_support::assign_value(member->read_value(), snapshot) ==
-             gneiss::error::success &&
-         std::get<std::string>(snapshot.payload) == "初始文本";
+  auto retained = member->read_value();
+  return retained && std::get<std::string>(retained->payload) == "初始文本";
 }
 } // namespace
 
+// 旧构建入口仍允许查询其句柄。发布前后只能看到空范围或整张表。
+bool concurrent_type_range() {
+  namespace m = gneiss::meta;
+  auto state = m::create_registry();
+  if (m::registration::type<int>(state).commit().failed() ||
+      m::registration::type<unsigned>(state).commit().failed())
+    return false;
+  std::atomic<bool> started{}, done{};
+  bool valid = true;
+  std::thread reader([&] {
+    valid = m::registered_types(state).empty();
+    started.store(true);
+    do {
+      const auto types = m::registered_types(state);
+      valid = valid && (types.empty() || (types.size() == 2 && types.begin()->registered()));
+    } while (!done.load());
+    valid = valid && m::registered_types(state).size() == 2;
+  });
+  while (!started.load())
+    std::this_thread::yield();
+  const auto status = m::freeze(state);
+  done.store(true);
+  reader.join();
+  return status.ok() && valid;
+}
+
 int main() try {
+  if (!concurrent_type_range())
+    return 24;
   if (!native_values()) {
     return 30;
   }
@@ -154,8 +186,8 @@ int main() try {
     return 20;
   }
   const std::weak_ptr native_lifetime = native;
-  if (gneiss::meta::registered_types(native).error() != gneiss::error::not_ready ||
-      gneiss::meta::freeze(native).failed() || !gneiss::meta::registered_types(native)->empty())
+  if (!gneiss::meta::registered_types(native).empty() ||
+      gneiss::meta::freeze(native).failed() || !gneiss::meta::registered_types(native).empty())
     return 21;
   native.reset();
   if (!native_lifetime.expired() || gneiss::meta::freeze(native) != gneiss::error::invalid_handle) {
@@ -210,58 +242,61 @@ int main() try {
     auto object = root->capability<gneiss::meta::cap::object>();
     auto field = object->member("candidate");
     auto readonly = root->as_const().capability<gneiss::meta::cap::object>()->member("value");
-    if (!field || !readonly || object->member("value").error() != gneiss::error::unsupported ||
+    if (!field || !readonly ||
+        object->member("value")->set(gneiss::value{true}) != gneiss::error::unsupported ||
         gneiss::meta::instance::from_object(info, nullptr).error() !=
             gneiss::error::invalid_argument ||
-        field->assign(proposed).failed() || candidate != 2 ||
+        field->set(proposed).failed() || candidate != 2 ||
         gneiss::meta::register_type(state, definition, bindings) != gneiss::error::invalid_state)
       return 12;
     proposed.payload = -1.0F;
-    if (field->assign(proposed) != gneiss::error::invalid_argument || candidate != 2)
+    if (field->set(proposed) != gneiss::error::invalid_argument || candidate != 2)
       return 13;
     proposed.payload = 99.0F;
-    if (!gneiss::test_support::throws<std::runtime_error>([&] { (void)field->assign(proposed); }) ||
+    if (!gneiss::test_support::throws<std::runtime_error>([&] { (void)field->set(proposed); }) ||
         candidate != 2)
       return 14;
     proposed.payload = true;
-    if (field->assign(proposed) != gneiss::error::invalid_argument || candidate != 2)
+    if (field->set(proposed) != gneiss::error::invalid_argument || candidate != 2)
       return 15;
     if (!gneiss::test_support::throws<std::runtime_error>([&] { (void)readonly->read_value(); }))
       return 5;
   }
-  gneiss::error query{};
-  std::uint32_t count{};
-  std::thread worker([&] {
-    auto types = gneiss::meta::registered_types(state);
-    query = types ? gneiss::error::success : types.error();
-    if (types)
-      count = static_cast<std::uint32_t>(types->size());
-  });
+  std::size_t count{};
+  std::thread worker([&] { count = gneiss::meta::registered_types(state).size(); });
   worker.join();
-  if (query != gneiss::error::success || count != 1U) {
+  if (count != 1U) {
     return 6;
   }
   // 原生引用直接拥有 Registry，无公共句柄表；最后一个引用释放后销毁。
   const std::weak_ptr lifetime = state;
   auto retained = state;
   auto published = gneiss::meta::registered_types(state);
-  if (!published)
+  if (published.empty())
     return 17;
   state.reset();
-  if (lifetime.expired() || !gneiss::meta::registered_types(retained))
+  if (lifetime.expired() || gneiss::meta::registered_types(retained).empty())
     return 7;
   retained.reset();
   if (lifetime.expired() || info.name() != "sample")
     return 16;
   info = {};
-  if (lifetime.expired() || published->size() != 1 || (*published)[0].name() != "sample")
+  if (lifetime.expired() || published.size() != 1 || published[0].name() != "sample")
     return 18;
   // 迭代器也持有注册表，范围释放后仍能读取其冻结记录。
-  auto cursor = published->begin();
-  published = gneiss::error::invalid_state;
-  if (lifetime.expired() || (*cursor).guid() != type_id)
+  auto cursor = gneiss::meta::registered_types(published[0].registry()).begin();
+  published = {};
+  if (lifetime.expired() || cursor->guid() != type_id)
     return 19;
+  auto moved = std::move(cursor);
+  moved = {};
+  if (lifetime.expired() || cursor->guid() != type_id)
+    return 24;
+  auto element = *cursor;
   cursor = {};
+  if (lifetime.expired() || element.guid() != type_id)
+    return 23;
+  element = {};
   return lifetime.expired() ? 0 : 8;
 } catch (...) {
   return 10;

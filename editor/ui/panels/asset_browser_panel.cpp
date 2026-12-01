@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "ui/panels/asset_browser_panel.hpp"
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 
 #include "ui/editor_theme.hpp"
 
@@ -209,10 +209,12 @@ void draw_runtime_asset_status(const asset_browser_view& view, const panel_butto
     }
     if (!reload.items.empty() && ImGui::TreeNode("Resource results")) {
       for (const auto& item : reload.items) {
-        ImGui::TextWrapped("%.*s: %s (%.*s)", static_cast<int>(item.uri.size()),
-                           text_data(item.uri), item.applied ? "applied" : "unchanged",
-                           static_cast<int>(item.operation.message().size()),
-                           text_data(item.operation.message()));
+        ImGui::TextWrapped(
+            "%.*s: %s (%.*s)", static_cast<int>(item.uri.size()), text_data(item.uri),
+            item.cpu_ready ? "CPU ready"
+            : item.applied ? "applied"
+                           : "unchanged",
+            static_cast<int>(item.operation.message().size()), text_data(item.operation.message()));
       }
       ImGui::TreePop();
     }
@@ -268,6 +270,13 @@ asset_browser_request draw_asset_browser_panel(asset_browser_model& model, ImGui
     const auto label = std::string{"["} + asset_kind_name(entry.kind) + "] " + entry.display_name;
     if (ImGui::Selectable(label.c_str(), model.selection() == entry.id)) {
       (void)model.select(entry.id);
+    }
+    if (entry.asset_id &&
+        (entry.relative_path.ends_with(".png") || entry.relative_path.ends_with(".ktx2")) &&
+        ImGui::BeginDragDropSource()) {
+      ImGui::SetDragDropPayload(texture_guid_payload, &entry.asset_id, sizeof(entry.asset_id));
+      ImGui::TextUnformatted(entry.display_name.c_str());
+      ImGui::EndDragDropSource();
     }
     if (ImGui::IsItemHovered()) {
       ImGui::SetTooltip("%s\n%s", entry.relative_path.c_str(), asset_status_name(entry.status));

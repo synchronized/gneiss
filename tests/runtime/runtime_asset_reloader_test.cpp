@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 #include "assets/runtime_asset_reloader.hpp"
 
 #include <thread>
@@ -117,7 +117,7 @@ int main() {
   }
   request.revision = 2U;
   request.assets.front().uri = "asset://b.texture.json";
-  request.assets.push_back({"asset://m.material.json", ipc_asset_type::material});
+  request.assets.push_back({"asset://m.material.json", ipc_asset_type::render_material});
   request.assets.push_back({"asset://g.mesh.json", ipc_asset_type::static_mesh});
   if (asynchronous.execute(request, response) != gneiss::error::not_ready ||
       accepted != 2U) {
@@ -170,7 +170,7 @@ int main() {
     }
     runtime_asset_reloader incomplete(begin, poll);
     for (const auto type :
-         {ipc_asset_type::texture, ipc_asset_type::material, ipc_asset_type::static_mesh,
+         {ipc_asset_type::texture, ipc_asset_type::render_material, ipc_asset_type::static_mesh,
           ipc_asset_type::scene, ipc_asset_type::prefab}) {
       request.assets = {{.uri = "asset://asset.json", .type = type}};
       if (incomplete.execute(request, response) != gneiss::error::success ||
@@ -195,7 +195,7 @@ int main() {
         complete = poll_error.ok();
         return poll_error;
       });
-  request.assets = {{"asset://retry.material.json", ipc_asset_type::material}};
+  request.assets = {{"asset://retry.material.json", ipc_asset_type::render_material}};
   request.session_id = 41;
   request.revision = 7;
   if (failing.execute(request, response) != gneiss::error::not_ready ||

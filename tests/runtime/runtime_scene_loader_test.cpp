@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
+#include "../support/engine_registry.hpp"
 #include "session.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
-#include <gneiss/engine/core/tasks/scheduler.hpp>
+#include <gneiss/async/scheduler.hpp>
 #include <gneiss/engine/function/application/application.hpp>
-#include <gneiss/engine/function/meta_registration.hpp>
 #include <gneiss/engine/function/scene/camera_selection.hpp>
 #include <gneiss/engine/resource/asset_file.hpp>
 #include <source_location>
@@ -34,8 +34,11 @@ struct fixture {
     std::filesystem::remove_all(root, error);
   }
 };
-template <class T> void save(const std::filesystem::path& path, const T& description) {
-  auto bytes = gneiss::asset_file::serialize_bytes(description);
+template <class T>
+void save(const meta::registry_ref& registry, const std::filesystem::path& path,
+          const T& description) {
+  auto bytes =
+      gneiss::asset_file::serialize_bytes(serialization::write_context{registry}, description);
   check(bool(bytes));
   std::ofstream stream(path, std::ios::binary | std::ios::trunc);
   stream.write(reinterpret_cast<const char*>(bytes->data()),
@@ -49,7 +52,7 @@ void run() {
   const auto root = files.root.generic_string();
   config.asset_root = root;
   config.executor = &scheduler;
-  auto created = app::application::create(config);
+  auto created = app::application::create(config, gneiss::test_support::make_engine_registry());
   check(bool(created));
   auto app = *created;
   check(app->step().ok());
@@ -109,7 +112,7 @@ void run() {
   const auto entity = source->objects.at(address).entity;
   auto description = *source->content->description;
   description.objects.front().name = "Updated scene";
-  save(files.root / "scenes/prefab.scene.json", description);
+  save(app->registry(), files.root / "scenes/prefab.scene.json", description);
   check(reload(uri, false).ok());
   check(source->objects.at(address).entity == entity);
   check(world->object(entity)->name() == "Updated scene");
@@ -129,7 +132,7 @@ void run() {
   }
   check(bool(prefab_entity));
   prefab.objects.at(1).name = "Updated prefab";
-  save(files.root / prefab_uri.substr(8), prefab);
+  save(app->registry(), files.root / prefab_uri.substr(8), prefab);
   check(reload(prefab_uri, true).ok());
   check(source->objects.at(prefab_address).entity == prefab_entity);
   check(world->object(prefab_entity)->name() == "Updated prefab");
@@ -146,14 +149,14 @@ void run() {
   extra.uuid = gneiss::guid::generate();
   extra.parent.object = original_root;
   prefab.objects.push_back(extra);
-  save(files.root / prefab_uri.substr(8), prefab);
+  save(app->registry(), files.root / prefab_uri.substr(8), prefab);
   check(reload(prefab_uri, true).ok());
   const auto extra_entity = find_source(extra.uuid);
   gneiss::math::transform moved;
   moved.translation.x = 7;
   check(world->find(extra_entity).set_local_transform(moved).ok());
   prefab.objects.back().name = "Renamed extra";
-  save(files.root / prefab_uri.substr(8), prefab);
+  save(app->registry(), files.root / prefab_uri.substr(8), prefab);
   check(reload(prefab_uri, true).ok());
   check(find_source(extra.uuid) == extra_entity);
   check(world->find(extra_entity).name() == "Renamed extra");
@@ -161,7 +164,7 @@ void run() {
 
   // 删除新增的叶子，旧句柄必须失效；用另一个新对象验证换根时现存身份不变。
   prefab.objects.pop_back();
-  save(files.root / prefab_uri.substr(8), prefab);
+  save(app->registry(), files.root / prefab_uri.substr(8), prefab);
   check(reload(prefab_uri, true).ok());
   check(!world->object(extra_entity));
   extra.uuid = gneiss::guid::generate();
@@ -171,7 +174,7 @@ void run() {
     if (object.uuid == original_root)
       object.parent.object = extra.uuid;
   prefab.root_uuid = extra.uuid;
-  save(files.root / prefab_uri.substr(8), prefab);
+  save(app->registry(), files.root / prefab_uri.substr(8), prefab);
   check(reload(prefab_uri, true).ok());
   const auto replacement_root = find_source(extra.uuid);
   check(find_source(original_root) == root_entity);
@@ -180,7 +183,7 @@ void run() {
   std::ofstream(files.root / prefab_uri.substr(8)) << "broken";
   check(reload(prefab_uri, true).failed());
   check(find_source(original_root) == root_entity);
-  save(files.root / prefab_uri.substr(8), prefab);
+  save(app->registry(), files.root / prefab_uri.substr(8), prefab);
   check(reload(prefab_uri, true).ok());
   check(reload("asset://missing.scene.json", false).failed());
   check(source->synchronized && source->objects.at(address).entity == entity);
@@ -188,7 +191,7 @@ void run() {
   entity_id camera;
   check(gneiss::get_active_camera(*world, camera) == gneiss::error::not_ready);
   prefab.objects.back().components.set(gneiss::camera_description{{1.0F, 0.1F, 100.0F}, true});
-  save(files.root / prefab_uri.substr(8), prefab);
+  save(app->registry(), files.root / prefab_uri.substr(8), prefab);
   check(reload(prefab_uri, true).ok());
   check(loader.request({.session = 1, .revision = 2, .uri = uri}, 2).ok());
   drain();
@@ -202,7 +205,6 @@ void run() {
 }
 }
 int main() try {
-  check(gneiss::initialize_meta().ok());
   run();
   return 0;
 } catch (const std::exception& error) {

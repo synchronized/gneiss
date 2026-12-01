@@ -4,7 +4,7 @@
 #ifndef GNEISS_APPS_EDITOR_RUNTIME_PROCESS_H_
 #define GNEISS_APPS_EDITOR_RUNTIME_PROCESS_H_
 
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 #include "runtime/runtime_launch.hpp"
 
 #include "inspection/console_model.hpp"
@@ -40,6 +40,7 @@ enum class runtime_asset_reload_state : std::uint8_t {
   applied,
   failed,
   restart_required,
+  cpu_ready,
 };
 
 struct runtime_asset_reload_status final {
@@ -56,7 +57,8 @@ struct runtime_asset_reload_status final {
 class runtime_process final {
 public:
   /** 非空 Console 由调用方拥有，必须覆盖本对象寿命。 */
-  explicit runtime_process(gneiss::editor::console_model* console = nullptr);
+  explicit runtime_process(meta::registry_ref registry,
+                           gneiss::editor::console_model* console = nullptr);
   ~runtime_process();
 
   runtime_process(const runtime_process&) = delete;
@@ -72,6 +74,8 @@ public:
                                                      gneiss::value value);
   /** 发布已提交的派生资产；Runtime 未连接时保留到下次全量重同步。 */
   [[nodiscard]] gneiss::error publish_asset_revision(std::span<const std::string> output_uris);
+  /** 已发布 loose 构建中的作者材质，重同步沿用同一 GUID。 */
+  [[nodiscard]] gneiss::error publish_material_revision(guid id);
   /** 失败后全量同步已知资产；执行中或未连接时返回 not_ready。 */
   [[nodiscard]] gneiss::error cancel_asset_reload() noexcept;
   [[nodiscard]] gneiss::error retry_asset_reload();

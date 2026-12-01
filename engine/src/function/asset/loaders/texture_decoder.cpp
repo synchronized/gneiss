@@ -4,7 +4,7 @@
 #include <granit/renderer/texture_asset.hpp>
 
 #include <gneiss/engine/function/asset/loaders/texture_decoder.hpp>
-#include <gneiss/engine/core/base/sha256.hpp>
+#include <gneiss/base/sha256.hpp>
 #include <gneiss/engine/resource/asset_file.hpp>
 #include <gneiss/engine/function/asset/loaders/png_decoder.hpp>
 #include <gneiss/engine/resource/texture/texture_binary.hpp>
@@ -16,18 +16,12 @@ asset_diagnostic convert(serialization::diagnostic d) {
   return {d.error, d.byte_offset, std::move(d.path), std::move(d.message)};
 }
 }
-result<texture_description, asset_diagnostic> parse_texture(const std::vector<std::byte>& bytes) {
-  auto decoded = asset_file::deserialize<texture_description>(bytes);
+result<texture_description, asset_diagnostic>
+parse_texture(const serialization::read_context& context, const std::vector<std::byte>& bytes) {
+  auto decoded = asset_file::deserialize<texture_description>(context, bytes);
   if (!decoded)
     return convert(std::move(decoded).error());
   return std::move(*decoded);
-}
-
-result<std::vector<std::byte>, asset_diagnostic> encode_texture(const texture_description& source) {
-  auto encoded = asset_file::serialize_bytes(source);
-  if (!encoded)
-    return convert(std::move(encoded).error());
-  return std::move(*encoded);
 }
 
 result<texture_data, asset_diagnostic>

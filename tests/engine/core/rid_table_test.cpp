@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/error.hpp>
 #include "core/rid_table.hpp"
 
 #include <cstdint>

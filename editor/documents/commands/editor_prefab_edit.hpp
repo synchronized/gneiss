@@ -3,8 +3,8 @@
 #pragma once
 #include "documents/commands/editor_command_history.hpp"
 #include "documents/scene_edit_session.hpp"
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/tasks/scheduler.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/async/scheduler.hpp>
 #include <memory>
 namespace gneiss::editor {
 enum class prefab_edit_phase { preparing, assets, constructing, cleanup, finished };

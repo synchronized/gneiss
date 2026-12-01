@@ -5,10 +5,11 @@
 #include "../../support/mesh_objects.hpp"
 #include "../../support/value_result.hpp"
 #include <algorithm>
-#include <gneiss/engine/core/base/guid.hpp>
-#include <gneiss/engine/core/base/rid.hpp>
+#include <gneiss/base/guid.hpp>
+#include <gneiss/base/rid.hpp>
 #include <gneiss/engine/function/application/application.hpp>
 #include <gneiss/engine/function/asset/asset_manager.hpp>
+#include <gneiss/engine/function/meta_registration.hpp>
 #include <gneiss/engine/function/scene/camera_selection.hpp>
 #include <gneiss/engine/function/scene/component_registration.hpp>
 #include <gneiss/engine/function/scene/components.hpp>
@@ -23,12 +24,15 @@
 
 namespace {
 std::shared_ptr<gneiss::app::application> create_application(std::string_view asset_root) {
+  const auto registry = gneiss::create_engine_registry();
+  if (!registry)
+    return {};
   gneiss::app::configuration desc;
   desc.executor = &gneiss::test_support::application_tasks();
   desc.asset_root = asset_root;
   std::shared_ptr<gneiss::app::application> application;
-  return (gneiss::test_support::assign_value(gneiss::app::application::create(desc), application) ==
-          gneiss::error::success)
+  return (gneiss::test_support::assign_value(gneiss::app::application::create(desc, *registry),
+                                             application) == gneiss::error::success)
              ? application
              : nullptr;
 }
@@ -48,16 +52,17 @@ int main() try {
   constexpr std::string_view missing_mesh_uri = "asset://models/missing.mesh.json";
   const auto application = create_application(asset_root);
   const auto second_application = create_application(asset_root);
-  auto primary_world = gneiss::create_native();
-  auto secondary_world = gneiss::create_native();
+  if (!application || !second_application)
+    return 1;
+  auto primary_world = gneiss::create_native(application->registry());
+  auto secondary_world = gneiss::create_native(second_application->registry());
   if (!primary_world || !secondary_world)
     return 1;
   std::vector<gneiss::scene_object_binding> scene_objects;
   gneiss::scene_instance scene = {};
   gneiss::entity_id triangle;
   gneiss::entity_id camera_node;
-  if (application == nullptr || second_application == nullptr ||
-      gneiss::test_support::load_scene(*application, **primary_world, scene_uri, &scene, nullptr,
+  if (gneiss::test_support::load_scene(*application, **primary_world, scene_uri, &scene, nullptr,
                                        false, &scene_objects) != gneiss::error::success ||
       !scene.is_valid() || (*primary_world)->entity_count() != 2U)
     return 1;
@@ -374,8 +379,8 @@ int main() try {
     return 9;
   // 原生 World 无需 attach 集合或提供描述 UUID，也能独立管理场景。
   {
-    auto native = gneiss::create_native();
-    auto other = gneiss::create_native();
+    auto native = gneiss::create_native(application->registry());
+    auto other = gneiss::create_native(second_application->registry());
     if (!native || !other)
       return 15;
     auto instance = (*native)->create_scene();
@@ -472,12 +477,13 @@ int main() try {
   }
 
   const auto failing_application = create_application(failure_root);
-  auto failure_world = gneiss::create_native();
+  if (!failing_application)
+    return 1;
+  auto failure_world = gneiss::create_native(failing_application->registry());
   if (!failure_world)
     return 12;
   scene = gneiss::scene_instance{};
-  if (failing_application == nullptr ||
-      gneiss::test_support::load_scene(*failing_application, **failure_world, missing_uri,
+  if (gneiss::test_support::load_scene(*failing_application, **failure_world, missing_uri,
                                        &scene) != gneiss::error::not_found ||
       scene != gneiss::scene_instance{} ||
       gneiss::test_support::load_scene(*failing_application, **failure_world, corrupt_uri,

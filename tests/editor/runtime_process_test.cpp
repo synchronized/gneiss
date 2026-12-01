@@ -1,21 +1,23 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
+#include "../support/protocol_registry.hpp"
 #include "runtime/runtime_log_adapter.hpp"
 #include "runtime/runtime_process.hpp"
 #include "runtime/runtime_property_adapter.hpp"
 #include "runtime/runtime_scene_adapter.hpp"
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/guid.hpp>
-#include <gneiss/engine/core/meta/capabilities/object.hpp>
-#include <gneiss/engine/core/meta/resolve.hpp>
-#include <gneiss/engine/function/meta_registration.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/guid.hpp>
+#include <gneiss/meta/cap/object.hpp>
+#include <gneiss/meta/resolve.hpp>
 #include <gneiss/engine/resource/scene/scene_description.hpp>
-#include <gneiss/protocol/registration.hpp>
 
-#include <gneiss/engine/core/base/rid.hpp>
+#include <gneiss/base/rid.hpp>
 
 #include <algorithm>
+#if defined(GNEISS_TEST_MATERIAL_BUILD)
+#include "assets/asset_background_worker.hpp"
+#endif
 #include <array>
 #include <chrono>
 #include <cstdio>
@@ -26,6 +28,8 @@
 #include <utility>
 
 using namespace gneiss::host;
+
+using gneiss::test_support::protocol_registry;
 
 namespace {
 
@@ -142,8 +146,6 @@ bool test_property_adapter() {
 } // namespace
 
 int main() try {
-  if (gneiss::initialize_meta(gneiss::protocol::register_types).failed())
-    return 98;
   if (!test_scene_adapter() || !test_property_adapter()) {
     return 91;
   }
@@ -176,7 +178,7 @@ int main() try {
   std::filesystem::create_directories(reload_project.root);
   std::filesystem::copy(GNEISS_TEST_PROJECT_ROOT, reload_project.root,
                         std::filesystem::copy_options::recursive);
-  gneiss::host::runtime_process process;
+  gneiss::host::runtime_process process{protocol_registry()};
   if (process.retry_asset_reload() != gneiss::error::not_ready) {
     return 16;
   }
@@ -389,11 +391,42 @@ int main() try {
       !process.is_running()) {
     return 25;
   }
+#if defined(GNEISS_TEST_MATERIAL_BUILD)
+  gneiss::guid published;
+  {
+    gneiss::editor::asset_background_worker builder;
+    builder.start(reload_project.root, reload_project.root / "assets");
+    if (!builder.build_material("authored/accent.material.json"))
+      return 31;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (!published && std::chrono::steady_clock::now() < deadline) {
+      process.update();
+      std::vector<gneiss::editor::asset_reimport_event> events;
+      builder.poll_events(events);
+      for (const auto& event : events) {
+        if (event.state == gneiss::editor::asset_reimport_state::failed) {
+          std::fprintf(stderr, "材质构建失败 %s\n", event.import.diagnostic.c_str());
+          return 31;
+        }
+        published = event.material_id;
+      }
+      std::this_thread::yield();
+    }
+    if (!published || process.publish_material_revision(published).failed() ||
+        !wait_for_reload(runtime_asset_reload_state::cpu_ready))
+      return 32;
+    const auto& response = process.asset_reload_status();
+    if (response.items.size() != 1 || response.items[0].asset.asset_id != published ||
+        !response.items[0].asset.uri.empty() || response.items[0].operation.failed() ||
+        response.items[0].applied || response.completed_assets != 1)
+      return 33;
+  }
+#endif
   gneiss::editor::runtime_property_key property_key{
       .object = {process.scene_mirror().nodes().front().id.value,
                  process.scene_mirror().nodes().front().id.generation},
       .type_id = {},
-      .field_id = gneiss::meta::resolve<gneiss::math::transform>()
+      .field_id = gneiss::meta::resolve<gneiss::math::transform>(protocol_registry())
                       .capability<gneiss::meta::cap::object>()
                       .find_property("translation")
                       .id()
@@ -443,7 +476,7 @@ int main() try {
     return 7;
   }
   auto paused_key = property_key;
-  paused_key.field_id = gneiss::meta::resolve<gneiss::math::transform>()
+  paused_key.field_id = gneiss::meta::resolve<gneiss::math::transform>(protocol_registry())
                             .capability<gneiss::meta::cap::object>()
                             .find_property("scale")
                             .id()
@@ -501,18 +534,25 @@ int main() try {
     return 9;
   }
   const auto replay_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-  while (
-      std::chrono::steady_clock::now() < replay_deadline &&
-      (process.control_state() != gneiss::host::runtime_control_state::running ||
-       process.scene_mirror().nodes().empty() ||
-       process.scene_mirror().session_id() == first_inspection_session ||
-       process.asset_reload_status().state != gneiss::host::runtime_asset_reload_state::applied)) {
+  const auto replay_complete = [&] {
+    const auto& status = process.asset_reload_status();
+#if defined(GNEISS_TEST_MATERIAL_BUILD)
+    return status.state == gneiss::host::runtime_asset_reload_state::cpu_ready &&
+           status.items.size() == 1 && status.items.front().asset.asset_id == published &&
+           status.items.front().operation.ok() && !status.items.front().applied;
+#else
+    return status.state == gneiss::host::runtime_asset_reload_state::applied;
+#endif
+  };
+  while (std::chrono::steady_clock::now() < replay_deadline &&
+         (process.control_state() != gneiss::host::runtime_control_state::running ||
+          process.scene_mirror().nodes().empty() ||
+          process.scene_mirror().session_id() == first_inspection_session || !replay_complete())) {
     process.update();
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
   }
   if (!process.is_running() || process.scene_mirror().nodes().empty() ||
-      process.scene_mirror().session_id() == first_inspection_session ||
-      process.asset_reload_status().state != gneiss::host::runtime_asset_reload_state::applied ||
+      process.scene_mirror().session_id() == first_inspection_session || !replay_complete() ||
       process.request_stop() != gneiss::error::success) {
     return 9;
   }

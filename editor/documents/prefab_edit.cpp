@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
+#include <gneiss/meta/value_ref.hpp>
+#include <gneiss/meta/view.hpp>
 #include "documents/prefab_edit.hpp"
 #include <algorithm>
 #include <array>
-#include <gneiss/engine/core/meta/capabilities/object.hpp>
+#include <gneiss/meta/cap/object.hpp>
 #include <gneiss/engine/resource/property_edit_policy.hpp>
-#include <gneiss/engine/core/serialization/value.hpp>
+#include <gneiss/serialization/value.hpp>
 #include <gneiss/engine/function/scene/component_registration.hpp>
 namespace gneiss::editor {
 using namespace gneiss;
@@ -25,14 +27,22 @@ error collect_component_overrides(meta::const_instance source, meta::const_insta
       if (!meta::has_flags(property.capabilities(), meta::property_capabilities::writable) ||
           gneiss::is_edit_read_only(property))
         continue;
-      auto left = property.get(source), right = property.get(candidate);
+      auto left = property.bind(source), right = property.bind(candidate);
       if (!left)
         return left.error();
       if (!right)
         return right.error();
       auto next = key;
       next.path.emplace_back(property.id());
-      auto status = collect_component_overrides(*left, *right, std::move(next), output, depth + 1);
+      auto left_value = left->get();
+      if (!left_value)
+        return left_value.error();
+      auto right_value = right->get();
+      if (!right_value)
+        return right_value.error();
+      auto status = collect_component_overrides(left_value->try_borrow_const(),
+                                                right_value->try_borrow_const(), std::move(next),
+                                                output, depth + 1);
       if (status.failed())
         return status;
     }
@@ -54,13 +64,12 @@ error collect_component_overrides(meta::const_instance source, meta::const_insta
   }
   return error::success;
 }
-result<prefab_edit_candidate> prepare_property_edit(const prefab_description& source,
-                                                    const prefab_reference_description& reference,
-                                                    guid source_node, guid target_type,
-                                                    meta::const_instance original,
-                                                    meta::const_instance current,
-                                                    meta::const_instance replacement) {
-  auto prior = replay_prefab_reference(source, reference);
+result<prefab_edit_candidate>
+prepare_property_edit(const meta::registry_ref& registry, const prefab_description& source,
+                      const prefab_reference_description& reference, guid source_node,
+                      guid target_type, meta::const_instance original, meta::const_instance current,
+                      meta::const_instance replacement) {
+  auto prior = replay_prefab_reference(registry, source, reference);
   if (!prior)
     return prior.error();
   std::vector<prefab_property_override> touched;
@@ -72,8 +81,9 @@ result<prefab_edit_candidate> prepare_property_edit(const prefab_description& so
     return std::equal(left.begin(), left.begin() + length, right.begin());
   };
   auto object = std::ranges::find(source.objects, source_node, &game_object_description::uuid);
-  const auto identity =
-      target_type == math::transform::type_guid ? guid{} : object->components.identity(target_type);
+  const auto identity = target_type == math::transform::type_guid
+                            ? guid{}
+                            : object->components.identity(registry, target_type);
   prefab_edit_candidate output{reference, {}};
   auto& pending = output.reference.overrides;
   pending.clear();
@@ -97,7 +107,7 @@ result<prefab_edit_candidate> prepare_property_edit(const prefab_description& so
       original, replacement, {.target = {source_node, target_type, identity}, .path = {}}, pending);
   if (status.failed())
     return status;
-  auto replayed = replay_prefab_reference(source, output.reference);
+  auto replayed = replay_prefab_reference(registry, source, output.reference);
   if (!replayed)
     return replayed.error();
   output.effective = std::move(replayed->description);
@@ -107,18 +117,19 @@ result<prefab_edit_candidate> prepare_property_edit(const prefab_description& so
 }
 
 result<prefab_edit_candidate>
-prepare_prefab_component_edit(const prefab_description& source,
+prepare_prefab_component_edit(const meta::registry_ref& registry, const prefab_description& source,
                               const prefab_reference_description& reference, guid source_node,
                               const component_description& current,
                               const component_description& replacement) {
-  if (!source_node || !current || !replacement || current->guid() != replacement->guid())
+  if (!source_node || !current || !replacement ||
+      current->guid(registry) != replacement->guid(registry))
     return error::invalid_argument;
   auto object = std::ranges::find(source.objects, source_node, &game_object_description::uuid);
   if (object == source.objects.end())
     return error::not_found;
-  const auto* original = object->components.find(replacement->guid());
+  const auto* original = object->components.find(registry, replacement->guid(registry));
   auto structural = std::ranges::find_if(reference.component_overrides, [&](const auto& entry) {
-    return entry.source_node_uuid == source_node && entry.type_guid == replacement->guid();
+    return entry.source_node_uuid == source_node && entry.type_guid == replacement->guid(registry);
   });
   // 编辑已有本地组件不改变其增删语义；移除来源组件不能被属性编辑隐式恢复。
   if (structural != reference.component_overrides.end() && (!structural->added || original))
@@ -126,19 +137,19 @@ prepare_prefab_component_edit(const prefab_description& source,
   if (!original && structural == reference.component_overrides.end())
     return error::not_found;
   if (structural != reference.component_overrides.end() &&
-      (!*structural->added || (*structural->added)->guid() != replacement->guid()))
+      (!*structural->added || (*structural->added)->guid(registry) != replacement->guid(registry)))
     return error::invalid_argument;
-  auto valid = validate_components(component_descriptions{replacement});
+  auto valid = validate_components(registry, component_descriptions{replacement});
   if (valid.failed())
     return valid;
   if (!original) {
     prefab_edit_candidate output{reference, {}};
     const auto index = static_cast<std::size_t>(structural - reference.component_overrides.begin());
-    auto identified = with_component_identity(replacement, structural->component_uuid);
+    auto identified = with_component_identity(registry, replacement, structural->component_uuid);
     if (!identified)
       return identified.error();
     output.reference.component_overrides[index].added = std::move(*identified);
-    auto replayed = replay_prefab_reference(source, output.reference);
+    auto replayed = replay_prefab_reference(registry, source, output.reference);
     if (!replayed)
       return replayed.error();
     for (const auto& conflict : replayed->conflicts) {
@@ -150,29 +161,31 @@ prepare_prefab_component_edit(const prefab_description& source,
                                            .type_guid}
               : output.reference.overrides[conflict.index].key.target;
       if (target.source_node_uuid == source_node &&
-          component_description_type(target.target_type_guid) == replacement->guid())
+          component_description_type(target.target_type_guid) == replacement->guid(registry))
         return conflict.diagnostic.error;
     }
     output.effective = std::move(replayed->description);
     output.conflicts = std::move(replayed->conflicts);
     return output;
   }
-  auto before = (*original)->view(), after = replacement->view(), current_view = current->view();
+  auto before = (*original)->view(registry), after = replacement->view(registry),
+       current_view = current->view(registry);
   if (!before)
     return before.error();
   if (!after)
     return after.error();
   if (!current_view)
     return current_view.error();
-  return prepare_property_edit(source, reference, source_node, replacement->guid(), *before,
-                               *current_view, *after);
+  return prepare_property_edit(registry, source, reference, source_node,
+                               replacement->guid(registry), *before, *current_view, *after);
 }
 result<prefab_edit_candidate> prepare_prefab_component_override(
-    const prefab_description& source, const prefab_reference_description& reference,
-    guid source_node, guid type, const component_description& added, bool removed,
+    const meta::registry_ref& registry, const prefab_description& source,
+    const prefab_reference_description& reference, guid source_node, guid type,
+    const component_description& added, bool removed,
     std::span<const prefab_property_override> properties, guid component_uuid) {
   if (!source_node || !type || (added && removed) || ((added || removed) && !properties.empty()) ||
-      (added && added->guid() != type))
+      (added && added->guid(registry) != type))
     return error::invalid_argument;
   if (std::ranges::find(source.objects, source_node, &game_object_description::uuid) ==
       source.objects.end())
@@ -189,7 +202,7 @@ result<prefab_edit_candidate> prepare_prefab_component_override(
   if (added || removed) {
     auto object = std::ranges::find(source.objects, source_node, &game_object_description::uuid);
     guid identity = component_uuid ? component_uuid
-                    : removed      ? object->components.identity(type)
+                    : removed      ? object->components.identity(registry, type)
                                    : guid::generate();
     auto prior = std::ranges::find_if(reference.component_overrides, [&](const auto& item) {
       return item.source_node_uuid == source_node && item.type_guid == type && item.added;
@@ -198,7 +211,7 @@ result<prefab_edit_candidate> prepare_prefab_component_override(
       identity = prior->component_uuid;
     std::optional<component_description> identified;
     if (added) {
-      auto copied = with_component_identity(added, identity);
+      auto copied = with_component_identity(registry, added, identity);
       if (!copied)
         return copied.error();
       identified = std::move(*copied);
@@ -211,7 +224,7 @@ result<prefab_edit_candidate> prepare_prefab_component_override(
       return error::invalid_argument;
     pending.overrides.push_back(value);
   }
-  auto replayed = replay_prefab_reference(source, pending);
+  auto replayed = replay_prefab_reference(registry, source, pending);
   if (!replayed)
     return replayed.error();
   for (const auto& conflict : replayed->conflicts) {
@@ -230,7 +243,7 @@ result<prefab_edit_candidate> prepare_prefab_component_override(
   return output;
 }
 result<prefab_edit_candidate>
-prepare_prefab_transform_edit(const prefab_description& source,
+prepare_prefab_transform_edit(const meta::registry_ref& registry, const prefab_description& source,
                               const prefab_reference_description& reference, guid source_node,
                               const math::transform& current, const math::transform& replacement) {
   if (!source_node || source_node == source.root_uuid || !math::is_valid_transform(replacement))
@@ -238,15 +251,15 @@ prepare_prefab_transform_edit(const prefab_description& source,
   auto object = std::ranges::find(source.objects, source_node, &game_object_description::uuid);
   if (object == source.objects.end())
     return error::not_found;
-  auto before = meta::view(std::as_const(object->transform));
-  auto now = meta::view(std::as_const(current));
-  auto after = meta::view(std::as_const(replacement));
-  return prepare_property_edit(source, reference, source_node, math::transform::type_guid, before,
-                               now, after);
+  auto before = meta::view(registry, std::as_const(object->transform));
+  auto now = meta::view(registry, std::as_const(current));
+  auto after = meta::view(registry, std::as_const(replacement));
+  return prepare_property_edit(registry, source, reference, source_node, math::transform::type_guid,
+                               before, now, after);
 }
 result<std::vector<prefab_property_override>>
-prepare_mesh_component_overrides(guid source_node, guid component_uuid,
-                                 const mesh_component_description& original,
+prepare_mesh_component_overrides(const meta::registry_ref& registry, guid source_node,
+                                 guid component_uuid, const mesh_component_description& original,
                                  const mesh_component_description& replacement,
                                  std::span<const prefab_property_override> existing) {
   std::vector<prefab_property_override> pending(existing.begin(), existing.end());
@@ -254,7 +267,7 @@ prepare_mesh_component_overrides(guid source_node, guid component_uuid,
   const std::array replacements{replacement.mesh_uri, replacement.material_uri};
   for (std::size_t i = 0; i < originals.size(); ++i) {
     auto status = set_prefab_property_override(
-        pending,
+        registry, pending,
         {.key = {.target = {.source_node_uuid = source_node,
                             .target_type_guid = mesh_component_description::type_guid,
                             .component_uuid = component_uuid},

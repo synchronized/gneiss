@@ -4,7 +4,7 @@
 #ifndef GNEISS_APPS_RUNTIME_RUNTIME_IPC_SESSION_H_
 #define GNEISS_APPS_RUNTIME_RUNTIME_IPC_SESSION_H_
 
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 #include "ipc/runtime_command_context.hpp"
 
 #include <gneiss/protocol/ipc_inspection_protocol.hpp>
@@ -15,7 +15,7 @@
 #include <gneiss/protocol/ipc_statistics_protocol.hpp>
 #include <gneiss/engine/function/ipc/transport.hpp>
 
-#include <gneiss/engine/core/logging/record.hpp>
+#include <gneiss/logging/record.hpp>
 #include <chrono>
 #include <memory>
 #include <string>
@@ -35,7 +35,7 @@ class runtime_ipc_session final {
 public:
   using clock = std::chrono::steady_clock;
 
-  explicit runtime_ipc_session(runtime_ipc_config config);
+  explicit runtime_ipc_session(meta::registry_ref registry, runtime_ipc_config config);
   ~runtime_ipc_session();
 
   runtime_ipc_session(const runtime_ipc_session&) = delete;

@@ -5,7 +5,7 @@
 
 #include "assets/asset_browser_model.hpp"
 #include "assets/asset_reimport_queue.hpp"
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 
 #include <memory>
 #include <string>
@@ -46,6 +46,8 @@ public:
   void start(std::filesystem::path project, std::filesystem::path assets);
   [[nodiscard]] gneiss::error notify(const std::filesystem::path& relative);
   [[nodiscard]] bool import_asset(const std::filesystem::path& source, bool external = false);
+  /** 在工程工作队列中发布已登记的材质，成功事件包含持久 GUID。 */
+  [[nodiscard]] bool build_material(const std::filesystem::path& relative);
   void request_rescan();
   void request_refresh();
   void cancel();

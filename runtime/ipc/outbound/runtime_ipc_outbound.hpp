@@ -4,7 +4,7 @@
 #ifndef GNEISS_APPS_RUNTIME_IPC_OUTBOUND_RUNTIME_IPC_OUTBOUND_H_
 #define GNEISS_APPS_RUNTIME_IPC_OUTBOUND_RUNTIME_IPC_OUTBOUND_H_
 
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 #include <gneiss/protocol/ipc_asset_protocol.hpp>
 
 #include <gneiss/protocol/ipc_control_protocol.hpp>
@@ -13,7 +13,7 @@
 #include <gneiss/protocol/ipc_session_protocol.hpp>
 #include <gneiss/protocol/ipc_statistics_protocol.hpp>
 
-#include <gneiss/engine/core/logging/record.hpp>
+#include <gneiss/logging/record.hpp>
 
 #include <cstdint>
 #include <string>
@@ -22,7 +22,8 @@
 namespace gneiss::host {
 
 [[nodiscard]] gneiss::error make_ready_event(gneiss::ipc::envelope& output) noexcept;
-[[nodiscard]] gneiss::error make_log_event(const gneiss::logging::record_view& event,
+[[nodiscard]] gneiss::error make_log_event(const meta::registry_ref& registry,
+                                           const gneiss::logging::record_view& event,
                                            gneiss::ipc::envelope& output);
 
 } // namespace gneiss::host

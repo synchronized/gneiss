@@ -6,6 +6,92 @@
 Runtime Mesh 优先使用二进制；Mesh、Material 与 Texture 描述使用严格 UTF-8 JSON。所有格式仅由
 内部 Loader 使用，资源 URI 规则见[资产 URI、目录挂载与缓存](assets.md)。
 
+## 作者文件的持久身份
+
+`gneiss_assetc register <源文件>` 为已有的 `.material.json`、`.png` 或 `.ktx2` 创建相邻的
+`<源文件>.meta`，并输出新资产的 GUID。在源目录中保存和提交这两个文件，移动时一起移动。
+重复登记会报告失败，原身份保留。当前发布 Sidecar 使用同卷硬链接，源目录必须支持创建硬链接。
+
+`gneiss_assetc scan <源目录>` 按 GUID 顺序输出身份与相对路径。扫描只读，发现缺失的源文件、
+缺失的 Sidecar、重复身份、未知 Sidecar 类型或不支持的版本时报告错误。首版材质和纹理的
+`settings` 为空对象，`sub_assets` 为空数组。登记与扫描只处理身份，资源内容由对应的导入器验证。
+
+## Loose 构建与按版本读取
+
+运行 `gneiss_assetc build-loose <源目录> --output <构建目录>`。输出目录需支持同卷硬链接。
+每个非空源文件以原编码保存为一个完整载荷，材质 JSON、PNG、KTX2 分别记录各自的编码。
+Loose 材质 JSON 的根对象接受 `parameters` 和 `textures`。两者均可省略，分别采用默认材质参数与空槽位。
+构建和运行时使用同一份 Meta Schema，未知字段、重复字段和越界参数会导致解码失败。提供 `textures`
+时需写满五个槽位，沿用材质纹理槽的既有顺序。例如
+`"textures":["d37553e3-45c8-4a29-ae26-ada3069d81ec",null,null,null,null]`。
+每个非空引用必须指向同一构建中登记的纹理。旧材质的 `texture_uris` 需要先替换为对应 GUID。
+构建端只从有类型的纹理引用收集必需依赖，多槽共用同一纹理时索引只记录一次，载荷仍保留原槽位。
+
+编辑器在保存成功后使用同一个发布器，把工程资产根目录中已登记的输入构建到 `asset://.gneiss-loose/`。
+该生成目录可从版本管理中排除。[材质编辑指南](../guides/material-editor.md)说明如何编辑、保存和观察回执。
+
+工具按资产 GUID 排序生成二进制索引。索引和载荷都位于 `objects/<小写 SHA-256>`。
+已有同名对象先验证长度和摘要。最后一次同卷重命名替换 `manifest.json`；此前失败时仍可打开上一次构建。
+并行发布的可见版本由最后一次成功替换决定。历史对象留在磁盘，失败构建也可能留下无索引引用的对象。
+
+磁盘索引以四字节 `GNLR`、32 位版本 2 和 32 位记录数开头。每条记录依次写入资产 GUID、稳定类型 GUID、
+32 位 Schema、32 位编码、64 位载荷字节数、32 字节 SHA-256、32 位必需依赖数及对应的升序 GUID。
+整数按小端编码，GUID 按标准字节顺序保存。版本 1 的构建目录需重新运行 `build-loose`。
+当前 Schema 为 1，编码 1、2、3 依次对应材质 JSON、PNG、KTX2。重复或无序的身份、未知类型或 Schema、
+错误长度、缺失的依赖和错误的依赖类型均会使打开索引失败。材质 Reader 的 `descriptor().required`
+可在读取载荷前取得。通过同一份 `loose_storage` 打开其中的 GUID 即可固定到该构建的纹理版本。
+
+将构建目录挂载到文件服务后，`co_await asset::loose_storage::open_async(files, "res://")`
+读取 Manifest 并校验索引。`storage.open(id)` 按 GUID 取得 Reader，`co_await reader.read_async()`
+返回通过长度和摘要校验的原始字节。Reader 可以在索引释放后使用，已经取得的惰性任务也可以在 Reader
+释放后启动。再次发布后，旧 Reader 继续定位原版本。对象被删除时返回 `not_found`，返回字节的大小
+或摘要不符时返回 `io`。完整读取受文件服务的单文件和缓冲预算约束。
+
+### 加载材质与切换构建
+
+`asset::manager` 使用已经打开的 `loose_storage` 和 Meta 注册表。宿主为 CPU 类型登记与构建索引一致的
+类型 GUID，并用 `.metadata(asset::loader_ops{load_function})` 提供加载函数，随后冻结注册表。
+`load_function` 接收拥有 Reader 和依赖版本的 `asset::load_context`，返回
+`async::task<result<meta::any>>`。成功值必须拥有该注册表中对应类型的原生对象。
+
+对于内置材质、PNG 和 KTX2，`asset::create_builtin_loader_registry()` 返回已冻结的注册表。
+宿主需要添加其他类型时，可在单独的可写表中先登记 Serialization 基础类型，再调用
+`asset::register_builtin_loaders(registry)`，完成其余登记后冻结。
+
+材质结果的原生类型为 `asset::material`，包含 PBR 参数和五个已固定的纹理版本。多个槽位引用
+同一纹理时共享同一个版本，空槽位保存空快照。纹理结果为 `asset::texture`。PNG 解码为单级 RGBA8，
+存在显式 sRGB 块时记录 sRGB，其余 PNG 的传递函数留空。二维 RGBA8 KTX2 保留所有受支持的 Mip
+及容器声明的传递函数。解码失败的必需纹理会阻止材质发布。
+
+```cpp
+asset::manager assets{std::move(storage), registry};
+auto material = co_await assets.load_async<asset::material>(material_id, stop_token);
+if (material) {
+  auto frame = material->acquire();
+  consume(frame->parameters, frame->textures);
+} else {
+  report(material.error());
+}
+co_await assets.shutdown_async();
+```
+
+同一构建内，同一 GUID 的并发请求共用一次加载和解码。缓存保留该次尝试的成功值或错误。
+类型化加载返回可复制的 `asset::handle<T>`。任一副本存活时，资产保持驻留。
+`handle.acquire()` 取得当前成功版本的 `asset::snapshot<T>`，可跨线程只读使用。
+`collect_garbage()` 回收已结束且无驻留的缓存，先前取得的快照可继续读取。
+材质 Loader 从 `context.required` 取得同一构建中的依赖，材质的五个槽位各保存一个固定的纹理快照。
+
+在文件服务所属线程打开新索引并调用 `assets.apply_build(std::move(storage))`。
+不同索引会刷新仍驻留或仍在加载且存在于新索引的资产，其他资产在下一次请求时加载。
+相同索引摘要可重复提交。已缓存 GUID 改变类型时，整个切换返回 `invalid_argument`。
+切换成功表示 Manager 已接收该索引。各资产独立发布，已有 Handle 在新版解码成功后读到新版；
+解码失败时仍可取得上次成功版本。新请求及 `load_status(id)` 返回本次错误，删除的资产返回
+`not_found`。旧构建的在途请求返回 `cancelled`，关闭会等待这些 Loader 收尾。
+
+请求、请求取消及等待者析构均在文件服务所属线程执行。向单个等待者的 stop token 请求取消后，
+该等待以 `cancelled` 结束，其余等待者继续。关闭后拒绝新请求；宿主继续分发文件完成通知，直到
+`shutdown_async()` 返回，再关闭文件服务。已交付的版本可以独立存活。
+
 ## Mesh Binary v3
 
 建议扩展名为 `.gneiss-mesh`。只读写 v3；v1、v2 和未知版本返回 `unsupported_version`，

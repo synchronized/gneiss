@@ -2,9 +2,10 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "../../../examples/support/scope_exit.hpp"
+#include "../../support/engine_registry.hpp"
 #include "../../support/value_result.hpp"
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/tasks/scheduler.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/async/scheduler.hpp>
 
 #include "../../support/async_application.hpp"
 #include "../../support/render_scene.hpp"
@@ -317,7 +318,9 @@ int main(int argc, char** argv) try {
   desc.window.title = title;
   desc.window.width = 320U;
   desc.window.height = 240U;
-  if (gneiss::test_support::assign_value(gneiss::app::application::create(desc), app).failed()) {
+  if (gneiss::test_support::assign_value(
+          gneiss::app::application::create(desc, gneiss::test_support::make_engine_registry()), app)
+          .failed()) {
     return 1;
   }
   app->add_system(gneiss::app::stage::events, "window.close",
@@ -327,7 +330,7 @@ int main(int argc, char** argv) try {
                   });
   app->add_system(gneiss::app::stage::update, "response.update",
                   [&](const auto&) { return native_update(*app, state); });
-  auto world = gneiss::create_native();
+  auto world = gneiss::create_native(app->registry());
   if (!world)
     return 1;
   state.world = world->get();

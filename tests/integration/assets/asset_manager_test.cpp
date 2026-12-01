@@ -8,13 +8,13 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/type_id.hpp>
-#include <gneiss/engine/core/meta/registration.hpp>
-#include <gneiss/engine/core/serialization/json.hpp>
-#include <gneiss/engine/core/serialization/policy.hpp>
-#include <gneiss/engine/core/serialization/reader.hpp>
-#include <gneiss/engine/core/tasks/scheduler.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/type_id.hpp>
+#include <gneiss/meta/registration.hpp>
+#include <gneiss/serialization/json.hpp>
+#include <gneiss/serialization/policy.hpp>
+#include <gneiss/serialization/reader.hpp>
+#include <gneiss/async/scheduler.hpp>
 #include <gneiss/engine/function/asset/asset_manager.hpp>
 #include <gneiss/engine/function/files/backend.hpp>
 #include <gneiss/engine/function/files/service.hpp>
@@ -31,8 +31,9 @@ struct asset_prefix {
   virtual ~asset_prefix() = default;
   std::uint64_t marker{0x12345678U};
 };
-struct asset_value : asset_prefix, gneiss::asset {
-  asset_value(char value = {}) : asset(gneiss::runtime_type_of<asset_value>()), byte(value) {}
+struct asset_value : asset_prefix, gneiss::asset_object {
+  asset_value(char value = {})
+      : asset_object(gneiss::runtime_type_of<asset_value>()), byte(value) {}
   asset_value(const asset_value& other) : asset_value(other.byte) {}
   asset_value& operator=(const asset_value& other) {
     byte = other.byte;
@@ -58,8 +59,9 @@ void check(bool ok, const char* message) {
     throw std::runtime_error(message);
 }
 using value = gneiss::test_support::asset_value;
-struct unreflected_value : asset {
-  unreflected_value(char value = {}) : asset(runtime_type_of<unreflected_value>()), byte(value) {}
+struct unreflected_value : asset_object {
+  unreflected_value(char value = {})
+      : asset_object(runtime_type_of<unreflected_value>()), byte(value) {}
   unreflected_value(const unreflected_value& other) : unreflected_value(other.byte) {}
 
   char byte{};
@@ -127,7 +129,7 @@ public:
     callback({error::success, {static_cast<std::byte>(value)}});
   }
 };
-void injected_file_service() {
+void injected_file_service(const gneiss::meta::registry_ref& registry) {
   auto backend = std::make_shared<delayed_files>();
   auto files = std::make_shared<gneiss::files::service>(
       gneiss::files::service_options{1, 512U * 1024U * 1024U, 512U * 1024U * 1024U});
@@ -138,7 +140,7 @@ void injected_file_service() {
     check(files->dispatch_completions(64).ok() && initialized.ok(), "initialized");
   }
   auto& executor = gneiss::test_support::asset_tasks();
-  auto assets = std::make_unique<asset_manager>(gneiss::test_support::test_files(files));
+  auto assets = std::make_unique<asset_manager>(gneiss::test_support::test_files(files), registry);
   auto identity = assets->identify("asset://value", 1);
   auto same_identity = assets->identify("asset://value", 1);
   check(identity && same_identity && *identity == *same_identity &&
@@ -256,7 +258,7 @@ void injected_file_service() {
         "shared service shutdown");
   check(files->dispatch_completions(64).ok() && closed, "shared service drained");
 }
-error register_test_assets() {
+error register_test_assets(meta::registry_builder& builder) {
   gneiss::serialization::content_codec codec;
   codec.decode = [](const serialization::read_context&, serialization::reader& input,
                     const void* node) -> result<ref<void>, serialization::diagnostic> {
@@ -264,13 +266,13 @@ error register_test_assets() {
       return serialization::diagnostic{7U, "/value", "invalid value", error::invalid_argument};
     return ref<void>{std::make_shared<value>(value{'r'})};
   };
-  return meta::registration::type<value>()
+  return meta::registration::type<value>(builder)
       .guid(guid::from_bytes({0x98, 1}))
       .name("test_asset")
       .metadata(codec)
       .commit();
 }
-void decoder_selection() {
+void decoder_selection(const gneiss::meta::registry_ref& registry) {
   auto& executor = gneiss::test_support::asset_tasks();
   auto source = std::make_shared<memory_files>();
   gneiss::test_support::fixture_files files;
@@ -278,7 +280,7 @@ void decoder_selection() {
   source->json = true;
   const auto adopted_scope = executor.make_scope();
   {
-    asset_manager scoped(gneiss::test_support::test_files(files));
+    asset_manager scoped(gneiss::test_support::test_files(files), registry);
     gneiss::tasks::scheduler foreign({.mode = gneiss::tasks::execution_mode::cooperative});
     const auto foreign_scope = foreign.make_scope();
     check(scoped.configure(executor, {}, foreign_scope) == error::invalid_argument,
@@ -288,12 +290,12 @@ void decoder_selection() {
     check(scoped.configure(executor).ok(), "adopted configuration is idempotent");
   }
   check(!executor.idle(adopted_scope), "manager destruction closes adopted scope");
-  asset_manager reflected(gneiss::test_support::test_files(files));
+  asset_manager reflected(gneiss::test_support::test_files(files), registry);
   asset_ref<const value> output;
   check(gneiss::test_support::load_asset(reflected, "asset://value", output, true) ==
                 error::success &&
             output->byte == 'r',
-        "reflection fallback uses default registry");
+        "reflection fallback uses host registry");
   const auto cached_reads = source->reads;
   auto cached_output = output;
   check(gneiss::test_support::load_asset(reflected, "asset://value", output) == error::success &&
@@ -353,7 +355,7 @@ void decoder_selection() {
   source->byte = 'a';
   // 同一个类型同时具备反射与显式解码器时，只采用显式函数。
   source->json = false;
-  asset_manager explicit_assets(gneiss::test_support::test_files(files));
+  asset_manager explicit_assets(gneiss::test_support::test_files(files), registry);
   check(explicit_assets.register_decoder<value>(&explicit_decode) == error::success,
         "typed decoder");
   check(explicit_assets.register_decoder<value>(&explicit_decode) == error::invalid_argument,
@@ -368,7 +370,7 @@ void decoder_selection() {
                 error::invalid_argument &&
             output == previous,
         "explicit failure does not fall back");
-  asset_manager unknown(gneiss::test_support::test_files(files));
+  asset_manager unknown(gneiss::test_support::test_files(files), registry);
   const auto reads = source->reads;
   asset_ref<const unreflected_value> unknown_output;
   check(gneiss::test_support::load_asset(unknown, "asset://unknown", unknown_output) ==
@@ -382,7 +384,7 @@ void decoder_selection() {
                     .error() == error::unsupported &&
             source->reads == reads && unknown.cached_count() == cache_before_rejection,
         "plain values cannot enter the asset index");
-  asset_manager native(gneiss::test_support::test_files(files));
+  asset_manager native(gneiss::test_support::test_files(files), registry);
   check(
       native.register_decoder<unreflected_value>(
           +[](std::span<const std::byte>) -> result<unreflected_value, serialization::diagnostic> {
@@ -398,11 +400,13 @@ void decoder_selection() {
   material_description description;
   description.parameters.metallic = 0.25F;
   gneiss::serialization::diagnostic diagnostic;
-  check(gneiss::test_support::assign_decoded(gneiss::asset_file::serialize_bytes(description),
-                                             source->contents, diagnostic) == error::success,
-        "material fixture");
+  check(
+      gneiss::test_support::assign_decoded(
+          gneiss::asset_file::serialize_bytes(serialization::write_context{registry}, description),
+          source->contents, diagnostic) == error::success,
+      "material fixture");
   gneiss::render::service material_render;
-  asset_manager material_assets(gneiss::test_support::test_files(files));
+  asset_manager material_assets(gneiss::test_support::test_files(files), registry);
   check(material_assets.attach_render(material_render).ok(), "material render");
   ref<const gneiss::material> material;
   check(gneiss::test_support::load_asset(material_assets, "asset://material", material) ==
@@ -420,7 +424,7 @@ void decoder_selection() {
         limited_files->dispatch_completions(64).failed() || initialized.failed())
       throw std::runtime_error("文件服务初始化失败");
   }
-  asset_manager limited(limited_files);
+  asset_manager limited(limited_files, registry);
   check(limited.attach_render(material_render).ok(), "limited render");
   auto saved = material;
   check(gneiss::test_support::load_asset(limited, "asset://material", material) ==
@@ -452,12 +456,12 @@ void reference_lifetime() {
   field.reset();
   check(destroyed == 1, "empty reset does not destroy twice");
 }
-void cache_collection() {
+void cache_collection(const gneiss::meta::registry_ref& registry) {
   auto source = std::make_shared<memory_files>();
   gneiss::test_support::fixture_files files;
   check(files.mount("asset://", source) == gneiss::error::success, "collection mount");
   auto& executor = gneiss::test_support::asset_tasks();
-  asset_manager assets(gneiss::test_support::test_files(files));
+  asset_manager assets(gneiss::test_support::test_files(files), registry);
   check(assets.register_decoder(std::make_shared<loader>()) == gneiss::error::success,
         "collection loader");
   assets.configure(executor);
@@ -547,13 +551,13 @@ void cache_collection() {
   assets.stop();
   check(copy->byte == 'b', "reference survives manager stop");
 }
-void run() {
+void run(const gneiss::meta::registry_ref& registry) {
   auto source = std::make_shared<memory_files>();
   gneiss::test_support::fixture_files files;
   check(files.mount("asset://", source) == gneiss::error::success, "mount");
   auto& executor = gneiss::test_support::asset_tasks();
   auto parser = std::make_shared<loader>();
-  asset_manager assets(gneiss::test_support::test_files(files));
+  asset_manager assets(gneiss::test_support::test_files(files), registry);
   check(assets.register_decoder(parser) == gneiss::error::success, "register");
   check(assets.register_decoder(parser) == gneiss::error::invalid_argument,
         "duplicate registration");
@@ -766,7 +770,7 @@ void run() {
 
   gneiss::tasks::scheduler stopped(
       {.workers = 0, .mode = gneiss::tasks::execution_mode::cooperative});
-  asset_manager rejected(gneiss::test_support::test_files(files));
+  asset_manager rejected(gneiss::test_support::test_files(files), registry);
   check(rejected.register_decoder(parser) == gneiss::error::success, "rejection parser");
   rejected.configure(stopped);
   stopped.request_stop();
@@ -781,7 +785,7 @@ void run() {
   check(gneiss::test_support::take_request(first, a) == gneiss::error::invalid_state,
         "queue rejection does not hang");
 }
-void decode_capacity_retry() {
+void decode_capacity_retry(const gneiss::meta::registry_ref& registry) {
   gneiss::tasks::scheduler executor(
       {.capacity = 2U, .mode = gneiss::tasks::execution_mode::cooperative});
   const auto occupied = executor.make_scope();
@@ -797,7 +801,7 @@ void decode_capacity_retry() {
   auto source = std::make_shared<memory_files>();
   gneiss::test_support::fixture_files files;
   check(files.mount("asset://", source).ok(), "retry mount");
-  asset_manager assets(gneiss::test_support::test_files(files));
+  asset_manager assets(gneiss::test_support::test_files(files), registry);
   auto decoder = std::make_shared<loader>();
   check(assets.register_decoder(decoder).ok(), "retry decoder");
   check(assets.configure(executor).ok(), "retry executor");
@@ -820,12 +824,12 @@ void decode_capacity_retry() {
   check(executor.close_scope(occupied), "retry scope close");
 }
 
-void stored_value_supersedes_pending() {
+void stored_value_supersedes_pending(const gneiss::meta::registry_ref& registry) {
   auto& executor = gneiss::test_support::asset_tasks();
   auto source = std::make_shared<memory_files>();
   gneiss::test_support::fixture_files files;
   check(files.mount("asset://", source).ok(), "store mount");
-  asset_manager assets(gneiss::test_support::test_files(files));
+  asset_manager assets(gneiss::test_support::test_files(files), registry);
   check(assets.register_decoder(std::make_shared<loader>()).ok(), "store decoder");
   assets.configure(executor);
   asset_request<value> pending;
@@ -860,7 +864,7 @@ void stored_value_supersedes_pending() {
 }
 
 #if GNEISS_TEST_TASK_THREADS
-void nonblocking_decode_shutdown() {
+void nonblocking_decode_shutdown(const gneiss::meta::registry_ref& registry) {
   struct gated_decoder final : asset_decoder {
     mutable std::atomic_bool entered{}, released{};
     type_id target_type() const noexcept override { return runtime_type_of<value>(); }
@@ -883,7 +887,7 @@ void nonblocking_decode_shutdown() {
         files->dispatch_completions(64).failed() || initialized.failed())
       throw std::runtime_error("文件服务初始化失败");
   }
-  asset_manager assets(gneiss::test_support::test_files(files));
+  asset_manager assets(gneiss::test_support::test_files(files), registry);
   auto decoder = std::make_shared<gated_decoder>();
   check(assets.register_decoder(decoder).ok(), "stop decoder");
   assets.configure(executor);
@@ -958,20 +962,21 @@ void request_value_contract() {
 }
 
 int main() {
-  if (gneiss::initialize_meta(register_test_assets).failed())
+  auto registry = gneiss::create_engine_registry(register_test_assets);
+  if (!registry)
     return 99;
   try {
     request_value_contract();
-    injected_file_service();
+    injected_file_service(*registry);
 #if GNEISS_TEST_TASK_THREADS
-    nonblocking_decode_shutdown();
+    nonblocking_decode_shutdown(*registry);
 #endif
-    decode_capacity_retry();
-    stored_value_supersedes_pending();
-    decoder_selection();
+    decode_capacity_retry(*registry);
+    stored_value_supersedes_pending(*registry);
+    decoder_selection(*registry);
     reference_lifetime();
-    cache_collection();
-    run();
+    cache_collection(*registry);
+    run(*registry);
     return 0;
   } catch (const std::exception& error) {
     std::fprintf(stderr, "%s\n", error.what());

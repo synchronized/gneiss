@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/function/meta_registration.hpp>
+#include "../support/protocol_registry.hpp"
+#include <gneiss/base/error.hpp>
 #include <gneiss/protocol/ipc_control_protocol.hpp>
-#include <gneiss/protocol/registration.hpp>
 
 #include <string_view>
 
 using namespace gneiss::host;
+
+using gneiss::test_support::protocol_registry;
 
 namespace {
 
@@ -21,11 +22,11 @@ namespace {
       envelope.kind != gneiss::ipc::message_kind::event || !envelope.payload.empty()) {
     return false;
   }
-  auto frame = gneiss::protocol::encode(control_state_changed,
+  auto frame = gneiss::protocol::encode(protocol_registry(), control_state_changed,
                                         ipc_control_state_message{ipc_control_state::paused});
   if (!frame)
     return false;
-  auto state = gneiss::protocol::decode(control_state_changed, *frame);
+  auto state = gneiss::protocol::decode(protocol_registry(), control_state_changed, *frame);
   return state && state->state == ipc_control_state::paused;
 }
 
@@ -53,11 +54,11 @@ namespace {
                                                envelope) != gneiss::error::invalid_argument ||
       gneiss::host::encode_ipc_control_request(gneiss::host::ipc_control_operation::pause, 0U,
                                                envelope) != gneiss::error::invalid_argument ||
-      gneiss::protocol::encode(control_state_changed,
+      gneiss::protocol::encode(protocol_registry(), control_state_changed,
                                ipc_control_state_message{static_cast<ipc_control_state>(99U)})) {
     return false;
   }
-  auto frame = gneiss::protocol::encode(control_state_changed,
+  auto frame = gneiss::protocol::encode(protocol_registry(), control_state_changed,
                                         ipc_control_state_message{ipc_control_state::running});
   if (!frame)
     return false;
@@ -65,11 +66,11 @@ namespace {
   for (const std::string_view json :
        {"{}", "{", "{\"state\":99}", "{\"state\":-1}", "{\"state\":\"paused\"}"}) {
     envelope.payload.assign(json.begin(), json.end());
-    if (gneiss::protocol::decode(control_state_changed, envelope))
+    if (gneiss::protocol::decode(protocol_registry(), control_state_changed, envelope))
       return false;
   }
   envelope.payload.assign(ipc_control_max_payload_size + 1, ' ');
-  if (gneiss::protocol::decode(control_state_changed, envelope))
+  if (gneiss::protocol::decode(protocol_registry(), control_state_changed, envelope))
     return false;
   if (encode_ipc_control_request(ipc_control_operation::pause, 3, envelope).failed())
     return false;
@@ -92,8 +93,6 @@ namespace {
 } // namespace
 
 int main() {
-  if (gneiss::initialize_meta(gneiss::protocol::register_types).failed())
-    return 98;
   try {
     return test_runtime_events() && test_editor_requests() && test_rejections() &&
                    test_direction_rules()

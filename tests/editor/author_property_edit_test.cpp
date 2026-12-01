@@ -6,10 +6,11 @@
 #include "../support/value_result.hpp"
 #include "documents/commands/author_property_edit.hpp"
 #include "documents/scene_document_edit.hpp"
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/meta/capabilities/object.hpp>
-#include <gneiss/engine/core/meta/resolve.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/meta/cap/object.hpp>
+#include <gneiss/meta/resolve.hpp>
 #include <gneiss/engine/function/application/application.hpp>
+#include <gneiss/engine/function/meta_registration.hpp>
 #include <gneiss/engine/function/scene/camera_selection.hpp>
 #include <gneiss/engine/function/scene/components.hpp>
 #include <gneiss/engine/function/scene/composition.hpp>
@@ -18,9 +19,9 @@
 #include <gneiss/engine/resource/asset_file.hpp>
 #include <gneiss/engine/resource/scene.hpp>
 
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/rid.hpp>
-#include <gneiss/engine/core/meta/type.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/rid.hpp>
+#include <gneiss/meta/type.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -146,6 +147,7 @@ int camera_edits(gneiss::editor::scene_edit_session& session, gneiss::entity_id 
     if (gneiss::test_support::assign_value(session.serialize(), json).failed())
       throw std::runtime_error("serialize");
     auto decoded = gneiss::asset_file::deserialize<e::scene_description>(
+        e::serialization::read_context{session.registry()},
         std::as_bytes(std::span{json.data(), json.size()}));
     if (!decoded)
       throw std::runtime_error("parse");
@@ -166,11 +168,12 @@ int camera_edits(gneiss::editor::scene_edit_session& session, gneiss::entity_id 
   auto child_transform = root_transform;
   child_transform.source_uuid = child.uuid;
   ed::editor_command_history root_history, child_history;
-  ed::property_edit translation{.path = {gneiss::meta::resolve<gneiss::math::transform>()
-                                             .capability<gneiss::meta::cap::object>()
-                                             .find_property("translation")
-                                             .id()},
-                                .data = e::value{e::math::vector3{5, 0, 0}}};
+  ed::property_edit translation{
+      .path = {gneiss::meta::resolve<gneiss::math::transform>(session.registry())
+                   .capability<gneiss::meta::cap::object>()
+                   .find_property("translation")
+                   .id()},
+      .data = e::value{e::math::vector3{5, 0, 0}}};
   if (ed::edit_component_description(session, root_history, world, root_transform, translation, 10)
           .failed() ||
       overrides(snapshot()) != 1 || root_history.undo().failed() || root_history.redo().failed())
@@ -189,11 +192,12 @@ int camera_edits(gneiss::editor::scene_edit_session& session, gneiss::entity_id 
       child_history.undo().failed() || overrides(snapshot()) != 1 ||
       child_history.redo().failed() || source->objects[1].transform.translation.x != 1)
     return 55;
-  ed::property_edit bad_scale{.path = {gneiss::meta::resolve<gneiss::math::transform>()
-                                           .capability<gneiss::meta::cap::object>()
-                                           .find_property("scale")
-                                           .id()},
-                              .data = e::value{e::math::vector3{0, 1, 1}}};
+  ed::property_edit bad_scale{
+      .path = {gneiss::meta::resolve<gneiss::math::transform>(session.registry())
+                   .capability<gneiss::meta::cap::object>()
+                   .find_property("scale")
+                   .id()},
+      .data = e::value{e::math::vector3{0, 1, 1}}};
   if (ed::edit_component_description(session, child_history, world, child_transform, bad_scale,
                                      12) != e::error::invalid_argument ||
       child_history.size() != 1 || overrides(snapshot()) != 2)
@@ -259,10 +263,14 @@ int main() try {
   editor_command_history history;
   entity_id first;
   entity_id second;
+  auto registry = create_engine_registry();
+  if (!registry)
+    return 1;
   gneiss::app::configuration desc;
-  if (gneiss::error{gneiss::test_support::assign_value(gneiss::app::application::create(desc), app)}
+  if (gneiss::error{gneiss::test_support::assign_value(
+                        gneiss::app::application::create(desc, *registry), app)}
           .failed() ||
-      gneiss::test_support::assign_value(gneiss::create_native(), world_owner).failed() ||
+      gneiss::test_support::assign_value(gneiss::create_native(*registry), world_owner).failed() ||
       (world_handle = world_owner.get()) == nullptr ||
       session.create_empty(*app, world_handle).failed() ||
       session.create_node("first", {}, first).failed() ||
@@ -279,7 +287,7 @@ int main() try {
   const auto edit_x = [&](float next, editor_command_history& target, std::uint64_t serial) {
     component_edit_target identity{.object_uuid = session.selected_node()->uuid,
                                    .component_type = gneiss::math::transform::type_guid};
-    property_edit edit{.path = {gneiss::meta::resolve<gneiss::math::transform>()
+    property_edit edit{.path = {gneiss::meta::resolve<gneiss::math::transform>(session.registry())
                                     .capability<gneiss::meta::cap::object>()
                                     .find_property("translation")
                                     .id()},
@@ -312,7 +320,7 @@ int main() try {
   }
   component_edit_target identity{.object_uuid = session.selected_node()->uuid,
                                  .component_type = gneiss::math::transform::type_guid};
-  property_edit invalid{.path = {gneiss::meta::resolve<gneiss::math::transform>()
+  property_edit invalid{.path = {gneiss::meta::resolve<gneiss::math::transform>(session.registry())
                                      .capability<gneiss::meta::cap::object>()
                                      .find_property("scale")
                                      .id()},

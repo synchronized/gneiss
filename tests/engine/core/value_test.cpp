@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include <array>
-#include <gneiss/engine/core/data/value.hpp>
+#include <gneiss/core/value.hpp>
 #include <limits>
 #include <type_traits>
 #include <utility>

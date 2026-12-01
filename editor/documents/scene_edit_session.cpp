@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
+#include <gneiss/meta/value_ref.hpp>
+#include <gneiss/meta/view.hpp>
+#include <gneiss/meta/cap/object.hpp>
 #include "documents/scene_edit_session.hpp"
 #include "documents/components/component_registration.hpp"
 #include "documents/scene_projection.hpp"
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/meta/instance.hpp>
-#include <gneiss/engine/core/meta/registry.hpp>
-#include <gneiss/engine/core/serialization/json.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/meta/instance.hpp>
+#include <gneiss/meta/registry.hpp>
+#include <gneiss/serialization/json.hpp>
 #include <gneiss/engine/function/application/application.hpp>
 #include <gneiss/engine/function/asset/asset_manager.hpp>
 #include <gneiss/engine/function/scene/component_registration.hpp>
@@ -89,7 +92,7 @@ void retain(scene_document_snapshot& snapshot, const scene_mesh_binding& binding
 gneiss::error import_subtree(const scene_subtree_snapshot& subtree,
                              gneiss::scene_description& description,
                              scene_document_snapshot& snapshot, bool replacing) {
-  auto incoming = subtree.description();
+  auto incoming = gneiss::restore_scene_record(snapshot.registry, subtree.content);
   if (!incoming)
     return incoming.error();
   for (auto object : incoming->objects) {
@@ -189,7 +192,8 @@ gneiss::error scene_edit_session::adopt(app::application& application, gneiss::s
   if (edit_base_ || !application.is_owner_thread() || !application.accepts_requests())
     return gneiss::error::invalid_state;
   auto* world = scene.owner();
-  if (!world || !world->is_owner_thread() || initial.uri.empty() || !scene.id())
+  if (!world || !world->is_owner_thread() || world->registry() != application.registry() ||
+      initial.registry != world->registry() || initial.uri.empty() || !scene.id())
     return gneiss::error::invalid_argument;
   {
     if (!scene.is_valid())
@@ -228,7 +232,8 @@ gneiss::error scene_edit_session::create_empty(app::application& application, gn
                                                gneiss::guid scene_uuid) {
   if (edit_base_ || !application.is_owner_thread() || !application.accepts_requests())
     return gneiss::error::invalid_state;
-  if (!world || !world->is_owner_thread() || scene_uuid.is_nil())
+  if (!world || !world->is_owner_thread() || world->registry() != application.registry() ||
+      scene_uuid.is_nil())
     return gneiss::error::invalid_argument;
   auto created = world->create_scene();
   if (!created)
@@ -237,7 +242,7 @@ gneiss::error scene_edit_session::create_empty(app::application& application, gn
   description.uuid = scene_uuid;
   gneiss::scene_content initial;
   initial.description = gneiss::make_ref<const gneiss::scene_description>(std::move(description));
-  auto frozen = make_scene_document_snapshot({}, initial);
+  auto frozen = make_scene_document_snapshot(world->registry(), {}, initial);
   if (!frozen) {
     created->unload();
     return frozen.error();
@@ -347,7 +352,7 @@ scene_edit_session::edit_content(const content_edit& edit,
   auto status = edit(*description, *next);
   if (status.failed())
     return status;
-  auto content = gneiss::capture_scene_record(*description);
+  auto content = gneiss::capture_scene_record(world_->registry(), *description);
   if (!content)
     return content.error();
   next->content = std::move(*content);
@@ -428,7 +433,7 @@ gneiss::result<scene_query_snapshot> scene_edit_session::capture_nodes() const {
       return document.error();
     std::map<std::string, gneiss::prefab_description> sources;
     for (const auto& [uri, source] : snapshot->prefabs) {
-      auto restored = gneiss::restore_prefab_record(source.content);
+      auto restored = gneiss::restore_prefab_record(world_->registry(), source.content);
       if (!restored)
         return restored.error();
       sources.emplace(uri, std::move(*restored));
@@ -533,11 +538,13 @@ gneiss::error scene_edit_session::set_local_transform(entity_id node,
         target->source == snapshot.prefabs.at(object->prefab->uri).content.get().root_uuid) {
       object->transform = value;
     } else {
-      auto source = gneiss::restore_prefab_record(snapshot.prefabs.at(object->prefab->uri).content);
+      auto source = gneiss::restore_prefab_record(world_->registry(),
+                                                  snapshot.prefabs.at(object->prefab->uri).content);
       if (!source)
         return source.error();
-      auto candidate = prepare_prefab_transform_edit(*source, *object->prefab, target->source,
-                                                     target->effective.transform, value);
+      auto candidate =
+          prepare_prefab_transform_edit(world_->registry(), *source, *object->prefab,
+                                        target->source, target->effective.transform, value);
       if (!candidate)
         return candidate.error();
       object->prefab = std::move(candidate->reference);
@@ -554,19 +561,22 @@ scene_edit_session::restore_prefab_transform_field(entity_id node, std::uint32_t
     return gneiss::error::invalid_argument;
   }
   auto restored = found->local_transform;
-  const auto source = gneiss::meta::view(found->source_local_transform);
-  const auto target = gneiss::meta::view(restored);
+  const auto source = gneiss::meta::view(world_->registry(), found->source_local_transform);
+  const auto target = gneiss::meta::view(world_->registry(), restored);
   const auto property = target.type().capability<gneiss::meta::cap::object>().find_property(
       gneiss::property_id{field_id});
   if (!property)
     return gneiss::error::invalid_argument;
-  auto source_field = property.get(source);
+  auto source_field = property.bind(source);
   if (!source_field)
     return source_field.error();
-  auto target_field = property.get(target);
+  auto target_field = property.bind(target);
   if (!target_field)
     return target_field.error();
-  const auto assigned = target_field->assign(source_field->as_const());
+  auto original_value = source_field->get();
+  if (!original_value)
+    return original_value.error();
+  const auto assigned = target_field->set(original_value->try_borrow_const());
   if (assigned.failed())
     return assigned;
   const auto previous = found->local_transform;
@@ -704,21 +714,22 @@ gneiss::error scene_edit_session::duplicate_subtree(entity_id node, entity_id pa
   std::vector<gneiss::uuid_mapping> mapping;
   for (const auto& object : snapshot.content.get().objects)
     mapping.push_back({object.uuid, make_uuid_value()});
-  auto remapped = gneiss::remap_scene_record(
-      snapshot.content, document_->current().content().content.get().uuid, mapping);
+  auto remapped =
+      gneiss::remap_scene_record(world_->registry(), snapshot.content,
+                                 document_->current().content().content.get().uuid, mapping);
   if (!remapped)
     return remapped.error();
-  auto copied = gneiss::restore_scene_record(*remapped);
+  auto copied = gneiss::restore_scene_record(world_->registry(), *remapped);
   if (!copied)
     return copied.error();
   for (auto& object : copied->objects)
     if (object.components.template get<gneiss::camera_description>()) {
       auto status = object.components.template update<gneiss::camera_description>(
-          [](auto& camera) { camera.is_primary = false; });
+          world_->registry(), [](auto& camera) { camera.is_primary = false; });
       if (status.failed())
         return status;
     }
-  auto frozen = gneiss::capture_scene_record(*copied);
+  auto frozen = gneiss::capture_scene_record(world_->registry(), *copied);
   if (!frozen)
     return frozen.error();
   snapshot.content = std::move(*frozen);
@@ -786,11 +797,12 @@ gneiss::error scene_edit_session::set_component_override(entity_id node, gneiss:
   return edit_content([&](auto& description, auto& snapshot) -> gneiss::error {
     auto object = std::ranges::find(description.objects, target->object,
                                     &gneiss::game_object_description::uuid);
-    auto source = gneiss::restore_prefab_record(snapshot.prefabs.at(object->prefab->uri).content);
+    auto source = gneiss::restore_prefab_record(world_->registry(),
+                                                snapshot.prefabs.at(object->prefab->uri).content);
     if (!source)
       return source.error();
     auto candidate = prepare_prefab_component_override(
-        *source, *object->prefab, target->source, type,
+        world_->registry(), *source, *object->prefab, target->source, type,
         state.added ? *state.added : gneiss::component_description{}, state.removed,
         state.properties, state.component_uuid);
     if (!candidate)
@@ -811,7 +823,7 @@ gneiss::error scene_edit_session::set_component_override(entity_id node, gneiss:
 gneiss::error
 scene_edit_session::add_component_description(entity_id node,
                                               const gneiss::component_description& value) {
-  return value ? edit_component(node, value->guid(), value, 1)
+  return value ? edit_component(node, value->guid(registry()), value, 1)
                : gneiss::error{gneiss::error::invalid_argument};
 }
 gneiss::error scene_edit_session::remove_component_description(entity_id node, gneiss::guid type) {
@@ -825,7 +837,7 @@ gneiss::error scene_edit_session::remove_component_description(entity_id node, g
 gneiss::error
 scene_edit_session::set_component_description(entity_id node,
                                               const gneiss::component_description& value) {
-  return value ? edit_component(node, value->guid(), value, 0)
+  return value ? edit_component(node, value->guid(registry()), value, 0)
                : gneiss::error{gneiss::error::invalid_argument};
 }
 
@@ -1066,7 +1078,8 @@ gneiss::error scene_edit_session::encode_scene(std::string& output) const {
   auto description = snapshot->description();
   if (!description)
     return description.error();
-  auto encoded = gneiss::asset_file::serialize_bytes(*description);
+  auto encoded = gneiss::asset_file::serialize_bytes(
+      serialization::write_context{world_->registry()}, *description);
   if (!encoded)
     return encoded.error().error;
   output.assign(reinterpret_cast<const char*>(encoded->data()), encoded->size());
@@ -1169,7 +1182,7 @@ gneiss::error scene_edit_session::edit_component(entity_id node, gneiss::guid ty
   auto target = locate(node);
   if (!target)
     return target.error();
-  const auto* current = target->effective.components.find(type);
+  const auto* current = target->effective.components.find(world_->registry(), type);
   if (mode == 1 && current)
     return gneiss::error::invalid_state;
   if (mode != 1 && !current)
@@ -1181,7 +1194,8 @@ gneiss::error scene_edit_session::edit_component(entity_id node, gneiss::guid ty
     if (mode == 1)
       identity = gneiss::guid::generate();
     if (target->source) {
-      auto source = gneiss::restore_prefab_record(snapshot.prefabs.at(object->prefab->uri).content);
+      auto source = gneiss::restore_prefab_record(world_->registry(),
+                                                  snapshot.prefabs.at(object->prefab->uri).content);
       if (!source)
         return source.error();
       auto local = std::ranges::find_if(object->prefab->component_overrides, [&](const auto& item) {
@@ -1190,10 +1204,10 @@ gneiss::error scene_edit_session::edit_component(entity_id node, gneiss::guid ty
       });
       auto candidate =
           mode == 0
-              ? prepare_prefab_component_edit(*source, *object->prefab, target->source, *current,
-                                              value)
+              ? prepare_prefab_component_edit(world_->registry(), *source, *object->prefab,
+                                              target->source, *current, value)
               : prepare_prefab_component_override(
-                    *source, *object->prefab, target->source, type,
+                    world_->registry(), *source, *object->prefab, target->source, type,
                     mode == 1 ? value : gneiss::component_description{},
                     mode == -1 && local == object->prefab->component_overrides.end(), {}, identity);
       if (!candidate)
@@ -1201,18 +1215,23 @@ gneiss::error scene_edit_session::edit_component(entity_id node, gneiss::guid ty
       object->prefab = std::move(candidate->reference);
     } else {
       if (mode == -1)
-        object->components.erase(type);
+        object->components.erase(world_->registry(), type);
       else if (mode == 1) {
         auto entries = object->components.entries();
-        auto identified = gneiss::with_component_identity(value, identity);
+        auto identified = gneiss::with_component_identity(world_->registry(), value, identity);
         if (!identified)
           return identified.error();
         entries.push_back(std::move(*identified));
         auto status = object->components.replace(std::move(entries));
         if (status.failed())
           return status;
-      } else
-        object->components.set(value);
+      } else {
+        auto identified =
+            gneiss::with_component_identity(world_->registry(), value, (*current)->uuid);
+        if (!identified)
+          return identified.error();
+        object->components.set(world_->registry(), std::move(*identified));
+      }
       if (value && type == gneiss::camera_description::type_guid &&
           value->get<gneiss::camera_description>()->is_primary) {
         for (auto& other : description.objects) {
@@ -1220,7 +1239,7 @@ gneiss::error scene_edit_session::edit_component(entity_id node, gneiss::guid ty
             continue;
           if (other.components.template get<gneiss::camera_description>()) {
             auto status = other.components.template update<gneiss::camera_description>(
-                [](auto& camera) { camera.is_primary = false; });
+                world_->registry(), [](auto& camera) { camera.is_primary = false; });
             if (status.failed())
               return status;
           }
@@ -1247,6 +1266,7 @@ gneiss::result<scene_subtree_snapshot> scene_edit_session::capture_subtree(entit
       return gneiss::error::unsupported;
   }
   scene_subtree_snapshot result;
+  result.registry = world_->registry();
   result.root_uuid = target->object;
   std::set<gneiss::guid> included{target->object};
   for (bool changed = true; changed;) {
@@ -1269,10 +1289,10 @@ gneiss::result<scene_subtree_snapshot> scene_edit_session::capture_subtree(entit
       const auto& frozen = snapshot->prefabs.at(object.prefab->uri);
       resources.prefab_content = frozen.content;
       resources.source_asset = frozen.source_asset;
-      auto source = gneiss::restore_prefab_record(frozen.content);
+      auto source = gneiss::restore_prefab_record(world_->registry(), frozen.content);
       if (!source)
         return source.error();
-      auto effective = gneiss::replay_prefab_reference(*source, *object.prefab);
+      auto effective = gneiss::replay_prefab_reference(world_->registry(), *source, *object.prefab);
       if (!effective)
         return effective.error();
       for (const auto& member : effective->description.objects)
@@ -1280,7 +1300,7 @@ gneiss::result<scene_subtree_snapshot> scene_edit_session::capture_subtree(entit
     } else
       resources.renderer = binding_for(object.components, *snapshot);
   }
-  auto content = gneiss::capture_scene_record(*description);
+  auto content = gneiss::capture_scene_record(world_->registry(), *description);
   if (!content)
     return content.error();
   result.content = std::move(*content);
@@ -1299,7 +1319,7 @@ scene_edit_session::capture_prefab_header(gneiss::guid uuid) const {
   if (object == description->objects.end() || !object->prefab)
     return gneiss::error::not_found;
   const auto& frozen = snapshot->prefabs.at(object->prefab->uri);
-  auto source = gneiss::restore_prefab_record(frozen.content);
+  auto source = gneiss::restore_prefab_record(world_->registry(), frozen.content);
   if (!source)
     return source.error();
   return prefab_header_snapshot{

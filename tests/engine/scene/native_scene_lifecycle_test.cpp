@@ -6,9 +6,11 @@
 #include <thread>
 
 int main(void) {
-  if (gneiss::initialize_meta().failed())
+  const auto published = gneiss::create_engine_registry();
+  if (!published)
     return 21;
-  auto created_world = gneiss::create_native();
+  const auto& registry = *published;
+  auto created_world = gneiss::create_native(registry);
   if (!created_world)
     return 1;
   auto world = std::move(*created_world);
@@ -49,7 +51,7 @@ int main(void) {
   }
   // 借用对象不拥有实体；空值、跨 World、generation 与子树销毁使用同一规则。
   using namespace gneiss;
-  auto another = create_native();
+  auto another = create_native(registry);
   auto object = object_scene->create_object({"root", {}});
   if (!another)
     return 6;

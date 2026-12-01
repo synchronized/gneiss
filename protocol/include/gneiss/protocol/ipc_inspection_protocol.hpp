@@ -4,13 +4,13 @@
 #ifndef GNEISS_APPS_COMMON_IPC_DOMAINS_INSPECTION_IPC_INSPECTION_PROTOCOL_H_
 #define GNEISS_APPS_COMMON_IPC_DOMAINS_INSPECTION_IPC_INSPECTION_PROTOCOL_H_
 
-#include <gneiss/engine/core/base/guid.hpp>
+#include <gneiss/base/guid.hpp>
 #include <gneiss/engine/resource/scene/component_description.hpp>
 #include <gneiss/protocol/message.hpp>
 
-#include <gneiss/engine/core/math/camera.hpp>
-#include <gneiss/engine/core/math/transform.hpp>
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/math/camera.hpp>
+#include <gneiss/math/transform.hpp>
 
 #include <cstdint>
 #include <span>
@@ -77,15 +77,17 @@ struct ipc_inspection_batch final {
 extern const protocol::message_descriptor<ipc_inspection_batch> inspection_snapshot;
 
 /** 将有界检查批次编码为 JSON 载荷。 */
-[[nodiscard]] gneiss::error encode_ipc_inspection_batch(const ipc_inspection_batch& batch,
+[[nodiscard]] gneiss::error encode_ipc_inspection_batch(const meta::registry_ref& registry,
+                                                        const ipc_inspection_batch& batch,
                                                         std::vector<std::uint8_t>& output);
 
 /** 编码完整逻辑批次为有界信封列表；失败返回诊断，不发布部分结果。 */
 [[nodiscard]] result<std::vector<ipc::envelope>, serialization::diagnostic>
-encode_inspection_snapshot(const ipc_inspection_batch& batch);
+encode_inspection_snapshot(const meta::registry_ref& registry, const ipc_inspection_batch& batch);
 
 /** 解码并验证 JSON 载荷，不验证镜像中的父子引用。 */
-[[nodiscard]] gneiss::error decode_ipc_inspection_batch(std::span<const std::uint8_t> payload,
+[[nodiscard]] gneiss::error decode_ipc_inspection_batch(const meta::registry_ref& registry,
+                                                        std::span<const std::uint8_t> payload,
                                                         ipc_inspection_batch& output);
 
 [[nodiscard]] gneiss::error encode_ipc_inspection_resync(std::uint32_t request_id,

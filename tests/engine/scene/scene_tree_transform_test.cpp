@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include <gneiss/engine/core/base/rid.hpp>
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/rid.hpp>
+#include <gneiss/base/error.hpp>
 #include <gneiss/engine/function/meta_registration.hpp>
 #include <gneiss/engine/function/scene/world.hpp>
 
@@ -29,9 +29,11 @@ bool approximately_equal(const gneiss::math::transform& left,
 }
 
 int run_tests() {
-  if (gneiss::initialize_meta().failed())
+  const auto published = gneiss::create_engine_registry();
+  if (!published)
     return 1;
-  auto owner = gneiss::create_native();
+  const auto& registry = *published;
+  auto owner = gneiss::create_native(registry);
   if (!owner)
     return 1;
   auto scene = (*owner)->create_scene();

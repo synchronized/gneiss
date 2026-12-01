@@ -2,20 +2,21 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "../support/async_prefab_edit.hpp"
+#include "../support/engine_registry.hpp"
 #include "../support/scene_query.hpp"
 #include "../support/value_result.hpp"
 #include "documents/commands/runtime_author_apply.hpp"
 #include "documents/scene_edit_session.hpp"
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/guid.hpp>
-#include <gneiss/engine/core/base/rid.hpp>
-#include <gneiss/engine/core/meta/capabilities/object.hpp>
-#include <gneiss/engine/core/meta/resolve.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/guid.hpp>
+#include <gneiss/base/rid.hpp>
+#include <gneiss/meta/cap/object.hpp>
+#include <gneiss/meta/resolve.hpp>
 #include <gneiss/engine/function/application/application.hpp>
 #include <gneiss/engine/function/scene/scene_types.hpp>
 #include <gneiss/engine/function/scene/world.hpp>
 
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 
 #include <string>
 #include <string_view>
@@ -44,9 +45,12 @@ int main() try {
   gneiss::world_owner world_owner;
   gneiss::world* world = nullptr;
   gneiss::editor::scene_edit_session session;
-  if (gneiss::error{gneiss::test_support::assign_value(gneiss::app::application::create(desc),
-                                                       application)} != gneiss::error::success ||
-      gneiss::test_support::assign_value(gneiss::create_native(), world_owner).failed() ||
+  if (gneiss::error{gneiss::test_support::assign_value(
+          gneiss::app::application::create(desc, gneiss::test_support::make_engine_registry()),
+          application)} != gneiss::error::success ||
+      gneiss::test_support::assign_value(gneiss::create_native(application->registry()),
+                                         world_owner)
+          .failed() ||
       (world = world_owner.get()) == nullptr ||
       gneiss::test_support::open_document(session, *application, world, scene_uri) !=
           gneiss::error::success ||
@@ -199,11 +203,12 @@ int main() try {
   if (session.set_local_transform(session.selection(), source_moved) != gneiss::error::success ||
       session.selected_prefab_node().failed() ||
       session.selected_prefab_node()->local_transform.translation[1] != 5.0F ||
-      !session.selected_prefab_node()->has_override(gneiss::math::transform::type_guid,
-                                                    gneiss::meta::resolve<gneiss::math::transform>()
-                                                        .capability<gneiss::meta::cap::object>()
-                                                        .find_property("translation")
-                                                        .id())) {
+      !session.selected_prefab_node()->has_override(
+          gneiss::math::transform::type_guid,
+          gneiss::meta::resolve<gneiss::math::transform>(application->registry())
+              .capability<gneiss::meta::cap::object>()
+              .find_property("translation")
+              .id())) {
     return 7;
   }
   gneiss::math::transform previous_source{};
@@ -214,28 +219,31 @@ int main() try {
       session.selected_prefab_node()->local_transform.translation[1] != 5.0F) {
     return 8;
   }
-  if (session.restore_prefab_transform_field(session.selection(),
-                                             gneiss::meta::resolve<gneiss::math::transform>()
-                                                 .capability<gneiss::meta::cap::object>()
-                                                 .find_property("translation")
-                                                 .id()
-                                                 .get(),
-                                             previous_source) != gneiss::error::success ||
+  if (session.restore_prefab_transform_field(
+          session.selection(),
+          gneiss::meta::resolve<gneiss::math::transform>(application->registry())
+              .capability<gneiss::meta::cap::object>()
+              .find_property("translation")
+              .id()
+              .get(),
+          previous_source) != gneiss::error::success ||
       previous_source.translation[1] != 5.0F || session.selected_prefab_node().failed() ||
       session.selected_prefab_node()->local_transform.translation[0] != 1.0F ||
       session.selected_prefab_node()->local_transform.translation[1] != 0.0F ||
       session.selected_prefab_node()->local_transform.scale[0] != 2.0F ||
-      session.selected_prefab_node()->has_override(gneiss::math::transform::type_guid,
-                                                   gneiss::meta::resolve<gneiss::math::transform>()
-                                                       .capability<gneiss::meta::cap::object>()
-                                                       .find_property("translation")
-                                                       .id()) ||
+      session.selected_prefab_node()->has_override(
+          gneiss::math::transform::type_guid,
+          gneiss::meta::resolve<gneiss::math::transform>(application->registry())
+              .capability<gneiss::meta::cap::object>()
+              .find_property("translation")
+              .id()) ||
       session.set_local_transform(session.selection(), previous_source) != gneiss::error::success ||
-      !session.selected_prefab_node()->has_override(gneiss::math::transform::type_guid,
-                                                    gneiss::meta::resolve<gneiss::math::transform>()
-                                                        .capability<gneiss::meta::cap::object>()
-                                                        .find_property("translation")
-                                                        .id()) ||
+      !session.selected_prefab_node()->has_override(
+          gneiss::math::transform::type_guid,
+          gneiss::meta::resolve<gneiss::math::transform>(application->registry())
+              .capability<gneiss::meta::cap::object>()
+              .find_property("translation")
+              .id()) ||
       session.restore_prefab_transform(session.selection(), previous_source) !=
           gneiss::error::success ||
       session.selected_prefab_node()->has_overrides(gneiss::math::transform::type_guid)) {
@@ -253,11 +261,12 @@ int main() try {
   gneiss::editor::editor_command_history history;
   if (apply_temporary_transform(session, history, runtime_source) != gneiss::error::success ||
       session.selected_prefab_node()->local_transform.scale[0] != 2.0F ||
-      !session.selected_prefab_node()->has_override(gneiss::math::transform::type_guid,
-                                                    gneiss::meta::resolve<gneiss::math::transform>()
-                                                        .capability<gneiss::meta::cap::object>()
-                                                        .find_property("scale")
-                                                        .id()) ||
+      !session.selected_prefab_node()->has_override(
+          gneiss::math::transform::type_guid,
+          gneiss::meta::resolve<gneiss::math::transform>(application->registry())
+              .capability<gneiss::meta::cap::object>()
+              .find_property("scale")
+              .id()) ||
       history.undo() != gneiss::error::success ||
       session.selected_prefab_node()->local_transform.scale[0] != 1.0F ||
       history.redo() != gneiss::error::success ||

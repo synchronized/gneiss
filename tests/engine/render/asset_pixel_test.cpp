@@ -3,6 +3,7 @@
 
 #include "../../support/async_application.hpp"
 #include "../../support/codec_result.hpp"
+#include "../../support/engine_registry.hpp"
 #include "../../support/render_scene.hpp"
 #include "../../support/value_result.hpp"
 #include "function/asset/detail/asset_construction.hpp"
@@ -12,9 +13,9 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/rid.hpp>
-#include <gneiss/engine/core/tasks/scheduler.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/rid.hpp>
+#include <gneiss/async/scheduler.hpp>
 #include <gneiss/engine/function/application/application.hpp>
 #include <gneiss/engine/function/asset/asset_manager.hpp>
 #include <gneiss/engine/function/render/service.hpp>
@@ -103,9 +104,10 @@ void run_asset_reload() {
   desc.window.visible = false;
   desc.asset_root = root;
   desc.executor = &scheduler;
-  check(gneiss::error{gneiss::test_support::assign_value(app::application::create(desc), app)} ==
+  check(gneiss::error{gneiss::test_support::assign_value(
+            app::application::create(desc, gneiss::test_support::make_engine_registry()), app)} ==
         gneiss::error::success);
-  auto world = create_native();
+  auto world = create_native(app->registry());
   check(bool(world));
   auto render_binding = world_render_binding::create(**world, app->render());
   check(bool(render_binding));
@@ -197,9 +199,10 @@ void run_pending_resources() {
   desc.window.visible = false;
   desc.asset_root = root;
   desc.executor = &gneiss::test_support::application_tasks();
-  check(gneiss::error{gneiss::test_support::assign_value(app::application::create(desc), app)} ==
+  check(gneiss::error{gneiss::test_support::assign_value(
+            app::application::create(desc, gneiss::test_support::make_engine_registry()), app)} ==
         gneiss::error::success);
-  auto world = create_native();
+  auto world = create_native(app->registry());
   check(bool(world));
   auto render_binding = world_render_binding::create(**world, app->render());
   check(bool(render_binding));
@@ -406,9 +409,10 @@ void run_mip_sampling(bool packaged = false, bool async = false) {
   desc.window.visible = false;
   desc.asset_root = root;
   desc.executor = &scheduler;
-  check(gneiss::error{gneiss::test_support::assign_value(app::application::create(desc), app)} ==
+  check(gneiss::error{gneiss::test_support::assign_value(
+            app::application::create(desc, gneiss::test_support::make_engine_registry()), app)} ==
         gneiss::error::success);
-  auto world = create_native();
+  auto world = create_native(app->registry());
   check(bool(world));
   auto render_binding = world_render_binding::create(**world, app->render());
   check(bool(render_binding));
@@ -535,9 +539,10 @@ std::array<unsigned, 3> material_pixel(std::string_view slot, std::array<std::by
   desc.window.visible = false;
   desc.asset_root = root;
   desc.executor = &gneiss::test_support::application_tasks();
-  check(gneiss::error{gneiss::test_support::assign_value(app::application::create(desc), app)} ==
+  check(gneiss::error{gneiss::test_support::assign_value(
+            app::application::create(desc, gneiss::test_support::make_engine_registry()), app)} ==
         gneiss::error::success);
-  auto world = create_native();
+  auto world = create_native(app->registry());
   check(bool(world));
   auto render_binding = world_render_binding::create(**world, app->render());
   check(bool(render_binding));
@@ -675,9 +680,10 @@ std::array<unsigned, 3> state_pixel(const state_case& test,
   desc.window.visible = false;
   desc.asset_root = root;
   desc.executor = &gneiss::test_support::application_tasks();
-  check(gneiss::error{gneiss::test_support::assign_value(app::application::create(desc), app)} ==
+  check(gneiss::error{gneiss::test_support::assign_value(
+            app::application::create(desc, gneiss::test_support::make_engine_registry()), app)} ==
         gneiss::error::success);
-  auto world = create_native();
+  auto world = create_native(app->registry());
   check(bool(world));
   auto render_binding = world_render_binding::create(**world, app->render());
   check(bool(render_binding));
@@ -813,9 +819,10 @@ void run(gneiss::tasks::execution_mode mode, bool pbr = false) {
   desc.window.visible = false;
   desc.asset_root = root;
   desc.executor = &scheduler;
-  check(gneiss::error{gneiss::test_support::assign_value(app::application::create(desc), app)} ==
+  check(gneiss::error{gneiss::test_support::assign_value(
+            app::application::create(desc, gneiss::test_support::make_engine_registry()), app)} ==
         gneiss::error::success);
-  auto world = create_native();
+  auto world = create_native(app->registry());
   check(bool(world));
   auto render_binding = world_render_binding::create(**world, app->render());
   check(bool(render_binding));
@@ -963,9 +970,10 @@ void run_scene(gneiss::tasks::execution_mode mode, bool pbr = false) {
   desc.window.visible = false;
   desc.asset_root = root;
   desc.executor = &scheduler;
-  check(gneiss::error{gneiss::test_support::assign_value(app::application::create(desc), app)} ==
+  check(gneiss::error{gneiss::test_support::assign_value(
+            app::application::create(desc, gneiss::test_support::make_engine_registry()), app)} ==
         gneiss::error::success);
-  auto world = create_native();
+  auto world = create_native(app->registry());
   check(bool(world));
   auto render_binding = world_render_binding::create(**world, app->render());
   check(bool(render_binding));
@@ -1228,7 +1236,7 @@ void run_capture_failure() {
   config.enable_window = true;
   config.window.visible = false;
   config.window.width = config.window.height = 64;
-  auto application = app::application::create(config);
+  auto application = app::application::create(config, gneiss::test_support::make_engine_registry());
   check(bool(application));
   auto& app = **application;
   auto& renderer = app.render();

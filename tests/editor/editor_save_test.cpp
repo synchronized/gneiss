@@ -4,12 +4,13 @@
 #include "../support/async_document.hpp"
 #include "../support/async_editor_save.hpp"
 #include "../support/async_mesh_edit.hpp"
+#include "../support/engine_registry.hpp"
 #include "../support/scene_query.hpp"
 #include "../support/value_result.hpp"
 #include "documents/scene_edit_session.hpp"
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/guid.hpp>
-#include <gneiss/engine/core/base/rid.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/guid.hpp>
+#include <gneiss/base/rid.hpp>
 #include <gneiss/engine/function/scene/scene_types.hpp>
 
 #include <gneiss/engine/function/application/application.hpp>
@@ -50,7 +51,8 @@ constexpr std::string_view material_uri = "asset://materials/triangle.material.j
   gneiss::app::configuration desc;
   desc.executor = &gneiss::test_support::application_tasks();
   desc.asset_root = root_text;
-  return gneiss::test_support::assign_value(gneiss::app::application::create(desc), output);
+  return gneiss::test_support::assign_value(
+      gneiss::app::application::create(desc, gneiss::test_support::make_engine_registry()), output);
 }
 
 } // namespace
@@ -78,7 +80,9 @@ int main() try {
   gneiss::world* world = nullptr;
   gneiss::editor::scene_edit_session session;
   if (create_application(root, application) != gneiss::error::success ||
-      gneiss::test_support::assign_value(gneiss::create_native(), world_owner).failed() ||
+      gneiss::test_support::assign_value(gneiss::create_native(application->registry()),
+                                         world_owner)
+          .failed() ||
       (world = world_owner.get()) == nullptr ||
       gneiss::test_support::open_document(session, *application, world, scene_uri) !=
           gneiss::error::success ||
@@ -207,7 +211,9 @@ int main() try {
   std::vector<gneiss::scene_object_binding> reloaded_objects;
   gneiss::scene_instance reloaded_scene{};
   if (create_application(root, reloaded_application) != gneiss::error::success ||
-      gneiss::test_support::assign_value(gneiss::create_native(), reloaded_world).failed() ||
+      gneiss::test_support::assign_value(gneiss::create_native(reloaded_application->registry()),
+                                         reloaded_world)
+          .failed() ||
       gneiss::test_support::load_scene(*reloaded_application, *reloaded_world, scene_uri,
                                        &reloaded_scene, nullptr, false,
                                        &reloaded_objects) != gneiss::error::success) {

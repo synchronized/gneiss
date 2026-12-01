@@ -2,9 +2,9 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "function/asset/resource_cache.hpp"
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/type_id.hpp>
-#include <gneiss/engine/resource/asset.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/type_id.hpp>
+#include <gneiss/engine/resource/asset_object.hpp>
 
 #include <gneiss/engine/resource/asset_uri.hpp>
 
@@ -23,7 +23,7 @@ resource_cache::load(std::string_view uri, type_id type, const loader& decode,
   auto record = acquire({std::move(source), std::string(uri), type, std::move(parameters)});
   if (record->constructing)
     return error::invalid_state;
-  auto existing = record->cached ? record->cached->lock() : std::shared_ptr<const asset>{};
+  auto existing = record->cached ? record->cached->lock() : std::shared_ptr<const asset_object>{};
   if (existing && !reload)
     return detail::cached_asset{type, std::move(existing), record->metrics, record->source_bytes,
                                 record->ready};
@@ -76,13 +76,13 @@ void resource_cache::release_unused() noexcept {
   });
 }
 
-std::weak_ptr<const asset>
+std::weak_ptr<const asset_object>
 resource_cache::observe(std::string_view uri, type_id type,
                         std::shared_ptr<const files::source_domain> source,
                         std::string parameters) const {
   const auto found = entries_.find(
       detail::asset_key{std::move(source), std::string(uri), type, std::move(parameters)});
-  return found == entries_.end() || !found->second->cached ? std::weak_ptr<const asset>{}
+  return found == entries_.end() || !found->second->cached ? std::weak_ptr<const asset_object>{}
                                                            : *found->second->cached;
 }
 

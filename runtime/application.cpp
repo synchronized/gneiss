@@ -4,16 +4,16 @@
 #include "application.hpp"
 #include "session.hpp"
 #include <deque>
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/rid.hpp>
-#include <gneiss/engine/core/logging/default_service.hpp>
-#include <gneiss/engine/core/tasks/scheduler.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/rid.hpp>
+#include <gneiss/logging/default_service.hpp>
+#include <gneiss/async/scheduler.hpp>
 #include <gneiss/engine/function/scene/scene_instance.hpp>
 #include <gneiss/engine/resource/environment.hpp>
 #include <gneiss/engine/resource/input/action_map.hpp>
 #include <gneiss/protocol/domains.hpp>
 
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 #include <gneiss/engine/function/application/application.hpp>
 #include <gneiss/engine/function/asset/asset_manager.hpp>
 #include <gneiss/engine/function/input/service.hpp>
@@ -30,7 +30,7 @@
 #include "ipc/runtime_ipc_session.hpp"
 #include "runtime_logging.hpp"
 #include "scene/runtime_scene_loader.hpp"
-#include <gneiss/engine/core/logging/sinks/file.hpp>
+#include <gneiss/logging/sinks/file.hpp>
 
 #include <algorithm>
 #include <charconv>
@@ -47,7 +47,40 @@
 #include <thread>
 #include <vector>
 
+#include <gneiss/engine/asset/builtin_loaders.hpp>
+#include <gneiss/async/shared_operation.hpp>
+
 namespace {
+// 一个开发会话共用同一 Manager。在途任务保活会话状态，关闭后禁止再次创建 Manager。
+struct material_publication {
+  std::unique_ptr<gneiss::asset::manager> assets;
+  bool closing{};
+  static gneiss::async::task<gneiss::result<bool>>
+  load(std::shared_ptr<material_publication> owner, std::shared_ptr<gneiss::files::service> files,
+       gneiss::guid id) {
+    using namespace gneiss;
+    auto storage = co_await asset::loose_storage::open_async(
+        std::move(files), "asset://" + std::string(asset::project_loose_directory) + "/");
+    if (owner->closing)
+      co_return error::cancelled;
+    if (!storage)
+      co_return storage.error();
+    if (owner->assets) {
+      auto status = owner->assets->apply_build(std::move(*storage));
+      if (status.failed())
+        co_return status;
+    } else {
+      auto registry = asset::create_builtin_loader_registry();
+      if (!registry)
+        co_return registry.error();
+      owner->assets = std::make_unique<asset::manager>(std::move(*storage), std::move(*registry));
+    }
+    auto loaded = co_await owner->assets->load_async<asset::material>(id);
+    if (!loaded)
+      co_return loaded.error();
+    co_return true;
+  }
+};
 
 struct runtime_options final {
   std::filesystem::path project_root;
@@ -509,7 +542,8 @@ private:
 };
 
 [[nodiscard]] int run_runtime(const runtime_options& options, gneiss::logging::service& logs,
-                              gneiss::logging::logger& log) {
+                              gneiss::logging::logger& log,
+                              const gneiss::meta::registry_ref& registry) {
   gneiss::host::project_description project;
   gneiss::host::project_load_report project_report;
   const auto project_result =
@@ -555,7 +589,7 @@ private:
   context.tasks = &scheduler;
   desc.executor = &scheduler;
   gneiss::app::application* application{};
-  auto created = gneiss::app::application::create(desc);
+  auto created = gneiss::app::application::create(desc, registry);
   auto operation = created ? gneiss::error{gneiss::error::success} : created.error();
   if (operation != gneiss::error::success) {
     log.write({.severity = gneiss::logging::level::error,
@@ -700,12 +734,23 @@ private:
   context.inspection_session_id = inspection_serial == 0U ? 1U : inspection_serial;
   context.scene = scene;
   std::optional<gneiss::host::ipc_asset_revision> structural_reload;
+  auto published_materials = std::make_shared<material_publication>();
+  std::optional<gneiss::async::shared_operation<bool>> material_job;
+  gneiss::guid loading_material;
   bool structural_ignored{};
   gneiss::ref<gneiss::host::scene_reload_state> scene_source;
   gneiss::host::runtime_scene_loader* scene_loader{}; // 会话拥有，宿主仅借用。
   gneiss::host::runtime_asset_reloader asset_reloader(
       [&, native_application = application](const gneiss::host::ipc_asset_reload_request& request) {
         const auto& first = request.assets.front();
+        if (first.type == gneiss::host::ipc_asset_type::material) {
+          loading_material = first.asset_id;
+          auto started = material_job.emplace().start(material_publication::load(
+              published_materials, native_application->async_files(), first.asset_id));
+          if (started.failed())
+            material_job.reset();
+          return started;
+        }
         if (first.type == gneiss::host::ipc_asset_type::scene ||
             first.type == gneiss::host::ipc_asset_type::prefab) {
           structural_ignored =
@@ -726,10 +771,11 @@ private:
         std::vector<gneiss::render_resource_source> assets;
         for (const auto& asset : request.assets) {
           using type = gneiss::render_resource_kind;
-          assets.push_back(
-              {asset.uri, asset.type == gneiss::host::ipc_asset_type::texture    ? type::texture
-                          : asset.type == gneiss::host::ipc_asset_type::material ? type::material
-                                                                                 : type::mesh});
+          assets.push_back({asset.uri, asset.type == gneiss::host::ipc_asset_type::texture
+                                           ? type::texture
+                                       : asset.type == gneiss::host::ipc_asset_type::render_material
+                                           ? type::material
+                                           : type::mesh});
         }
         auto submitted = native_application->assets().load_batch(assets, true);
         if (!submitted)
@@ -740,6 +786,19 @@ private:
       [&](gneiss::error& result, std::vector<gneiss::host::ipc_asset_item_result>& items,
           bool& ready) {
         try {
+          if (material_job) {
+            ready = material_job->ready();
+            if (ready) {
+              result = material_job->status();
+              items.push_back({{.uri = {},
+                                .type = gneiss::host::ipc_asset_type::material,
+                                .asset_id = loading_material},
+                               result,
+                               false});
+              material_job.reset();
+            }
+            return gneiss::error{gneiss::error::success};
+          }
           if (structural_reload) {
             auto operation = gneiss::error::success;
             if (structural_ignored) {
@@ -781,7 +840,7 @@ private:
                                          .type = item.source.type == type::texture
                                                      ? gneiss::host::ipc_asset_type::texture
                                                  : item.source.type == type::material
-                                                     ? gneiss::host::ipc_asset_type::material
+                                                     ? gneiss::host::ipc_asset_type::render_material
                                                      : gneiss::host::ipc_asset_type::static_mesh},
                                .operation = item.result,
                                .applied = item.applied});
@@ -874,7 +933,8 @@ private:
       gneiss::host::runtime_ipc_config ipc_config;
       ipc_config.endpoint = {options.ipc_address, options.ipc_port};
       ipc_config.session_token = options.ipc_token;
-      ipc_session = std::make_unique<gneiss::host::runtime_ipc_session>(std::move(ipc_config));
+      ipc_session =
+          std::make_unique<gneiss::host::runtime_ipc_session>(registry, std::move(ipc_config));
       operation = ipc_session->start(gneiss::host::runtime_ipc_session::clock::now());
       if (operation == gneiss::error::success) {
         operation = ipc_session->notify_running();
@@ -910,6 +970,8 @@ private:
   // 运行所有者后创建先销毁，停止回调借用的会话局部对象覆盖关闭及异常展开。
   auto application_owner = std::move(*created);
   application->on_stop("runtime.release_session", [&] {
+    published_materials->closing = true;
+    published_materials->assets.reset();
     session.stop_loading();
     context.scene_loader = nullptr;
     scene_loader = nullptr;
@@ -978,7 +1040,8 @@ private:
 
 } // namespace
 
-int gneiss::host::run_runtime_application(int argc, char** argv) {
+int gneiss::host::run_runtime_application(int argc, char** argv,
+                                          const gneiss::meta::registry_ref& registry) {
   try {
     runtime_options options;
     const auto has_valid_options = parse_options(argc, argv, options);
@@ -1009,7 +1072,7 @@ int gneiss::host::run_runtime_application(int argc, char** argv) {
            .result = gneiss::error::invalid_argument});
       return 64;
     }
-    return run_runtime(options, logs, log);
+    return run_runtime(options, logs, log, registry);
   } catch (...) {
     gneiss::fatal_current_exception();
   }

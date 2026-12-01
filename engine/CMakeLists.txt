@@ -2,7 +2,14 @@
 # Copyright (c) 2026 Gneiss contributors
 
 # 基础模块独立构建；Engine 仅装配运行领域及其直接依赖。
-add_subdirectory(src/core)
+add_subdirectory(base)
+add_subdirectory(math)
+add_subdirectory(core)
+add_subdirectory(meta)
+add_subdirectory(serialization)
+add_subdirectory(events)
+add_subdirectory(async)
+add_subdirectory(logging)
 add_subdirectory(src/resource)
 add_subdirectory(src/platform)
 add_subdirectory(src/function/files)
@@ -33,6 +40,11 @@ target_sources(
   gneiss_engine
   PRIVATE
     "${PROJECT_SOURCE_DIR}/engine/src/core/version.cpp"
+    "${PROJECT_SOURCE_DIR}/engine/src/asset/loose_registry.cpp"
+    "${PROJECT_SOURCE_DIR}/engine/src/asset/loose_storage.cpp"
+    "${PROJECT_SOURCE_DIR}/engine/src/asset/manager.cpp"
+    "${PROJECT_SOURCE_DIR}/engine/src/asset/builtin_loaders.cpp"
+    "${PROJECT_SOURCE_DIR}/engine/src/function/asset/loaders/loose_codecs.cpp"
 )
 
 set(granit_pbr_asset_dir "${GNEISS_GRANIT_RENDER_PIPELINE_ASSET_DIR}/libraries")
@@ -127,7 +139,7 @@ if(WIN32 AND BUILD_SHARED_LIBS AND granit_runtime_is_imported AND granit_runtime
 endif()
 
 target_compile_features(gneiss_engine PRIVATE cxx_std_20)
-target_link_libraries(gneiss_engine PUBLIC gneiss_window gneiss_resource gneiss_files gneiss_logging gneiss_base gneiss_math gneiss_data gneiss_meta gneiss_serialization_json $<BUILD_INTERFACE:gneiss_events>)
+target_link_libraries(gneiss_engine PUBLIC gneiss_window gneiss_resource gneiss_files gneiss_tasks gneiss_logging gneiss_base gneiss_math gneiss_data gneiss_meta gneiss_serialization_json $<BUILD_INTERFACE:gneiss_events>)
 gneiss_target_compile_warnings(gneiss_engine)
 target_link_libraries(
   gneiss_engine

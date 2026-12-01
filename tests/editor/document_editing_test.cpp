@@ -2,16 +2,16 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "../support/async_editor_save.hpp"
+#include "../support/engine_registry.hpp"
 #include "../support/value_result.hpp"
 #include "documents/document_editing.hpp"
 #include "documents/editor_scene_loader.hpp"
 #include <fstream>
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/guid.hpp>
-#include <gneiss/engine/core/base/rid.hpp>
-#include <gneiss/engine/core/serialization/json.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/guid.hpp>
+#include <gneiss/base/rid.hpp>
+#include <gneiss/serialization/json.hpp>
 #include <gneiss/engine/function/application/application.hpp>
-#include <gneiss/engine/function/meta_registration.hpp>
 #include <gneiss/engine/resource/asset_file.hpp>
 #include <gneiss/engine/resource/builtin_resource_registration.hpp>
 #include <iterator>
@@ -37,7 +37,7 @@ bool save_codec_contract(gneiss::app::application& application) {
                            ("gneiss-save-" + uuid.string())};
   if (!std::filesystem::create_directory(directory.path))
     return false;
-  auto created_world = gneiss::create_native();
+  auto created_world = gneiss::create_native(application.registry());
   if (!created_world)
     return false;
   gneiss::editor::scene_edit_session document;
@@ -64,6 +64,7 @@ bool save_codec_contract(gneiss::app::application& application) {
   gneiss::serialization::diagnostic diagnostic;
   if (gneiss::test_support::assign_decoded(
           gneiss::asset_file::deserialize<std::remove_cvref_t<decltype(snapshot)>>(
+              gneiss::serialization::read_context{application.registry()},
               std::as_bytes(std::span{saved.data(), saved.size()})),
           snapshot, diagnostic)
           .failed() ||
@@ -127,15 +128,14 @@ private:
 };
 }
 int main() try {
-  if (gneiss::initialize_meta().failed())
-    return 99;
   std::shared_ptr<gneiss::app::application> application;
-  if (gneiss::test_support::assign_value(gneiss::app::application::create({}), application) !=
-      gneiss::error::success)
+  if (gneiss::test_support::assign_value(
+          gneiss::app::application::create({}, gneiss::test_support::make_engine_registry()),
+          application) != gneiss::error::success)
     return 1;
   if (!save_codec_contract(*application))
     return 12;
-  auto created_world = gneiss::create_native();
+  auto created_world = gneiss::create_native(application->registry());
   if (!created_world)
     return 1;
   bool cancelled = false;

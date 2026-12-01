@@ -20,8 +20,10 @@ void check(bool value, std::source_location where = std::source_location::curren
 }
 }
 int main() try {
-  check(e::initialize_meta().ok());
-  auto owner = e::create_native();
+  const auto published = gneiss::create_engine_registry();
+  check(published.ok());
+  const auto& registry = *published;
+  auto owner = e::create_native(registry);
   check(bool(owner));
   auto& world = **owner;
   auto instance = world.create_scene();
@@ -47,7 +49,7 @@ int main() try {
   second.uuid = e::guid::generate();
   second.name = "Second";
   author.objects = {first, second};
-  auto effective = e::compose_scene(author, {{"asset://source", source.get()}});
+  auto effective = e::compose_scene(registry, author, {{"asset://source", source.get()}});
   check(effective && effective->objects.size() == 4);
   std::map<e::object_address, e::scene_object_association> mapping;
   auto applied = e::apply_scene(*instance, mapping, {}, *effective, {});

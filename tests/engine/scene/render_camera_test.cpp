@@ -16,8 +16,10 @@
   } while (false)
 int main() {
   using namespace gneiss;
-  CHECK(initialize_meta().ok());
-  auto world = create_native();
+  const auto published = gneiss::create_engine_registry();
+  CHECK(published.ok());
+  const auto& registry = *published;
+  auto world = create_native(registry);
   CHECK(world);
   auto& owner = **world;
   auto scene = owner.create_scene();

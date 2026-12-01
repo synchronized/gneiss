@@ -4,7 +4,7 @@
 #ifndef GNEISS_APPS_COMMON_PROJECT_DESCRIPTION_H_
 #define GNEISS_APPS_COMMON_PROJECT_DESCRIPTION_H_
 
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 
 #include <array>
 #include <cstdint>

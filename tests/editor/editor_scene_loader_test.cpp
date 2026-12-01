@@ -5,10 +5,10 @@
 #include "../support/value_result.hpp"
 #include "documents/editor_scene_loader.hpp"
 #include "documents/scene_document_edit.hpp"
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/rid.hpp>
-#include <gneiss/engine/core/serialization/json.hpp>
-#include <gneiss/engine/core/tasks/scheduler.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/rid.hpp>
+#include <gneiss/serialization/json.hpp>
+#include <gneiss/async/scheduler.hpp>
 #include <gneiss/engine/function/meta_registration.hpp>
 #include <gneiss/engine/resource/asset_file.hpp>
 #include <gneiss/engine/resource/builtin_resource_registration.hpp>
@@ -32,10 +32,11 @@ void check(bool value, std::source_location where = std::source_location::curren
 }
 
 // 两个文档共享基础服务，World 和加载请求始终归各自宿主所有。
-void multiple_worlds(gneiss::tasks::execution_mode mode) {
+void multiple_worlds(const gneiss::meta::registry_ref& registry,
+                     gneiss::tasks::execution_mode mode) {
   tasks::scheduler scheduler({.workers = 1U, .mode = mode});
-  auto main_world = create_native();
-  auto preview_world = create_native();
+  auto main_world = create_native(registry);
+  auto preview_world = create_native(registry);
   check(main_world && preview_world);
   editor::document_editing main_editing, preview_editing;
   editor::editor_scene_loader main_loader, preview_loader;
@@ -45,7 +46,7 @@ void multiple_worlds(gneiss::tasks::execution_mode mode) {
   config.asset_root = GNEISS_EDITOR_TEST_ASSET_ROOT;
   config.executor = &scheduler;
   // Application 先析构，全部借用的会话和执行器仍存活。
-  auto created = app::application::create(config);
+  auto created = app::application::create(config, registry);
   check(created.ok());
   auto application = std::move(*created);
   auto& main = main_editing.document();
@@ -108,18 +109,18 @@ void multiple_worlds(gneiss::tasks::execution_mode mode) {
   check(!reopened.is_valid() && !retained_preview.is_valid());
 }
 
-void run(gneiss::tasks::execution_mode mode) {
+void run(const gneiss::meta::registry_ref& registry, gneiss::tasks::execution_mode mode) {
   gneiss::tasks::scheduler scheduler({.workers = 1U, .mode = mode});
   std::shared_ptr<app::application> app;
   app::configuration desc;
   const std::string root = GNEISS_EDITOR_TEST_ASSET_ROOT;
   desc.asset_root = root;
   desc.executor = &scheduler;
-  check(gneiss::test_support::assign_value(app::application::create(desc), app) ==
+  check(gneiss::test_support::assign_value(app::application::create(desc, registry), app) ==
         gneiss::error::success);
   check(app->step().ok());
 
-  auto created_world = gneiss::create_native();
+  auto created_world = gneiss::create_native(app->registry());
   check(bool(created_world));
   auto owner = std::move(*created_world);
   editor::document_editing editing;
@@ -225,7 +226,9 @@ void run(gneiss::tasks::execution_mode mode) {
     std::vector<std::byte> bytes;
     gneiss::serialization::diagnostic diagnostic;
     const auto status = gneiss::test_support::assign_decoded(
-        gneiss::asset_file::serialize_bytes(changed_description), bytes, diagnostic);
+        gneiss::asset_file::serialize_bytes(gneiss::serialization::write_context{registry},
+                                            changed_description),
+        bytes, diagnostic);
     replacement.assign(reinterpret_cast<const char*>(bytes.data()), bytes.size());
     return status;
   };
@@ -266,12 +269,13 @@ void run(gneiss::tasks::execution_mode mode) {
 } // namespace
 
 int main() try {
-  if (gneiss::initialize_meta().failed())
+  const auto registry = gneiss::create_engine_registry();
+  if (!registry)
     return 99;
-  run(gneiss::tasks::execution_mode::thread_pool);
-  run(gneiss::tasks::execution_mode::cooperative);
-  multiple_worlds(gneiss::tasks::execution_mode::thread_pool);
-  multiple_worlds(gneiss::tasks::execution_mode::cooperative);
+  run(*registry, gneiss::tasks::execution_mode::thread_pool);
+  run(*registry, gneiss::tasks::execution_mode::cooperative);
+  multiple_worlds(*registry, gneiss::tasks::execution_mode::thread_pool);
+  multiple_worlds(*registry, gneiss::tasks::execution_mode::cooperative);
   return 0;
 } catch (const std::exception& error) {
   std::fprintf(stderr, "%s\n", error.what());

@@ -5,7 +5,7 @@
 #include "value_result.hpp"
 #include <chrono>
 #include <cstdio>
-#include <gneiss/engine/core/tasks/scheduler.hpp>
+#include <gneiss/async/scheduler.hpp>
 #include <gneiss/engine/function/application/application.hpp>
 #include <gneiss/engine/function/asset/asset_manager.hpp>
 #include <gneiss/engine/function/scene/camera_selection.hpp>
@@ -20,10 +20,10 @@ struct scene_activation {
 };
 inline gneiss::result<scene_activation> activate_scene(app::application& app, gneiss::world& world,
                                                        const gneiss::scene_content& content) {
-  auto composed = compose(content);
+  auto composed = compose(content, app.registry());
   if (!composed)
     return composed.error();
-  auto dependencies = gneiss::scene_dependencies(*composed);
+  auto dependencies = gneiss::scene_dependencies(app.registry(), *composed);
   if (!dependencies)
     return dependencies.error();
   scene_activation output;
@@ -120,10 +120,10 @@ prepare_scene(app::application& app, std::string_view uri, gneiss::scene_content
   if (loaded_status.failed())
     return loaded_status;
   bindings.clear();
-  auto composed = compose(prepared);
+  auto composed = compose(prepared, app.registry());
   if (!composed)
     return composed.error();
-  auto dependencies = gneiss::scene_dependencies(*composed);
+  auto dependencies = gneiss::scene_dependencies(app.registry(), *composed);
   if (!dependencies)
     return dependencies.error();
   if (dependencies->empty())

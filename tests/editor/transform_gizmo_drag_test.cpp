@@ -2,17 +2,18 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "../support/async_document.hpp"
+#include "../support/engine_registry.hpp"
 #include "../support/scene_query.hpp"
 #include "../support/value_result.hpp"
 #include "documents/scene_document_edit.hpp"
 #include "ui/viewport/transform_gizmo_drag.hpp"
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/guid.hpp>
-#include <gneiss/engine/core/base/rid.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/guid.hpp>
+#include <gneiss/base/rid.hpp>
 #include <gneiss/engine/function/application/application.hpp>
 #include <gneiss/engine/function/scene/world.hpp>
 
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 
 #include <cmath>
 #include <cstdio>
@@ -48,9 +49,12 @@ int main() try {
   gneiss::world_owner world_owner;
   gneiss::world* world = nullptr;
   gneiss::editor::scene_edit_session session;
-  if (gneiss::error{gneiss::test_support::assign_value(gneiss::app::application::create(desc),
-                                                       application)} != gneiss::error::success ||
-      gneiss::test_support::assign_value(gneiss::create_native(), world_owner).failed() ||
+  if (gneiss::error{gneiss::test_support::assign_value(
+          gneiss::app::application::create(desc, gneiss::test_support::make_engine_registry()),
+          application)} != gneiss::error::success ||
+      gneiss::test_support::assign_value(gneiss::create_native(application->registry()),
+                                         world_owner)
+          .failed() ||
       (world = world_owner.get()) == nullptr ||
       gneiss::test_support::open_document(session, *application, world,
                                           "asset://scenes/triangle.scene.json") !=

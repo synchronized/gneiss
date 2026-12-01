@@ -3,7 +3,7 @@
 
 # 内部数学类型与边界转换
 
-`engine/core/math/types.hpp` 是内部统一入口，必须先于其他 GLM 头包含。`gneiss::math` 提供
+`<gneiss/math/types.hpp>` 是内部统一入口，必须先于其他 GLM 头包含。`gneiss::math` 提供
 `vector2`、`vector3`、`vector4`、`quaternion`、`matrix3`、`matrix4`，均为 GLM 的 packed float 别名。
 不提供第二套数学对象包装，也不安装为公共 SDK。
 同目录的 `transform`、`camera_settings` 和数学辅助函数也位于该命名空间；

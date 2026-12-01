@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #include <cstdio>
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 #include <gneiss/engine/function/application/application.hpp>
+#include <gneiss/engine/function/meta_registration.hpp>
 #include <gneiss/engine/function/scene/game_object.hpp>
 #include <gneiss/engine/function/scene/world.hpp>
 int main() try {
   gneiss::install_fatal_handler();
-  auto created = gneiss::app::application::create({});
+  auto registry = gneiss::create_engine_registry();
+  if (!registry)
+    return 1;
+  auto created = gneiss::app::application::create({}, *registry);
   if (!created)
     return 1;
   gneiss::world_owner world;
@@ -17,7 +21,7 @@ int main() try {
   auto* app = created->get();
   auto owner = std::move(*created);
   app->on_start("create_world", [&]() -> gneiss::result<void> {
-    auto created_world = gneiss::create_native();
+    auto created_world = gneiss::create_native(app->registry());
     if (!created_world)
       return created_world.error();
     world = std::move(*created_world);

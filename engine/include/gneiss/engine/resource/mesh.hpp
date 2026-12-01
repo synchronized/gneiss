@@ -4,12 +4,12 @@
 #pragma once
 #include <gneiss/engine/resource/export.hpp>
 
-#include <gneiss/engine/export.hpp>
-#include <gneiss/engine/core/base/rid.hpp>
-#include <gneiss/engine/resource/asset.hpp>
-#include <gneiss/engine/resource/asset_ref.hpp>
 #include <cstddef>
 #include <cstdint>
+#include <gneiss/base/rid.hpp>
+#include <gneiss/engine/export.hpp>
+#include <gneiss/engine/resource/asset_object.hpp>
+#include <gneiss/engine/resource/asset_ref.hpp>
 #include <optional>
 
 namespace gneiss {
@@ -27,7 +27,7 @@ struct mesh_metadata {
 
 /** 稳定运行身份，与 mesh_data 的 CPU 内容寿命分离。CPU 对象随最后强引用释放，只有后端 RID
  * 延迟回收。 */
-class GNEISS_RESOURCE_TYPE_API mesh final : public asset {
+class GNEISS_RESOURCE_TYPE_API mesh final : public asset_object {
 public:
   GNEISS_RESOURCE_API ~mesh();
   /** 所属线程查询轻量信息；未加载时为空，内容保留不可变 CPU 快照。 */

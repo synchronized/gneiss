@@ -6,11 +6,11 @@
 ## 当前范围
 
 日志类型统一位于 `gneiss::logging`，与 `events` 同步通知独立。
-`core/logging/record.hpp` 定义 `level`、`message_view`、`record_view` 和迁移期 `record_callback`；
+`<gneiss/logging/record.hpp>` 定义 `level`、`message_view`、`record_view` 和迁移期 `record_callback`；
 `logger.hpp`、`service.hpp/.cpp`、`sink.hpp` 分别提供频道句柄、上下文和输出契约。
 `detail/async_queue.hpp/.cpp` 是内部异步队列，不单独提供 validation 模块。
-输出工厂位于 `core/logging/sinks/file.hpp` 和 `sinks/console.hpp`；具体适配在
-`engine/src/core/logging/sinks.cpp`，spdlog 只作为输出适配目标的私有依赖。
+输出工厂位于 `<gneiss/logging/sinks/file.hpp>` 和 `sinks/console.hpp`；具体适配在
+`engine/logging/src/sinks.cpp`，spdlog 只作为输出适配目标的私有依赖。
 Application/Render 不再持有队列或接收队列指针，内部通过 Logger 提交。
 
 Runtime 宿主安装默认 service，并以 Sink 接收 record_view；Application 不提供日志回调配置。
@@ -54,7 +54,7 @@ Runtime 与 Editor 均在启动校验前安装默认服务；旧 Runtime 文件�
 
 ## 独立同步输出适配
 
-`logging::sink` 位于 `engine/core/logging/sink.hpp`，同步接收完整 `record_view`，不保存借用字段。
+`logging::sink` 位于 `<gneiss/logging/sink.hpp>`，同步接收完整 `record_view`，不保存借用字段。
 `logging::create_file_sink(path, truncate)` 创建文件 Sink；输出适配目标为 `gneiss_logging_sinks`。
 默认追加，可显式截断；宿主须在非实时线程串行调用 `write/flush`，正常关闭前显式 flush。
 文件失败返回 `error::io`，分配及其他异常向执行边界传播。实现不使用 spdlog 的 logger 异常吞并路径。

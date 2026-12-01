@@ -2,14 +2,15 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "documents/commands/prefab_authoring.hpp"
-#include <gneiss/engine/core/meta/capabilities/object.hpp>
-#include <gneiss/engine/core/meta/capabilities/sequence.hpp>
-#include <gneiss/engine/core/meta/registry.hpp>
-#include <gneiss/engine/core/serialization/json.hpp>
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/meta/cap/associative.hpp>
+#include <gneiss/meta/cap/object.hpp>
+#include <gneiss/meta/cap/sequence.hpp>
+#include <gneiss/meta/registry.hpp>
+#include <gneiss/serialization/json.hpp>
+#include <gneiss/base/error.hpp>
 #include <gneiss/engine/function/scene/component_registration.hpp>
 #include <gneiss/engine/resource/asset_file.hpp>
-#include <gneiss/engine/core/meta/resolve.hpp>
+#include <gneiss/meta/resolve.hpp>
 
 #include <gneiss/engine/function/scene/prefab_property_override.hpp>
 #include <gneiss/engine/resource/asset_uri.hpp>
@@ -272,14 +273,15 @@ struct prefab_author_input {
   gneiss::prefab_description prefab;
   std::size_t target{};
 };
-gneiss::result<prefab_author_input> read_prefab_author_input(std::string_view scene_json,
-                                                             std::string_view prefab_json,
-                                                             gneiss::guid instance,
-                                                             std::string_view uri,
-                                                             gneiss::scene_diagnostic* diagnostic) {
+gneiss::result<prefab_author_input>
+read_prefab_author_input(const meta::registry_ref& registry, std::string_view scene_json,
+                         std::string_view prefab_json, gneiss::guid instance, std::string_view uri,
+                         gneiss::scene_diagnostic* diagnostic) {
   auto scene = gneiss::asset_file::deserialize<gneiss::scene_description>(
+      serialization::read_context{registry},
       std::as_bytes(std::span{scene_json.data(), scene_json.size()}));
   auto prefab = gneiss::asset_file::deserialize<gneiss::prefab_description>(
+      serialization::read_context{registry},
       std::as_bytes(std::span{prefab_json.data(), prefab_json.size()}));
   if (!scene || !prefab) {
     const auto& failure = !scene ? scene.error() : prefab.error();
@@ -293,11 +295,13 @@ gneiss::result<prefab_author_input> read_prefab_author_input(std::string_view sc
   const auto index = static_cast<std::size_t>(target - scene->objects.begin());
   return prefab_author_input{std::move(*scene), std::move(*prefab), index};
 }
-gneiss::error project_prefab(const gneiss::prefab_description& source,
+gneiss::error project_prefab(const meta::registry_ref& registry,
+                             const gneiss::prefab_description& source,
                              const gneiss::game_object_description& instance,
                              gneiss::prefab_description& output,
                              gneiss::scene_diagnostic* diagnostic) {
-  auto status = gneiss::prepare_prefab_reference(source, *instance.prefab, output, diagnostic);
+  auto status =
+      gneiss::prepare_prefab_reference(registry, source, *instance.prefab, output, diagnostic);
   if (status.failed() && diagnostic)
     diagnostic->path = "/instances/" + instance.uuid.string() + diagnostic->path;
   return status;
@@ -374,7 +378,8 @@ gneiss::error prepare_create_prefab(std::string_view scene_json,
   }
 }
 
-gneiss::error prepare_apply_prefab(std::string_view scene_json, std::string_view prefab_json,
+gneiss::error prepare_apply_prefab(const meta::registry_ref& registry, std::string_view scene_json,
+                                   std::string_view prefab_json,
                                    const apply_prefab_author_request& request,
                                    apply_prefab_author_plan& out_plan,
                                    gneiss::scene_diagnostic* diagnostic) try {
@@ -387,7 +392,7 @@ gneiss::error prepare_apply_prefab(std::string_view scene_json, std::string_view
       !request.instance_uuid || validate_uri(request.prefab_uri).failed() ||
       request.prefab_uri != std::string{"asset://"} + std::string{request.prefab_path})
     return error::invalid_argument;
-  auto input = read_prefab_author_input(scene_json, prefab_json, request.instance_uuid,
+  auto input = read_prefab_author_input(registry, scene_json, prefab_json, request.instance_uuid,
                                         request.prefab_uri, diagnostic);
   if (!input)
     return input.error();
@@ -395,7 +400,7 @@ gneiss::error prepare_apply_prefab(std::string_view scene_json, std::string_view
   if (target.prefab->overrides.empty() && target.prefab->component_overrides.empty())
     return error::not_ready;
   prefab_description candidate;
-  auto status = project_prefab(input->prefab, target, candidate, diagnostic);
+  auto status = project_prefab(registry, input->prefab, target, candidate, diagnostic);
   if (status.failed())
     return status;
   target.prefab->overrides.clear();
@@ -406,13 +411,15 @@ gneiss::error prepare_apply_prefab(std::string_view scene_json, std::string_view
     if (!object.prefab || object.prefab->uri != request.prefab_uri)
       continue;
     prefab_description effective;
-    status = project_prefab(candidate, object, effective, diagnostic);
+    status = project_prefab(registry, candidate, object, effective, diagnostic);
     if (status.failed())
       return status;
     plan.affected_instance_uuids.push_back(object.uuid);
   }
-  auto prefab_bytes = gneiss::asset_file::serialize_bytes(candidate);
-  auto scene_bytes = gneiss::asset_file::serialize_bytes(input->scene);
+  auto prefab_bytes =
+      gneiss::asset_file::serialize_bytes(serialization::write_context{registry}, candidate);
+  auto scene_bytes =
+      gneiss::asset_file::serialize_bytes(serialization::write_context{registry}, input->scene);
   if (!prefab_bytes || !scene_bytes) {
     const auto& failure = !prefab_bytes ? prefab_bytes.error() : scene_bytes.error();
     if (diagnostic)
@@ -433,7 +440,8 @@ gneiss::error prepare_apply_prefab(std::string_view scene_json, std::string_view
   throw;
 }
 
-gneiss::error prepare_unpack_prefab(std::string_view scene_json, std::string_view prefab_json,
+gneiss::error prepare_unpack_prefab(const meta::registry_ref& registry, std::string_view scene_json,
+                                    std::string_view prefab_json,
                                     const unpack_prefab_author_request& request,
                                     std::vector<author_document_change>& out_changes,
                                     gneiss::scene_diagnostic* diagnostic) try {
@@ -445,13 +453,13 @@ gneiss::error prepare_unpack_prefab(std::string_view scene_json, std::string_vie
       !request.instance_uuid || request.node_mappings.empty() ||
       validate_uri(request.prefab_uri).failed())
     return error::invalid_argument;
-  auto input = read_prefab_author_input(scene_json, prefab_json, request.instance_uuid,
+  auto input = read_prefab_author_input(registry, scene_json, prefab_json, request.instance_uuid,
                                         request.prefab_uri, diagnostic);
   if (!input)
     return input.error();
   const auto instance = input->scene.objects[input->target];
   prefab_description effective;
-  auto status = project_prefab(input->prefab, instance, effective, diagnostic);
+  auto status = project_prefab(registry, input->prefab, instance, effective, diagnostic);
   if (status.failed())
     return status;
   if (request.node_mappings.size() != effective.objects.size())
@@ -493,7 +501,8 @@ gneiss::error prepare_unpack_prefab(std::string_view scene_json, std::string_vie
     object.prefab.reset();
     input->scene.objects.push_back(std::move(object));
   }
-  auto bytes = gneiss::asset_file::serialize_bytes(input->scene);
+  auto bytes =
+      gneiss::asset_file::serialize_bytes(serialization::write_context{registry}, input->scene);
   if (!bytes) {
     if (diagnostic)
       *diagnostic = {.error = bytes.error().error,
@@ -512,7 +521,8 @@ gneiss::error prepare_unpack_prefab(std::string_view scene_json, std::string_vie
 }
 
 gneiss::result<std::vector<prefab_override_entry>>
-describe_prefab_overrides(const gneiss::prefab_reference_description& reference,
+describe_prefab_overrides(const meta::registry_ref& registry,
+                          const gneiss::prefab_reference_description& reference,
                           const gneiss::prefab_description& source) {
   using namespace gneiss;
   std::vector<prefab_override_entry> entries;
@@ -521,7 +531,7 @@ describe_prefab_overrides(const gneiss::prefab_reference_description& reference,
                                     &game_object_description::uuid);
     std::string text =
         object == source.objects.end() ? key.target.source_node_uuid.string() : object->name;
-    auto type = meta::resolve(key.target.target_type_guid);
+    auto type = meta::resolve(registry, key.target.target_type_guid);
     text += " / " + (type ? std::string(type.name()) : key.target.target_type_guid.string());
     if (!key.first_property().is_valid())
       return text;
@@ -575,13 +585,14 @@ describe_prefab_overrides(const gneiss::prefab_reference_description& reference,
 }
 
 gneiss::result<std::vector<author_document_change>>
-prepare_restore_prefab_impl(std::string_view scene_json, std::string_view scene_path,
-                            gneiss::guid instance, const prefab_override_entry* entry,
-                            bool whole_component) {
+prepare_restore_prefab_impl(const meta::registry_ref& registry, std::string_view scene_json,
+                            std::string_view scene_path, gneiss::guid instance,
+                            const prefab_override_entry* entry, bool whole_component) {
   using namespace gneiss;
   if (scene_path.empty() || !instance)
     return error::invalid_argument;
   auto scene = gneiss::asset_file::deserialize<scene_description>(
+      serialization::read_context{registry},
       std::as_bytes(std::span{scene_json.data(), scene_json.size()}));
   if (!scene)
     return scene.error().error;
@@ -613,7 +624,8 @@ prepare_restore_prefab_impl(std::string_view scene_json, std::string_view scene_
     if (!removed)
       return error::not_found;
   }
-  auto encoded = gneiss::asset_file::serialize_bytes(*scene);
+  auto encoded =
+      gneiss::asset_file::serialize_bytes(serialization::write_context{registry}, *scene);
   if (!encoded)
     return encoded.error().error;
   return std::vector<author_document_change>{{.path = std::string(scene_path),
@@ -622,13 +634,14 @@ prepare_restore_prefab_impl(std::string_view scene_json, std::string_view scene_
 }
 
 gneiss::result<std::vector<author_document_change>>
-prepare_restore_prefab(std::string_view json, std::string_view path, gneiss::guid instance,
+prepare_restore_prefab(const meta::registry_ref& registry, std::string_view json,
+                       std::string_view path, gneiss::guid instance,
                        const prefab_override_entry* entry) noexcept {
-  return prepare_restore_prefab_impl(json, path, instance, entry, false);
+  return prepare_restore_prefab_impl(registry, json, path, instance, entry, false);
 }
 gneiss::result<std::vector<author_document_change>>
-prepare_restore_prefab_component(std::string_view json, std::string_view path,
-                                 gneiss::guid instance, gneiss::guid object,
+prepare_restore_prefab_component(const meta::registry_ref& registry, std::string_view json,
+                                 std::string_view path, gneiss::guid instance, gneiss::guid object,
                                  gneiss::guid component) noexcept {
   if (!object || !component)
     return gneiss::error::invalid_argument;
@@ -636,7 +649,7 @@ prepare_restore_prefab_component(std::string_view json, std::string_view path,
       .key = {.target = {.source_node_uuid = object, .target_type_guid = component}, .path = {}},
       .component = true,
       .label = {}};
-  return prepare_restore_prefab_impl(json, path, instance, &entry, true);
+  return prepare_restore_prefab_impl(registry, json, path, instance, &entry, true);
 }
 
 } // namespace gneiss::editor

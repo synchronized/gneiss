@@ -13,14 +13,16 @@ template <class T, class D> struct scene_loader final : asset_loader {
   std::map<std::string, std::shared_ptr<prefab_dependency>, std::less<>> required;
   explicit scene_loader(asset_identity identity, bool should_reload)
       : asset_loader(identity.uri), source(std::move(identity)), reload(should_reload) {}
-  std::shared_ptr<const asset> reserve() override {
+  std::shared_ptr<const asset_object> reserve() override {
     if constexpr (std::is_same_v<T, scene>)
       return scene_asset_access::make<T>(source, ref<const scene_content>{});
     else
       return scene_asset_access::make<T>(source, ref<const D>{});
   }
-  void decode(const std::vector<std::byte>& bytes) override {
-    auto decoded = asset_file::deserialize_ref<D>(std::span<const std::byte>{bytes});
+  void decode(const gneiss::meta::registry_ref& registry,
+              const std::vector<std::byte>& bytes) override {
+    auto decoded = asset_file::deserialize_ref<D>(serialization::read_context{registry},
+                                                  std::span<const std::byte>{bytes});
     status = decoded ? error::success : decoded.error().error;
     if (decoded) {
       if constexpr (std::is_same_v<T, scene>) {
@@ -45,7 +47,7 @@ template <class T, class D> struct scene_loader final : asset_loader {
     }
     metrics.bytes = input_bytes;
   }
-  error finish() override {
+  error finish(const gneiss::meta::registry_ref&) override {
     if constexpr (std::is_same_v<T, scene>) {
       for (const auto& [dependency_uri, dependency] : required) {
         const auto& loaded = dependency->resource();

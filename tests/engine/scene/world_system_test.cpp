@@ -8,9 +8,11 @@
 
 int main() {
   using namespace gneiss;
-  if (initialize_meta().failed())
+  const auto published = gneiss::create_engine_registry();
+  if (!published)
     return 1;
-  auto a = create_native(), b = create_native(), empty = create_native();
+  const auto& registry = *published;
+  auto a = create_native(registry), b = create_native(registry), empty = create_native(registry);
   if (!a || !b || !empty || !(*empty)->update({}))
     return 2;
   int first_count{}, second_count{};
@@ -38,7 +40,7 @@ int main() {
     return 6;
   // 系统捕获先于 ECS 释放，另一个 World 不受销毁影响。
   bool released_before_objects{};
-  auto life = create_native();
+  auto life = create_native(registry);
   if (!life)
     return 7;
   auto scene = (*life)->create_scene();
@@ -58,7 +60,7 @@ int main() {
   if (!weak.expired() || !released_before_objects || !(*b)->update({}) || second_count != 2)
     return 10;
 
-  auto failing = create_native();
+  auto failing = create_native(registry);
   if (!failing)
     return 11;
   std::vector<int> order;
@@ -74,7 +76,7 @@ int main() {
   if (failed || failed.error() != error::not_found || order != std::vector<int>{1, 2})
     return 12;
   // 异常向宿主传播，执行标记必须解除，不能把下次更新误判成重入。
-  auto throwing = create_native();
+  auto throwing = create_native(registry);
   if (!throwing)
     return 13;
   (*throwing)->add_system("throw_once", [first = true](world&, const frame_time&) mutable {

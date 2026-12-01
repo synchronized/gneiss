@@ -4,7 +4,7 @@
 #include <gneiss/engine/function/files/service.hpp>
 
 #include <gneiss/engine/function/files/backend.hpp>
-#include <gneiss/engine/core/base/path.hpp>
+#include <gneiss/base/path.hpp>
 
 #include <algorithm>
 #include <atomic>

@@ -3,14 +3,14 @@
 
 #pragma once
 
-#include <gneiss/engine/core/base/guid.hpp>
+#include <gneiss/base/guid.hpp>
 #include <gneiss/engine/resource/scene/component_description.hpp>
 #include "inspection/runtime_object_id.hpp"
 
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/math/camera.hpp>
-#include <gneiss/engine/core/math/transform.hpp>
-#include <gneiss/engine/core/base/rid.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/rid.hpp>
+#include <gneiss/math/camera.hpp>
+#include <gneiss/math/transform.hpp>
 
 #include <string>
 #include <vector>

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
+#include "../support/protocol_registry.hpp"
 #include "../support/async_document.hpp"
 #include "../support/async_editor_save.hpp"
 #include "../support/async_mesh_edit.hpp"
@@ -10,15 +11,13 @@
 #include "project/package_archive.hpp"
 #include "project/project_workspace.hpp"
 #include "runtime/runtime_process.hpp"
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/rid.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/rid.hpp>
 #include <gneiss/engine/function/application/application.hpp>
-#include <gneiss/engine/function/meta_registration.hpp>
 #include <gneiss/engine/function/scene/world.hpp>
-#include <gneiss/protocol/registration.hpp>
 
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/math/transform.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/math/transform.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -30,6 +29,8 @@
 #include <thread>
 
 using namespace gneiss::host;
+
+using gneiss::test_support::protocol_registry;
 
 namespace {
 struct temporary_project {
@@ -58,8 +59,6 @@ bool wait_for(gneiss::host::runtime_process& process, Predicate predicate) {
 }
 
 int main() try {
-  if (gneiss::initialize_meta(gneiss::protocol::register_types).failed())
-    return 98;
   using namespace gneiss;
   using namespace gneiss::editor;
   temporary_project temporary{
@@ -96,9 +95,11 @@ int main() try {
   gneiss::world* world{};
   scene_edit_session session;
   entity_id node;
-  if (gneiss::error{gneiss::test_support::assign_value(gneiss::app::application::create(desc),
-                                                       app)} != gneiss::error::success ||
-      gneiss::test_support::assign_value(gneiss::create_native(), world_owner).failed() ||
+  if (gneiss::error{gneiss::test_support::assign_value(
+          gneiss::app::application::create(desc, protocol_registry()), app)} !=
+          gneiss::error::success ||
+      gneiss::test_support::assign_value(gneiss::create_native(app->registry()), world_owner)
+          .failed() ||
       (world = world_owner.get()) == nullptr ||
       gneiss::test_support::open_document(session, *app, world, project.startup_scene) !=
           gneiss::error::success ||
@@ -109,7 +110,7 @@ int main() try {
   }
   session.close();
   app.reset();
-  runtime_process runtime;
+  runtime_process runtime{protocol_registry()};
   const auto fail = [&](int code) {
     std::cerr << "资产工作流失败：step=" << code << " runtime_exit=" << runtime.exit_code()
               << " state=" << static_cast<int>(runtime.control_state())

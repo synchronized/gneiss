@@ -2,12 +2,13 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "application.hpp"
+#include <gneiss/meta/view.hpp>
 #include "documents/components/component_registration.hpp"
 #include "session.hpp"
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/rid.hpp>
-#include <gneiss/engine/core/meta/resolve.hpp>
-#include <gneiss/engine/core/tasks/scheduler.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/rid.hpp>
+#include <gneiss/meta/resolve.hpp>
+#include <gneiss/async/scheduler.hpp>
 #include <gneiss/engine/function/scene/components.hpp>
 #include <gneiss/engine/function/scene/scene_types.hpp>
 #include <gneiss/engine/function/scene/world.hpp>
@@ -46,9 +47,9 @@
 #include "ui/viewport/transform_gizmo_math.hpp"
 #include "ui/viewport/transform_gizmo_view.hpp"
 #include "viewport/scene_viewport.hpp"
-#include <gneiss/engine/core/logging/default_service.hpp>
-#include <gneiss/engine/core/logging/service.hpp>
-#include <gneiss/engine/core/logging/sinks/console.hpp>
+#include <gneiss/logging/default_service.hpp>
+#include <gneiss/logging/service.hpp>
+#include <gneiss/logging/sinks/console.hpp>
 #include <gneiss/engine/function/render/service.hpp>
 #include <gneiss/engine/function/scene/component_registration.hpp>
 #include <gneiss/engine/function/scene/rendering/render_camera.hpp>
@@ -64,7 +65,7 @@
 #include "ui/panels/asset_browser_panel.hpp"
 #endif
 
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 #include <gneiss/engine/function/application/application.hpp>
 #include <gneiss/engine/function/asset/asset_manager.hpp>
 
@@ -120,9 +121,10 @@ struct editor_state {
 
   // 宿主拥有对象；只在其 run 回调期间借用。
   gneiss::app::application* application{};
-  explicit editor_state(bool cooperative = false)
+  explicit editor_state(const gneiss::meta::registry_ref& registry, bool cooperative)
       : scheduler({.mode = cooperative ? gneiss::tasks::execution_mode::cooperative
-                                       : gneiss::tasks::execution_mode::thread_pool}) {}
+                                       : gneiss::tasks::execution_mode::thread_pool}),
+        runtime(registry, &console) {}
   gneiss::render::frame_request frame;
   std::unique_ptr<gneiss::editor::session> session;
   gneiss::editor::imgui_adapter ui;
@@ -159,7 +161,7 @@ struct editor_state {
   bool save_attempted = false;
   gneiss::editor::console_model console;
   gneiss::host::console_log_buffer* local_logs{};
-  gneiss::host::runtime_process runtime{&console};
+  gneiss::host::runtime_process runtime;
   gneiss::error runtime_result = gneiss::error::success;
   bool runtime_attempted = false;
   gneiss::child_process package_process;
@@ -211,6 +213,17 @@ struct editor_state {
   bool asset_scene_attempted = false;
 #endif
 };
+
+void advance_material_save(editor_state& state) {
+  if (!state.material_editor.advance())
+    return;
+#if defined(GNEISS_EDITOR_HAS_ASSET_BROWSER)
+  const auto relative = state.material_editor.uri().substr(8);
+  const std::filesystem::path path{std::u8string(relative.begin(), relative.end())};
+  if (!state.asset_reimports.build_material(path))
+    state.material_edit_status = gneiss::error::not_ready;
+#endif
+}
 
 #if defined(GNEISS_EDITOR_HAS_ASSET_BROWSER)
 void start_source_asset_watch(editor_state& state) {
@@ -546,7 +559,8 @@ gneiss::error restore_prefab_component(editor_state& state, gneiss::guid instanc
   if (status.failed())
     return status;
   auto changes = gneiss::editor::prepare_restore_prefab_component(
-      scene.content, scene.relative_path, instance, source, component);
+      state.application->registry(), scene.content, scene.relative_path, instance, source,
+      component);
   if (!changes)
     return changes.error();
   const author_selection selection{.kind = author_selection_kind::prefab_source,
@@ -569,7 +583,7 @@ void draw_prefab_overrides(editor_state& state) {
     return;
   const auto& author = captured->author;
   const auto& source = captured->source;
-  auto entries = describe_prefab_overrides(*author.prefab, *source);
+  auto entries = describe_prefab_overrides(state.application->registry(), *author.prefab, *source);
   if (!entries) {
     state.inspector_error = entries.error();
     return;
@@ -603,8 +617,9 @@ void draw_prefab_overrides(editor_state& state) {
     author_scene_document scene;
     auto status = current_author_scene(state, scene);
     if (status.ok()) {
-      auto changes = prepare_restore_prefab(scene.content, scene.relative_path, instance,
-                                            restore_all ? nullptr : &*restore);
+      auto changes =
+          prepare_restore_prefab(state.application->registry(), scene.content, scene.relative_path,
+                                 instance, restore_all ? nullptr : &*restore);
       const author_selection selection{.kind = author_selection_kind::prefab_source,
                                        .primary_uuid = instance,
                                        .source_uuid = selected_source};
@@ -641,7 +656,8 @@ void draw_prefab_conflict(editor_state& state) {
     const auto& author = captured->author;
     const auto& source = captured->source;
     ImGui::Text("Instance: %s", author.name.c_str());
-    auto entries = gneiss::editor::describe_prefab_overrides(*author.prefab, *source);
+    auto entries = gneiss::editor::describe_prefab_overrides(state.application->registry(),
+                                                             *author.prefab, *source);
     if (entries)
       for (const auto& entry : *entries) {
         std::string path = "/instances/" + instance->string() + "/objects/" +
@@ -694,7 +710,8 @@ bool has_prefab_overrides(editor_state& state, gneiss::guid instance) {
                                std::move(*source_content)};
   gneiss::editor::apply_prefab_author_plan plan;
   if (operation == gneiss::error::success) {
-    operation = gneiss::editor::prepare_apply_prefab(scene.content, prefab.content,
+    operation = gneiss::editor::prepare_apply_prefab(state.application->registry(), scene.content,
+                                                     prefab.content,
                                                      {.scene_path = scene.relative_path,
                                                       .prefab_path = prefab.relative_path,
                                                       .prefab_uri = selected->prefab_uri,
@@ -754,7 +771,8 @@ bool has_prefab_overrides(editor_state& state, gneiss::guid instance) {
   }
   std::vector<gneiss::editor::author_document_change> changes;
   if (operation == gneiss::error::success) {
-    operation = gneiss::editor::prepare_unpack_prefab(scene.content, prefab.content,
+    operation = gneiss::editor::prepare_unpack_prefab(state.application->registry(), scene.content,
+                                                      prefab.content,
                                                       {.scene_path = scene.relative_path,
                                                        .prefab_uri = prefab_uri,
                                                        .instance_uuid = instance_uuid,
@@ -898,7 +916,7 @@ void request_runtime_launch(editor_state& state) {
 }
 
 bool begin_editor_exit(editor_state& state) {
-  state.material_editor.advance();
+  advance_material_save(state);
   if (state.material_editor.saving() || state.material_editor.is_dirty()) {
     state.material_editor_visible = true;
     state.material_edit_status = gneiss::error::invalid_state;
@@ -1066,7 +1084,7 @@ void draw_component_descriptions(editor_state& state) {
   const auto source_view = [&](const auto* value) -> std::optional<meta::const_instance> {
     if (!value)
       return {};
-    auto view = meta::view(std::as_const(*value));
+    auto view = meta::view(state.application->registry(), std::as_const(*value));
     return view;
   };
   auto transform_source = source_view(source_transform ? &source_object->transform : nullptr);
@@ -1078,7 +1096,7 @@ void draw_component_descriptions(editor_state& state) {
     return;
   }
   auto transform = ordinary ? ordinary->local_transform : prefab_node->local_transform;
-  auto transform_view = meta::view(std::as_const(transform));
+  auto transform_view = meta::view(state.application->registry(), std::as_const(transform));
   auto transform_edit = gneiss::editor::draw_reflected_properties(
       transform_view, "Transform", state.property_edit_serial, state.inspector_error, {},
       transform_source ? &*transform_source : nullptr);
@@ -1102,13 +1120,14 @@ void draw_component_descriptions(editor_state& state) {
     if (ImGui::BeginPopup("prefab_components")) {
       if (types)
         for (const auto& type : *types) {
-          auto metadata = meta::resolve(type.type);
+          auto metadata = meta::resolve(state.application->registry(), type.type);
           auto change =
               state.session->editing().document().capture_component_override(node_id, type.type);
           if (!metadata || !change)
             continue;
-          const bool exists = components->find(type.type) != nullptr;
-          const bool from_source = source_object && source_object->components.find(type.type);
+          const bool exists = components->find(state.application->registry(), type.type) != nullptr;
+          const bool from_source = source_object && source_object->components.find(
+                                                        state.application->registry(), type.type);
           identity.component_type = type.type;
           ImGui::PushID(type.type.string().c_str());
           const std::string name(metadata.name());
@@ -1139,30 +1158,31 @@ void draw_component_descriptions(editor_state& state) {
     ImGui::EndDisabled();
   }
   for (const auto& component : *components) {
-    identity.component_type = component->guid();
-    auto view = component->view();
-    auto type = meta::resolve(component->guid());
+    identity.component_type = component->guid(state.application->registry());
+    auto view = component->view(state.application->registry());
+    auto type = meta::resolve(state.application->registry(), identity.component_type);
     if (!view || !type) {
       state.inspector_error = !view ? view.error() : gneiss::error{gneiss::error::not_found};
       continue;
     }
     std::optional<meta::const_instance> original;
     if (source_object) {
-      if (const auto* source = source_object->components.find(component->guid())) {
-        auto original_view = (*source)->view();
+      if (const auto* source = source_object->components.find(state.application->registry(),
+                                                              identity.component_type)) {
+        auto original_view = (*source)->view(state.application->registry());
         if (original_view)
           original = *original_view;
         else
           state.inspector_error = original_view.error();
       }
     }
-    auto editor = component_editor(component->guid());
+    auto editor = component_editor(identity.component_type);
     if (!editor) {
       state.inspector_error = editor.error();
       continue;
     }
     const bool asset = editor->route == component_editor_route::mesh_assets;
-    ImGui::PushID(component->guid().string().c_str());
+    ImGui::PushID(identity.component_type.string().c_str());
     ImGui::BeginDisabled(state.session->editing().assets().active() ||
                          state.session->editing().history().is_pending());
     auto edit = gneiss::editor::draw_reflected_properties(
@@ -1201,7 +1221,7 @@ void execute_asset_browser_request(editor_state& state,
   };
   switch (request.action) {
   case action::edit_material:
-    if (entry != state.assets.entries().end() && is_material_asset(*entry) &&
+    if (entry != state.assets.entries().end() && entry->asset_id && is_material_asset(*entry) &&
         entry->kind == gneiss::editor::asset_browser_kind::authored_asset &&
         !state.material_editor.is_dirty() && !state.material_editor.saving() &&
         !state.pending_file_operation) {
@@ -1330,7 +1350,7 @@ void execute_asset_browser_request(editor_state& state,
     } else if (const auto selected = state.session->editing().document().selected_node())
       target.object_uuid = selected->uuid;
     if ((target.object_uuid || target.instance_uuid) && entry != state.assets.entries().end() &&
-        (is_mesh_asset(*entry) || is_material_asset(*entry))) {
+        (is_mesh_asset(*entry) || (is_material_asset(*entry) && !entry->asset_id))) {
       gneiss::editor::property_edit edit;
       edit.path.emplace_back(gneiss::property_id{is_mesh_asset(*entry) ? 1U : 2U});
       edit.data = gneiss::value{entry->asset_uri};
@@ -1414,7 +1434,8 @@ void draw_asset_browser(editor_state& state) {
   const auto& reload = state.runtime.asset_reload_status();
   view.reload.publish_result = reload.publish_result;
   view.reload.visible = reload.state != runtime_asset_reload_state::idle;
-  if (reload.state == runtime_asset_reload_state::applied) {
+  if (reload.state == runtime_asset_reload_state::applied ||
+      reload.state == runtime_asset_reload_state::cpu_ready) {
     view.reload.tone = gneiss::editor::asset_status_tone::success;
   } else if (reload.state == runtime_asset_reload_state::failed ||
              reload.state == runtime_asset_reload_state::restart_required) {
@@ -1425,7 +1446,9 @@ void draw_asset_browser(editor_state& state) {
   view.reload.completed = reload.completed_assets;
   view.reload.total = reload.total_assets;
   for (const auto& item : reload.items) {
-    view.reload.items.push_back({item.asset.uri, item.operation, item.applied});
+    view.reload.items.push_back(
+        {item.asset.identity(), item.operation, item.applied,
+         item.asset.type == ipc_asset_type::material && item.operation.ok()});
   }
   view.reload.can_cancel = reload.can_cancel;
   view.reload.can_retry = reload.state == runtime_asset_reload_state::failed;
@@ -1452,13 +1475,15 @@ void draw_asset_browser(editor_state& state) {
     view.can_add_mesh = is_mesh_asset(*selected) &&
                         find_material_for_mesh(state.assets.entries(), *selected) != nullptr;
     view.can_edit_material = selected->kind == gneiss::editor::asset_browser_kind::authored_asset &&
-                             is_material_asset(*selected) && !state.material_editor.is_dirty() &&
-                             !state.material_editor.saving() && !state.pending_file_operation;
+                             selected->asset_id && is_material_asset(*selected) &&
+                             !state.material_editor.is_dirty() && !state.material_editor.saving() &&
+                             !state.pending_file_operation;
     view.can_add_prefab = selected->kind == gneiss::editor::asset_browser_kind::authored_asset &&
                           is_prefab_asset(*selected);
-    view.can_apply = has_renderer && !state.session->editing().assets().active() &&
-                     !state.session->editing().history().is_pending() &&
-                     (is_mesh_asset(*selected) || is_material_asset(*selected));
+    view.can_apply =
+        has_renderer && !state.session->editing().assets().active() &&
+        !state.session->editing().history().is_pending() &&
+        (is_mesh_asset(*selected) || (is_material_asset(*selected) && !selected->asset_id));
   }
   view.scene_edit_attempted = state.asset_scene_attempted;
   view.scene_edit_result = state.asset_scene_result;
@@ -1900,7 +1925,10 @@ gneiss::error update_editor(const gneiss::frame_time* time, void* user_data) {
     (void)state.asset_reimports.poll_events(reimport_events);
     for (auto& event : reimport_events) {
       if (event.state == gneiss::editor::asset_reimport_state::succeeded) {
-        (void)state.runtime.publish_asset_revision(event.import.import.output_uris);
+        if (event.material_id)
+          state.material_edit_status = state.runtime.publish_material_revision(event.material_id);
+        else
+          (void)state.runtime.publish_asset_revision(event.import.import.output_uris);
       }
       if (event.state == gneiss::editor::asset_reimport_state::succeeded ||
           event.state == gneiss::editor::asset_reimport_state::failed) {
@@ -2099,6 +2127,7 @@ gneiss::error update_editor(const gneiss::frame_time* time, void* user_data) {
     }
     gneiss::editor::begin_editor_workspace();
     bool material_focus = false;
+    advance_material_save(state);
     gneiss::editor::draw_material_editor(state.material_editor, *state.application->async_files(),
                                          state.material_editor_visible, state.material_edit_serial,
                                          state.material_edit_status, material_focus);
@@ -2665,7 +2694,8 @@ gneiss::error update_editor(const gneiss::frame_time* time, void* user_data) {
         bool(runtime_selected)) {
       state.inspector_error = gneiss::error::success;
       gneiss::editor::draw_runtime_inspector(
-          *runtime_selected, make_runtime_inspector_actions(state, *runtime_selected));
+          state.application->registry(), *runtime_selected,
+          make_runtime_inspector_actions(state, *runtime_selected));
     } else if (const auto prefab = state.session->editing().document().selected_prefab_node();
                bool(prefab)) {
       state.inspector_error = gneiss::error::success;
@@ -2753,10 +2783,11 @@ gneiss::error update_editor(const gneiss::frame_time* time, void* user_data) {
             // 网格需要选择资产并保留资源引用，使用下面的异步资产入口。
             if (choice.route == gneiss::editor::component_editor_route::mesh_assets)
               continue;
-            const bool exists = current->find(choice.type) != nullptr;
+            const bool exists =
+                current->find(state.application->registry(), choice.type) != nullptr;
             if (exists ? !choice.removable : !choice.addable || !choice.removable)
               continue;
-            auto type = gneiss::meta::resolve(choice.type);
+            auto type = gneiss::meta::resolve(state.application->registry(), choice.type);
             if (!type)
               continue;
             const auto label = std::string(exists ? "Remove " : "Add ") + std::string(type.name()) +
@@ -2826,7 +2857,7 @@ void advance_close_confirmation(editor_state& state) {
     state.history_error = changed ? gneiss::error::success : changed.error();
     return;
   }
-  state.material_editor.advance();
+  advance_material_save(state);
   if (state.material_editor.is_dirty() || state.material_editor.saving()) {
     state.material_editor_visible = true;
     state.material_edit_status = gneiss::error::invalid_state;
@@ -2851,7 +2882,8 @@ void advance_close_confirmation(editor_state& state) {
   }
 }
 
-int run_editor(int argc, char** argv, bool select_project, bool& reopen) {
+int run_editor(int argc, char** argv, bool select_project, bool& reopen,
+               const gneiss::meta::registry_ref& registry) {
   gneiss::host::console_log_buffer local_logs;
   gneiss::logging::service logs;
   logs.attach(gneiss::logging::create_console_sink());
@@ -2867,7 +2899,7 @@ int run_editor(int argc, char** argv, bool select_project, bool& reopen) {
     options.project.clear();
   gneiss::host::editor_project project;
   if (options.project.empty()) {
-    const auto operation = gneiss::host::run_project_manager(options.smoke, project);
+    const auto operation = gneiss::host::run_project_manager(options.smoke, project, registry);
     if (operation == gneiss::error::not_ready) {
       log.info("Editor 已正常退出");
       logs.flush();
@@ -2889,7 +2921,7 @@ int run_editor(int argc, char** argv, bool select_project, bool& reopen) {
     report_startup_failure("资产根校验", gneiss::error::invalid_argument, asset_root_text);
     return 64;
   }
-  editor_state state(options.cooperative_tasks);
+  editor_state state(registry, options.cooperative_tasks);
   state.local_logs = &local_logs;
   log.info("Editor 启动");
   std::shared_ptr<gneiss::app::application> application;
@@ -2919,7 +2951,7 @@ int run_editor(int argc, char** argv, bool select_project, bool& reopen) {
   desc.asset_root = asset_root_text;
   desc.writable_assets = true;
 
-  auto created = gneiss::app::application::create(desc);
+  auto created = gneiss::app::application::create(desc, registry);
   auto operation = created ? gneiss::error{gneiss::error::success} : created.error();
   if (operation != gneiss::error::success) {
     report_startup_failure("Editor Application 创建", operation, path_utf8(project.project_root));
@@ -3122,12 +3154,13 @@ int run_editor(int argc, char** argv, bool select_project, bool& reopen) {
 
 namespace gneiss::host {
 
-int run_editor_application(int argc, char** argv) noexcept {
+int run_editor_application(int argc, char** argv,
+                           const gneiss::meta::registry_ref& registry) noexcept {
   try {
     bool select_project = false;
     for (;;) {
       bool reopen = false;
-      const auto result = run_editor(argc, argv, select_project, reopen);
+      const auto result = run_editor(argc, argv, select_project, reopen, registry);
       if (result != 0 || !reopen)
         return result;
       // 上一个会话与服务已全部析构，再创建项目选择窗口。

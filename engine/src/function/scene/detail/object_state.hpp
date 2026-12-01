@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #pragma once
-#include <gneiss/engine/core/math/transform.hpp>
 #include <gneiss/engine/function/scene/scene_types.hpp>
+#include <gneiss/math/transform.hpp>
 #include <string>
 #include <vector>
 namespace gneiss::detail {

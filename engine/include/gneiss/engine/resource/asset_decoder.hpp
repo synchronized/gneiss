@@ -4,15 +4,15 @@
 
 #pragma once
 #include <algorithm>
-#include <gneiss/engine/core/meta/capabilities/object.hpp>
-#include <gneiss/engine/core/serialization/json.hpp>
-#include <gneiss/engine/core/serialization/policy.hpp>
-#include <gneiss/engine/core/base/type_id.hpp>
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/meta/cap/object.hpp>
+#include <gneiss/serialization/json.hpp>
+#include <gneiss/serialization/policy.hpp>
+#include <gneiss/base/type_id.hpp>
+#include <gneiss/base/error.hpp>
 #include <gneiss/engine/resource/asset_file.hpp>
 #include <memory>
 #include <vector>
-#include <gneiss/engine/core/meta/resolve.hpp>
+#include <gneiss/meta/resolve.hpp>
 
 namespace gneiss {
 /** CPU 字节解码契约；只解析字节，不创建 GPU 或场景对象。
@@ -66,12 +66,14 @@ public:
 private:
   asset_decode_function<T> function_{};
 };
-template <class T> result<std::shared_ptr<const asset_decoder>> make_reflected_decoder() {
-  auto type = meta::resolve<T>();
+template <class T>
+result<std::shared_ptr<const asset_decoder>>
+make_reflected_decoder(const meta::registry_ref& registry) {
+  auto type = meta::resolve<T>(registry);
   if (!type)
     return error::unsupported;
   if (type.kind() == meta::type_kind::object) {
-    auto binding = serialization::find_policies(runtime_type_of<T>());
+    auto binding = serialization::find_policies(registry, runtime_type_of<T>());
     if (!binding)
       return binding.error() == error::not_found ? error::unsupported : binding.error();
     auto capability = type.template capability<meta::cap::object>();

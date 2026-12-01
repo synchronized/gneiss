@@ -4,9 +4,9 @@
 #include "../../support/async_application.hpp"
 #include "../../support/codec_result.hpp"
 #include "../../support/value_result.hpp"
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/rid.hpp>
-#include <gneiss/engine/core/tasks/scheduler.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/rid.hpp>
+#include <gneiss/async/scheduler.hpp>
 #include <gneiss/engine/function/render/service.hpp>
 #include <gneiss/engine/function/scene/components.hpp>
 #include <gneiss/engine/function/scene/instantiation.hpp>
@@ -15,6 +15,7 @@
 
 #include <gneiss/engine/function/application/application.hpp>
 #include <gneiss/engine/function/asset/asset_manager.hpp>
+#include <gneiss/engine/function/meta_registration.hpp>
 
 #include <cstdio>
 #include <filesystem>
@@ -40,6 +41,8 @@ struct fixture {
   }
 };
 void run(gneiss::tasks::execution_mode mode) {
+  const auto registry = gneiss::create_engine_registry();
+  check(registry.ok());
   using namespace gneiss;
   fixture files;
   std::ofstream(files.root / "a.texture.json")
@@ -64,7 +67,7 @@ void run(gneiss::tasks::execution_mode mode) {
   app::configuration desc;
   desc.asset_root = root;
   desc.executor = &scheduler;
-  check(gneiss::test_support::assign_value(app::application::create(desc), app) ==
+  check(gneiss::test_support::assign_value(app::application::create(desc, *registry), app) ==
         gneiss::error::success);
   check(app->step().ok());
   gneiss::asset_batch_request empty;
@@ -120,7 +123,7 @@ void run(gneiss::tasks::execution_mode mode) {
   std::ofstream(files.root / "s.scene")
       << R"({"format":"gneiss.scene","version":5,"scene_uuid":"00000000-0000-4000-8000-000000000001","objects":[{"uuid":"00000000-0000-4000-8000-000000000002","parent":{"object":null,"source":null},"transform":{"translation":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1]},"components":[{"$type_guid":"11a0217a-2eab-4f61-8011-4a63a26e0102","$content":{"mesh":"asset://m.mesh","material":"asset://m.material","uuid":"156c772a-1a1d-4eae-83df-5de0465c4534"}}]},{"uuid":"00000000-0000-4000-8000-000000000003","parent":{"object":null,"source":null},"transform":{"translation":[2,0,0],"rotation":[0,0,0,1],"scale":[1,1,1]},"components":[{"$type_guid":"11a0217a-2eab-4f61-8011-4a63a26e0102","$content":{"mesh":"asset://m.mesh","material":"asset://m.material","uuid":"15e8daeb-ec91-4d5f-98b9-095db06f7148"}}]}]})";
   constexpr std::string_view scene_uri = "asset://s.scene";
-  auto world = gneiss::create_native();
+  auto world = gneiss::create_native(app->registry());
   check(bool(world));
   gneiss::scene_instance scene{};
   check(gneiss::error{gneiss::test_support::load_scene(*app, **world, scene_uri, &scene,

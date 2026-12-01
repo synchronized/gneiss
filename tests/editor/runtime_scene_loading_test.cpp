@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include <gneiss/protocol/registration.hpp>
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/function/meta_registration.hpp>
+#include "../support/protocol_registry.hpp"
+#include <gneiss/base/error.hpp>
 #include "runtime/runtime_process.hpp"
 
 #include <chrono>
@@ -16,6 +15,8 @@
 #include <thread>
 
 using namespace gneiss::host;
+
+using gneiss::test_support::protocol_registry;
 
 namespace {
 using namespace gneiss;
@@ -40,7 +41,7 @@ struct fixture {
 };
 void run() {
   fixture project;
-  host::runtime_process process;
+  host::runtime_process process{protocol_registry()};
   check(process.load_scene("asset://scenes/main.scene.json") == gneiss::error::not_ready);
   check(process.start(GNEISS_TEST_RUNTIME, {project.root}) == gneiss::error::success);
   const auto await = [&](std::string_view stage, auto predicate) {
@@ -117,8 +118,6 @@ void run() {
 }
 }
 int main() try {
-  // 接收端也需注册组件描述；子进程的 Meta 注册表不会跨进程共享。
-  check(gneiss::initialize_meta(gneiss::protocol::register_types).ok());
   run();
   return 0;
 } catch (const std::exception& error) {

@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #include <array>
-#include <gneiss/engine/core/meta/capabilities/object.hpp>
-#include <gneiss/engine/core/meta/registration.hpp>
-#include <gneiss/engine/core/serialization/json.hpp>
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/meta/cap/object.hpp>
+#include <gneiss/meta/value_ref.hpp>
+#include <gneiss/meta/registration.hpp>
+#include <gneiss/serialization/json.hpp>
+#include <gneiss/base/error.hpp>
 #include <gneiss/engine/function/meta_registration.hpp>
 #include <gneiss/engine/resource/asset_file.hpp>
 #include <gneiss/engine/resource/input/action_map.hpp>
 #include <gneiss/engine/resource/material/material_description.hpp>
 #include <gneiss/engine/resource/mesh/mesh_description.hpp>
 #include <gneiss/engine/resource/scene/scene_description.hpp>
-#include <gneiss/engine/core/meta/resolve.hpp>
+#include <gneiss/meta/resolve.hpp>
 #ifdef GNEISS_TEST_THREADS
 #include <atomic>
 #include <thread>
@@ -60,7 +61,7 @@ static int calls = 0;
 e::error register_project() {
   ++calls;
   // 内置类型已注册但尚未冻结；查询不得提前冻结。
-  if (m::registered_types().error() != e::error::not_ready)
+  if (!m::registered_types().empty())
     return e::error::internal;
   return m::registration::type<sample>()
       .property<&sample::speed>(gneiss::property_id{1}, "speed")
@@ -80,14 +81,43 @@ int main(int argc, char** argv) {
       return 99;
     }
     const auto expected = e::error::unsupported;
-    if (e::initialize_meta(fail_registration) != expected || e::initialize_meta() != expected ||
+    const auto failed = e::initialize_meta(fail_registration);
+    const auto retry = e::initialize_meta();
+    if (failed || retry || failed.error() != expected || retry.error() != expected ||
         m::is_frozen())
       return 2;
     return 0;
   }
-  if (e::initialize_meta(register_project).failed() || calls != 1 || !m::is_frozen() ||
-      e::initialize_meta().failed() ||
-      e::initialize_meta(register_project) != e::error::invalid_state || calls != 1)
+  // 两个宿主可独立扩展同一原生类型。较早的失败不污染成功发布的表或默认表。
+  auto failed = e::create_engine_registry([](m::registry_builder& builder) {
+    auto status = m::registration::type<sample>(builder).commit();
+    return status.ok() ? e::error::unsupported : status;
+  });
+  auto left = e::create_engine_registry([](m::registry_builder& builder) {
+    return m::registration::type<sample>(builder)
+        .property<&sample::speed>(e::property_id{1}, "speed")
+        .commit();
+  });
+  auto right = e::create_engine_registry([](m::registry_builder& builder) {
+    return m::registration::type<sample>(builder)
+        .property<&sample::speed>(e::property_id{1}, "velocity")
+        .commit();
+  });
+  if (failed || failed.error() != e::error::unsupported || !left || !right || *left == *right ||
+      m::is_frozen() || !m::is_frozen(*left) || !m::is_frozen(*right))
+    return 13;
+  sample shared;
+  auto first_view = m::view(*left, shared).capability<m::cap::object>();
+  auto second_view = m::view(*right, shared).capability<m::cap::object>();
+  if (!first_view || !second_view || !first_view->member("speed") ||
+      first_view->member("velocity") || !second_view->member("velocity") ||
+      second_view->member("speed"))
+    return 14;
+  const auto published = e::initialize_meta(register_project);
+  const auto repeated = e::initialize_meta();
+  const auto late = e::initialize_meta(register_project);
+  if (!published || !repeated || *published != initial || *repeated != initial ||
+      !m::is_frozen(*published) || late || late.error() != e::error::invalid_state || calls != 1)
     return 3;
   auto again = m::default_registry();
   if (!again || again != initial || !m::resolve<sample>().registered() ||
@@ -104,7 +134,7 @@ int main(int argc, char** argv) {
       m::const_instance::from_object(m::resolve<sample>(), nullptr).error() !=
           e::error::invalid_argument)
     return 12;
-  if (mutable_view->capability<m::cap::object>()->member("speed")->assign(e::value{2.0F}).failed())
+  if (mutable_view->capability<m::cap::object>()->member("speed")->set(e::value{2.0F}).failed())
     return 5;
   auto value = mutable_view->capability<m::cap::object>()->member("speed")->read_value();
   if (!value || std::get<float>(value->payload) != 2.0F || object.speed != 2.0F)
@@ -118,12 +148,12 @@ int main(int argc, char** argv) {
   auto isolated = m::create_registry();
   if (!isolated || isolated == initial ||
       m::register_type<sample>(isolated, {.schema_version = 1}).failed() ||
-      m::freeze(isolated).failed() || m::registered_types(isolated)->size() != 1)
+      m::freeze(isolated).failed() || m::registered_types(isolated).size() != 1)
     return 9;
   // 默认引用释放后再次取得仍为同一张表；隔离注册不改变默认表。
-  const auto count = m::registered_types()->size();
+  const auto count = m::registered_types().size();
   again.reset();
-  if (m::default_registry() != initial || m::registered_types()->size() != count)
+  if (m::default_registry() != initial || m::registered_types().size() != count)
     return 10;
 #ifdef GNEISS_TEST_THREADS
   std::atomic<bool> good{true};

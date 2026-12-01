@@ -4,13 +4,13 @@
 #ifndef GNEISS_APPS_COMMON_IPC_DOMAINS_PROPERTY_IPC_PROPERTY_PROTOCOL_H_
 #define GNEISS_APPS_COMMON_IPC_DOMAINS_PROPERTY_IPC_PROPERTY_PROTOCOL_H_
 
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 #include <gneiss/protocol/ipc_inspection_protocol.hpp>
 
 #include <gneiss/protocol/message.hpp>
 
-#include <gneiss/engine/core/data/value.hpp>
-#include <gneiss/engine/core/base/guid.hpp>
+#include <gneiss/base/guid.hpp>
+#include <gneiss/core/value.hpp>
 
 #include <array>
 #include <cstdint>

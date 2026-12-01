@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/guid.hpp>
-#include <gneiss/engine/core/base/rid.hpp>
-#include <gneiss/engine/core/meta/capabilities/object.hpp>
-#include <gneiss/engine/core/meta/registration.hpp>
-#include <gneiss/engine/core/meta/resolve.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/meta/view.hpp>
+#include <gneiss/base/guid.hpp>
+#include <gneiss/base/rid.hpp>
+#include <gneiss/meta/cap/object.hpp>
+#include <gneiss/meta/value_ref.hpp>
+#include <gneiss/meta/registration.hpp>
+#include <gneiss/meta/resolve.hpp>
 #include <gneiss/engine/function/meta_registration.hpp>
 #include <gneiss/engine/function/scene/components.hpp>
 #include <gneiss/engine/function/scene/world.hpp>
@@ -25,10 +27,10 @@ static_assert(!std::is_convertible_v<gneiss::scene_instance_id, gneiss::rid>);
 static_assert(!std::is_convertible_v<gneiss::entity_id, gneiss::scene_instance_id>);
 
 namespace {
-bool scene_object_storage() {
+bool scene_object_storage(const gneiss::meta::registry_ref& registry) {
   using namespace gneiss;
-  auto created = create_native();
-  auto other = create_native();
+  auto created = create_native(registry);
+  auto other = create_native(registry);
   if (!created || !other)
     return false;
   auto& owner = **created;
@@ -89,9 +91,9 @@ bool scene_object_storage() {
   return replacement && *replacement != *root && *replacement != *child;
 }
 
-bool native_operations() {
+bool native_operations(const gneiss::meta::registry_ref& registry) {
   using namespace gneiss;
-  auto created = create_native();
+  auto created = create_native(registry);
   if (!created)
     return false;
   auto owner = std::move(*created);
@@ -119,7 +121,6 @@ bool native_operations() {
   owner.reset();
   return !owner;
 }
-
 }
 
 int main(int argc, char** argv) {
@@ -129,7 +130,10 @@ int main(int argc, char** argv) {
     _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
 #endif
     std::signal(SIGABRT, [](int) { std::_Exit(86); });
-    auto owner = gneiss::create_native();
+    auto registry = gneiss::create_engine_registry();
+    if (!registry)
+      return 1;
+    auto owner = gneiss::create_native(*registry);
     if (!owner)
       return 1;
     const std::string_view mode{argv[1]};
@@ -163,14 +167,16 @@ int main(int argc, char** argv) {
     worker.join();
     return 3;
   }
-  if (gneiss::initialize_meta().failed())
+  const auto published = gneiss::create_engine_registry();
+  if (!published)
     return 22;
-  if (!scene_object_storage())
+  const auto& registry = *published;
+  if (!scene_object_storage(registry))
     return 21;
-  if (!native_operations())
+  if (!native_operations(registry))
     return 20;
   namespace service = gneiss;
-  auto created_world = gneiss::create_native();
+  auto created_world = gneiss::create_native(registry);
   if (!created_world)
     return 1;
   auto world = std::move(*created_world);
@@ -207,49 +213,47 @@ int main(int argc, char** argv) {
   }
   camera_component->settings = camera;
   gneiss::error wrong_thread{};
-  if (gneiss::initialize_meta().failed())
-    return 14;
   gneiss::math::transform candidate_transform;
   gneiss::value proposed;
   proposed.payload = gneiss::math::vector3{2, 3, 4};
-  if (gneiss::meta::view(candidate_transform)
+  if (gneiss::meta::view(registry, candidate_transform)
               .capability<gneiss::meta::cap::object>()
               ->member("translation")
-              ->assign(proposed) != gneiss::error::success ||
+              ->set(proposed) != gneiss::error::success ||
       candidate_transform.translation[0] != 2) {
     return 15;
   }
   proposed.payload = gneiss::math::vector3{0, 1, 1};
-  if (gneiss::meta::view(candidate_transform)
+  if (gneiss::meta::view(registry, candidate_transform)
               .capability<gneiss::meta::cap::object>()
               ->member("scale")
-              ->assign(proposed) != gneiss::error::invalid_argument ||
+              ->set(proposed) != gneiss::error::invalid_argument ||
       candidate_transform.scale[0] != 1) {
     return 16;
   }
   service::camera_description candidate_camera{{1, 10, 20}, false};
   proposed.payload = 30.0F;
-  if (gneiss::meta::view(candidate_camera.settings)
+  if (gneiss::meta::view(registry, candidate_camera.settings)
           .capability<gneiss::meta::cap::object>()
           ->member(gneiss::property_id{2})
-          ->assign(proposed) != gneiss::error::success) {
+          ->set(proposed) != gneiss::error::success) {
     return 17;
   }
   proposed.payload = 40.0F;
-  if (gneiss::meta::view(candidate_camera.settings)
+  if (gneiss::meta::view(registry, candidate_camera.settings)
               .capability<gneiss::meta::cap::object>()
               ->member("far")
-              ->assign(proposed) != gneiss::error::success ||
+              ->set(proposed) != gneiss::error::success ||
       candidate_camera.settings.near_plane != 30 || candidate_camera.settings.far_plane != 40) {
     return 18;
   }
   // 借用只在拥有者存活期使用；移动拥有者不改变对象地址。
-  auto created_native = service::create_native();
+  auto created_native = service::create_native(registry);
   if (!created_native)
     return 14;
   auto native = std::move(*created_native);
   const auto* original = native.get();
-  auto independent = service::create_native();
+  auto independent = service::create_native(registry);
   if (!independent || independent->get() == original || native.get() != original)
     return 15;
   service::world_owner moved = std::move(native);

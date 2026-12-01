@@ -7,9 +7,9 @@
 #include "../../support/scene_application.hpp"
 #include "../../support/value_result.hpp"
 #include "function/asset/detail/content_dependency.hpp"
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/serialization/json.hpp>
-#include <gneiss/engine/core/tasks/scheduler.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/serialization/json.hpp>
+#include <gneiss/async/scheduler.hpp>
 #include <gneiss/engine/function/asset/asset_manager.hpp>
 #include <gneiss/engine/function/files/service.hpp>
 #include <gneiss/engine/function/meta_registration.hpp>
@@ -76,19 +76,17 @@ std::string instance(std::string_view id) {
 }
 
 unsigned scene_decodes{}, prefab_decodes{};
-result<scene_description, serialization::diagnostic>
-custom_scene(std::span<const std::byte> bytes) {
+result<scene_description, serialization::diagnostic> custom_scene(std::span<const std::byte>) {
   ++scene_decodes;
-  return gneiss::asset_file::deserialize<scene_description>(bytes);
+  return serialization::diagnostic{.error = error::unsupported};
 }
-result<prefab_description, serialization::diagnostic>
-custom_prefab(std::span<const std::byte> bytes) {
+result<prefab_description, serialization::diagnostic> custom_prefab(std::span<const std::byte>) {
   ++prefab_decodes;
-  return gneiss::asset_file::deserialize<prefab_description>(bytes);
+  return serialization::diagnostic{.error = error::unsupported};
 }
-struct linked_asset final : asset {
+struct linked_asset final : asset_object {
   ref<const linked_asset> child;
-  explicit linked_asset(asset_identity source) : asset(runtime_type_of<linked_asset>()) {
+  explicit linked_asset(asset_identity source) : asset_object(runtime_type_of<linked_asset>()) {
     identity_ = std::move(source);
   }
 };
@@ -96,7 +94,7 @@ struct linked_loader final : asset_loader {
   asset_identity source;
   std::shared_ptr<detail::content_dependency<linked_asset, int>> child;
   explicit linked_loader(asset_identity identity) : asset_loader(identity.uri), source(identity) {}
-  void decode(const std::vector<std::byte>& bytes) override {
+  void decode(const gneiss::meta::registry_ref&, const std::vector<std::byte>& bytes) override {
     value = std::make_shared<linked_asset>(source);
     if (!bytes.empty()) {
       std::string child_uri(reinterpret_cast<const char*>(bytes.data()), bytes.size());
@@ -107,14 +105,14 @@ struct linked_loader final : asset_loader {
     }
     status = error::success;
   }
-  error finish() override {
+  error finish(const gneiss::meta::registry_ref&) override {
     if (child)
       std::const_pointer_cast<linked_asset>(std::static_pointer_cast<const linked_asset>(value))
           ->child = child->resource();
     return error::success;
   }
 };
-void dependency_cycles() {
+void dependency_cycles(const meta::registry_ref& registry) {
   auto memory = std::make_shared<memory_files>();
   memory->files = {{"a", "asset://b"},
                    {"b", "asset://a"},
@@ -126,7 +124,7 @@ void dependency_cycles() {
   files.service =
       std::make_shared<gneiss::files::service>(gneiss::files::service_options{.max_requests = 1});
   check(files.mount("asset://", memory).ok());
-  asset_manager assets(test_support::test_files(files));
+  asset_manager assets(test_support::test_files(files), registry);
   auto& executor = test_support::asset_tasks();
   check(assets.configure(executor).ok());
   check(assets
@@ -171,7 +169,7 @@ void dependency_cycles() {
   assets.collect_unused();
   check(!assets.find<linked_asset>("asset://root"));
 }
-void run() {
+void run(const meta::registry_ref& registry) {
   auto memory = std::make_shared<memory_files>();
   memory->files["main.scene"] = std::string(scene_prefix) + std::string(object_json) + "," +
                                 instance("3") + "," + instance("4") + "]}";
@@ -181,13 +179,13 @@ void run() {
   gneiss::test_support::fixture_files files;
   check(files.mount("asset://", memory) == gneiss::error::success);
   auto& executor = gneiss::test_support::asset_tasks();
-  asset_manager assets(gneiss::test_support::test_files(files));
+  asset_manager assets(gneiss::test_support::test_files(files), registry);
   check(assets.register_decoder<scene_description>(&custom_scene) == error::unsupported);
   check(assets.register_decoder<prefab_description>(&custom_prefab) == error::unsupported);
   assets.configure(executor);
   // 普通场景请求共享工作；取消一个观察者不影响另一个。内容快照独立保活依赖。
   {
-    asset_manager independent(test_support::test_files(files));
+    asset_manager independent(test_support::test_files(files), registry);
     check(independent.configure(executor).ok());
     auto first = independent.load<gneiss::scene>("asset://main.scene");
     auto second = independent.load<gneiss::scene>("asset://main.scene");
@@ -227,9 +225,9 @@ void run() {
                                                     diagnostic, &loaded_identity);
   };
   check(prepare().ok());
-  auto composed = test_support::compose(output);
+  auto composed = test_support::compose(output, registry);
   check(bool(composed) && composed->objects.size() == 3U);
-  auto dependencies = scene_dependencies(*composed);
+  auto dependencies = scene_dependencies(registry, *composed);
   check(bool(dependencies) && dependencies->size() == 2U && output.prefabs.size() == 1U);
   check(memory->reads["p.prefab"] == 1U);
   check(bool(loaded_identity) && bool(output.prefabs.at("asset://p.prefab").resource));
@@ -268,7 +266,7 @@ void run() {
   const auto original_file = memory->files["main.scene"];
   auto edited = *snapshot;
   edited.objects.front().name = "reloaded";
-  auto encoded = asset_file::serialize_bytes(edited);
+  auto encoded = asset_file::serialize_bytes(serialization::write_context{registry}, edited);
   check(bool(encoded));
   memory->files["main.scene"] =
       std::string(reinterpret_cast<const char*>(encoded->data()), encoded->size());
@@ -300,10 +298,10 @@ void run() {
   check(memory->reads == before_declaration);
   check(dependency.advance(assets).ok() && dependency.resource() == prefab_asset);
   const auto dependency_content = dependency.content();
-  ref<const asset> erased = prefab_asset;
+  ref<const asset_object> erased = prefab_asset;
   check(asset_cast<gneiss::prefab>(erased) == prefab_asset && !asset_cast<gneiss::scene>(erased));
   const auto reads = memory->reads;
-  composed = test_support::compose(inputs);
+  composed = test_support::compose(inputs, registry);
   check(bool(composed) && memory->reads == reads);
   // 只收集每个实例最终生效的资源；全被覆盖的来源材质不再是加载依赖。
   auto overridden = std::make_shared<scene_description>(*inputs.description);
@@ -316,15 +314,16 @@ void run() {
                             .component_uuid =
                                 inputs.prefabs.at("asset://p.prefab")
                                     .description->objects.front()
-                                    .components.identity(mesh_component_description::type_guid)},
+                                    .components.identity(registry,
+                                                         mesh_component_description::type_guid)},
                  .path = {gneiss::property_id{2}}},
          .operation = value{std::string("asset://override.material")}});
   }
   auto overridden_inputs = inputs;
   overridden_inputs.description = asset_ref<const scene_description>{overridden};
-  composed = test_support::compose(overridden_inputs);
+  composed = test_support::compose(overridden_inputs, registry);
   check(bool(composed));
-  dependencies = scene_dependencies(*composed);
+  dependencies = scene_dependencies(registry, *composed);
   check(bool(dependencies));
   check((*dependencies).size() == 2);
   check(std::ranges::none_of((*dependencies),
@@ -334,23 +333,23 @@ void run() {
   // 空材质表示清除引用；不产生材质依赖。
   for (auto& node : overridden->objects)
     node.prefab->overrides.front().operation = value{std::string{}};
-  composed = test_support::compose(overridden_inputs);
+  composed = test_support::compose(overridden_inputs, registry);
   check(bool(composed));
-  dependencies = scene_dependencies(*composed);
+  dependencies = scene_dependencies(registry, *composed);
   check(bool(dependencies));
   check((*dependencies).size() == 1 && (*dependencies).front().type == render_resource_kind::mesh);
   // 非法覆盖保留为冲突，依赖收集使用来源组件，不加载非法 URI。
   overridden->objects.front().prefab->overrides.front().operation =
       value{std::string{"not-an-asset-uri"}};
-  composed = test_support::compose(overridden_inputs);
+  composed = test_support::compose(overridden_inputs, registry);
   check(bool(composed));
-  dependencies = scene_dependencies(*composed);
+  dependencies = scene_dependencies(registry, *composed);
   check(bool(dependencies));
   check(std::ranges::none_of((*dependencies),
                              [](const auto& asset) { return asset.uri == "not-an-asset-uri"; }));
   check(std::ranges::any_of((*dependencies),
                             [](const auto& asset) { return asset.uri == "asset://m.material"; }));
-  composed = test_support::compose(inputs);
+  composed = test_support::compose(inputs, registry);
   check(bool(composed));
   // 依赖已完成但父操作还未领取时，另一轮重载也不能改变这次结果。
   detail::content_dependency<gneiss::prefab, ref<const prefab_description>> delayed_dependency(
@@ -375,18 +374,18 @@ void run() {
   // 缓存命中保留场景所选择的依赖快照，不自动采用独立重载后的 Prefab。
   check((*cached_structure)->content()->prefabs.at("asset://p.prefab").description !=
         newer->snapshot());
-  composed = test_support::compose(inputs);
+  composed = test_support::compose(inputs, registry);
   check(bool(composed));
   ref<const gneiss::prefab> cached;
   check(gneiss::test_support::load_asset(assets, "asset://p.prefab", cached).ok() &&
         cached == newer);
 
   // 同一固定内容可以重复组合，不需要文件服务或执行器。
-  auto unified = test_support::compose(*scene_asset->content());
+  auto unified = test_support::compose(*scene_asset->content(), registry);
   check(bool(unified) && unified->objects.size() == 3U);
-  auto repeated = test_support::compose(*scene_asset->content());
+  auto repeated = test_support::compose(*scene_asset->content(), registry);
   check(bool(repeated) && repeated->objects.size() == 3U);
-  check(test_support::compose(scene_content{}).error() == error::invalid_argument);
+  check(test_support::compose(scene_content{}, registry).error() == error::invalid_argument);
   auto no_renderer = assets.load<gneiss::texture>("asset://image");
   check(!no_renderer && no_renderer.error() == error::invalid_state);
   auto created = assets.create(*scene_asset->content());
@@ -429,10 +428,11 @@ void run() {
 } // namespace
 
 int main() try {
-  if (gneiss::initialize_meta().failed())
+  const auto registry = gneiss::create_engine_registry();
+  if (!registry)
     return 99;
-  run();
-  dependency_cycles();
+  run(*registry);
+  dependency_cycles(*registry);
   return 0;
 } catch (const std::exception& error) {
   std::fprintf(stderr, "%s\n", error.what());

@@ -5,11 +5,14 @@
 
 ## World 生命周期
 
-`gneiss::create_native()` 返回 `result<world_owner>`，成功值独占一个新 World。
+`gneiss::create_native(application.registry())` 返回 `result<world_owner>`，成功值独占一个新 World。
+工厂接收已发布的类型表，空句柄或未发布的表返回 `error::invalid_argument`。World 自行保活该表，
+`world.registry()` 返回句柄的常量引用。场景组合、Prefab 覆写与运行属性读写使用所属宿主的字段定义。
+迁移期的无参工厂要求默认表已经发布。
 每次调用创建独立 World，不接收已有拥有者；调用方成功后可显式移动拥有权。
 拥有者在创建线程释放时销毁 World 及全部实体、组件。
 World 不再登记全局 RID 表，不提供借用 RID 或 world_service 转发接口。
-工厂仅分配节点与实体校验所需的唯一所属域，域编号不会复用。
+每个 World 都有一个用于校验节点与实体归属的独立域，域编号不会复用。
 
 World 及其实体只能在创建线程访问；跨线程操作返回 `error::invalid_state`。
 宿主拥有 World，内部消费者直接借用 world&；Application 不提供隐式 World。
@@ -38,7 +41,7 @@ World 复制的是 callable，借用输入不会随之变成独立副本。需�
 
 
 ```cpp
-auto created = gneiss::create_native();
+auto created = gneiss::create_native(application.registry());
 if (!created)
   return created.error();
 auto world = std::move(*created);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
+#include "../../support/engine_registry.hpp"
 #include "../../support/value_result.hpp"
 #include <gneiss/engine/function/application/application.hpp>
 #include <gneiss/engine/function/render/service.hpp>
@@ -12,8 +13,13 @@ int main() try {
   namespace native = gneiss;
   std::shared_ptr<gneiss::app::application> first;
   std::shared_ptr<gneiss::app::application> second;
-  if (gneiss::test_support::assign_value(gneiss::app::application::create({}), first).failed() ||
-      gneiss::test_support::assign_value(gneiss::app::application::create({}), second).failed())
+  if (gneiss::test_support::assign_value(
+          gneiss::app::application::create({}, gneiss::test_support::make_engine_registry()), first)
+          .failed() ||
+      gneiss::test_support::assign_value(
+          gneiss::app::application::create({}, gneiss::test_support::make_engine_registry()),
+          second)
+          .failed())
     return 1;
   auto& resources = first->render();
   auto& other = second->render();

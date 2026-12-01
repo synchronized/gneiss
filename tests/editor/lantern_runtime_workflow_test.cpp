@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
+#include "../support/protocol_registry.hpp"
 #include "runtime/runtime_process.hpp"
-#include <gneiss/engine/core/base/guid.hpp>
-#include <gneiss/engine/core/meta/capabilities/object.hpp>
-#include <gneiss/engine/core/meta/resolve.hpp>
+#include <gneiss/base/guid.hpp>
+#include <gneiss/meta/cap/object.hpp>
+#include <gneiss/meta/resolve.hpp>
 
-#include <gneiss/engine/core/base/rid.hpp>
+#include <gneiss/base/rid.hpp>
 
 #include <algorithm>
 #include <array>
@@ -22,6 +23,8 @@
 #include <string>
 #include <string_view>
 #include <thread>
+
+using gneiss::test_support::protocol_registry;
 
 namespace {
 
@@ -206,7 +209,7 @@ int main() try {
   const temporary_directory cleanup{temporary_project};
   std::filesystem::copy(std::filesystem::path{GNEISS_LANTERN_PROJECT}, temporary_project,
                         std::filesystem::copy_options::recursive);
-  gneiss::host::runtime_process process;
+  gneiss::host::runtime_process process{protocol_registry()};
   const gneiss::editor::runtime_launch_request request{temporary_project};
   const std::filesystem::path runtime{GNEISS_LANTERN_RUNTIME};
 

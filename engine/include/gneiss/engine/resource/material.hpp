@@ -5,9 +5,9 @@
 #include <gneiss/engine/resource/export.hpp>
 
 #include <array>
-#include <gneiss/engine/core/base/rid.hpp>
+#include <gneiss/base/rid.hpp>
 #include <gneiss/engine/export.hpp>
-#include <gneiss/engine/resource/asset.hpp>
+#include <gneiss/engine/resource/asset_object.hpp>
 #include <gneiss/engine/resource/asset_ref.hpp>
 #include <gneiss/engine/resource/material/material_description.hpp>
 #include <gneiss/engine/resource/texture.hpp>
@@ -23,7 +23,7 @@ struct material_content {
 };
 /** 稳定运行身份，与 material_data 的 CPU 内容寿命分离。CPU 对象随最后强引用释放，只有后端 RID
  * 延迟回收。 */
-class GNEISS_RESOURCE_TYPE_API material final : public asset {
+class GNEISS_RESOURCE_TYPE_API material final : public asset_object {
 public:
   GNEISS_RESOURCE_API ~material();
   /** 所属线程只读参数与依赖；更新通过 Loader/Render 受控入口执行。 */

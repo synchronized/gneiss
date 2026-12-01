@@ -1,15 +1,31 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
+#include <gneiss/meta/cap/sequence.hpp>
+#include <vector>
+
+namespace {
+template <class T> concept sequence_model_visible = requires { T::enabled; };
+static_assert(!sequence_model_visible<gneiss::meta::cap::sequence_traits<std::vector<int>>>);
+}
+
 #include <cstdio>
+#include <gneiss/meta/view.hpp>
+#include <gneiss/meta/cap/variant.hpp>
+#include <gneiss/meta/cap/reference.hpp>
+#include <gneiss/meta/cap/optional.hpp>
+#include <gneiss/meta/cap/associative.hpp>
 #include <future>
-#include <gneiss/engine/core/meta/capabilities/object.hpp>
-#include <gneiss/engine/core/meta/instance.hpp>
-#include <gneiss/engine/core/meta/registration.hpp>
-#include <gneiss/engine/core/serialization/json.hpp>
-#include <gneiss/engine/core/serialization/policy.hpp>
-#include <gneiss/engine/core/serialization/serialization.hpp>
+#include <gneiss/meta/cap/object.hpp>
+#include <gneiss/meta/instance.hpp>
+#include <gneiss/meta/registration.hpp>
+#include <gneiss/meta/resolve.hpp>
+#include <gneiss/meta/resolve_path.hpp>
+#include <gneiss/meta/value_ref.hpp>
+#include <gneiss/serialization/json.hpp>
+#include <gneiss/serialization/policy.hpp>
+#include <gneiss/serialization/serialization.hpp>
+#include <gneiss/serialization/value.hpp>
 #include <limits>
-#include <gneiss/engine/core/meta/resolve.hpp>
 namespace e = gneiss;
 namespace m = e::meta;
 #define CHECK(expression)                                                                          \
@@ -103,20 +119,21 @@ std::span<const std::byte> bytes(std::string_view s) {
 }
 template <class T>
 concept writable_sequence = requires(T v) { v.resize(1); };
-static_assert(!writable_sequence<m::const_sequence_view> && writable_sequence<m::sequence_view>);
-static_assert(std::is_same_v<decltype(std::declval<const m::sequence_view&>().as_const()),
-                             m::const_sequence_view>);
-static_assert(std::is_same_v<decltype(std::declval<const m::associative_view&>().as_const()),
-                             m::const_associative_view>);
-static_assert(std::is_same_v<decltype(std::declval<const m::optional_view&>().as_const()),
-                             m::const_optional_view>);
-static_assert(std::is_same_v<decltype(std::declval<const m::reference_view&>().as_const()),
-                             m::const_reference_view>);
-static_assert(std::is_same_v<decltype(std::declval<const m::variant_view&>().as_const()),
-                             m::const_variant_view>);
-static_assert(std::is_same_v<decltype(std::declval<const m::object_view&>().as_const()),
-                             m::const_object_view>);
-static_assert(writable_sequence<const m::sequence_view>);
+static_assert(!writable_sequence<m::cap::const_sequence_view> &&
+              writable_sequence<m::cap::sequence_view>);
+static_assert(std::is_same_v<decltype(std::declval<const m::cap::sequence_view&>().as_const()),
+                             m::cap::const_sequence_view>);
+static_assert(std::is_same_v<decltype(std::declval<const m::cap::associative_view&>().as_const()),
+                             m::cap::const_associative_view>);
+static_assert(std::is_same_v<decltype(std::declval<const m::cap::optional_view&>().as_const()),
+                             m::cap::const_optional_view>);
+static_assert(std::is_same_v<decltype(std::declval<const m::cap::reference_view&>().as_const()),
+                             m::cap::const_reference_view>);
+static_assert(std::is_same_v<decltype(std::declval<const m::cap::variant_view&>().as_const()),
+                             m::cap::const_variant_view>);
+static_assert(std::is_same_v<decltype(std::declval<const m::cap::object_view&>().as_const()),
+                             m::cap::const_object_view>);
+static_assert(writable_sequence<const m::cap::sequence_view>);
 int main() try {
   auto r = m::create_registry();
   CHECK(r);
@@ -140,22 +157,50 @@ int main() try {
              .commit()
              .ok()));
   CHECK(m::freeze(r).ok());
+  std::vector<bool> bits{false, true};
+  auto bit_root = m::view(r, bits);
+  auto bit_sequence = bit_root.as_sequence();
+  CHECK(bit_sequence && bit_sequence->at(0).error() == e::error::unsupported);
+  auto bit = bit_sequence->element(1);
+  CHECK(bit && !bit->try_borrow().type() && !bit->try_borrow_const().type());
+  auto snapshot = bit->get();
+  CHECK(snapshot && snapshot->owns_value() && bit->set(false).ok() && !bits[1]);
+  CHECK(*snapshot->try_borrow_const().read_value() == e::value{true});
+  const e::property_path bit_path{std::size_t{0}};
+  CHECK(m::write_path(bit_root, bit_path, e::value{true}).ok());
+  CHECK(*m::read_path(bit_root.as_const(), bit_path) == e::value{true});
+  const e::serialization::write_context bit_write{r};
+  const e::serialization::read_context bit_read{r};
+  auto encoded_bits = e::serialization::json::encode_bytes(bit_write, bits);
+  CHECK(encoded_bits);
+  auto decoded_bits = e::serialization::json::decode<std::vector<bool>>(bit_read, *encoded_bits);
+  CHECK(decoded_bits && *decoded_bits == bits);
+  auto bit_data = e::serialization::capture_value(bit_write, bits);
+  CHECK(bit_data);
+  auto restored_bits = e::serialization::restore_value<std::vector<bool>>(bit_read, *bit_data);
+  CHECK(restored_bits && *restored_bits == bits);
+  bits.clear();
+  CHECK(bit->get().error() == e::error::not_found && bit->set(true) == e::error::not_found);
+  std::vector<int> relocated{1};
+  auto indexed = m::view(r, relocated).as_sequence()->element(0);
+  CHECK(indexed && indexed->try_borrow().type());
+  relocated.reserve(relocated.capacity() + 1);
+  CHECK(indexed->set(2).ok() && relocated.front() == 2);
   optional_description optional;
   auto optional_root = m::view(r, optional);
   CHECK(optional_root.template capability<gneiss::meta::cap::object>()
             ->member("number")
-            ->as_optional()
-            .error() == e::error::unsupported);
+            ->try_borrow().type() == m::type{});
   CHECK(optional_root.as_const()
             .template capability<gneiss::meta::cap::object>()
             ->member("number")
-            ->as_optional()
+            ->try_borrow().as_optional()
             ->has_value());
   auto rejected_number = gneiss::serialization::json::decode<optional_description>(
       gneiss::serialization::read_context{r}, bytes(R"({"number":-1})"));
   CHECK(!rejected_number && rejected_number.error().path == "/number");
   auto slot =
-      optional_root.template capability<gneiss::meta::cap::object>()->member("item")->as_optional();
+      optional_root.template capability<gneiss::meta::cap::object>()->member("item")->try_borrow().as_optional();
   CHECK(slot && !slot->has_value());
   CHECK(slot->get().error() == e::error::not_found);
   CHECK(optional_root.template capability<gneiss::meta::cap::object>()
@@ -166,7 +211,7 @@ int main() try {
   CHECK(slot->get()
             ->template capability<gneiss::meta::cap::object>()
             ->member("speed")
-            ->assign(e::value{4.0f})
+            ->set(e::value{4.0f})
             .ok());
   auto optional_json =
       gneiss::serialization::json::encode_bytes(gneiss::serialization::write_context{r}, optional);
@@ -205,8 +250,8 @@ int main() try {
   auto items = root.template capability<gneiss::meta::cap::object>()->member("items");
   CHECK(items);
   CHECK(items->read_value().error() == e::error::unsupported);
-  CHECK(items->as_associative().error() == e::error::unsupported);
-  auto seq = items->as_sequence();
+  CHECK(items->try_borrow().as_associative().error() == e::error::unsupported);
+  auto seq = items->try_borrow().as_sequence();
   CHECK(seq && seq->size() == 1);
   CHECK(seq->at(2).error() == e::error::not_found);
   auto readonly_seq = seq->as_const();
@@ -216,19 +261,20 @@ int main() try {
   CHECK(object);
   CHECK(object->template capability<gneiss::meta::cap::object>()
             ->member("speed")
-            ->assign(e::value{5.0F})
+            ->set(e::value{5.0F})
             .ok());
   CHECK(source.items[1].speed == 5);
-  CHECK(root.template capability<gneiss::meta::cap::object>()->member("readonly").error() ==
-        e::error::unsupported);
+  CHECK(root.template capability<gneiss::meta::cap::object>()
+            ->member("readonly")
+            ->set(gneiss::value{true}) == e::error::unsupported);
   auto readonly = root.as_const()
                       .template capability<gneiss::meta::cap::object>()
                       ->member("readonly")
-                      ->as_sequence();
+                      ->try_borrow().as_sequence();
   CHECK(readonly);
   CHECK(std::get<float>(readonly->at(0)->read_value()->payload) == 4);
   auto groups =
-      root.template capability<gneiss::meta::cap::object>()->member("groups")->as_associative();
+      root.template capability<gneiss::meta::cap::object>()->member("groups")->try_borrow().as_associative();
   CHECK(groups && groups->size() == source.groups.size());
   auto inserted = groups->insert("a/b~");
   CHECK(inserted);
@@ -244,7 +290,7 @@ int main() try {
   CHECK(groups->insert("a/b~")->as_sequence()->at(1)->read_value()->kind() ==
         e::value_kind::float32);
   auto maybe =
-      root.template capability<gneiss::meta::cap::object>()->member("maybe")->as_sequence();
+      root.template capability<gneiss::meta::cap::object>()->member("maybe")->try_borrow().as_sequence();
   CHECK(maybe && maybe->resize(1).ok() && source.maybe.size() == 1);
   source.labels = {{"z", "last"}, {"a", "first"}};
   auto encoded =
@@ -295,7 +341,7 @@ int main() try {
   auto future = std::async(std::launch::async, [view = root.as_const()] {
     return view.template capability<gneiss::meta::cap::object>()
         ->member("items")
-        ->as_sequence()
+        ->try_borrow().as_sequence()
         ->size();
   });
   auto count = future.get();

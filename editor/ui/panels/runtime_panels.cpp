@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
+#include <gneiss/meta/value_ref.hpp>
 #include "ui/panels/runtime_panels.hpp"
 #include "ui/panels/reflected_property_editor.hpp"
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/meta/capabilities/object.hpp>
-#include <gneiss/engine/core/meta/resolve.hpp>
-#include <gneiss/engine/core/serialization/json.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/meta/cap/object.hpp>
+#include <gneiss/meta/resolve.hpp>
+#include <gneiss/serialization/json.hpp>
 #include <gneiss/engine/function/scene/scene_types.hpp>
 #include <gneiss/engine/resource/property_edit_policy.hpp>
 
@@ -58,7 +59,8 @@ runtime_property_key runtime_transform_key(const runtime_scene_node& node, std::
   return key;
 }
 
-void draw_runtime_property_status(const runtime_property_edit* edit,
+void draw_runtime_property_status(const meta::registry_ref& registry,
+                                  const runtime_property_edit* edit,
                                   const gneiss::value& observed) {
   if (edit == nullptr) {
     return;
@@ -72,8 +74,10 @@ void draw_runtime_property_status(const runtime_property_edit* edit,
           if (edit->canonical_value.kind() != gneiss::value_kind::object ||
               observed.kind() != gneiss::value_kind::object)
             return edit->canonical_value != observed;
-          auto a = gneiss::serialization::json::encode_bytes(edit->canonical_value),
-               b = gneiss::serialization::json::encode_bytes(observed);
+          auto a = gneiss::serialization::json::encode_bytes(serialization::write_context{registry},
+                                                             edit->canonical_value),
+               b = gneiss::serialization::json::encode_bytes(serialization::write_context{registry},
+                                                             observed);
           return !a || !b || *a != *b;
         }()) {
       ImGui::TextColored({0.95F, 0.75F, 0.35F, 1.0F}, "已应用，但运行逻辑随后覆盖了该值");
@@ -114,7 +118,8 @@ void draw_runtime_hierarchy(const runtime_scene_mirror& mirror,
   }
 }
 
-void draw_runtime_inspector(const runtime_scene_node& node,
+void draw_runtime_inspector(const gneiss::meta::registry_ref& registry,
+                            const runtime_scene_node& node,
                             const runtime_inspector_actions& actions) {
   ImGui::Text("Name: %s", node.name.empty() ? node.uuid.string().c_str() : node.name.c_str());
   ImGui::Text("UUID: %s", node.uuid.string().c_str());
@@ -131,8 +136,8 @@ void draw_runtime_inspector(const runtime_scene_node& node,
   }
   ImGui::Separator();
   if (ImGui::CollapsingHeader("Transform", ImGuiTreeNodeFlags_DefaultOpen)) {
-    const auto properties =
-        gneiss::meta::resolve<gneiss::math::transform>().capability<gneiss::meta::cap::object>();
+    const auto properties = gneiss::meta::resolve<gneiss::math::transform>(registry)
+                                .capability<gneiss::meta::cap::object>();
     const auto translation_property = properties.find_property("translation");
     const auto rotation_property = properties.find_property("rotation");
     const auto scale_property = properties.find_property("scale");
@@ -163,7 +168,7 @@ void draw_runtime_inspector(const runtime_scene_node& node,
             actions.write_property(actions.context, key, revision,
                                    {gneiss::math::vector3{value[0], value[1], value[2]}}));
       }
-      draw_runtime_property_status(edit,
+      draw_runtime_property_status(registry, edit,
                                    {gneiss::math::vector3{observed[0], observed[1], observed[2]}});
     };
 
@@ -195,31 +200,34 @@ void draw_runtime_inspector(const runtime_scene_node& node,
           actions.report_result(actions.context, converted);
         }
       }
-      draw_runtime_property_status(rotation_edit, {quaternion});
+      draw_runtime_property_status(registry, rotation_edit, {quaternion});
     }
     if (scale_property)
       draw_vec3("Scale", scale_property.id().get(), scale, 0.05F);
   }
   for (const auto& component : node.components) {
-    auto view = component->view();
+    auto view = component->view(registry);
     if (!view)
       continue;
-    auto properties = view->type().template capability<gneiss::meta::cap::object>().properties();
-    auto type = gneiss::meta::resolve(component->guid());
-    if (!type)
+    const auto type = view->type();
+    auto properties = type.template capability<gneiss::meta::cap::object>().properties();
+    if (!type.registered())
       continue;
-    ImGui::PushID(component->guid().string().c_str());
+    ImGui::PushID(type.guid().string().c_str());
     if (ImGui::CollapsingHeader(std::string(type.name()).c_str())) {
       for (const auto& property : properties) {
-        auto child = property.get(*view);
+        auto child = property.bind(*view);
         if (!child)
           continue;
-        auto value = child->read_value();
+        auto stored = child->get();
+        if (!stored)
+          continue;
+        const auto field_view = stored->try_borrow_const();
+        auto value = field_view.read_value();
         const bool supported = value && value->kind() != gneiss::value_kind::invalid;
         const auto observed = value ? *value : gneiss::value{};
-        runtime_property_key key{.object = node.id,
-                                 .type_id = component->guid().bytes(),
-                                 .field_id = property.id().get()};
+        runtime_property_key key{
+            .object = node.id, .type_id = type.guid().bytes(), .field_id = property.id().get()};
         const auto* pending = actions.find_edit ? actions.find_edit(actions.context, key) : nullptr;
         const bool readonly =
             gneiss::is_edit_read_only(property) ||
@@ -231,7 +239,7 @@ void draw_runtime_inspector(const runtime_scene_node& node,
         gneiss::error status;
         ImGui::PushID(static_cast<int>(property.id().get()));
         if (supported && value->kind() == gneiss::value_kind::object) {
-          auto edit = draw_reflected_properties(*child, std::string(property.name()).c_str(),
+          auto edit = draw_reflected_properties(field_view, std::string(property.name()).c_str(),
                                                 serial, status);
           if (edit && edit->path.empty() && !edit->object)
             actions.report_result(
@@ -251,13 +259,13 @@ void draw_runtime_inspector(const runtime_scene_node& node,
                                        std::move(input)));
           }
         } else {
-          (void)draw_reflected_properties(*child, std::string(property.name()).c_str(), serial,
+          (void)draw_reflected_properties(field_view, std::string(property.name()).c_str(), serial,
                                           status);
         }
         ImGui::PopID();
         ImGui::EndDisabled();
         if (supported)
-          draw_runtime_property_status(pending, observed);
+          draw_runtime_property_status(registry, pending, observed);
       }
     }
     ImGui::PopID();

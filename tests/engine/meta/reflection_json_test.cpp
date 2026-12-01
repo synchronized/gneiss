@@ -1,18 +1,21 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #include "../../support/throws.hpp"
-#include "core/serialization/detail/json_adapter.hpp"
+#include <gneiss/meta/view.hpp>
+#include "json_adapter.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <future>
-#include <gneiss/engine/core/meta/capabilities/object.hpp>
-#include <gneiss/engine/core/meta/instance.hpp>
-#include <gneiss/engine/core/meta/registration.hpp>
-#include <gneiss/engine/core/meta/resolve.hpp>
-#include <gneiss/engine/core/serialization/json.hpp>
-#include <gneiss/engine/core/serialization/policy.hpp>
-#include <gneiss/engine/core/serialization/serialization.hpp>
-#include <gneiss/engine/core/serialization/value.hpp>
+#include <gneiss/meta/cap/object.hpp>
+#include <gneiss/meta/value_ref.hpp>
+#include <gneiss/meta/instance.hpp>
+#include <gneiss/meta/registration.hpp>
+#include <gneiss/meta/resolve.hpp>
+#include <gneiss/serialization/json.hpp>
+#include <gneiss/serialization/policy.hpp>
+#include <gneiss/serialization/reference_snapshot.hpp>
+#include <gneiss/serialization/serialization.hpp>
+#include <gneiss/serialization/value.hpp>
 #include <gneiss/engine/resource/asset_decoder.hpp>
 #include <limits>
 #include <memory>
@@ -105,8 +108,8 @@ bool enum_getter_failure_contract() {
                                      m::property_access::read_write, "named", std::move(policy)};
   const m::property_ops binding{
       .access = &m::detail::ops_of<named_number>(),
-      .read_construct = [](void*, const void*, void*) { return e::error::not_ready; },
-      .write = [](void*, void*, const void*) { return e::error::success; }};
+      .read_construct = [](const void*, void*) { return e::error::not_ready; },
+      .write = [](void*, const void*) { return e::error::success; }};
   if (m::register_type(registry,
                        {enum_sample::type_guid,
                         e::runtime_type_of<enum_sample>(),
@@ -275,6 +278,14 @@ bool asymmetric_reference_snapshot_contract() {
   }
   return true;
 }
+struct sample_snapshot_model {
+  using value_type = sample;
+  inline static constexpr e::serialization::cap::reference_snapshot::ops_type ops{
+      [](e::guid type, const void*) -> e::result<e::asset_reference_value> {
+        return e::asset_reference_value{type, "asset://sample"};
+      }};
+};
+
 bool external_field_contract() {
   namespace ser = e::serialization;
   const ser::reference_policy external{
@@ -291,12 +302,16 @@ bool external_field_contract() {
       }};
   for (bool external_default : {false, true}) {
     auto registry = m::create_registry();
-    if (!registry ||
-        m::registration::type<sample>(registry)
-            .property<&sample::enabled>(gneiss::property_id{1}, "enabled")
-            .metadata(external_default ? external : ser::reference_policy{})
-            .commit()
-            .failed() ||
+    if (!registry)
+      return false;
+    auto builder = m::registration::type<sample>(registry);
+    builder.property<&sample::enabled>(gneiss::property_id{1}, "enabled");
+    if (external_default) {
+      auto policy = external;
+      policy.capture = nullptr;
+      builder.metadata(policy).capability<ser::cap::reference_snapshot, sample_snapshot_model>();
+    }
+    if (builder.commit().failed() ||
         m::registration::type<reference_fields>(registry)
             .property<&reference_fields::default_reference>(gneiss::property_id{1}, "default")
             .property<&reference_fields::overridden_reference>(gneiss::property_id{2},
@@ -480,8 +495,8 @@ int main() try {
   auto view = m::view(registry, original);
   auto uv = view.template capability<gneiss::meta::cap::object>()->member(gneiss::property_id{11});
   if (!uv || uv->read_value()->kind() != e::value_kind::vec2 ||
-      uv->assign(e::value{e::math::vector2{2, 3}}).failed() || original.uv.x != 2 ||
-      uv->assign(e::value{e::math::vector3{2, 3, 4}}).ok())
+      uv->set(e::value{e::math::vector2{2, 3}}).failed() || original.uv.x != 2 ||
+      uv->set(e::value{e::math::vector3{2, 3, 4}}).ok())
     return 33;
   original.uv.y = std::numeric_limits<float>::infinity();
   auto invalid_uv = gneiss::serialization::json::encode_bytes(
@@ -537,7 +552,7 @@ int main() try {
   auto shared = m::default_registry();
   if (!shared || register_sample(shared).failed() || m::freeze().failed())
     return 16;
-  auto loader = e::detail::make_reflected_decoder<sample>();
+  auto loader = e::detail::make_reflected_decoder<sample>(gneiss::meta::default_registry());
   auto weak = std::weak_ptr<e::meta::type_registry_state>(other);
   other.reset();
   if (!weak.expired() || !loader || !(*loader)->decode(*encoded))

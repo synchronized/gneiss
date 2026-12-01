@@ -2,10 +2,15 @@
 // Copyright (c) 2026 Gneiss contributors
 #include "../../support/logging.hpp"
 #include <gneiss/engine/function/application/application.hpp>
+#include <gneiss/engine/function/meta_registration.hpp>
 #include <iostream>
 #include <stdexcept>
 #include <string>
 int main() try {
+  const auto published = gneiss::create_engine_registry();
+  if (!published)
+    return 1;
+  const auto& registry = *published;
   namespace e = gneiss;
   unsigned count{};
   bool system_reported = false;
@@ -33,7 +38,7 @@ int main() try {
                .result = e::error::not_found});
   };
   emit();
-  auto created = gneiss::app::application::create({});
+  auto created = gneiss::app::application::create({}, registry);
   if (!created)
     return 1;
   auto application = std::move(*created);
@@ -43,7 +48,7 @@ int main() try {
     return 2;
   application.reset();
   emit();
-  auto failing = gneiss::app::application::create({});
+  auto failing = gneiss::app::application::create({}, registry);
   if (!failing)
     return 5;
   (*failing)->add_system(gneiss::app::stage::present, "failing.present",

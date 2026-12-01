@@ -9,7 +9,7 @@ error register_runtime_session_commands(runtime_command_router& router) noexcept
   auto status = router.bind(session_ping, [](runtime_command_context& context,
                                              protocol::request_context request,
                                              ipc_session_heartbeat heartbeat) {
-    auto response = protocol::encode(session_pong, heartbeat, request.id);
+    auto response = protocol::encode(context.registry(), session_pong, heartbeat, request.id);
     return response ? context.send(std::move(*response)) : response.error().error;
   });
   if (status.failed())

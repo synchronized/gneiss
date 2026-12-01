@@ -71,12 +71,20 @@
 
 ## 架构与原理
 
+- [Editor 当前行为与对象设计：文档、视口、资产和运行会话](design/editor-current-design.md)
+- [Runtime 当前设计：World、场景生命周期与 Editor 同步](design/runtime-current-design.md)
+- [R09 核心重构设计导读：现状、目标与迁移差异](design/r09/README.md)
+- [Core/Base 基础对象与实现设计](design/core-base-design.md)
+- [Meta 核心对象与实现设计](design/meta-core-design.md)
+- [序列化核心对象与实现设计](design/serialization-core-design.md)
+
 - [项目目标、核心边界与非目标](concepts/project-scope.md)
 - [总体架构、模块边界与核心技术](concepts/architecture.md)
 - [源码目录、模块所有权与演进规则](concepts/repository-layout.md)
 
 ## 版本归档
 
+- [0.53.0 版本归档](versions/0.53.0.md)
 - [0.52.0 版本归档](versions/0.52.0.md)
 
 - [版本索引](versions/README.md)
@@ -90,6 +98,11 @@
 
 ## 路线图与开发计划
 
+- [VER-054：0.54.0 新资产系统的首版范围](plans/VER-054-0.54.0-asset-foundation.md)
+- [PLAN-132：新资产系统重建与旧链路退出](plans/PLAN-132-asset-architecture-rebuild.md)
+- [PLAN-133：Meta 注册表的构建、发布与显式上下文](plans/PLAN-133-meta-registry-publication.md)
+- [PLAN-134：引擎模块目录迁移](plans/PLAN-134-engine-module-layout.md)
+- [资产系统架构设计 v0.5 草案](design/asset-architecture-v0.5.md)
 - [统一异步文件服务](plans/PLAN-051-async-file-service.md)
 - [网格与纹理异步加载](plans/PLAN-052-async-render-assets.md)
 - [场景对象身份与资源 RID 分离](plans/PLAN-053-scene-object-identities.md)
@@ -223,6 +236,9 @@
 
 ## 架构决策
 
+- [ADR-133：新资产系统的所有权与替换策略](decisions/ADR-133-asset-system-replacement.md)
+- [ADR-134：由宿主构建并发布显式 Meta 注册表](decisions/ADR-134-meta-registry-publication.md)
+- [ADR-135：按所有者组织引擎模块](decisions/ADR-135-engine-module-layout.md)
 - [ADR-087：类型化渲染资源与服务生命周期](decisions/ADR-087-render-resource-model.md)
 
 - [ADR-084：统一回调式文件服务](decisions/ADR-084-async-file-service.md)
@@ -730,3 +746,13 @@
 - [ADR-131：宿主会话与业务状态归属](decisions/ADR-131-host-business-ownership.md)
 
 - [PLAN-129：下一轮架构重构与遗留验收](plans/PLAN-129-next-architecture-baseline.md)
+- [PLAN-130：Meta 开放能力系统 V1](plans/PLAN-130-meta-open-capabilities.md)
+- [Meta 值访问设计草案](design/meta-value-access-v1.md)
+- [Meta 能力设计草案](design/meta-capability-v1.md)
+- [PLAN-131：Meta 原生值与属性位置](plans/PLAN-131-meta-value-access.md)
+- [ADR-132：Meta 原生值与属性位置](decisions/ADR-132-meta-value-and-location.md)
+- [PLAN-131 本地验收](records/2026-11-25-plan131-meta-value-access.md)
+- [Meta 两份 V1 草案实施验收](records/2026-11-25-meta-v1-design-acceptance.md)
+- [共享访问权限与跨模块能力验收](records/2026-11-25-meta-capability-access.md)
+- [DEV-053：Meta 访问与能力实施计划](plans/DEV-053-meta-access.md)
+- [VER-053：0.53.0 重构基线发布范围](plans/VER-053-0.53.0-meta-access.md)

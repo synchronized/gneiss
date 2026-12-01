@@ -3,13 +3,14 @@
 
 #include <gneiss/protocol/domains.hpp>
 #include "runtime/ipc/editor_ipc_router.hpp"
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 
 #include <utility>
 
 namespace gneiss::host {
 
-editor_ipc_router::editor_ipc_router() noexcept {
+editor_ipc_router::editor_ipc_router(meta::registry_ref registry) noexcept
+    : router_(std::move(registry)) {
   is_ready_ = router_.bind(gneiss::protocol::domain::session, decode_runtime_session_event) ==
                   gneiss::error::success &&
               router_.bind(gneiss::protocol::domain::control, decode_runtime_control_event) ==

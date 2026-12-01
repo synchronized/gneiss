@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include <gneiss/engine/core/math/camera.hpp>
 #include <gneiss/engine/function/meta_registration.hpp>
 #include <gneiss/engine/function/scene/camera_selection.hpp>
 #include <gneiss/engine/function/scene/components.hpp>
 #include <gneiss/engine/function/scene/world.hpp>
+#include <gneiss/math/camera.hpp>
 #include <thread>
 
 int main(void) {
-  if (gneiss::initialize_meta().failed())
+  const auto published = gneiss::create_engine_registry();
+  if (!published)
     return 1;
-  auto first_result = gneiss::create_native();
-  auto second_result = gneiss::create_native();
+  const auto& registry = *published;
+  auto first_result = gneiss::create_native(registry);
+  auto second_result = gneiss::create_native(registry);
   if (!first_result || !second_result)
     return 1;
   auto first = std::move(*first_result);

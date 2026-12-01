@@ -4,7 +4,8 @@
 #ifndef GNEISS_APP_APPLICATION_HPP_
 #define GNEISS_APP_APPLICATION_HPP_
 
-#include <gneiss/engine/core/base/result.hpp>
+#include <gneiss/base/result.hpp>
+#include <gneiss/meta/registry_fwd.hpp>
 #include <gneiss/engine/export.hpp>
 
 #include <gneiss/engine/function/application/configuration.hpp>
@@ -91,9 +92,9 @@ public:
     register_stop_system(std::move(name), app::detail::make_stop_system(std::move(function)));
   }
   /** 创建应用配置与调度所有者；首次 step/run 初始化服务，失败进入统一停止。
-   * 创建、运行及最后释放均限所属线程，不创建对外句柄。 */
-  [[nodiscard]] static GNEISS_ENGINE_API gneiss::result<std::shared_ptr<application>>
-  create(const configuration& config);
+   * 创建、运行及最后释放均限所属线程。应用保活宿主发布的表，空或未发布时返回 invalid_argument。 */
+  [[nodiscard]] static GNEISS_ENGINE_API result<std::shared_ptr<application>>
+  create(const configuration& config, meta::registry_ref registry);
   GNEISS_ENGINE_API ~application() noexcept;
 
   application(const application&) = delete;
@@ -101,6 +102,8 @@ public:
   application(application&&) = delete;
   application& operator=(application&&) = delete;
 
+  /** 借用宿主已发布的类型表，句柄引用有效期与本对象相同。 */
+  [[nodiscard]] GNEISS_ENGINE_API const meta::registry_ref& registry() const noexcept;
   /** 驱动完整生命周期至停止；失败也先完成受控关闭。 */
   [[nodiscard]] GNEISS_ENGINE_API result<void> run();
   /** 推进一轮，不等待全部 GPU 帧；stopped 或失败为终态。所属线程，不可重入。 */
@@ -121,7 +124,7 @@ public:
 
 private:
   [[nodiscard]] GNEISS_ENGINE_API gneiss::error advance_resource_io();
-  explicit GNEISS_ENGINE_API application(const app::configuration& config);
+  GNEISS_ENGINE_API application(const app::configuration& config, meta::registry_ref registry);
   [[nodiscard]] GNEISS_ENGINE_API gneiss::error initialize(std::weak_ptr<application> self);
   [[nodiscard]] GNEISS_ENGINE_API std::uint64_t now_ns() const;
   [[nodiscard]] GNEISS_ENGINE_API gneiss::error poll_events(bool& out_should_close);

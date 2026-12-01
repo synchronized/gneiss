@@ -25,9 +25,9 @@
 `protocol::dispatcher` 直接拥有域规则及处理器，负责握手、方向、版本和负载上限检查。
 域处理器及上下文须活到分发结束；Router 不再单独维护注册表与动态分发器。
 
-统计负载通过反射 JSON 编解码，字段名称保持不变。Editor/Runtime 入口先调用
-`initialize_meta(protocol::register_types)`，再创建应用；普通编解码不触发注册。
-`protocol/payload.hpp` 的 `encode_payload(value, limit)` 与 `decode_payload<T>(bytes, limit)`
+统计负载通过反射 JSON 编解码，字段名称保持不变。Runtime 和 Editor 启动时各自通过 `create_engine_registry(protocol::register_types)` 发布宿主表。
+两端各自将本地句柄交给应用和 IPC 会话。路由、握手和检视快照分块都使用会话的表。
+`protocol/payload.hpp` 的 `encode_payload(registry, value, limit)` 与 `decode_payload<T>(registry, bytes, limit)`
 返回带序列化诊断的 result。解码前检查大小并构造独立候选；业务层验证成功后才更新输出。
 编码大小检查发生在 JSON 生成后，并非内存分配预算。统计域上限为 64 KiB，仍验证
 session_id 和 sequence 非零。Control v2 的状态通知同样使用反射 JSON，例如 `{"state":4}` 表示 paused，状态字段必填，
@@ -45,7 +45,7 @@ Scene 提供 `scene_load`、`scene_cancel`、`scene_progress`、`scene_result`�
 描述生成。同一 load 操作的 request 和 response 使用不同描述，分别绑定处理器。
 
 ```cpp
-auto envelope = protocol::encode(scene_load, request, request_id);
+auto envelope = protocol::encode(registry, scene_load, request, request_id);
 if (!envelope)
   return envelope.error().error;
 return transport.send(*envelope);
@@ -64,16 +64,19 @@ dispatch 保留原域回调方式供未迁移消费者使用。协议规则表�
 
 ## Asset 类型化消息
 
-Asset v5 使用 `asset_reload`、`asset_resync`、`asset_cancel`、`asset_reload_result`、
+Asset v6 使用 `asset_reload`、`asset_resync`、`asset_cancel`、`asset_reload_result`、
 `asset_resync_result`、`asset_progress` 六个消息描述；方向表由描述生成。
 Runtime 类型化处理器接收已校验的请求，不读取 envelope。每类命令的队列上限仍为 8 条。
 请求上限 1024 项、结果上限 256 项，继续检查资源分组、重复 URI、进度范围和部分成功语义。
 取消仅传 session_id/revision，大小上限 256 字节；其他消息上限 256 KiB。
 
-结果 items 直接保存 `{asset: {uri, type}, operation, applied}`，operation 是有符号错误码。
+作者材质单项请求使用 `type="material"`、非空 `asset_id` 与空 URI。Runtime 从已发布的 loose 索引按 GUID 加载。
+成功的回执为 `cpu_ready`，逐项结果保留同一 GUID，`applied=false`。构建与加载错误分别由 Editor 和 Runtime 报告。
+现有场景和派生渲染资产继续以 URI 定位，其中旧渲染材质使用 `type="render_material"`。
+结果 items 包含资产身份、有符号错误码 operation 和渲染或结构变更标记 applied。
 枚举 type/status 按注册名称编码，error 通过字段 getter/setter 转换；不增加专用 JSON 编码器。
 preparing/uploading 只允许作为进度事件，其他有效状态作为结果响应；can_cancel 仅允许 preparing。
-取消不占用原请求响应，终态仍回到原 request_id。v4 与 v5 不兼容，同版本宿主需配套升级。
+取消不占用原请求响应，终态仍回到原 request_id。v5 与 v6 不兼容，同版本宿主需配套升级。
 旧 Asset 编解码函数及宿主转发发送包装已移除。
 
 ## 消息与业务入口的职责
@@ -127,6 +130,9 @@ Log v1/v2 的 IPC 负载不兼容，须使用配套 Editor/Runtime；stdout 行�
 
 ## Inspection 批次反射
 
+Runtime 使用场景所属 World 的注册表比较前后两次采样的组件。包含项目组件的节点也遵循相同规则：
+组件字段有变化时发送该节点的 upsert，整批节点均无变化时不发送增量。
+
 Inspection v3 按内存结构编码 stamp、is_full、chunk_index、chunk_count、changes。change 包含
 枚举名称 type、id 和 node；remove 也写出 node，但业务只使用 id。节点变换存入 local_transform，
 GUID 使用通用格式，nil 写作 null；组件集合直接递归反射，保留多态类型和集合身份校验。
@@ -137,13 +143,13 @@ inspection_snapshot 描述快照事件及方向，反射先生成独立候选，
 跨片顺序和镜像应用仍由接收侧维护。编码与解码都拒绝批次内重复 ID。
 
 单片上限仍为 64 KiB，每批最多 8192 项，接收 chunk_count 上限 4096，发送最多 128 片。
-发送统一使用 `encode_inspection_snapshot(batch)`，返回带诊断的信封列表 result；输入必须是
+发送统一使用 `encode_inspection_snapshot(registry, batch)`，返回带诊断的信封列表 result；输入必须是
 完整逻辑批次（chunk_index=0、chunk_count=1）。先校验整个批次，再按编码字节数拆分，
 重复 ID 即使会落在不同分片也拒绝。只有编码成功但超过字节上限时才尝试分片；序列化失败
 直接保留诊断。单项过大、片数超限和非法批次返回 invalid_argument，不伪装为 out_of_memory。
 编码全部成功后才返回帧列表，Runtime 随后加入现有待发送队列，保留队列背压。
 
-接收使用 `protocol::decode(inspection_snapshot, envelope)`。旧字节分片入口、带 v2 后缀的
+接收使用 `protocol::decode(registry, inspection_snapshot, envelope)`。旧字节分片入口、带 v2 后缀的
 信封包装和 Runtime 纯转发源文件已删除。单片 payload 编解码仍供协议边界测试使用。
 resync 继续使用空负载，不为形式统一增加 JSON 对象。
 
@@ -160,7 +166,7 @@ Hello 请求包含 token 与 domains，响应也包含这两个字段，但 toke
 心跳保留 uint64 nonce，错误包含 code/message，关闭通知包含 exit_code。
 Session 负载上限为 64 KiB，错误文本上限为 16 KiB。超时跟踪与请求关联语义不变。
 
-宿主在握手前通过 initialize_meta(protocol::register_types) 完成注册。发送方向和握手状态
+宿主在握手前通过宿主的 registry builder 完成注册。发送方向和握手状态
 仍由路由及会话层检查，反射不代替认证。Hello 响应从省略 token 改为显式空字符串，
 v1/v2 不兼容，需要配套升级宿主。
 
@@ -174,9 +180,7 @@ Session 收发统一使用 protocol::encode/decode 和对应消息描述，已�
 
 stdout 行协议独立于 Meta 注册和 IPC 握手，保留专用文本编解码、前缀识别、版本分类、
 截断和普通文本回退。独立 runtime_log_protocol 测试在没有 initialize_meta 的情况下验证它。
-当前生产 Runtime 的 main 先 initialize_meta，再在 application 安装日志 sink；不能将
-“生产 sink 在 Meta 初始化前安装”描述为当前行为。保留独立实现的理由是避免将日志文本
-通道的调用契约绑定到反射注册生命周期，而不是当前宿主缺少初始化。
+Runtime 先发布宿主表，再安装应用日志 sink。stdout 文本日志通道可独立于反射注册使用。
 
 ## Statistics 类型化消息
 

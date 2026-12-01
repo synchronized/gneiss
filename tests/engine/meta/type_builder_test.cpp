@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
-#include "../../support/value_result.hpp"
-#include <gneiss/engine/core/base/string_name.hpp>
-#include <gneiss/engine/core/meta/capabilities/enumeration.hpp>
-#include <gneiss/engine/core/meta/capabilities/object.hpp>
-#include <gneiss/engine/core/meta/object_type.hpp>
-#include <gneiss/engine/core/meta/registration.hpp>
-#include <gneiss/engine/core/meta/resolve.hpp>
-#include <gneiss/engine/core/meta/views/sequence_view.hpp>
-#include <gneiss/engine/core/serialization/json.hpp>
-#include <gneiss/engine/core/serialization/policy.hpp>
-#include <gneiss/engine/core/serialization/value.hpp>
+#include <gneiss/meta/view.hpp>
+#include <gneiss/base/string_name.hpp>
+#include <gneiss/meta/cap/enumeration.hpp>
+#include <gneiss/meta/value_ref.hpp>
+#include <gneiss/meta/cap/object.hpp>
+#include <gneiss/meta/object_type.hpp>
+#include <gneiss/meta/registration.hpp>
+#include <gneiss/meta/resolve.hpp>
+#include <gneiss/meta/cap/sequence.hpp>
+#include <gneiss/meta/cap/sequence/model.hpp>
+#include <gneiss/serialization/json.hpp>
+#include <gneiss/serialization/policy.hpp>
+#include <gneiss/serialization/value.hpp>
 #include <stdexcept>
 namespace e = gneiss;
 struct sample {
@@ -34,7 +36,8 @@ struct external_model {
   custom_sequence items;
 };
 namespace gneiss::meta {
-template <> struct sequence_traits<custom_sequence> {
+template <> struct cap::sequence_traits<custom_sequence> {
+  using value_type = custom_sequence;
   static constexpr bool enabled = true;
   using element = float;
   static std::size_t size(const custom_sequence& value) { return value.values.size(); }
@@ -42,6 +45,26 @@ template <> struct sequence_traits<custom_sequence> {
   static float* at(custom_sequence& value, std::size_t i) { return &value.values[i]; }
   static void resize(custom_sequence& value, std::size_t n) { value.values.resize(n); }
 };
+}
+bool retry_registration() {
+  namespace m = e::meta;
+  enum class mode { edit };
+  constexpr auto id = e::guid::from_bytes({0xbd, 0x18});
+  m::registry_builder owner;
+  auto type = m::registration::type<sample>(owner);
+  auto enumeration = m::registration::enumeration<mode>(owner);
+  if (type.name("conflict").commit() != e::error::invalid_argument ||
+      enumeration.name("mode").guid(id).commit() != e::error::invalid_argument ||
+      owner.contains<sample>() || owner.contains(id))
+    return false;
+  if (type.name("sample").commit().failed() ||
+      enumeration.value("edit", mode::edit).commit().failed() ||
+      enumeration.commit() != e::error::invalid_state || !owner.contains<mode>() ||
+      !owner.contains(id))
+    return false;
+  auto published = owner.freeze();
+  return published && m::resolve(*published, id).is_enum() &&
+         m::resolve<sample>(*published).registered();
 }
 bool explicit_registration() {
   namespace m = e::meta;
@@ -78,7 +101,7 @@ bool explicit_registration() {
   auto member = root.template capability<gneiss::meta::cap::object>()->member("items");
   if (!member)
     return false;
-  auto sequence = member->as_sequence();
+  auto sequence = member->try_borrow().as_sequence();
   if (!sequence || sequence->size() != 2 || sequence->at(2).error() != e::error::not_found)
     return false;
   auto item = sequence->at(0);
@@ -143,12 +166,12 @@ bool runtime_only_registration() {
   auto child = root.template capability<gneiss::meta::cap::object>()->member("child");
   if (!child)
     return false;
-  auto number = child->template capability<gneiss::meta::cap::object>()->member("number");
+  auto number = child->try_borrow().template capability<gneiss::meta::cap::object>()->member("number");
   auto field = child->type().template capability<gneiss::meta::cap::object>().find_property(
       gneiss::property_id{1});
   if (!number || !field || field.declaring_type() != m::resolve<runtime_child>(registry) ||
-      number->assign(7.0F).failed() || object.child.number != 7 ||
-      field.get(foreign).error() != e::error::invalid_argument)
+      number->set(7.0F).failed() || object.child.number != 7 ||
+      field.bind(foreign).error() != e::error::invalid_argument)
     return false;
   e::serialization::write_context context{registry};
   e::serialization::read_context read_context{registry};
@@ -268,6 +291,8 @@ bool pooled_enum_names() {
 }
 
 int main() {
+  if (!retry_registration())
+    return 70;
   if (!pooled_enum_names())
     return 16;
   if (!registration_exception_contract())
@@ -308,19 +333,21 @@ int main() {
   auto raw_speed = reflected->member("raw_speed");
   if (!speed || !raw_speed)
     return 6;
-  e::value output;
-  if (gneiss::test_support::assign_value(speed->read_value(), output).failed() ||
-      std::get<float>(output.payload) != 1)
+  auto output = speed->read_value();
+  if (!output || std::get<float>(output->payload) != 1) {
     return 6;
-  if (speed->assign(e::value{2.0F}).failed() || object.speed != 2)
+  }
+  if (speed->set(e::value{2.0F}).failed() || object.speed != 2)
     return 7;
-  if (speed->assign(e::value{-1.0F}) != e::error::invalid_argument || object.speed != 2)
+  if (speed->set(e::value{-1.0F}) != e::error::invalid_argument || object.speed != 2)
     return 8;
-  if (reflected->member("active").error() == e::error::success || !object.active)
+  const auto active = reflected->member("active");
+  if (!active || active->writable() || active->set(false) != e::error::unsupported ||
+      !object.active)
     return 9;
-  if (raw_speed->assign(e::value{3.0F}).failed() || object.speed != 3)
+  if (raw_speed->set(e::value{3.0F}).failed() || object.speed != 3)
     return 10;
-  if (speed->assign(e::value{true}) != e::error::invalid_argument || object.speed != 3)
+  if (speed->set(e::value{true}) != e::error::invalid_argument || object.speed != 3)
     return 11;
   return 0;
 }

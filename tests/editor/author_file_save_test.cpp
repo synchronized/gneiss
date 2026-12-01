@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #include "../support/async_editor_save.hpp"
+#include "../support/engine_registry.hpp"
 #include "../support/value_result.hpp"
 #include <fstream>
 #include <iterator>
@@ -21,7 +22,9 @@ int main() try {
   const auto text = root.generic_string();
   config.asset_root = text;
   std::shared_ptr<app::application> app;
-  if (gneiss::test_support::assign_value(app::application::create(config), app).failed())
+  if (gneiss::test_support::assign_value(
+          app::application::create(config, gneiss::test_support::make_engine_registry()), app)
+          .failed())
     return 1;
   if (!app->step())
     return 1;
@@ -50,7 +53,7 @@ int main() try {
   for (const auto& entry : std::filesystem::directory_iterator(root))
     if (entry.path().filename().string().find(".gneiss-") != std::string::npos)
       return 4;
-  auto world = gneiss::create_native();
+  auto world = gneiss::create_native(app->registry());
   if (!world)
     return 5;
   editor::scene_edit_session document;

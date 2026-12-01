@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #include "../../support/value_result.hpp"
+#include <gneiss/meta/view.hpp>
+#include <gneiss/meta/cap/sequence.hpp>
 #include "function/asset/detail/asset_decode.hpp"
 #include <cstdio>
 #include <cstring>
-#include <gneiss/engine/core/meta/capabilities/object.hpp>
-#include <gneiss/engine/core/meta/instance.hpp>
-#include <gneiss/engine/core/meta/registration.hpp>
-#include <gneiss/engine/core/serialization/builtin_registration.hpp>
-#include <gneiss/engine/core/serialization/json.hpp>
+#include <gneiss/meta/cap/object.hpp>
+#include <gneiss/meta/value_ref.hpp>
+#include <gneiss/meta/instance.hpp>
+#include <gneiss/meta/registration.hpp>
+#include <gneiss/serialization/builtin_registration.hpp>
+#include <gneiss/serialization/json.hpp>
 #include <gneiss/engine/resource/asset_file.hpp>
 #include <gneiss/engine/resource/builtin_resource_registration.hpp>
 #include <gneiss/engine/resource/material/material_description.hpp>
@@ -34,18 +37,18 @@ void native_material_contract() {
   auto root = meta::view(*material);
   auto parameters = root.template capability<gneiss::meta::cap::object>()->member("parameters");
   check(parameters.ok());
-  auto color = parameters->template capability<gneiss::meta::cap::object>()->member("color");
+  auto color = parameters->try_borrow().template capability<gneiss::meta::cap::object>()->member("color");
   check(color && color->read_value()->kind() == value_kind::vec4);
-  check(color->assign(value{math::vector4{0.2F, 0.4F, 0.6F, 1}}).ok());
-  auto sampling_field = parameters->capability<meta::cap::object>()->member("sampling");
+  check(color->set(value{math::vector4{0.2F, 0.4F, 0.6F, 1}}).ok());
+  auto sampling_field = parameters->try_borrow().capability<meta::cap::object>()->member("sampling");
   check(sampling_field.ok());
   auto sampling_type = sampling_field->type().capability<meta::cap::sequence>();
-  auto sampling = sampling_field->as_sequence();
+  auto sampling = sampling_field->try_borrow().as_sequence();
   check(sampling && !sampling_type.is_resizable() && sampling->size() == 5);
   check(sampling->resize(4) == error::invalid_argument && sampling->resize(5).ok());
   auto uv = sampling->at(0)->template capability<gneiss::meta::cap::object>()->member("uv_set");
   check(uv.ok());
-  check(uv->assign(value{std::uint64_t{1} << 32}) == error::invalid_argument);
+  check(uv->set(value{std::uint64_t{1} << 32}) == error::invalid_argument);
   check(material->parameters.sampling[0].uv_set == 0);
   auto encoded = gneiss::asset_file::serialize_bytes(*material);
   check(encoded.ok());

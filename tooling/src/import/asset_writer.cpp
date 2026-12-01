@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include <gneiss/tooling/import/asset_writer.hpp>
-#include <gneiss/engine/core/serialization/json.hpp>
-#include <gneiss/engine/function/meta_registration.hpp>
+#include <gneiss/serialization/json.hpp>
 #include <gneiss/engine/resource/asset_file.hpp>
 #include <gneiss/engine/resource/material/material_description.hpp>
 #include <gneiss/engine/resource/scene/scene_description.hpp>
-#include <gneiss/engine/function/asset/loaders/texture_decoder.hpp>
+#include <gneiss/engine/resource/texture/texture_description.hpp>
+#include <gneiss/tooling/import/asset_writer.hpp>
 
 #include <gneiss/engine/resource/mesh/mesh_binary.hpp>
 
@@ -75,7 +74,8 @@ template <class Bytes> bool write_bytes(const std::filesystem::path& path, const
   return stream.good();
 }
 
-[[nodiscard]] bool write_material(const import_ir_material& material,
+[[nodiscard]] bool write_material(const serialization::write_context& context,
+                                  const import_ir_material& material,
                                   const std::filesystem::path& path,
                                   std::string_view asset_uri_prefix) {
   gneiss::material_description description;
@@ -98,11 +98,12 @@ template <class Bytes> bool write_bytes(const std::filesystem::path& path, const
       description.texture_uris[slot] = std::string(asset_uri_prefix) + "textures/image-" +
                                        std::to_string(*images[slot]) +
                                        image_variant_suffixes[variants[slot]] + ".texture.json";
-  auto bytes = gneiss::asset_file::serialize_bytes(description);
+  auto bytes = gneiss::asset_file::serialize_bytes(context, description);
   return bytes && write_bytes(path, *bytes);
 }
 
-[[nodiscard]] bool write_scene(const import_ir& data, const std::filesystem::path& path,
+[[nodiscard]] bool write_scene(const serialization::write_context& context, const import_ir& data,
+                               const std::filesystem::path& path,
                                std::string_view asset_uri_prefix) {
   gneiss::scene_description scene;
   scene.uuid = *gneiss::guid::parse("00000000-0000-4000-8000-000000000000");
@@ -142,7 +143,7 @@ template <class Bytes> bool write_bytes(const std::filesystem::path& path, const
       scene.objects.push_back(std::move(child));
     }
   }
-  auto bytes = gneiss::asset_file::serialize_bytes(scene);
+  auto bytes = gneiss::asset_file::serialize_bytes(context, scene);
   return bytes && write_bytes(path, *bytes);
 }
 
@@ -197,7 +198,8 @@ template <class Bytes> bool write_bytes(const std::filesystem::path& path, const
   return validate_materials(data);
 }
 
-write_report write_assets_in_place(const import_ir& data,
+write_report write_assets_in_place(const serialization::write_context& context,
+                                   const import_ir& data,
                                    const std::filesystem::path& output_directory,
                                    std::string_view asset_uri_prefix) {
   try {
@@ -215,7 +217,7 @@ write_report write_assets_in_place(const import_ir& data,
       }
     }
     for (std::size_t index = 0; index < data.materials.size(); ++index) {
-      if (!write_material(data.materials[index],
+      if (!write_material(context, data.materials[index],
                           output_directory / "materials" /
                               ("material-" + std::to_string(index) + ".material.json"),
                           asset_uri_prefix)) {
@@ -228,7 +230,7 @@ write_report write_assets_in_place(const import_ir& data,
         needs_default = needs_default || !primitive.material_index;
       }
     }
-    if (needs_default && !write_material(import_ir_material{},
+    if (needs_default && !write_material(context, import_ir_material{},
                                          output_directory / "materials" / "default.material.json",
                                          asset_uri_prefix)) {
       return {.success = false, .diagnostic = "写出默认 Material 失败"};
@@ -247,13 +249,14 @@ write_report write_assets_in_place(const import_ir& data,
             std::string(asset_uri_prefix) + "textures/" + base + ".png",
             variant == 0U ? gneiss::texture_color_space::srgb : gneiss::texture_color_space::linear,
             variant == 2U ? gneiss::texture_usage::normal : gneiss::texture_usage::default_usage};
-        auto texture = gneiss::detail::encode_texture(description);
+        auto texture = gneiss::asset_file::serialize_bytes(context, description);
         if (!image.good() || !texture ||
             !write_bytes(output_directory / "textures" / (base + ".texture.json"), *texture))
           return {.success = false, .diagnostic = "写出 Texture 失败"};
       }
     }
-    if (!write_scene(data, output_directory / "scenes" / "scene.scene.json", asset_uri_prefix)) {
+    if (!write_scene(context, data, output_directory / "scenes" / "scene.scene.json",
+                     asset_uri_prefix)) {
       return {.success = false, .diagnostic = "写出 Scene 失败"};
     }
     return {.success = true, .diagnostic = {}};
@@ -275,10 +278,11 @@ bool remove_quietly(const std::filesystem::path& path) noexcept {
 
 } // namespace
 
-write_report write_assets(const import_ir& data, const std::filesystem::path& output_directory,
+write_report write_assets(const meta::registry_ref& registry, const import_ir& data,
+                          const std::filesystem::path& output_directory,
                           std::string_view asset_uri_prefix) {
-  if (gneiss::initialize_meta() != gneiss::error::success)
-    return {.success = false, .diagnostic = "初始化资源类型失败"};
+  if (!registry || !meta::is_frozen(registry))
+    return {.success = false, .diagnostic = "写出资产需要已冻结的注册表"};
   if (output_directory.empty()) {
     return {.success = false, .diagnostic = "输出目录不能为空"};
   }
@@ -307,7 +311,8 @@ write_report write_assets(const import_ir& data, const std::filesystem::path& ou
       }
     }
 
-    auto report = write_assets_in_place(data, staging, asset_uri_prefix);
+    serialization::write_context context{registry};
+    auto report = write_assets_in_place(context, data, staging, asset_uri_prefix);
     if (!report.success) {
       remove_quietly(staging);
       return report;

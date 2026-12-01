@@ -3,13 +3,14 @@
 
 # 序列化接口
 
-契约位于 `engine/include/gneiss/engine/core/serialization`，实现位于 `engine/src/core/serialization`，使用 Meta 的类型和属性访问。独立适配器表只保存文件表示转换，不复制 Meta 类型、属性或实例状态。
+契约位于 `engine/serialization/include/gneiss/serialization`，实现位于 `engine/serialization/src`，使用 Meta 的类型和属性访问。独立适配器表只保存文件表示转换，不复制 Meta 类型、属性或实例状态。
 
 ## 内置注册
 
 `builtin_registration.hpp` 的 `serialization::register_builtin_types()` 注册基础值、数学类型
 及其持久化策略；显式注册表重载也可用。入口不冻结表，重复调用按普通重复注册报错。
-应用的 initialize_meta 统一调用它，再注册资源及用户类型，最后冻结。
+宿主调用 `create_engine_registry` 时，引擎先向 builder 登记内置序列化类型和资源类型，
+再调用宿主提供的项目注册回调，最后冻结并返回句柄。
 Meta 只提供通用注册器与扩展存储，不依赖这些持久化策略。
 
 ## 调用入口
@@ -44,7 +45,7 @@ auto status = ser::write(write, description, output_writer);
 ```
 
 编码和 capture_value 只接受 write_context；解码、apply_value 和 restore_value 只接受 read_context。
-两个方向不能互换；只有 read_context 可借用 reference_resolver，编码不持有解析器。
+两个方向不能互换；只有 read_context 可借用 reference_resolver。用 `read_context{registry, resolver}` 可指定冻结表和引用解析器；解析器须覆盖整个解码调用。
 无 context 的类型模板使用默认注册表；视图重载使用视图绑定的注册表。
 显式 context 与视图必须绑定同一注册表，否则返回 invalid_argument，不修改读取目标。
 显式空注册表返回 invalid_handle，不回退默认表；context 不自动注册或冻结类型。
@@ -162,7 +163,7 @@ Mesh JSON 使用 `mesh_description` 注册字段，由 `asset_file` 处理 `gnei
 
 ## 结构化属性值
 
-`core/value.hpp` 的 record、sequence、map、optional、variant 分支共享只读节点，构造时复制输入，
+`<gneiss/core/value.hpp>` 的 record、sequence、map、optional、variant 分支共享只读节点，构造时复制输入，
 不暴露可写内容地址。修改需构造替换节点；旧值保持不变。资产身份保存类型 GUID 与 URI，
 文档对象身份保存 document/object GUID；二者都不持有运行时对象。运行时 object 分支仍共享对象，
 不能直接进入持久化文档；`validate_persistent_value` 检查嵌套引用、重复字段/键、非法键和深度。
@@ -205,14 +206,15 @@ Prefab 重放还会调用注册的组件及序列化适配器：显式返回 int
 
 ## 值类型的文件表示适配
 
-`meta::representation_traits<T>` 定义固定的原生表示转换，随类型生成 `representation_ops`。
+`meta::cap::representation_traits<T>` 定义固定的原生表示转换，随类型生成 `representation_ops`。
 它独立于 `meta::value_traits<T>`：前者决定序列化表示，后者决定整体属性值传递。
 不需要独立适配器表，也不需要给 value 增加分支，不改变类型的对象/标量分类。
 
 ```cpp
 struct user_id { std::int64_t number{}; };
 
-template <> struct gneiss::meta::representation_traits<user_id> {
+template <> struct gneiss::meta::cap::representation_traits<user_id> {
+  using value_type = user_id;
   static constexpr bool enabled = true;
   using representation_type = std::int64_t;
   static representation_type encode(const user_id& id) {
@@ -243,7 +245,7 @@ JSON 后端只处理基础数字、字符串、布尔、null、数组和对象�
 value 仍使用 $kind/$content，内容经过同一套静态能力，不添加第二层标签。
 
 表示类型须可默认构造、可被通用遍历处理，且不能与源类型相同；间接表示环受 maximum_depth
-约束。转换临时值由调用栈持有，Meta 的 `meta::cap::representation::encode/decode` 回调
+约束。转换临时值由调用栈持有，Meta 的 `meta::cap::representation_facade::encode/decode` 回调
 只提供同步借用，不能保存该实例或其地址。源类型本身可以没有默认构造函数。
 解码先得到独立表示和候选对象，转换或对象校验失败不写目标；成功后通过实例写入，属性
 setter 可以继续拒绝。setter 自身仍须遵守失败不修改目标的契约。read_into 对整个文档不承诺

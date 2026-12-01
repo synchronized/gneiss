@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Gneiss contributors
 #pragma once
 #include <gneiss/engine/resource/export.hpp>
-#include <gneiss/engine/core/serialization/json.hpp>
+#include <gneiss/meta/view.hpp>
+#include <gneiss/serialization/json.hpp>
 #include <limits>
 namespace gneiss {
 struct material_description;

@@ -3,8 +3,8 @@
 
 #include "inspection/console_log_buffer.hpp"
 #include "inspection/console_model.hpp"
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/logging/service.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/logging/service.hpp>
 #include <thread>
 
 #include <utility>

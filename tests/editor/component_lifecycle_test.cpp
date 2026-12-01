@@ -8,7 +8,7 @@
 #include "documents/components/component_registration.hpp"
 #include <algorithm>
 #include <cstdio>
-#include <gneiss/engine/core/serialization/json.hpp>
+#include <gneiss/serialization/json.hpp>
 #include <gneiss/engine/function/application/application.hpp>
 #include <gneiss/engine/function/meta_registration.hpp>
 #include <gneiss/engine/function/scene/composition.hpp>
@@ -25,7 +25,10 @@ void check(bool ok, std::source_location at = std::source_location::current()) {
     throw std::runtime_error("组件生命周期测试失败，行=" + std::to_string(at.line()));
 }
 int main() try {
-  check(e::initialize_meta(register_movement_meta).ok());
+  const auto registry = e::create_engine_registry(register_movement_meta);
+  check(registry.ok());
+  const e::serialization::read_context reader{*registry};
+  const e::serialization::write_context writer{*registry};
   auto ops = operations();
   ops.update = [](e::component_context& context,
                   const movement_description& description) -> e::error {
@@ -52,12 +55,14 @@ int main() try {
     check(choice.removable);
     check(choice.addable == (choice.type != e::mesh_component_description::type_guid));
   }
-  check(!gneiss::editor::default_component_description({}));
-  check(gneiss::editor::default_component_description(e::mesh_component_description::type_guid)
+  check(!gneiss::editor::default_component_description(*registry, {}));
+  check(gneiss::editor::default_component_description(*registry,
+                                                      e::mesh_component_description::type_guid)
             .error() == e::error::unsupported);
   std::shared_ptr<gneiss::app::application> app;
-  check(gneiss::test_support::assign_value(gneiss::app::application::create({}), app).ok());
-  auto world_result = gneiss::create_native();
+  check(gneiss::test_support::assign_value(gneiss::app::application::create({}, *registry), app)
+            .ok());
+  auto world_result = gneiss::create_native(app->registry());
   check(bool(world_result));
   auto world_owner = std::move(*world_result);
   auto& world = *world_owner;
@@ -78,11 +83,11 @@ int main() try {
   ed::editor_command_history disabled{0};
   check(ed::add_component_description(document, disabled, uuid, type).failed() && !current());
   check(add().ok() && current()->data.speed == 1);
-  const auto identity = document.components(node)->identity(type);
+  const auto identity = document.components(node)->identity(*registry, type);
   const auto check_identity = [&] {
     node = document.find_node(uuid)->node;
-    check(document.components(node)->identity(type) == identity);
-    check(e::capture_components(world, node)->identity(type) == identity);
+    check(document.components(node)->identity(*registry, type) == identity);
+    check(e::capture_components(world, node)->identity(*registry, type) == identity);
   };
   check_identity();
   check(add() == e::error::invalid_state && history.size() == 1);
@@ -127,9 +132,9 @@ int main() try {
   check(removed.objects.size() == 1 && removed.objects[0].components.empty());
   check(history.undo().ok() && current()->data.speed == 4);
   check_identity();
-  auto encoded = gneiss::asset_file::serialize_bytes(snapshot());
+  auto encoded = gneiss::asset_file::serialize_bytes(writer, snapshot());
   check(encoded.has_value());
-  auto decoded = gneiss::asset_file::deserialize<e::scene_description>(*encoded);
+  auto decoded = gneiss::asset_file::deserialize<e::scene_description>(reader, *encoded);
   check(decoded.has_value());
   e::scene_content prepared;
   prepared.description = e::asset_ref<const e::scene_description>{
@@ -220,7 +225,7 @@ int main() try {
   check(document.validate_selection().ok());
   check(document.add_component_description(
             prefab_node, *gneiss::editor::default_component_description(
-                             e::camera_description::type_guid)) == e::error::success);
+                             *registry, e::camera_description::type_guid)) == e::error::success);
   check(document.remove_component_description(prefab_node, type) == e::error::success);
   const auto child_node = document.find_prefab_source(reference.uuid, child.uuid);
   check(bool(child_node));
@@ -228,7 +233,7 @@ int main() try {
   check(document.remove_component_description(child_handle, type) == e::error::success);
   check(document.add_component_description(
             child_handle, *gneiss::editor::default_component_description(
-                              e::camera_description::type_guid)) == e::error::success);
+                              *registry, e::camera_description::type_guid)) == e::error::success);
   check(history.clear().ok());
   lifetime = current()->lifetime;
   document.scene_handle().unload();

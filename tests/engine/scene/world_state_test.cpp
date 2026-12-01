@@ -3,8 +3,8 @@
 
 #include "../../support/value_result.hpp"
 #include "function/scene/world_state.hpp"
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/rid.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/rid.hpp>
 
 #include <cstddef>
 
@@ -17,8 +17,8 @@ struct position {
 } // namespace
 
 int run_tests() {
-  gneiss::world_state first{1};
-  gneiss::world_state second{2};
+  gneiss::world_state first{1, {}};
+  gneiss::world_state second{2, {}};
   const auto entity = first.create_entity();
   first.emplace<position>(entity, 10);
   if (!first.is_alive(entity) || second.is_alive(entity) || first.entity_count() != 1U) {

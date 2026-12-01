@@ -3,12 +3,13 @@
 
 #include "../support/async_scene_reload.hpp"
 #include "../support/logging.hpp"
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/guid.hpp>
-#include <gneiss/engine/core/base/rid.hpp>
-#include <gneiss/engine/core/tasks/scheduler.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/guid.hpp>
+#include <gneiss/base/rid.hpp>
+#include <gneiss/async/scheduler.hpp>
 #include <gneiss/engine/function/application/application.hpp>
 #include <gneiss/engine/function/asset/asset_manager.hpp>
+#include <gneiss/engine/function/meta_registration.hpp>
 #include <gneiss/engine/function/scene/components.hpp>
 #include <gneiss/engine/function/scene/instantiation.hpp>
 #include <gneiss/engine/function/scene/world.hpp>
@@ -44,6 +45,9 @@ void write_scene(const std::filesystem::path& path, std::string_view child_compo
 } // namespace
 
 int main() try {
+  const auto registry = gneiss::create_engine_registry();
+  if (!registry)
+    return 1;
   const auto root = std::filesystem::temp_directory_path() / "gneiss-scene-structural-reload-test";
   std::filesystem::remove_all(root);
   std::filesystem::copy(GNEISS_TEST_ASSET_ROOT, root, std::filesystem::copy_options::recursive);
@@ -71,13 +75,13 @@ int main() try {
   };
   gneiss::tasks::scheduler scheduler({.mode = gneiss::tasks::execution_mode::cooperative});
   config.executor = &scheduler;
-  auto created = gneiss::app::application::create(config);
+  auto created = gneiss::app::application::create(config, *registry);
   if (!created)
     return 1;
   auto application = *created;
   if (!application->step())
     return 1;
-  auto created_world = gneiss::create_native();
+  auto created_world = gneiss::create_native(application->registry());
   if (!created_world)
     return 1;
   auto& world = **created_world;
@@ -108,12 +112,12 @@ int main() try {
   gneiss::host::runtime_scene_loader reloader(*application, world);
   if (reloader.reload({}, uri, false) != gneiss::error::invalid_state)
     return 22;
-  auto other = gneiss::app::application::create(config);
+  auto other = gneiss::app::application::create(config, *registry);
   if (!other)
     return 23;
   if (!(*other)->step())
     return 23;
-  auto other_world = gneiss::create_native();
+  auto other_world = gneiss::create_native((*other)->registry());
   if (!other_world)
     return 1;
   gneiss::host::runtime_scene_loader other_loader(**other, **other_world);

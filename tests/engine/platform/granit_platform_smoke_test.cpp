@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
+#include "../../support/engine_registry.hpp"
 #include "../../support/render_scene.hpp"
 #include "../../support/value_result.hpp"
 #include <gneiss/engine/function/application/application.hpp>
@@ -86,8 +87,9 @@ int main() {
   gneiss::app::configuration config;
   config.enable_window = true;
   config.window = {.title = title, .width = 320, .height = 240};
-  const auto create_result =
-      gneiss::test_support::assign_value(gneiss::app::application::create(config), application);
+  const auto create_result = gneiss::test_support::assign_value(
+      gneiss::app::application::create(config, gneiss::test_support::make_engine_registry()),
+      application);
   if (create_result.failed()) {
     std::fprintf(stderr, "Application 创建失败：%d\n", create_result.code());
     return 1;
@@ -95,7 +97,7 @@ int main() {
   application->add_system(
       gneiss::app::stage::update, "smoke.update",
       [&](const native::frame_time&) { return submit_ui(*application, context); });
-  auto owned_world = gneiss::create_native();
+  auto owned_world = gneiss::create_native(application->registry());
   if (!owned_world)
     return 1;
   auto& world = **owned_world;
@@ -308,7 +310,8 @@ int main() {
   gneiss::window::id next_id{};
   unsigned close_requests{};
   std::shared_ptr<gneiss::app::application> next;
-  auto created = gneiss::app::application::create(next_config);
+  auto created =
+      gneiss::app::application::create(next_config, gneiss::test_support::make_engine_registry());
   if (!created)
     return 18;
   next = *created;

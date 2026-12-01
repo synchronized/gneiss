@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #pragma once
-#include <gneiss/engine/core/base/result.hpp>
-#include <gneiss/engine/core/serialization/policy.hpp>
+#include <gneiss/base/result.hpp>
+#include <gneiss/serialization/policy.hpp>
 #include <gneiss/engine/function/asset/asset_loading.hpp>
 #include <gneiss/engine/function/scene/instantiation.hpp>
 namespace gneiss::test_support {

@@ -5,12 +5,13 @@
 #include "../../support/codec_result.hpp"
 #include "../../support/value_result.hpp"
 #include "function/scene/detail/identifier_conversion.hpp"
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/guid.hpp>
-#include <gneiss/engine/core/base/rid.hpp>
-#include <gneiss/engine/core/tasks/scheduler.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/guid.hpp>
+#include <gneiss/base/rid.hpp>
+#include <gneiss/async/scheduler.hpp>
 #include <gneiss/engine/function/application/application.hpp>
 #include <gneiss/engine/function/asset/asset_manager.hpp>
+#include <gneiss/engine/function/meta_registration.hpp>
 #include <gneiss/engine/function/render/service.hpp>
 #include <gneiss/engine/function/scene/camera_selection.hpp>
 #include <gneiss/engine/function/scene/components.hpp>
@@ -87,6 +88,8 @@ gneiss::asset_load_completion drain_visuals(const std::shared_ptr<application>& 
 }
 
 void visual_failure(gneiss::tasks::execution_mode mode, bool missing_texture = false) {
+  const auto registry = gneiss::create_engine_registry();
+  check(registry.ok());
   fixture files;
   if (missing_texture)
     std::ofstream(files.root / "material.json")
@@ -99,7 +102,7 @@ void visual_failure(gneiss::tasks::execution_mode mode, bool missing_texture = f
   config.asset_root = root;
   config.executor = &scheduler;
   std::shared_ptr<application> app;
-  check(gneiss::test_support::assign_value(application::create(config), app) ==
+  check(gneiss::test_support::assign_value(application::create(config, *registry), app) ==
         gneiss::error::success);
   check(app->step().ok());
 
@@ -122,7 +125,7 @@ void visual_failure(gneiss::tasks::execution_mode mode, bool missing_texture = f
   until([&] { return request->status() != gneiss::error::not_ready; });
   auto content = request->snapshot();
   check(bool(content));
-  auto created_world = create_native();
+  auto created_world = create_native(app->registry());
   check(bool(created_world));
   auto* world = created_world->get();
   auto activated = test_support::activate_scene(*app, *world, *content);
@@ -205,6 +208,8 @@ void visual_failure(gneiss::tasks::execution_mode mode, bool missing_texture = f
 
 // CPU 资产加载不修改 World；持有的固定内容不因磁盘后续变化而被重新解释。
 void scene_content_boundary(gneiss::tasks::execution_mode mode) {
+  const auto registry = gneiss::create_engine_registry();
+  check(registry.ok());
   namespace e = gneiss;
   fixture files;
   gneiss::tasks::scheduler scheduler({.workers = 1U, .mode = mode});
@@ -212,12 +217,12 @@ void scene_content_boundary(gneiss::tasks::execution_mode mode) {
   const auto asset_root = files.root.string();
   config.asset_root = asset_root;
   config.executor = &scheduler;
-  auto created = application::create(config);
+  auto created = application::create(config, *registry);
   check(bool(created));
   auto app = *created;
   check(app->step().ok());
 
-  auto created_world = create_native();
+  auto created_world = create_native(app->registry());
   check(bool(created_world));
   auto* world = created_world->get();
   auto original = world->create_scene();
@@ -274,17 +279,19 @@ void scene_content_boundary(gneiss::tasks::execution_mode mode) {
 }
 
 void shared_scene_assets(gneiss::tasks::execution_mode mode) {
+  const auto registry = gneiss::create_engine_registry();
+  check(registry.ok());
   fixture files;
   gneiss::tasks::scheduler scheduler({.workers = 1U, .mode = mode});
   const auto root = files.root.string();
   configuration config;
   config.asset_root = root;
   config.executor = &scheduler;
-  auto created = application::create(config);
+  auto created = application::create(config, *registry);
   check(bool(created));
   auto app = *created;
   check(app->step().ok());
-  auto created_world = create_native();
+  auto created_world = create_native(app->registry());
   check(bool(created_world));
   auto* world = created_world->get();
   auto load = [&] {
@@ -311,6 +318,8 @@ void shared_scene_assets(gneiss::tasks::execution_mode mode) {
 }
 
 void shared_texture_versions(gneiss::tasks::execution_mode mode) {
+  const auto registry = gneiss::create_engine_registry();
+  check(registry.ok());
   fixture files;
   std::vector<std::byte> bytes;
   std::string diagnostic;
@@ -348,11 +357,11 @@ void shared_texture_versions(gneiss::tasks::execution_mode mode) {
   const auto root = files.root.string();
   desc.asset_root = root;
   desc.executor = &scheduler;
-  check(gneiss::test_support::assign_value(application::create(desc), app) ==
+  check(gneiss::test_support::assign_value(application::create(desc, *registry), app) ==
         gneiss::error::success);
   check(app->step().ok());
 
-  auto created_world = create_native();
+  auto created_world = create_native(app->registry());
   check(bool(created_world));
   auto* world = created_world->get();
   scene_instance scene_id;

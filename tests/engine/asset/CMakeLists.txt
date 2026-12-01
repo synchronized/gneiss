@@ -19,12 +19,22 @@ add_executable(
 # 分配失败注入依赖可执行文件内的 operator new，保留本地编译的解码实现。
 target_compile_definitions(gneiss_png_decoder_test PRIVATE GNEISS_BUILDING_ENGINE GNEISS_RESOURCE_STATIC_DEFINE)
 target_link_libraries(gneiss_png_decoder_test PRIVATE gneiss::engine gneiss_png)
+target_include_directories(gneiss_png_decoder_test PRIVATE "${PROJECT_SOURCE_DIR}/tests")
 target_compile_features(gneiss_png_decoder_test PRIVATE cxx_std_20)
 gneiss_target_compile_warnings(gneiss_png_decoder_test)
 gneiss_target_output_directories(gneiss_png_decoder_test)
 set_target_properties(gneiss_png_decoder_test PROPERTIES FOLDER "Tests")
 add_test(NAME gneiss.png_decoder COMMAND gneiss_png_decoder_test)
 set_tests_properties(gneiss.png_decoder PROPERTIES LABELS "cpu;integration")
+
+add_executable(gneiss_persistent_asset_ref_test persistent_ref_test.cpp)
+target_link_libraries(gneiss_persistent_asset_ref_test PRIVATE gneiss::engine gneiss_serialization_json)
+target_compile_features(gneiss_persistent_asset_ref_test PRIVATE cxx_std_20)
+gneiss_target_compile_warnings(gneiss_persistent_asset_ref_test)
+gneiss_target_output_directories(gneiss_persistent_asset_ref_test)
+set_target_properties(gneiss_persistent_asset_ref_test PROPERTIES FOLDER "Tests")
+add_test(NAME gneiss.persistent_asset_ref COMMAND gneiss_persistent_asset_ref_test)
+set_tests_properties(gneiss.persistent_asset_ref PROPERTIES LABELS "cpu;unit")
 
 add_executable(gneiss_asset_uri_test asset_uri_test.cpp)
 target_link_libraries(gneiss_asset_uri_test PRIVATE gneiss::engine)

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
+#include "../support/engine_registry.hpp"
 #include "../support/value_result.hpp"
 #include "ui/editor_ui.hpp"
 #include <chrono>
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 #include <gneiss/engine/function/application/application.hpp>
 #include <thread>
 
@@ -63,7 +64,9 @@ int main() try {
   config.user_root = root_text;
   config.asset_root = root_text;
   std::shared_ptr<app::application> app;
-  if (gneiss::test_support::assign_value(app::application::create(config), app).failed())
+  if (gneiss::test_support::assign_value(
+          app::application::create(config, gneiss::test_support::make_engine_registry()), app)
+          .failed())
     return 1;
   if (!app->step())
     return 1;

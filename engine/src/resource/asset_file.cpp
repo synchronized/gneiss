@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
-#include "core/serialization/detail/json_adapter.hpp"
+#include "json_adapter.hpp"
 #include <array>
 #include <cstdlib>
-#include <gneiss/engine/core/meta/resolve.hpp>
-#include <gneiss/engine/core/serialization/policy.hpp>
+#include <gneiss/meta/resolve.hpp>
+#include <gneiss/serialization/policy.hpp>
 #include <gneiss/engine/resource/asset_file.hpp>
 #include <gneiss/engine/resource/input/action_map.hpp>
 #include <gneiss/engine/resource/material/material_description.hpp>
@@ -66,13 +66,18 @@ add_asset_header(yyjson_mut_doc* doc, yyjson_mut_val* root, format format) {
 using diagnostic = serialization::diagnostic;
 namespace {
 constexpr std::string_view retired_fields[]{"prefab_instances"};
-template <class T, auto Validate>
+template <class T, serialization::diagnostic (*Validate)(const T&)>
 diagnostic validate_description(const meta::const_instance& source) {
   if (source.type().id() != runtime_type_of<T>())
     return diagnostic{.error = error::invalid_argument};
   auto address = source.object_data();
   return address ? Validate(*static_cast<const T*>(*address))
                  : diagnostic{.error = address.error()};
+}
+template <class T, serialization::diagnostic (*Validate)(const meta::registry_ref&, const T&)>
+diagnostic validate_scene_file(const meta::const_instance& source) {
+  const auto* value = source.try_cast<T>();
+  return value ? Validate(source.registry(), *value) : diagnostic{.error = error::invalid_argument};
 }
 }
 format format_traits<mesh_description>::get() {
@@ -95,11 +100,11 @@ format format_traits<gneiss::input::action_map_description>::get() {
 }
 format format_traits<scene_description>::get() {
   return {"gneiss.scene", 5, scene_description::maximum_source_bytes, retired_fields,
-          &validate_description<scene_description, validate_scene_description>};
+          &validate_scene_file<scene_description, validate_scene_description>};
 }
 format format_traits<prefab_description>::get() {
   return {"gneiss.prefab", 1, prefab_description::maximum_source_bytes, retired_fields,
-          &validate_description<prefab_description, validate_prefab_description>};
+          &validate_scene_file<prefab_description, validate_prefab_description>};
 }
 format format_traits<texture_description>::get() {
   return {.name = "gneiss.texture",
@@ -109,6 +114,11 @@ format format_traits<texture_description>::get() {
 result<std::vector<std::byte>, diagnostic>
 serialize_instance(const serialization::write_context& ctx, format format,
                    const meta::const_instance& view) {
+  auto registry = ctx.registry();
+  if (!registry)
+    return diagnostic{.error = registry.error()};
+  if (*registry != view.registry())
+    return diagnostic{.error = error::invalid_argument};
   if (format.validate) {
     auto validation = format.validate(view);
     if (validation.error.failed())

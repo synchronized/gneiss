@@ -2,11 +2,12 @@
 <!-- Copyright (c) 2026 Gneiss contributors -->
 # 编辑材质参数
 
-在 Asset Browser 中选择作者材质（`.material.json`），点击 **Edit Material**。
-导入器生成的输出不提供此入口，避免重新导入覆盖手工修改。
+打开 `examples/editor_demo`，在 Asset Browser 选择 `authored/accent.material.json`，点击 **Edit Material**。
+在自己的工程中，先按[作者文件登记流程](../reference/render-asset-formats.md#作者文件的持久身份)登记材质和纹理，再刷新 Asset Browser。
 
-Material Editor 按反射字段展开 parameters、sampling 和 texture_uris。
-颜色、浮点数、布尔值及整数可直接编辑；纹理 URI 输入后按 Enter 提交，空串表示不引用纹理。
+Material Editor 按反射字段展开 `parameters`、`sampling` 和 `textures`。
+可以把已登记的 PNG 或 KTX2 从 Asset Browser 拖到纹理槽，也可以输入 GUID 后按 Enter 提交。
+清空输入并按 Enter 会把该槽保存为 JSON 的 `null`。有效但尚未登记的 GUID 可以保存，构建时会报告缺失的依赖。
 固定数组允许修改元素，不提供增删。alpha_mode、过滤和寻址枚举使用名称下拉框，
 值域仍由材质校验约束。非法修改报告错误并保留原值。
 
@@ -30,7 +31,9 @@ Material Editor 按反射字段展开 parameters、sampling 和 texture_uris。
 保存前会比较文件与加载/上次保存基线，外部修改导致冲突时不会覆盖文件。
 可先保留所需修改内容，再丢弃并从 Asset Browser 重新打开最新文件。
 当前编辑只作用于描述副本，不直接修改资产缓存，也不提供实时 GPU 预览。
-文件落盘后的资源更新沿用宿主已有的文件监听流程。
+文件成功落盘后，Editor 工作队列构建工程中已登记的材质与纹理。构建失败时可以继续编辑已保存的文件，
+上一次成功发布的 Manifest 仍有效。构建成功后，Editor 将材质 GUID 发给 Runtime。
+Runtime 的 `cpu_ready` 回执表示材质及其必需纹理已完成 CPU 加载。协议与绘制状态见[Asset 消息](../reference/platform-ipc.md#asset-类型化消息)。
 
 枚举下拉框由 C++ 枚举类型的反射注册提供。例如：
 

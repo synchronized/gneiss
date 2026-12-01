@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include <gneiss/engine/platform/dynamic_library/dynamic_library.hpp>
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>

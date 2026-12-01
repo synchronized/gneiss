@@ -3,14 +3,14 @@
 
 #include "../support/value_result.hpp"
 #include "inspection/runtime_property_editor.hpp"
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/guid.hpp>
-#include <gneiss/engine/core/meta/capabilities/object.hpp>
-#include <gneiss/engine/core/meta/resolve.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/guid.hpp>
+#include <gneiss/meta/cap/object.hpp>
+#include <gneiss/meta/resolve.hpp>
 #include <gneiss/engine/function/meta_registration.hpp>
 #include <gneiss/engine/function/scene/world.hpp>
 
-#include <gneiss/engine/core/base/rid.hpp>
+#include <gneiss/base/rid.hpp>
 
 #include <array>
 #include <cstdint>
@@ -31,10 +31,10 @@ namespace {
     }                                                                                              \
   } while (false)
 
-bool test_write_and_revision() {
+bool test_write_and_revision(const gneiss::meta::registry_ref& registry) {
   gneiss::world_owner owner;
 
-  GNEISS_TEST_CHECK(gneiss::test_support::assign_value(gneiss::create_native(), owner) ==
+  GNEISS_TEST_CHECK(gneiss::test_support::assign_value(gneiss::create_native(registry), owner) ==
                     gneiss::error::success);
   auto object_scene = owner->create_scene();
   if (!object_scene)
@@ -60,7 +60,7 @@ bool test_write_and_revision() {
        .local_transform = {},
        .components = {}}};
   gneiss::host::runtime_scene_snapshot snapshot;
-  GNEISS_TEST_CHECK(inspection.capture(nodes, false, snapshot) == gneiss::error::success);
+  GNEISS_TEST_CHECK(inspection.capture(registry, nodes, false, snapshot) == gneiss::error::success);
 
   gneiss::host::runtime_property_editor editor;
   GNEISS_TEST_CHECK(editor.initialize(*owner, inspection, 7U) == gneiss::error::success);
@@ -69,7 +69,7 @@ bool test_write_and_revision() {
       .command_id = 1U,
       .object = snapshot.changes.front().id,
       .type_id = gneiss::math::transform::type_guid,
-      .field_id = gneiss::meta::resolve<gneiss::math::transform>()
+      .field_id = gneiss::meta::resolve<gneiss::math::transform>(registry)
                       .capability<gneiss::meta::cap::object>()
                       .find_property("translation")
                       .id()
@@ -102,10 +102,10 @@ bool test_write_and_revision() {
   return true;
 }
 
-bool test_rejections() {
+bool test_rejections(const gneiss::meta::registry_ref& registry) {
   gneiss::world_owner owner;
 
-  GNEISS_TEST_CHECK(gneiss::test_support::assign_value(gneiss::create_native(), owner) ==
+  GNEISS_TEST_CHECK(gneiss::test_support::assign_value(gneiss::create_native(registry), owner) ==
                     gneiss::error::success);
   gneiss::host::runtime_scene_inspection inspection(9U);
   gneiss::host::runtime_property_editor editor;
@@ -115,7 +115,7 @@ bool test_rejections() {
       .command_id = 1U,
       .object = {1U, 1U},
       .type_id = gneiss::math::transform::type_guid,
-      .field_id = gneiss::meta::resolve<gneiss::math::transform>()
+      .field_id = gneiss::meta::resolve<gneiss::math::transform>(registry)
                       .capability<gneiss::meta::cap::object>()
                       .find_property("scale")
                       .id()
@@ -136,7 +136,9 @@ bool test_rejections() {
 } // namespace
 
 int main() {
-  if (gneiss::initialize_meta().failed())
+  const auto published = gneiss::create_engine_registry();
+  if (!published)
     return 99;
-  return test_write_and_revision() && test_rejections() ? 0 : 1;
+  const auto& registry = *published;
+  return test_write_and_revision(registry) && test_rejections(registry) ? 0 : 1;
 }

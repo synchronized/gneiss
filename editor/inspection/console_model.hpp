@@ -4,9 +4,9 @@
 #ifndef GNEISS_APPS_EDITOR_CONSOLE_MODEL_H_
 #define GNEISS_APPS_EDITOR_CONSOLE_MODEL_H_
 
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/events/signal.hpp>
-#include <gneiss/engine/core/logging/record.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/events/signal.hpp>
+#include <gneiss/logging/record.hpp>
 
 #include <cstddef>
 #include <cstdint>

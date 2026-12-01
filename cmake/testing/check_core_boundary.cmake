@@ -7,7 +7,10 @@ if(NOT DEFINED GNEISS_SOURCE_DIR)
 endif()
 # 只扫描自有模块，排除 tests、生成目录和第三方依赖。
 set(sources)
-foreach(root IN ITEMS engine/include engine/src editor runtime tooling project protocol)
+foreach(root IN ITEMS engine/base/include engine/base/src engine/math/include engine/math/src engine/core/include engine/core/src
+    engine/meta/include engine/meta/src engine/serialization/include engine/serialization/src
+    engine/events/include engine/logging/include engine/logging/src engine/async/include engine/async/src
+    engine/include engine/src editor runtime tooling project protocol)
   file(GLOB_RECURSE module_sources
     "${GNEISS_SOURCE_DIR}/${root}/*.cpp" "${GNEISS_SOURCE_DIR}/${root}/*.h"
     "${GNEISS_SOURCE_DIR}/${root}/*.hpp" "${GNEISS_SOURCE_DIR}/${root}/*.inl")
@@ -22,16 +25,25 @@ foreach(source IN LISTS sources)
   set(source_file "${source}")
   file(RELATIVE_PATH source "${GNEISS_SOURCE_DIR}" "${source_file}")
   string(REGEX REPLACE "^engine/(include/gneiss/engine|src)/" "engine/" source "${source}")
+  foreach(module IN ITEMS base math meta serialization events async logging)
+    string(REGEX REPLACE "^engine/${module}/(src|include/gneiss/${module})/" "engine/core/${module}/" source "${source}")
+  endforeach()
   set(source "/${source}")
   # 契约 include 与私有 include 使用同一逻辑前缀参与边界判断。
+  string(REGEX REPLACE "gneiss/(meta|serialization)/" [=[engine/core/\1/]=] content "${content}")
   string(REGEX REPLACE "gneiss/engine/(core|resource|function|platform)/" [=[engine/\1/]=] content "${content}")
   string(REGEX REPLACE [=[([<"])(core|resource|function|platform)/]=] [=[\1engine/\2/]=] content "${content}")
+  # 迁移期由旧引擎启动入口发布原表；业务消费者只接收已发布句柄。
   if(NOT source MATCHES "/engine/core/(meta|serialization)/" AND
+      NOT source STREQUAL "/engine/function/meta_registration.cpp" AND
       content MATCHES "(^|[^A-Za-z0-9_])default_registry[ \t\r\n]*[(]")
-    message(FATAL_ERROR "Meta/Serialization 基础设施外部必须使用无 registry 入口，不能直接取得默认表：${source_file}")
+    message(FATAL_ERROR "Meta/Serialization 基础设施外部不能直接取得默认表；需要注册信息时传入宿主的冻结表：${source_file}")
   endif()
-  if(source MATCHES "/engine/core/serialization/(traversal|serialization|reader|writer|policy|diagnostic)[.](hpp|cpp)$" AND
-      content MATCHES "yyjson|serialization/(json[.]hpp|detail/json_adapter[.]hpp)|[.]json[.]")
+  if(source_file MATCHES "/engine/(meta|serialization)/include/" AND content MATCHES "yyjson")
+    message(FATAL_ERROR "仓内 Meta 与 Serialization 接口不得暴露 yyjson：${source_file}")
+  endif()
+  if(source MATCHES "/engine/core/serialization/" AND NOT source MATCHES "/serialization/json(/|[.]hpp$)" AND
+      content MATCHES "yyjson|serialization/json[.]hpp|json_adapter[.]hpp|[.]json[.]")
     message(FATAL_ERROR "共享序列化遍历不得依赖 JSON 后端：${source_file}")
   endif()
   if(source MATCHES "/engine/core/meta/(registration|type_definition)[.]hpp$" AND
@@ -39,7 +51,7 @@ foreach(source IN LISTS sources)
     message(FATAL_ERROR "Meta 类型注册不得包含 JSON 专用操作：${source_file}")
   endif()
   if(source MATCHES "/engine/core/meta/" AND
-      content MATCHES "engine/core/serialization/|engine/(resource|function)/|editor/")
+      content MATCHES "engine/core/serialization/|engine/(asset|resource|function)/|editor/")
     message(FATAL_ERROR "Meta 不得依赖 Serialization、资产、功能层或编辑器：${source_file}")
   endif()
   if(content MATCHES "engine/resource/(mesh|texture|material)/detail/[a-z_]+_resource_access[.]hpp" AND
@@ -112,8 +124,11 @@ foreach(source IN LISTS sources)
   if(content MATCHES "namespace[ \t]+gneiss::[a-z_]+_internal")
     message(FATAL_ERROR "不得恢复旧 internal 业务命名空间：${source_file}")
   endif()
-  if(source MATCHES "/engine/(asset|function/(resource|game))/")
-    message(FATAL_ERROR "旧模块目录已移除，请按职责使用 engine/function/asset、engine/resource 或 engine/function/application：${source_file}")
+  if(source MATCHES "/engine/function/(resource|game)/")
+    message(FATAL_ERROR "旧功能目录已移除，请按职责使用 engine/resource 或 engine/function/application：${source_file}")
+  endif()
+  if(source MATCHES "/engine/asset/" AND content MATCHES "engine/(function/asset|resource)/")
+    message(FATAL_ERROR "新资产模块不得依赖旧资产管理器或旧资源对象：${source_file}")
   endif()
   if(source MATCHES "/engine/function/render/service[.]hpp$" AND
       content MATCHES "granit/|granit::|granit_[A-Za-z_]|engine/function/render/backend/")

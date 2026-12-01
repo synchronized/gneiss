@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
+#include "../support/protocol_registry.hpp"
 #include "ipc/runtime_ipc_session.hpp"
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/function/meta_registration.hpp>
-#include <gneiss/protocol/registration.hpp>
+#include <gneiss/base/error.hpp>
 
 #include <gneiss/protocol/ipc_control_protocol.hpp>
 #include <gneiss/protocol/ipc_inspection_protocol.hpp>
@@ -18,6 +17,8 @@
 #include <vector>
 
 using namespace gneiss::host;
+
+using gneiss::test_support::protocol_registry;
 
 namespace {
 
@@ -72,14 +73,15 @@ bool complete_handshake(gneiss::ipc::transport& server, gneiss::host::runtime_ip
     }
     std::this_thread::sleep_for(1ms);
   }
-  auto request = gneiss::protocol::decode(gneiss::host::session_hello, hello);
+  auto request = gneiss::protocol::decode(protocol_registry(), gneiss::host::session_hello, hello);
   gneiss::host::ipc_session_hello acknowledgment_message;
   if (!request || gneiss::host::negotiate_ipc_session_hello(*request, "secret", supported,
                                                             acknowledgment_message)
                       .failed())
     return false;
-  auto acknowledgment = gneiss::protocol::encode(gneiss::host::session_accepted,
-                                                 acknowledgment_message, hello.request_id);
+  auto acknowledgment =
+      gneiss::protocol::encode(protocol_registry(), gneiss::host::session_accepted,
+                               acknowledgment_message, hello.request_id);
   if (!acknowledgment || server.send(*acknowledgment).failed())
     return false;
   const auto authenticated_deadline = std::chrono::steady_clock::now() + 3s;
@@ -101,6 +103,7 @@ bool test_property_write_round_trip() {
     return false;
   }
   gneiss::host::runtime_ipc_session session(
+      gneiss::test_support::make_protocol_registry(),
       {{"127.0.0.1", server.endpoint().port}, "secret", 3s, 3s});
   const auto supported = gneiss::host::ipc_v2_domain_capabilities();
   if (session.start(std::chrono::steady_clock::now()) != gneiss::error::success ||
@@ -116,7 +119,8 @@ bool test_property_write_round_trip() {
                                            .field_id = 4U,
                                            .expected_revision = 1U,
                                            .value = {gneiss::math::vector3{1.0F, 2.0F, 3.0F}}};
-  auto encoded = gneiss::protocol::encode(gneiss::host::property_write, command, 11U);
+  auto encoded =
+      gneiss::protocol::encode(protocol_registry(), gneiss::host::property_write, command, 11U);
   if (!encoded || server.send(*encoded).failed())
     return false;
   gneiss::ipc::envelope frame;
@@ -145,7 +149,8 @@ bool test_property_write_round_trip() {
   const auto response_deadline = std::chrono::steady_clock::now() + 3s;
   while (std::chrono::steady_clock::now() < response_deadline) {
     if (poll_envelope(server, frame)) {
-      auto decoded = gneiss::protocol::decode(gneiss::host::property_result, frame);
+      auto decoded =
+          gneiss::protocol::decode(protocol_registry(), gneiss::host::property_result, frame);
       if (decoded && frame.request_id == 11U && decoded->revision == 2U) {
         return session.stop() == gneiss::error::success && server.stop() == gneiss::error::success;
       }
@@ -161,6 +166,7 @@ bool test_property_flood_does_not_block_stop() {
     return false;
   }
   gneiss::host::runtime_ipc_session session(
+      gneiss::test_support::make_protocol_registry(),
       {{"127.0.0.1", server.endpoint().port}, "secret", 3s, 3s});
   const auto supported = gneiss::host::ipc_v2_domain_capabilities();
   if (session.start(std::chrono::steady_clock::now()) != gneiss::error::success ||
@@ -176,8 +182,8 @@ bool test_property_flood_does_not_block_stop() {
                                                    .field_id = 4U,
                                                    .expected_revision = 1U,
                                                    .value = {true}};
-    auto frame = gneiss::protocol::encode(gneiss::host::property_write, command,
-                                          static_cast<std::uint32_t>(index));
+    auto frame = gneiss::protocol::encode(protocol_registry(), gneiss::host::property_write,
+                                          command, static_cast<std::uint32_t>(index));
     if (!frame || server.send(*frame).failed())
       return false;
   }
@@ -204,6 +210,7 @@ bool test_control_lifecycle() {
     return false;
   }
   gneiss::host::runtime_ipc_session session(
+      gneiss::test_support::make_protocol_registry(),
       {{"127.0.0.1", server.endpoint().port}, "secret", 3s, 3s});
   const auto now = std::chrono::steady_clock::now();
   if (session.start(now) != gneiss::error::success ||
@@ -244,7 +251,7 @@ bool test_control_lifecycle() {
     return false;
   }
 
-  auto heartbeat = gneiss::protocol::encode(gneiss::host::session_ping,
+  auto heartbeat = gneiss::protocol::encode(protocol_registry(), gneiss::host::session_ping,
                                             gneiss::host::ipc_session_heartbeat{42U}, 12U);
   if (!heartbeat || server.send(*heartbeat).failed())
     return false;
@@ -259,12 +266,13 @@ bool test_control_lifecycle() {
     (void)server.drain_events(events);
     for (const auto& event : events) {
       if (event.type == gneiss::ipc::transport_event_type::envelope_received) {
-        auto decoded_heartbeat =
-            gneiss::protocol::decode(gneiss::host::session_pong, event.envelope);
+        auto decoded_heartbeat = gneiss::protocol::decode(
+            protocol_registry(), gneiss::host::session_pong, event.envelope);
         if (decoded_heartbeat && decoded_heartbeat->nonce == 42U) {
           received_pong = true;
         }
-        auto decoded_log = gneiss::protocol::decode(gneiss::host::log_record, event.envelope);
+        auto decoded_log =
+            gneiss::protocol::decode(protocol_registry(), gneiss::host::log_record, event.envelope);
         if (decoded_log && decoded_log->message.find("结构化日志") != std::string::npos) {
           received_log = true;
         }
@@ -294,6 +302,7 @@ bool test_handshake_timeout() {
     return false;
   }
   gneiss::host::runtime_ipc_session session(
+      gneiss::test_support::make_protocol_registry(),
       {{"127.0.0.1", server.endpoint().port}, "secret", 10ms, 1s});
   const auto start = std::chrono::steady_clock::now();
   gneiss::host::runtime_ipc_actions actions;
@@ -312,6 +321,7 @@ bool test_heartbeat_timeout() {
     return false;
   }
   gneiss::host::runtime_ipc_session session(
+      gneiss::test_support::make_protocol_registry(),
       {{"127.0.0.1", server.endpoint().port}, "secret", 3s, 20ms});
   const auto start = std::chrono::steady_clock::now();
   gneiss::host::runtime_ipc_actions actions;
@@ -331,6 +341,7 @@ bool test_disconnect() {
     return false;
   }
   gneiss::host::runtime_ipc_session disconnected(
+      gneiss::test_support::make_protocol_registry(),
       {{"127.0.0.1", server.endpoint().port}, "secret", 3s, 3s});
   if (disconnected.start(std::chrono::steady_clock::now()) != gneiss::error::success ||
       disconnected.notify_running() != gneiss::error::success ||
@@ -354,8 +365,6 @@ bool test_disconnect() {
 } // namespace
 
 int main() {
-  if (gneiss::initialize_meta(gneiss::protocol::register_types).failed())
-    return 98;
   if (!test_property_write_round_trip()) {
     std::fputs("IPC 测试失败：属性写入往返\n", stderr);
     return 1;

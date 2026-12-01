@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 #pragma once
-#include <gneiss/engine/core/serialization/context.hpp>
+#include <gneiss/serialization/context.hpp>
 #include <gneiss/engine/function/asset/asset_loader.hpp>
 #include <gneiss/engine/function/asset/asset_manager.hpp>
 #include <gneiss/engine/resource/asset_uri.hpp>
@@ -41,7 +41,8 @@ public:
   const auto& dependencies() const noexcept { return requirements_; }
   const auto& slots() const noexcept { return slots_; }
   bool collecting() const noexcept override { return collecting_; }
-  template <class Decode> serialization::diagnostic collect(Decode decode) {
+  template <class Decode>
+  serialization::diagnostic collect(const meta::registry_ref& registry, Decode decode) {
     if (collecting_)
       return {.error = error::invalid_state};
     collecting_ = true;
@@ -57,7 +58,7 @@ public:
         }
       }
     } reset{*this, requirements_.size(), slots_.size()};
-    serialization::read_context context{*this};
+    serialization::read_context context{registry, *this};
     auto temporary = decode(context);
     reset.committed = bool(temporary);
     return temporary ? serialization::diagnostic{} : std::move(temporary).error();

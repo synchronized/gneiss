@@ -8,6 +8,7 @@
 
 | 版本 | 发布日期 | 主要变化 | 发布入口 |
 | --- | --- | --- | --- |
+| [0.53.0](0.53.0.md) | 2026-12-01 | Meta、材质资产与引擎模块重构基线 | [源码 Release](https://github.com/synchronized/gneiss/releases/tag/v0.53.0) |
 | [0.52.0](0.52.0.md) | 2026-11-23 | Meta、模块边界、渲染场景与宿主职责整理 | [源码 Release](https://github.com/synchronized/gneiss/releases/tag/v0.52.0) |
 | [0.51.0](0.51.0.md) | 2026-11-04 | 原生 C++、资源与场景所有权、Meta 及跨平台构建收敛 | [源码 Release](https://github.com/synchronized/gneiss/releases/tag/v0.51.0) |
 | [0.50.0](0.50.0.md) | 2026-10-14 | libuv 资产 I/O、Editor 异步加载与延迟观测；接受已记录遗留项 | [源码 Release](https://github.com/synchronized/gneiss/releases/tag/v0.50.0) |

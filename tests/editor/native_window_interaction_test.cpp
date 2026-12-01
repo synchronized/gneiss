@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
+#include "../support/engine_registry.hpp"
 #include "../support/value_result.hpp"
 #include "ui/imgui_adapter.hpp"
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 #include <gneiss/engine/function/render/service.hpp>
 #include <gneiss/engine/platform/window/service.hpp>
 #if defined(GNEISS_TEST_BACKGROUND_ASSETS)
@@ -136,8 +137,9 @@ int main() {
   config.window.height = 480U;
   config.window.title = "Gneiss 0.37 interaction probe";
   std::shared_ptr<gneiss::app::application> application;
-  if (gneiss::test_support::assign_value(gneiss::app::application::create(config), application) !=
-      gneiss::error::success) {
+  if (gneiss::test_support::assign_value(
+          gneiss::app::application::create(config, gneiss::test_support::make_engine_registry()),
+          application) != gneiss::error::success) {
     return 1;
   }
   application->add_system(

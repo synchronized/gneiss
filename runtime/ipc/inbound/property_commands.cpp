@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "ipc/runtime_commands.hpp"
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 
 #include "ipc/outbound/runtime_ipc_outbound.hpp"
 
@@ -23,7 +23,7 @@ gneiss::error handle_property_write(runtime_command_context& context,
                                              .revision = 0U,
                                              .message = "本帧属性写入队列已满",
                                              .canonical_value = {}};
-    auto encoded = protocol::encode(property_result, response, request.id);
+    auto encoded = protocol::encode(context.registry(), property_result, response, request.id);
     return encoded ? context.send(std::move(*encoded)) : encoded.error().error;
   }
   context.actions().property_writes.push_back(std::move(command));

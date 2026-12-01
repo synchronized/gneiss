@@ -2,19 +2,21 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "documents/commands/author_property_edit.hpp"
+#include <gneiss/meta/view.hpp>
+#include <gneiss/meta/cap/associative.hpp>
 #include "documents/components/component_registration.hpp"
 #include "documents/scene_document_edit.hpp"
-#include <gneiss/engine/core/base/rid.hpp>
-#include <gneiss/engine/core/meta/capabilities/object.hpp>
-#include <gneiss/engine/core/meta/capabilities/sequence.hpp>
-#include <gneiss/engine/core/meta/resolve_path.hpp>
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/rid.hpp>
+#include <gneiss/meta/cap/object.hpp>
+#include <gneiss/meta/cap/sequence.hpp>
+#include <gneiss/meta/resolve_path.hpp>
+#include <gneiss/base/error.hpp>
 #include <gneiss/engine/function/scene/world.hpp>
 #include <gneiss/engine/resource/property_edit_policy.hpp>
-#include <gneiss/engine/core/meta/resolve.hpp>
+#include <gneiss/meta/resolve.hpp>
 
-#include <gneiss/engine/core/meta/instance.hpp>
-#include <gneiss/engine/core/serialization/value.hpp>
+#include <gneiss/meta/instance.hpp>
+#include <gneiss/serialization/value.hpp>
 #include <gneiss/engine/function/scene/component_registration.hpp>
 #include <memory>
 #include <new>
@@ -43,25 +45,27 @@ gneiss::error edit_description(scene_edit_session& document, editor_command_hist
   using namespace gneiss;
   error status = error::success;
   auto candidate = before;
-  auto root = meta::view(candidate);
+  auto root = meta::view(document.registry(), candidate);
   std::string key = gneiss::property_path_text(edit.path);
   auto target = meta::resolve_path(root, edit.path);
   if (!target)
     return target.error();
   if (edit.object) {
-    auto source = meta::const_instance::from_object(gneiss::meta::resolve(edit.object_type),
-                                                    edit.object.get());
+    auto source = meta::const_instance::from_object(
+        gneiss::meta::resolve(document.registry(), edit.object_type), edit.object.get());
     if (!source)
       return source.error();
-    status = target->assign(*source);
+    status = target->set(*source);
   } else
-    status = target->assign(edit.data);
+    status = target->set(edit.data);
   if (status.failed())
     return status;
-  auto validated = serialization::capture_value(candidate);
+  auto validated =
+      serialization::capture_value(serialization::write_context{document.registry()}, candidate);
   if (!validated)
     return validated.error().error;
-  auto original = serialization::capture_value(before);
+  auto original =
+      serialization::capture_value(serialization::write_context{document.registry()}, before);
   if (!original)
     return original.error().error;
   if (*original == *validated)
@@ -84,11 +88,11 @@ gneiss::error component_lifecycle(scene_edit_session& document, editor_command_h
     return error::not_found;
   auto source = [&]() -> result<component_description> {
     if (adding)
-      return default_component_description(type);
+      return default_component_description(document.registry(), type);
     auto current = document.components(node->node);
     if (!current)
       return current.error();
-    auto* found = current->find(type);
+    auto* found = current->find(document.registry(), type);
     return found ? result<component_description>{*found}
                  : result<component_description>{error::not_found};
   }();
@@ -103,7 +107,7 @@ gneiss::error component_lifecycle(scene_edit_session& document, editor_command_h
       removable = choice.removable;
   if (!removable)
     return error::unsupported;
-  auto dependencies = component_dependencies({*source});
+  auto dependencies = component_dependencies(document.registry(), {*source});
   if (!dependencies)
     return dependencies.error();
   // 描述无法保留旧的渲染资源实例；有资源依赖的操作走资产历史。
@@ -141,15 +145,15 @@ gneiss::error edit_prefab_component_structure(scene_edit_session& document,
   auto components = document.components(location->first);
   if (!components)
     return components.error();
-  const auto* component = components->find(identity.component_type);
+  const auto* component = components->find(document.registry(), identity.component_type);
   prefab_component_state after;
   if (action == prefab_component_action::add) {
     if (component)
       return error::invalid_state;
-    auto value = default_component_description(identity.component_type);
+    auto value = default_component_description(document.registry(), identity.component_type);
     if (!value)
       return value.error();
-    auto dependencies = component_dependencies({*value});
+    auto dependencies = component_dependencies(document.registry(), {*value});
     if (!dependencies)
       return dependencies.error();
     if (!dependencies->empty())
@@ -175,7 +179,8 @@ gneiss::error edit_component_description(scene_edit_session& document,
                                          const component_edit_target& identity,
                                          const property_edit& edit, std::uint64_t serial) {
   using namespace gneiss;
-  (void)world;
+  if (document.scene_handle().owner() != &world)
+    return error::invalid_argument;
   if (edit.path.empty() && !edit.object)
     return error::invalid_argument;
   auto location = locate_component(document, identity);
@@ -202,11 +207,11 @@ gneiss::error edit_component_description(scene_edit_session& document,
     auto components = document.components(location->first);
     if (!components)
       return components.error();
-    const auto* current = components->find(identity.component_type);
+    const auto* current = components->find(document.registry(), identity.component_type);
     if (!current)
       return error::not_found;
     auto before = *current;
-    auto type = meta::resolve(identity.component_type);
+    auto type = meta::resolve(document.registry(), identity.component_type);
     if (!type)
       return gneiss::error{gneiss::error::not_found};
     for (const auto& step : edit.path) {
@@ -238,26 +243,29 @@ gneiss::error edit_component_description(scene_edit_session& document,
         type = element;
       }
     }
-    auto changed = modify_component(before, [&](meta::instance root) -> error {
+    auto changed = modify_component(document.registry(), before, [&](meta::instance root) -> error {
       auto target = meta::resolve_path(root, edit.path);
       if (!target)
         return target.error();
       if (!edit.object) {
         if (edit.data.kind() != value_kind::object)
-          return target->assign(edit.data);
-        auto captured = serialization::capture_value(edit.data);
+          return target->set(edit.data);
+        auto captured = serialization::capture_value(
+            serialization::write_context{document.registry()}, edit.data);
         if (!captured)
           return captured.error().error;
-        auto owned = serialization::restore_value<value>(*captured);
-        return owned ? target->assign(*owned) : owned.error().error;
+        auto owned = serialization::restore_value<value>(
+            serialization::read_context{document.registry()}, *captured);
+        return owned ? target->set(*owned) : owned.error().error;
       }
-      auto source = meta::const_instance::from_object(gneiss::meta::resolve(edit.object_type),
-                                                      edit.object.get());
-      return source ? target->assign(*source) : source.error();
+      auto source = meta::const_instance::from_object(
+          gneiss::meta::resolve(document.registry(), edit.object_type), edit.object.get());
+      return source ? target->set(*source) : source.error();
     });
     if (!changed)
       return changed.error();
-    auto before_view = before->view(), after_view = (*changed)->view();
+    auto before_view = before->view(document.registry()),
+         after_view = (*changed)->view(document.registry());
     if (!before_view)
       return before_view.error();
     if (!after_view)
@@ -268,8 +276,8 @@ gneiss::error edit_component_description(scene_edit_session& document,
       return before_property.error();
     if (!after_property)
       return after_property.error();
-    auto original = serialization::capture_value(*before_property),
-         next = serialization::capture_value(*after_property);
+    auto original = serialization::capture_value(before_property->as_const()),
+         next = serialization::capture_value(after_property->as_const());
     if (!original)
       return original.error().error;
     if (!next)

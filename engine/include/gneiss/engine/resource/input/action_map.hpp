@@ -4,10 +4,10 @@
 #ifndef GNEISS_ASSET_ACTION_MAP_HPP_
 #define GNEISS_ASSET_ACTION_MAP_HPP_
 
+#include <gneiss/base/guid.hpp>
+#include <gneiss/serialization/diagnostic.hpp>
+#include <gneiss/engine/resource/asset_object.hpp>
 #include <gneiss/engine/resource/export.hpp>
-#include <gneiss/engine/core/serialization/diagnostic.hpp>
-#include <gneiss/engine/core/base/guid.hpp>
-#include <gneiss/engine/resource/asset.hpp>
 
 #include <cstdint>
 #include <span>
@@ -52,7 +52,7 @@ struct action_map_description final {
 };
 
 /** 共享输入映射资产；输入服务采用独立描述，不跟随重载自动改变。 */
-class action_map final : public asset {
+class action_map final : public asset_object {
 public:
   /** 所属线程取得快照；既有快照不随重载改变。 */
   [[nodiscard]] ref<const action_map_description> snapshot() const { return content_; }
@@ -60,7 +60,7 @@ public:
 private:
   friend struct gneiss::detail::action_map_loader;
   action_map(asset_identity source, ref<const action_map_description> content)
-      : asset(runtime_type_of<action_map>()), content_(std::move(content)) {
+      : asset_object(runtime_type_of<action_map>()), content_(std::move(content)) {
     identity_ = std::move(source);
   }
   mutable ref<const action_map_description> content_;

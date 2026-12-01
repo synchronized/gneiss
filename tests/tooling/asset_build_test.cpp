@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
+#include <gneiss/engine/function/meta_registration.hpp>
 #include <gneiss/tooling/build/asset_build.hpp>
 
 #include <gneiss/engine/resource/texture/texture_binary.hpp>
@@ -76,6 +77,9 @@ int main() {
     return 1;
   }
 
+  const auto types = gneiss::create_engine_registry();
+  if (!types)
+    return 2;
   auto registry = make_default_registry();
   if (registry.find("a.material.json") == nullptr ||
       registry.find("a.material.json")->id != "gneiss.material" ||
@@ -91,14 +95,16 @@ int main() {
                                   .target_architecture = "test",
                                   .profile = build_profile::development,
                                   .progress = {}};
-  const auto first = build_assets(development, registry);
+  if (build_assets(development, registry, {}).result != build_result::invalid_argument)
+    return 3;
+  const auto first = build_assets(development, registry, *types);
   if (first.result != build_result::processor_failed) {
     return 3;
   }
   if (!write(source / "textures/unused.png", png_fixture('u'))) {
     return 3;
   }
-  const auto first_valid = build_assets(development, registry);
+  const auto first_valid = build_assets(development, registry, *types);
   if (first_valid.result != build_result::success || first_valid.source_count != 4U ||
       first_valid.built_count != 4U || first_valid.cache_hit_count != 0U ||
       first_valid.pruned_count != 0U ||
@@ -120,7 +126,7 @@ int main() {
   }
   auto second_request = development;
   second_request.output_root = root / "development-b";
-  const auto second = build_assets(second_request, registry);
+  const auto second = build_assets(second_request, registry, *types);
   if (second.result != build_result::success || second.cache_hit_count != 4U ||
       second.built_count != 0U) {
     return 4;
@@ -133,7 +139,7 @@ int main() {
   if (!write(source / "textures/unused.png", "被 Shipping 裁剪的无效 PNG")) {
     return 5;
   }
-  const auto shipping = build_assets(shipping_request, registry);
+  const auto shipping = build_assets(shipping_request, registry, *types);
   if (shipping.result != build_result::success || shipping.outputs.size() != 3U ||
       shipping.pruned_count != 1U ||
       std::filesystem::exists(shipping_request.output_root / "textures/unused.gneiss-texture")) {
@@ -147,7 +153,7 @@ int main() {
   }
   auto changed_request = development;
   changed_request.output_root = root / "development-c";
-  const auto changed = build_assets(changed_request, registry);
+  const auto changed = build_assets(changed_request, registry, *types);
   const auto* new_scene = find_output(changed, "scenes/main.scene.json");
   if (changed.result != build_result::success || new_scene == nullptr ||
       old_scene->cache_key == new_scene->cache_key || changed.built_count != 3U ||
@@ -158,7 +164,7 @@ int main() {
   auto missing_request = shipping_request;
   missing_request.output_root = root / "missing";
   missing_request.root_uris = {"asset://missing.json"};
-  if (build_assets(missing_request, registry).result != build_result::dependency_missing) {
+  if (build_assets(missing_request, registry, *types).result != build_result::dependency_missing) {
     return 8;
   }
 
@@ -184,9 +190,9 @@ int main() {
   pbr_request.source_root = pbr_source;
   pbr_request.output_root = root / "pbr-output";
   pbr_request.root_uris = {"asset://material.material.json"};
-  const auto pbr_first = build_assets(pbr_request, registry);
+  const auto pbr_first = build_assets(pbr_request, registry, *types);
   pbr_request.output_root = root / "pbr-cached";
-  const auto pbr_cached = build_assets(pbr_request, registry);
+  const auto pbr_cached = build_assets(pbr_request, registry, *types);
   if (pbr_first.result != build_result::success || pbr_first.outputs.size() != 7U ||
       pbr_cached.result != build_result::success || pbr_cached.cache_hit_count != 7U ||
       pbr_cached.built_count != 0U) {
@@ -204,7 +210,7 @@ int main() {
     return 11;
   }
   pbr_request.output_root = root / "pbr-changed";
-  const auto pbr_changed = build_assets(pbr_request, registry);
+  const auto pbr_changed = build_assets(pbr_request, registry, *types);
   const auto* new_normal = find_output(pbr_changed, "normal.gneiss-texture");
   if (pbr_changed.result != build_result::success || old_normal == nullptr ||
       new_normal == nullptr || old_normal->cache_key == new_normal->cache_key ||
@@ -218,7 +224,7 @@ int main() {
   if (!write(
           pbr_source / "normal.texture.json",
           R"({"format":"gneiss.texture","version":2,"source":"asset://normal.png","color_space":"srgb","usage":"normal"})") ||
-      build_assets(pbr_request, registry).result != build_result::processor_failed) {
+      build_assets(pbr_request, registry, *types).result != build_result::processor_failed) {
     return 13;
   }
 

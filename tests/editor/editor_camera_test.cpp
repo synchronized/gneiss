@@ -2,15 +2,15 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "../support/value_result.hpp"
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 #include <gneiss/engine/function/meta_registration.hpp>
 #include <gneiss/engine/function/scene/camera_selection.hpp>
 #include <gneiss/engine/function/scene/components.hpp>
 #include <gneiss/engine/function/scene/world.hpp>
 #include "ui/viewport/editor_camera.hpp"
 
-#include <gneiss/engine/core/meta/type.hpp>
-#include <gneiss/engine/core/base/rid.hpp>
+#include <gneiss/meta/type.hpp>
+#include <gneiss/base/rid.hpp>
 
 #include <cmath>
 
@@ -23,17 +23,18 @@ bool near(float lhs, float rhs) { return std::abs(lhs - rhs) < 1.0e-4F; }
 } // namespace
 
 int main() {
-  if (gneiss::initialize_meta().failed())
+  const auto published = gneiss::create_engine_registry();
+  if (!published)
     return 1;
+  const auto& registry = *published;
   gneiss::world_owner owner;
 
   gneiss::editor::editor_camera camera;
   gneiss::entity_id active_camera = gneiss::entity_id{};
-  if (gneiss::test_support::assign_value(gneiss::create_native(), owner) !=
+  if (gneiss::test_support::assign_value(gneiss::create_native(registry), owner) !=
           gneiss::error::success ||
       camera.initialize() != gneiss::error::success || !camera.is_valid() ||
-      gneiss::error{gneiss::get_active_camera(*owner, active_camera)} !=
-          gneiss::error::not_ready ||
+      gneiss::error{gneiss::get_active_camera(*owner, active_camera)} != gneiss::error::not_ready ||
       active_camera != gneiss::entity_id{}) {
     return 1;
   }

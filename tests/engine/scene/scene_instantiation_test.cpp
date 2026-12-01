@@ -8,10 +8,10 @@
 #include "../../support/scene_application.hpp"
 #include "../../support/scene_instantiation.hpp"
 #include "../../support/value_result.hpp"
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/guid.hpp>
-#include <gneiss/engine/core/base/rid.hpp>
-#include <gneiss/engine/core/base/type_id.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/guid.hpp>
+#include <gneiss/base/rid.hpp>
+#include <gneiss/base/type_id.hpp>
 #include <gneiss/engine/function/asset/asset_manager.hpp>
 #include "function/asset/detail/asset_construction.hpp"
 #include <gneiss/engine/function/meta_registration.hpp>
@@ -67,12 +67,12 @@ constexpr std::string_view object_json =
 "transform":{"translation":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1]},
 "components":[{"$type_guid":"11a0217a-2eab-4f61-8011-4a63a26e0102","$content":{"mesh":"asset://m.mesh","material":"asset://m.material","uuid":"ac333749-72c7-4d50-bb9f-1751770a897c"}}]})";
 
-void unified_resource_index() {
+void unified_resource_index(const gneiss::meta::registry_ref& registry) {
   using namespace gneiss;
   using gneiss::error;
-  struct text_asset final : asset {
+  struct text_asset final : asset_object {
     explicit text_asset(std::string text)
-        : asset(runtime_type_of<text_asset>()), content(std::move(text)) {}
+        : asset_object(runtime_type_of<text_asset>()), content(std::move(text)) {}
     std::string content;
   };
   class text_loader final : public asset_decoder {
@@ -92,7 +92,7 @@ void unified_resource_index() {
   check(files.mount("asset://", source) == error::success);
   gneiss::render::service resources;
   gneiss::detail::asset_construction resources_factory{resources};
-  asset_manager assets(gneiss::test_support::test_files(files));
+  asset_manager assets(gneiss::test_support::test_files(files), registry);
   auto& render = assets;
   if (render.attach_render(resources).failed())
     throw std::runtime_error("资源管理器渲染绑定失败");
@@ -121,7 +121,7 @@ void unified_resource_index() {
   check(assets.cached_count() == 0U && resources.live_resource_count() == 0U);
 }
 
-void run() {
+void run(const gneiss::meta::registry_ref& registry) {
   auto files = std::make_shared<memory_files>();
   files->files["s.scene"] =
       R"({"format":"gneiss.scene","version":5,"scene_uuid":"00000000-0000-4000-8000-000000000001","objects":[)" +
@@ -138,9 +138,9 @@ void run() {
   gneiss::render::service resources;
   gneiss::detail::asset_construction resources_factory{resources};
   auto& executor = gneiss::test_support::render_tasks();
-  gneiss::asset_manager active_assets(gneiss::test_support::test_files(vfs));
+  gneiss::asset_manager active_assets(gneiss::test_support::test_files(vfs), registry);
   active_assets.configure(executor);
-  gneiss::asset_manager candidate_assets(gneiss::test_support::test_files(vfs));
+  gneiss::asset_manager candidate_assets(gneiss::test_support::test_files(vfs), registry);
   auto& active_render = active_assets;
   if (active_render.attach_render(resources).failed())
     throw std::runtime_error("资源管理器渲染绑定失败");
@@ -173,7 +173,7 @@ void run() {
     check(!active_render.owns(invalid));
     gneiss::render::service foreign_resources;
 
-    gneiss::asset_manager foreign_owner(gneiss::test_support::test_files(vfs));
+    gneiss::asset_manager foreign_owner(gneiss::test_support::test_files(vfs), registry);
     auto& foreign_assets = foreign_owner;
     if (foreign_assets.attach_render(foreign_resources).failed())
       throw std::runtime_error("资源管理器渲染绑定失败");
@@ -183,7 +183,7 @@ void run() {
               foreign_mesh, diagnostic) == gneiss::error::success);
     check(!active_render.owns(foreign_mesh));
   }
-  auto active_result = gneiss::create_native();
+  auto active_result = gneiss::create_native(registry);
   check(bool(active_result));
   auto active = std::move(*active_result);
   gneiss::scene_instance old_scene{};
@@ -193,9 +193,9 @@ void run() {
   check(test_support::load_scene_content(active_assets, executor, "asset://s.scene", initial,
                                          initial_error, &initial_asset)
             .ok());
-  auto initial_composed = test_support::compose(initial);
+  auto initial_composed = test_support::compose(initial, registry);
   check(bool(initial_composed));
-  auto initial_dependencies = gneiss::scene_dependencies(*initial_composed);
+  auto initial_dependencies = gneiss::scene_dependencies(registry, *initial_composed);
   check(bool(initial_dependencies));
   gneiss::scene_resource_bindings initial_bindings;
   for (const auto& request : (*initial_dependencies)) {
@@ -239,7 +239,7 @@ void run() {
   check(gneiss::test_support::scene_fixture::instantiate_scene(*active.get(), active_assets, {})
             .error()
             .error == gneiss::error::invalid_argument);
-  auto baseline = gneiss::test_support::compose(initial);
+  auto baseline = gneiss::test_support::compose(initial, registry);
   check(bool(baseline));
   auto mapping = gneiss::test_support::associations(direct->objects);
   auto scene_reloaded =
@@ -273,7 +273,7 @@ void run() {
   check(gneiss::test_support::load_scene_content(active_assets, executor, "asset://s.scene",
                                                  prepared, scene_error,
                                                  {}) == gneiss::error::success);
-  auto candidate_result = gneiss::create_native();
+  auto candidate_result = gneiss::create_native(registry);
   check(bool(candidate_result));
   auto candidate = std::move(*candidate_result);
   check(!gneiss::render_resource_ref{});
@@ -480,7 +480,7 @@ void run() {
   check(gneiss::test_support::load_scene_content(active_assets, executor, "asset://s.scene",
                                                  prepared, scene_error,
                                                  {}) == gneiss::error::success);
-  candidate_result = gneiss::create_native();
+  candidate_result = gneiss::create_native(registry);
   check(bool(candidate_result));
   candidate = std::move(*candidate_result);
   // 空绑定表可预留尚未加载的资源身份；使用非法 URI 验证失败回收。
@@ -511,10 +511,11 @@ void run() {
 } // namespace
 
 int main() try {
-  if (gneiss::initialize_meta().failed())
+  const auto registry = gneiss::create_engine_registry();
+  if (!registry)
     return 99;
-  unified_resource_index();
-  run();
+  unified_resource_index(*registry);
+  run(*registry);
   return 0;
 } catch (const std::exception& error) {
   std::fprintf(stderr, "%s\n", error.what());

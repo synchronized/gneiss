@@ -2,14 +2,16 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "function/scene/detail/component_validation.hpp"
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/utf8.hpp>
-#include <gneiss/engine/core/meta/capabilities/object.hpp>
-#include <gneiss/engine/core/meta/capabilities/sequence.hpp>
-#include <gneiss/engine/core/meta/resolve.hpp>
-#include <gneiss/engine/core/meta/resolve_path.hpp>
-#include <gneiss/engine/core/serialization/json.hpp>
-#include <gneiss/engine/core/serialization/value.hpp>
+#include <gneiss/meta/view.hpp>
+#include <gneiss/meta/cap/associative.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/utf8.hpp>
+#include <gneiss/meta/cap/object.hpp>
+#include <gneiss/meta/cap/sequence.hpp>
+#include <gneiss/meta/resolve.hpp>
+#include <gneiss/meta/resolve_path.hpp>
+#include <gneiss/serialization/json.hpp>
+#include <gneiss/serialization/value.hpp>
 #include <gneiss/engine/function/scene/prefab_property_override.hpp>
 #include <gneiss/engine/resource/property_edit_policy.hpp>
 
@@ -90,13 +92,14 @@ error apply_prefab_override_operation(meta::instance target, const value_operati
   return updated ? serialization::apply_value(target, *updated).error : updated.error().error;
 }
 
-error validate_prefab_property_override(const prefab_property_override& value) {
+error validate_prefab_property_override(const meta::registry_ref& registry,
+                                        const prefab_property_override& value) {
   if (!value.key.target.source_node_uuid || !value.key.target.target_type_guid ||
       !value.key.first_property().is_valid() ||
       validate_value_operation(value.operation).failed()) {
     return error::invalid_argument;
   }
-  auto owner = meta::resolve(value.key.target.target_type_guid);
+  auto owner = meta::resolve(registry, value.key.target.target_type_guid);
   if (!owner)
     return gneiss::error{gneiss::error::not_found};
   auto field = owner.template capability<gneiss::meta::cap::object>().find_property(
@@ -186,11 +189,12 @@ error validate_prefab_property_override(const prefab_property_override& value) {
   return error::success;
 }
 
-error set_prefab_property_override(std::vector<prefab_property_override>& overrides,
+error set_prefab_property_override(const meta::registry_ref& registry,
+                                   std::vector<prefab_property_override>& overrides,
                                    prefab_property_override candidate, gneiss::value source_value) {
   if (!std::holds_alternative<set_value_operation>(candidate.operation))
     return error::invalid_argument;
-  auto operation = validate_prefab_property_override(candidate);
+  auto operation = validate_prefab_property_override(registry, candidate);
   if (operation != error::success) {
     return operation;
   }
@@ -219,13 +223,14 @@ error set_prefab_property_override(std::vector<prefab_property_override>& overri
 }
 
 namespace {
-gneiss::error apply_candidate_object(const prefab_property_override& value,
+gneiss::error apply_candidate_object(const meta::registry_ref& registry,
+                                     const prefab_property_override& value,
                                      const gneiss::value& native, game_object_description& object) {
   auto result = gneiss::error::success;
   const auto is_type = [&](guid type) { return value.key.target.target_type_guid == type; };
   if (is_type(math::transform::type_guid)) {
     auto transform = object.transform;
-    auto root = meta::view(transform);
+    auto root = meta::view(registry, transform);
     result = meta::write_path(root, value.key.path, native);
     if (result != gneiss::error::success) {
       return result;
@@ -234,14 +239,14 @@ gneiss::error apply_candidate_object(const prefab_property_override& value,
   } else {
     if (value.key.path.size() != 1)
       return error::unsupported;
-    return edit_component(object.components, value.key.target.target_type_guid,
+    return edit_component(registry, object.components, value.key.target.target_type_guid,
                           value.key.first_property(), native);
   }
   return gneiss::error::success;
 }
 }
 
-error prepare_prefab_reference(const prefab_description& source,
+error prepare_prefab_reference(const meta::registry_ref& registry, const prefab_description& source,
                                const prefab_reference_description& reference,
                                prefab_description& output, scene_diagnostic* diagnostic) {
   if (diagnostic)
@@ -275,13 +280,13 @@ error prepare_prefab_reference(const prefab_description& source,
         }))
       return fail(error::invalid_argument, key.first, key.second, {}, "结构覆盖与属性覆盖矛盾");
     if (change.added) {
-      if (!*change.added || (*change.added)->guid() != key.second)
+      if (!*change.added || (*change.added)->guid(registry) != key.second)
         return fail(error::invalid_argument, key.first, key.second, {}, "新增描述类型不匹配");
-      if (target->components.find(key.second))
+      if (target->components.find(registry, key.second))
         return fail(error::invalid_state, key.first, key.second, {},
                     "来源已存在实例新增的同类型组件");
       auto entries = target->components.entries();
-      auto identified = with_component_identity(*change.added, change.component_uuid);
+      auto identified = with_component_identity(registry, *change.added, change.component_uuid);
       if (!identified)
         return identified.error();
       entries.push_back(std::move(*identified));
@@ -290,9 +295,9 @@ error prepare_prefab_reference(const prefab_description& source,
         return status;
     } else {
       if (!change.component_uuid ||
-          target->components.identity(key.second) != change.component_uuid)
+          target->components.identity(registry, key.second) != change.component_uuid)
         return fail(error::not_found, key.first, key.second, {}, "来源组件身份已失效");
-      target->components.erase(key.second);
+      target->components.erase(registry, key.second);
     }
   }
   // 提前定位每条属性覆盖；成组应用仍在下一步统一校验跨字段约束。
@@ -301,33 +306,35 @@ error prepare_prefab_reference(const prefab_description& source,
     std::string path = gneiss::property_path_text(key.path);
     auto object = std::ranges::find(candidate.objects, key.target.source_node_uuid,
                                     &game_object_description::uuid);
-    auto status = validate_prefab_property_override(entry);
+    auto status = validate_prefab_property_override(registry, entry);
     if (status.failed() || object == candidate.objects.end())
       return fail(status.failed() ? status : error{error::not_found}, key.target.source_node_uuid,
                   key.target.target_type_guid, path, "属性覆盖目标不存在或类型不匹配");
     if (key.target.target_type_guid != math::transform::type_guid) {
-      auto* component =
-          object->components.find(component_description_type(key.target.target_type_guid));
+      auto* component = object->components.find(
+          registry, component_description_type(key.target.target_type_guid));
       if (!component || !key.target.component_uuid ||
-          object->components.identity(component_description_type(key.target.target_type_guid)) !=
+          object->components.identity(registry,
+                                      component_description_type(key.target.target_type_guid)) !=
               key.target.component_uuid)
         return fail(error::not_found, key.target.source_node_uuid, key.target.target_type_guid,
                     path, "属性覆盖对应的来源组件已不存在");
       // 路径在顺序应用时定位：前一条 insert 可能刚创建本条操作的目标。
     }
   }
-  auto status = prepare_prefab_description(candidate, reference.overrides, output);
+  auto status = prepare_prefab_description(registry, candidate, reference.overrides, output);
   if (status.failed() && diagnostic)
     *diagnostic = {.error = status, .message = "Prefab 覆盖后的组件校验失败"};
   return status;
 }
 
-gneiss::error prepare_prefab_description(const prefab_description& source,
+gneiss::error prepare_prefab_description(const meta::registry_ref& registry,
+                                         const prefab_description& source,
                                          std::span<const prefab_property_override> overrides,
                                          prefab_description& output) {
   auto candidate = source;
   for (const auto& value : overrides) {
-    const auto validation = validate_prefab_property_override(value);
+    const auto validation = validate_prefab_property_override(registry, value);
     if (validation != gneiss::error::success) {
       return validation;
     }
@@ -341,18 +348,19 @@ gneiss::error prepare_prefab_description(const prefab_description& source,
       return error::invalid_argument;
     if (value.key.target.target_type_guid != math::transform::type_guid &&
         (!value.key.target.component_uuid ||
-         found->components.identity(component_description_type(
-             value.key.target.target_type_guid)) != value.key.target.component_uuid))
+         found->components.identity(
+             registry, component_description_type(value.key.target.target_type_guid)) !=
+             value.key.target.component_uuid))
       return error::not_found;
     // 描述类型的全部叶覆盖在同一副本中应用，再检查跨字段约束。
-    if (found->components.find(value.key.target.target_type_guid))
+    if (found->components.find(registry, value.key.target.target_type_guid))
       continue;
     if (!std::holds_alternative<set_value_operation>(value.operation))
       return error::unsupported;
     const auto* scalar = &value.replacement();
     if (!is_scalar_value_kind(scalar->kind()) || value.key.path.size() != 1)
       return error::unsupported;
-    const auto result = apply_candidate_object(value, *scalar, *found);
+    const auto result = apply_candidate_object(registry, value, *scalar, *found);
     if (result != gneiss::error::success) {
       return result;
     }
@@ -361,11 +369,11 @@ gneiss::error prepare_prefab_description(const prefab_description& source,
     for (const auto& component : object.components) {
       const auto matches = [&](const prefab_property_override& entry) {
         return entry.key.target.source_node_uuid == object.uuid &&
-               entry.key.target.target_type_guid == component->guid();
+               entry.key.target.target_type_guid == component->guid(registry);
       };
       if (!std::ranges::any_of(overrides, matches))
         continue;
-      auto changed = modify_component(component, [&](meta::instance root) -> error {
+      auto changed = modify_component(registry, component, [&](meta::instance root) -> error {
         auto captured = serialization::capture_value(root.as_const());
         if (!captured)
           return captured.error().error;
@@ -380,9 +388,9 @@ gneiss::error prepare_prefab_description(const prefab_description& source,
       });
       if (!changed)
         return changed.error();
-      object.components.set(std::move(*changed));
+      object.components.set(registry, std::move(*changed));
     }
-    auto status = validate_scene_components(object);
+    auto status = validate_scene_components(registry, object);
     if (status.failed())
       return status;
   }

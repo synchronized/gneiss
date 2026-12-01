@@ -6,8 +6,8 @@
 
 #include "core/rid_table.hpp"
 #include <atomic>
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/rid.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/rid.hpp>
 #include <gneiss/engine/function/scene/components.hpp>
 #include <limits>
 
@@ -46,8 +46,8 @@ private:
   rid_table<scene_instance_id, scene_instance_id> scene_slots{scene_domain};
 
 public:
-  explicit world_state(std::uint32_t domain) noexcept
-      : domain_(domain), owner_thread_(std::this_thread::get_id()) {}
+  explicit world_state(std::uint32_t domain, meta::registry_ref types) noexcept
+      : types_(std::move(types)), domain_(domain), owner_thread_(std::this_thread::get_id()) {}
 
   ~world_state() noexcept;
 
@@ -240,6 +240,7 @@ private:
   bool systems_frozen_{};
   bool updating_{};
   bool destroying_{};
+  meta::registry_ref types_;
   entt::registry registry_;
   std::uint32_t domain_;
   std::thread::id owner_thread_;

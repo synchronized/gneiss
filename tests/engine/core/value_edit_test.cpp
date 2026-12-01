@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 #include <algorithm>
 #include <array>
-#include <gneiss/engine/core/data/value_edit.hpp>
+#include <gneiss/core/value_edit.hpp>
 #include <iostream>
 using namespace gneiss;
 int main() {

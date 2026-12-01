@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include <gneiss/tooling/build/asset_build.hpp>
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/function/meta_registration.hpp>
-#include <gneiss/engine/function/asset/loaders/texture_decoder.hpp>
 #include "build/texture_mip_generator.hpp"
+#include <gneiss/base/error.hpp>
+#include <gneiss/engine/resource/asset_file.hpp>
+#include <gneiss/engine/resource/texture/texture_description.hpp>
+#include <gneiss/tooling/build/asset_build.hpp>
 
 #include <gneiss/tooling/build/ktx2_probe.hpp>
 #include "build/runtime_texture_builder.hpp"
@@ -299,15 +299,14 @@ void hash_bytes(std::uint64_t& hash, std::string_view bytes) noexcept {
   return stream.good();
 }
 
-[[nodiscard]] bool read_texture_settings(const source_node& node, std::string& source,
-                                         gneiss::texture_transfer& transfer,
-                                         bool& normal_map) {
+[[nodiscard]] bool read_texture_settings(const serialization::read_context& context,
+                                         const source_node& node, std::string& source,
+                                         gneiss::texture_transfer& transfer, bool& normal_map) {
   if (!std::string_view(node.relative_path).ends_with(".texture.json")) {
     return false;
   }
-  if (gneiss::initialize_meta().failed())
-    return false;
-  const auto description = gneiss::detail::parse_texture(read_bytes(node.absolute_path));
+  const auto description =
+      asset_file::deserialize<texture_description>(context, read_bytes(node.absolute_path));
   if (!description)
     return false;
   constexpr std::string_view prefix = "asset://";
@@ -379,7 +378,10 @@ processor_registry make_default_registry() {
   return registry;
 }
 
-build_report build_assets(const build_request& request, const processor_registry& registry) {
+build_report build_assets(const build_request& request, const processor_registry& registry,
+                          const meta::registry_ref& types) {
+  if (!types || !meta::is_frozen(types))
+    return fail(build_result::invalid_argument, "构建资产需要已冻结的注册表");
   if (request.source_root.empty() || request.output_root.empty() || request.cache_root.empty() ||
       request.target_platform.empty() || request.target_architecture.empty()) {
     return fail(build_result::invalid_argument, "资产构建参数不完整");
@@ -392,6 +394,7 @@ build_report build_assets(const build_request& request, const processor_registry
     if (std::filesystem::exists(request.output_root, error) || error) {
       return fail(build_result::output_exists, "资产构建输出已存在");
     }
+    serialization::read_context context{types};
     std::map<std::string, source_node> nodes;
     for (const auto& entry :
          std::filesystem::recursive_directory_iterator(request.source_root, error)) {
@@ -429,7 +432,7 @@ build_report build_assets(const build_request& request, const processor_registry
       std::string image_source;
       gneiss::texture_transfer transfer{};
       bool normal_map{};
-      if (!read_texture_settings(node, image_source, transfer, normal_map)) {
+      if (!read_texture_settings(context, node, image_source, transfer, normal_map)) {
         if (std::string_view(node.relative_path).ends_with(".texture.json")) {
           return fail(build_result::processor_failed,
                       "Texture 描述或用途无效：" + node.relative_path);

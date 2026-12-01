@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "function/asset/detail/asset_construction.hpp"
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/type_id.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/type_id.hpp>
 #include <gneiss/engine/function/asset/asset_manager.hpp>
 #include "function/asset/resource_cache.hpp"
 #include "resource/material/detail/material_resource_access.hpp"

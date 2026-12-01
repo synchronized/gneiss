@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include <gneiss/engine/core/meta/object_type.hpp>
-#include <gneiss/engine/core/meta/registration.hpp>
+#include "../support/protocol_registry.hpp"
+#include <gneiss/meta/object_type.hpp>
+#include <gneiss/meta/registration.hpp>
 #include <gneiss/engine/function/meta_registration.hpp>
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 #include <gneiss/protocol/ipc_property_protocol.hpp>
 #include <gneiss/protocol/registration.hpp>
 
@@ -16,6 +17,8 @@
 
 using namespace gneiss::host;
 
+using gneiss::test_support::protocol_registry;
+
 namespace {
 namespace e = gneiss;
 namespace m = e::meta;
@@ -25,12 +28,19 @@ struct wire_object : m::object_type<wire_object> {
   int count = 9;
 };
 bool test_object_value() {
-  if (gneiss::initialize_meta([] {
-        auto status = m::registration::type<wire_object>()
-                          .property<&wire_object::count>(gneiss::property_id{1}, "count")
-                          .commit();
-        return status.failed() ? status : gneiss::protocol::register_types();
-      }).failed())
+  const auto publish = [] {
+    return gneiss::create_engine_registry([](m::registry_builder& builder) {
+      auto status = gneiss::protocol::register_types(builder);
+      if (status.failed())
+        return status;
+      return m::registration::type<wire_object>(builder)
+          .property<&wire_object::count>(gneiss::property_id{1}, "count")
+          .commit();
+    });
+  };
+  auto sender = publish();
+  auto receiver = publish();
+  if (!sender || !receiver)
     return false;
   ipc_property_write command{.session_id = 1,
                              .object = {1, 1},
@@ -38,11 +48,13 @@ bool test_object_value() {
                              .field_id = 1,
                              .expected_revision = 1,
                              .value = {e::ref<m::object>{e::make_ref<wire_object>()}}};
-  auto bytes = e::protocol::encode(property_write, command, 1);
+  auto bytes = e::protocol::encode(*sender, property_write, command, 1);
   if (!bytes)
     return false;
-  auto restored = e::protocol::decode(property_write, *bytes);
+  auto restored = e::protocol::decode(*receiver, property_write, *bytes);
   if (!restored)
+    return false;
+  if (e::protocol::decode(protocol_registry(), property_write, *bytes))
     return false;
   auto original = std::get<e::ref<m::object>>(command.value.payload);
   auto decoded = std::get<e::ref<m::object>>(restored->value.payload);
@@ -50,10 +62,10 @@ bool test_object_value() {
   if (!object || object->count != 9 || original == decoded)
     return false;
   command.value = e::value{e::ref<m::object>{}};
-  bytes = e::protocol::encode(property_write, command, 1);
+  bytes = e::protocol::encode(*sender, property_write, command, 1);
   if (!bytes)
     return false;
-  restored = e::protocol::decode(property_write, *bytes);
+  restored = e::protocol::decode(*receiver, property_write, *bytes);
   if (!restored || restored->value != command.value)
     return false;
   return true;
@@ -75,10 +87,10 @@ bool round_trip_value(const gneiss::value& value) {
                                                 .field_id = 7U,
                                                 .expected_revision = 11U,
                                                 .value = value};
-  auto payload = e::protocol::encode(property_write, source, 21);
+  auto payload = e::protocol::encode(protocol_registry(), property_write, source, 21);
   if (!payload)
     return false;
-  auto decoded = e::protocol::decode(property_write, *payload);
+  auto decoded = e::protocol::decode(protocol_registry(), property_write, *payload);
   return decoded && decoded->command_id == 0 && decoded->object == source.object &&
          decoded->type_id == source.type_id && decoded->session_id == source.session_id &&
          decoded->field_id == source.field_id &&
@@ -138,21 +150,21 @@ bool test_results() {
                                      .revision = 12,
                                      .message = "已应用",
                                      .canonical_value = {true}};
-  auto envelope = e::protocol::encode(property_result, response, 21);
+  auto envelope = e::protocol::encode(protocol_registry(), property_result, response, 21);
   if (!envelope)
     return false;
-  auto decoded = e::protocol::decode(property_result, *envelope);
+  auto decoded = e::protocol::decode(protocol_registry(), property_result, *envelope);
   if (!decoded || decoded->canonical_value != response.canonical_value || decoded->revision != 12)
     return false;
   response.canonical_value = {};
-  if (e::protocol::encode(property_result, response, 21))
+  if (e::protocol::encode(protocol_registry(), property_result, response, 21))
     return false;
   response.code = e::error::invalid_state.code();
   response.revision = 0;
-  envelope = e::protocol::encode(property_result, response, 21);
+  envelope = e::protocol::encode(protocol_registry(), property_result, response, 21);
   if (!envelope)
     return false;
-  decoded = e::protocol::decode(property_result, *envelope);
+  decoded = e::protocol::decode(protocol_registry(), property_result, *envelope);
   return decoded && decoded->code == response.code && decoded->revision == 0;
 }
 
@@ -163,33 +175,33 @@ bool test_invalid_messages() {
                              .field_id = 1,
                              .expected_revision = 1,
                              .value = {true}};
-  if (e::protocol::encode(property_write, command, 0))
+  if (e::protocol::encode(protocol_registry(), property_write, command, 0))
     return false;
-  auto envelope = e::protocol::encode(property_write, command, 1);
+  auto envelope = e::protocol::encode(protocol_registry(), property_write, command, 1);
   if (!envelope)
     return false;
   auto invalid = *envelope;
   invalid.kind = e::ipc::message_kind::response;
-  if (e::protocol::decode(property_write, invalid))
+  if (e::protocol::decode(protocol_registry(), property_write, invalid))
     return false;
   for (const std::string text : {"{}", "{"}) {
     invalid = *envelope;
     invalid.payload.assign(text.begin(), text.end());
-    if (e::protocol::decode(property_write, invalid))
+    if (e::protocol::decode(protocol_registry(), property_write, invalid))
       return false;
   }
   invalid.payload.resize(65537);
-  if (e::protocol::decode(property_write, invalid))
+  if (e::protocol::decode(protocol_registry(), property_write, invalid))
     return false;
   command.value = {std::numeric_limits<float>::infinity()};
-  if (e::protocol::encode(property_write, command, 1))
+  if (e::protocol::encode(protocol_registry(), property_write, command, 1))
     return false;
   command.value = {std::string(16385, 'a')};
-  if (e::protocol::encode(property_write, command, 1))
+  if (e::protocol::encode(protocol_registry(), property_write, command, 1))
     return false;
   command.value = {true};
   command.object.generation = 0;
-  return !e::protocol::encode(property_write, command, 1);
+  return !e::protocol::encode(protocol_registry(), property_write, command, 1);
 }
 
 } // namespace

@@ -5,7 +5,8 @@
 
 #include "assets/asset_import_controller.hpp"
 
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/guid.hpp>
 
 #include <chrono>
 #include <cstddef>
@@ -31,6 +32,7 @@ struct asset_reimport_event final {
   asset_reimport_state state{asset_reimport_state::waiting};
   std::filesystem::path relative_path;
   editor_import_report import;
+  guid material_id{};
 };
 
 struct asset_reimport_queue_options final {

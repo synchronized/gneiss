@@ -4,7 +4,7 @@
 #ifndef GNEISS_APPS_RUNTIME_IPC_RUNTIME_COMMANDS_H_
 #define GNEISS_APPS_RUNTIME_IPC_RUNTIME_COMMANDS_H_
 
-#include <gneiss/engine/core/base/error.hpp>
+#include <gneiss/base/error.hpp>
 #include <gneiss/protocol/ipc_router.hpp>
 #include "ipc/runtime_command_context.hpp"
 

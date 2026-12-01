@@ -6,11 +6,12 @@
 #include "../../support/render_scene.hpp"
 #include "../../support/value_result.hpp"
 #include "function/render/detail/frame_packet.hpp"
-#include <gneiss/engine/core/base/error.hpp>
-#include <gneiss/engine/core/base/rid.hpp>
-#include <gneiss/engine/core/tasks/scheduler.hpp>
+#include <gneiss/base/error.hpp>
+#include <gneiss/base/rid.hpp>
+#include <gneiss/async/scheduler.hpp>
 #include <gneiss/engine/function/application/application.hpp>
 #include <gneiss/engine/function/asset/asset_manager.hpp>
+#include <gneiss/engine/function/meta_registration.hpp>
 #include <gneiss/engine/function/render/service.hpp>
 
 #include <algorithm>
@@ -143,6 +144,9 @@ int main(int argc, char** argv) try {
                                                   ? gneiss::tasks::execution_mode::cooperative
                                                   : gneiss::tasks::execution_mode::thread_pool});
   std::function<gneiss::error(gneiss::app::application*)> update;
+  const auto registry = gneiss::create_engine_registry();
+  if (!registry)
+    return 1;
   std::shared_ptr<gneiss::app::application> app;
   gneiss::app::configuration desc;
   desc.enable_window = true;
@@ -156,13 +160,13 @@ int main(int argc, char** argv) try {
   if (scenario == "interact") {
     desc.window.visible = true;
   }
-  if (gneiss::error{gneiss::test_support::assign_value(gneiss::app::application::create(desc),
-                                                       app)} != gneiss::error::success) {
+  if (gneiss::error{gneiss::test_support::assign_value(
+          gneiss::app::application::create(desc, *registry), app)} != gneiss::error::success) {
     return 3;
   }
   app->add_system(gneiss::app::stage::update, "baseline.update",
                   [&](const auto&) { return update ? update(app.get()) : gneiss::error::success; });
-  auto world = gneiss::create_native();
+  auto world = gneiss::create_native(app->registry());
   if (!world)
     return 3;
   auto binding = gneiss::world_render_binding::create(**world, app->render());
