@@ -84,6 +84,7 @@
 
 ## 版本归档
 
+- [0.53.0 版本归档](versions/0.53.0.md)
 - [0.52.0 版本归档](versions/0.52.0.md)
 
 - [版本索引](versions/README.md)
@@ -754,4 +755,4 @@
 - [Meta 两份 V1 草案实施验收](records/2026-11-25-meta-v1-design-acceptance.md)
 - [共享访问权限与跨模块能力验收](records/2026-11-25-meta-capability-access.md)
 - [DEV-053：Meta 访问与能力实施计划](plans/DEV-053-meta-access.md)
-- [VER-053：0.53.0 Meta 值访问与开放能力](plans/VER-053-0.53.0-meta-access.md)
+- [VER-053：0.53.0 重构基线发布范围](plans/VER-053-0.53.0-meta-access.md)

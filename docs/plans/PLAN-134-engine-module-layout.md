@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2026 Gneiss contributors -->
 # PLAN-134：引擎模块目录迁移
 
-实施中。基线为 `a6ccd0af`。[ADR-135](../decisions/ADR-135-engine-module-layout.md) 决定物理边界，[目录设计](../design/r09/engine-module-layout.md) 给出旧目录与目标所有者。完成条件是实际消费者从所属模块链接代码和取得头文件，旧分层退出生产构建。
+2026-12-01 暂停。迁移起点为 `a6ccd0af`，最后一次目录迁移为 `1933c9dd`，已完成部分随 [0.53.0](../versions/0.53.0.md) 交付。后续阶段待新一轮架构设计确定。[ADR-135](../decisions/ADR-135-engine-module-layout.md) 记录原定物理边界，[目录设计](../design/r09/engine-module-layout.md) 给出旧目录与目标所有者。
 
 ## 实施顺序
 
