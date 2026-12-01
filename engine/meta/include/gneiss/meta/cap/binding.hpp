@@ -5,6 +5,7 @@
 #include <gneiss/base/type_id.hpp>
 
 #include <concepts>
+#include <exception>
 #include <type_traits>
 
 namespace gneiss::meta::cap {
@@ -138,7 +139,13 @@ template <class T, class C, class M> constexpr const binding<C>& checked_binding
   static_assert(std::is_same_v<typename M::value_type, T>, "Capability model type mismatch");
   static_assert(capability_ops<typename C::ops_type>);
   constexpr auto& selected = static_binding<C, M>();
-  static_assert(selected.ops.valid());
+  // 优先在编译期拒绝缺失的操作。插桩后的函数地址若不能在常量表达式中比较，
+  // 则在交付同一张静态表前执行相同的检查。
+  if constexpr (requires { typename std::bool_constant<selected.ops.valid()>; }) {
+    static_assert(selected.ops.valid());
+  } else if (!selected.ops.valid()) {
+    std::terminate();
+  }
   return selected;
 }
 
@@ -149,7 +156,7 @@ using custom_entry = std::conditional_t<has_native_slot<typename E::capability>,
 template <class T, class Entry> const void* query_binding(gneiss::type_id id) noexcept {
   using C = typename Entry::capability;
   using Model = typename Entry::model;
-  constexpr auto& selected = checked_binding<T, C, Model>();
+  const auto& selected = checked_binding<T, C, Model>();
   return id == capability_id<C>() ? &selected : nullptr;
 }
 
