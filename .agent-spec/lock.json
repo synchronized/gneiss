@@ -1,0 +1,54 @@
+{
+  "agent_spec": {
+    "bundle_sha256": "b488d9c497a6e17dac4d49d8c5cd13669ca0c8dd9ab46e35be425e997dfb0dd1",
+    "commit": "223514d17285659b021597d3d7ddab8ad07f0a9a",
+    "files_sha256": "20565e96230255226bf19e16482c8394b7f816b66ee46868eb4c402bb5c04838",
+    "release": "1.0.0-rc.10",
+    "source": "synchronized/engineering-agent-spec"
+  },
+  "files": {
+    ".agents/skills/architecture-design/SKILL.md": "f52ab90d5543897de2afa5b46ade09273c552ea969354f61f37c3bf0c7f4ae20",
+    ".agents/skills/delivery-verification/SKILL.md": "3a03615d852e2a63849a3df68be781f766a821be442c53cc52525a9ad9b8f554",
+    ".agents/skills/delivery-verification/references/project-adaptation.md": "5889299bbf4d8885a7ebef7a894c8d6bbc4877470543b885c8fd5118a5c951bc",
+    ".agents/skills/design-evaluation/SKILL.md": "4b2811c2b4d84ba401fa073aed9c42289b7006a44ba1004ba362e8a0e03a0c76",
+    ".agents/skills/design-evaluation/references/project-adaptation.md": "3cd0f51557261ab5b743e90164885ebbb856a83edfea8f2320e49be50f91e308",
+    ".agents/skills/dev-flow/SKILL.md": "d491d188ceb509ca02e78019acf78cf5486407c6a7e7889f57f8dace27adb63c",
+    ".agents/skills/dev-flow/references/project-adaptation.md": "fe800572de5d8438e5bae0542fa1cf0aba55239eec1d0488bb2300ff728c2acd",
+    ".agents/skills/documentation-maintenance/SKILL.md": "63fbbc452a7e688ea11d41426290776680288aeb3fc71c425aab0a62e1be37c4",
+    ".agents/skills/documentation-maintenance/references/project-adaptation.md": "aaf3b77c4f2e702ea4f79f41a903b77f344022bd85d1e2fe76030d085636c772",
+    ".agents/skills/engineering-review/SKILL.md": "26b042e35140f36d18b40747e39e061da3592edf5e7daf26d8c7d3b3944ab3aa",
+    ".agents/skills/engineering-task/SKILL.md": "3dcac128ba89f6d4bc8fbb8e9f59900bc4623fe87997027875aabd000cb129e2",
+    ".agents/skills/experimental-validation/SKILL.md": "394593b04238740f38a4d9c6ac43113d03e3206cb139499a8ed184c705d034f6",
+    ".agents/skills/experimental-validation/references/project-adaptation.md": "dc093dfa83a5d5dfef891979f09e4f7efe58b81cceba053b2047711448f8006a",
+    ".agents/skills/problem-framing/SKILL.md": "0cef29c5af286a24d5547de98504e8e95501ef7bfbce103435f88b2c78064292",
+    ".agents/skills/source-investigation/SKILL.md": "1e42cddad67f489943c8af6479affd410e04c038f5c74531a2eb2688e0836103",
+    ".agents/skills/source-investigation/references/project-adaptation.md": "8314cd367d16e25213490a5997ff16a84da08174ada8baf0bf7adbbcfb6cbd75",
+    ".agents/skills/technical-investigation/SKILL.md": "5b45fc2cc40c07a06dc8c3a63bc467ee8002cf49cac7347204ae25ab3b00cf33",
+    "AGENTS.md": "67989e1614dd8c2ecc69f6cdce6cb7139c2be1ff5ba40de1b886e3a0c3f5f5f4"
+  },
+  "inputs": {
+    ".agent-spec/adapters/delivery-verification/project-adaptation.md": "5889299bbf4d8885a7ebef7a894c8d6bbc4877470543b885c8fd5118a5c951bc",
+    ".agent-spec/adapters/design-evaluation/project-adaptation.md": "3cd0f51557261ab5b743e90164885ebbb856a83edfea8f2320e49be50f91e308",
+    ".agent-spec/adapters/dev-flow/project-adaptation.md": "fe800572de5d8438e5bae0542fa1cf0aba55239eec1d0488bb2300ff728c2acd",
+    ".agent-spec/adapters/documentation-maintenance/project-adaptation.md": "aaf3b77c4f2e702ea4f79f41a903b77f344022bd85d1e2fe76030d085636c772",
+    ".agent-spec/adapters/experimental-validation/project-adaptation.md": "dc093dfa83a5d5dfef891979f09e4f7efe58b81cceba053b2047711448f8006a",
+    ".agent-spec/adapters/source-investigation/project-adaptation.md": "8314cd367d16e25213490a5997ff16a84da08174ada8baf0bf7adbbcfb6cbd75",
+    ".agent-spec/manifest.json": "ce008f4b9a46071388c3f0a74a3325c31c782d43e907ee7f64051868525372f0",
+    ".agent-spec/project-profile.md": "c8ec189d7e0a0801881213b05ac6ed5e10c7f52daa8bafc5fe1af0c9dea2d929",
+    ".agent-spec/project-workflow.md": "e6a54cfed657ce0dfaaeb4a5c94ecd849f6aa99efcdc2dbacbedc44a51368eee"
+  },
+  "project": {
+    "adapters": [
+      "delivery-verification",
+      "design-evaluation",
+      "dev-flow",
+      "documentation-maintenance",
+      "experimental-validation",
+      "source-investigation"
+    ],
+    "id": "gneiss",
+    "profile_version": "0.1.0",
+    "workflow_version": "0.1.0"
+  },
+  "schema_version": 1
+}
