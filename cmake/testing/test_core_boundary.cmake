@@ -552,7 +552,7 @@ foreach(old_path IN ITEMS "engine/src/function/resource" "engine/src/function/ga
   endif()
 endforeach()
 
-# PLAN-132 的新资产目录只允许依赖通用底层，不得把旧加载器或旧对象移进来。
+# 新资产目录只允许依赖通用底层，不得把旧加载器或旧对象移进来。
 foreach(header IN ITEMS resource/texture.hpp function/asset/asset_manager.hpp)
   file(WRITE "${fixture}/engine/src/asset/legacy_probe.hpp" "#include <gneiss/engine/${header}>\n")
   execute_process(COMMAND "${CMAKE_COMMAND}" "-DGNEISS_SOURCE_DIR=${fixture}"

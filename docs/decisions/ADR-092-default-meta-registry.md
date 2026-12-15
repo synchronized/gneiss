@@ -4,7 +4,7 @@
 
 ## 状态
 
-已接受。实施与验收见 [PLAN-059](../plans/PLAN-059-default-meta-registry.md)。
+已接受。
 
 ## 背景与决策
 

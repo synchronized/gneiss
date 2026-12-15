@@ -4,7 +4,7 @@
 
 ## 状态
 
-已接受，按 [PLAN-133](../plans/PLAN-133-meta-registry-publication.md) 迁移。完成消费者切换后取代 ADR-092 的默认注册表策略。
+已接受。完成消费者切换后取代 ADR-092 的默认注册表策略。
 
 ## 背景
 

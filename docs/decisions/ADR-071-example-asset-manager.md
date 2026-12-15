@@ -32,7 +32,7 @@ CAORS 已进入输入请求与 CPU 数据持有，但未替代 Gneiss 的来源�
 
 本决策替代 ADR-068 的继续扩大 CAORS 接入方向，以及 ADR-069 中
 CAORS 原生请求/资源基类的实现选择；其 CPU/GPU、Runtime/Editor 分层与失败保证继续有效。
-当前源码已替换；验收和未验证范围见[替换记录](../records/2026-10-22-asset-manager-replacement.md)。
+当前源码已替换。
 
 ## 替代方案
 
@@ -40,5 +40,3 @@ CAORS 原生请求/资源基类的实现选择；其 CPU/GPU、Runtime/Editor �
 - 提取 Granit 正式公共组件：有长期复用价值，但需独立上游需求，不作为本轮前置。
 - 保留 CAORS 并修复发布：有既有接入基础，但不符合本轮移除方向。
 - 完全另写通用框架：容易重建同样复杂度，优先移植已有小模型并删除被替代路径。
-
-范围、源码基线、八项分析与验收统一见[迁移计划](../plans/PLAN-051-asset-manager-replacement.md)。

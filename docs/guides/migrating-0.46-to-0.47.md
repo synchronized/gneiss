@@ -67,7 +67,7 @@ World、Scene 和资源的转移规则见各模块参考，不机械套用 Appli
 
 模板使用 `game_module<Callbacks>` 和原生生命周期回调，自己的状态仍由 initialize / shutdown 管理。
 真实导出函数 `gneiss_game_module_query` 保留 C 签名及导出宏，内部调用 `export_query`。
-模板示例见 [game_module.cpp](../../templates/game/game_module.cpp)。
+模板示例见 [game_module.cpp](https://github.com/synchronized/gneiss/blob/v0.47.0/templates/game/game_module.cpp)。
 模块继续要求共享 Engine SDK，不因原生 C++ 包装而支持独立静态注册状态互通。
 
 ## 验证顺序

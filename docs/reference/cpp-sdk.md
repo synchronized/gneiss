@@ -8,4 +8,3 @@
 
 实体和场景节点 ID、反射共享值使用原生定义；操作结果使用 `gneiss::error` 或 `result<T>`。
 Runtime 不再装载游戏 DLL。客户 system 注册与脚本接入尚未设计。
-迁移状态见 [撤销模块计划](../plans/PLAN-051-remove-game-module.md)。

@@ -1,12 +1,13 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- Copyright (c) 2026 Gneiss contributors -->
 
-# 架构决策
+# 架构决策索引
 
-本目录保存已经接受的长期架构决策。ADR 记录决策发生时的背景、选择和影响；当前接口行为仍以
-Reference 和实现为准。
+按编号查阅决策当时的背景和取舍。已取代的决策保留原文及替代关系。
+文中的实施状态、目标和时间安排只反映记录时点，不能据此推断当前实现或后续开发范围。
+交付事实见[版本归档](../versions/README.md)，现行接口见[文档中心](../README.md#api-参考)。
 
-- [ADR-001：Granit 依赖接入边界（已取代）](ADR-001-granit-dependency.md)
+- [ADR-001：Granit 依赖接入边界](ADR-001-granit-dependency.md)
 - [ADR-002：ECS、反射与序列化边界](ADR-002-ecs-reflection-boundary.md)
 - [ADR-003：Granit 依赖来源策略](ADR-003-granit-provider-strategy.md)
 - [ADR-004：使用 yyjson 解析内部 JSON 文档](ADR-004-json-parser.md)
@@ -50,100 +51,94 @@ Reference 和实现为准。
 - [ADR-042：资产构建归属 Gneiss 工具链，Granit 只承载 GPU 契约](ADR-042-asset-cooking-backend-boundary.md)
 - [ADR-043：KTX2 作为运行时纹理容器](ADR-043-runtime-texture-container.md)
 - [ADR-044：运行纹理封装承载 Granit Manifest 与负载](ADR-044-texture-asset-manifest-container.md)
-
 - [ADR-045：Editor 资产任务的线程与提交边界](ADR-045-editor-background-assets.md)
 - [ADR-046：任务调度与 Service 的执行边界](ADR-046-task-scheduling-service-boundary.md)
 - [ADR-047：任务契约共用线程池与协作执行模式](ADR-047-cooperative-task-execution.md)
 - [ADR-048：Runtime 资产分离异步准备与受控提交](ADR-048-runtime-asset-preparation.md)
-
 - [ADR-049：模型依赖准备与整批资源发布](ADR-049-model-asset-transactions.md)
 - [ADR-050：场景加载使用隔离候选与安全点激活](ADR-050-staged-scene-activation.md)
-
+- [ADR-051：PBR 材质语义与多纹理依赖](ADR-051-pbr-material-dependencies.md)
+- [ADR-052：纹理驻留与加载预算](ADR-052-texture-residency-and-budgets.md)
 - [ADR-053：内部 C++ 实现与 C ABI、C++ SDK 分层](ADR-053-cpp-core-and-c-abi.md)
 - [ADR-054：精简源码布局与宿主边界](ADR-054-source-layout-and-host-boundaries.md)
 - [ADR-055：原生 C++ 公共类型与规范头路径](ADR-055-native-cpp-sdk.md)
-- [ADR-056：SDK 接口组织与调用约定](ADR-056-cpp-sdk-interface-and-adaptation.md)
-
+- [ADR-056：C++ SDK 的接口组织与调用约定](ADR-056-cpp-sdk-interface-and-adaptation.md)
 - [ADR-057：资产准备的显式分步执行](ADR-057-incremental-asset-preparation.md)
-
+- [ADR-058：场景取消终态与资源清理](ADR-058-scene-cancellation-cleanup.md)
 - [ADR-059：主循环进展通知与有限等待](ADR-059-main-loop-progress-wait.md)
 - [ADR-060：可选 CPU 性能采集](ADR-060-optional-cpu-profiler.md)
-
 - [ADR-061：资产文件 I/O 优先复用 libuv](ADR-061-libuv-asset-io.md)
-
+- [ADR-062：内部 C++ 与外部 SDK 边界](ADR-062-internal-cpp-and-sdk-boundaries.md)
+- [ADR-063：场景生命周期协调归属](ADR-063-scene-lifecycle-coordination.md)
+- [ADR-064：共享资产与场景实例分离](ADR-064-shared-assets-and-scene-instances.md)
+- [ADR-065：分帧结构事务使用 World 发布组](ADR-065-world-publication-groups.md)
+- [ADR-066：候选属性写入与发布后通知分离](ADR-066-candidate-properties-and-notifications.md)
+- [ADR-067：编辑器视口相机与运行时主相机分离](ADR-067-editor-viewport-camera.md)
+- [ADR-068：CAORS 单资源接入验证边界](ADR-068-caors-resource-probe.md)
+- [ADR-069：资源模块与运行时组装边界](ADR-069-resource-runtime-boundaries.md)
 - [ADR-070：删除公共 C++ 对象 SDK](ADR-070-remove-public-object-sdk.md)
 - [ADR-071：以 Granit 示例资产管理模型替换 CAORS](ADR-071-example-asset-manager.md)
 - [ADR-072：普通渲染资产默认逐步就绪](ADR-072-progressive-render-assets.md)
 - [ADR-073：场景结构、视觉加载与作者数据的所有权](ADR-073-scene-responsibility-ownership.md)
 - [ADR-074：内部统一使用原生结果对象](ADR-074-native-result.md)
-
 - [ADR-075：普通资源加载不再强制来源复验](ADR-075-remove-source-revalidation.md)
-
+- [ADR-076：删除独立 CPU 文档缓存](ADR-076-remove-cpu-document-cache.md)
+- [ADR-077：统一资源强引用入口](ADR-077-asset-references.md)
+- [ADR-078：资源管理器唯一持有资产索引](ADR-078-unified-asset-index.md)
+- [ADR-079：内部命名空间按架构层组织](ADR-079-flat-namespaces.md)
+- [ADR-080：撤销完整公共 SDK，保留游戏模块协议](ADR-080-minimal-game-module-api.md)
+- [ADR-081：共享 Engine 分配运行期类型身份](ADR-081-runtime-type-identity.md)
+- [ADR-082：撤销动态游戏模块](ADR-082-remove-dynamic-game-module.md)
+- [ADR-083：统一内部数学类型与运算](ADR-083-unified-math.md)
 - [ADR-084：统一回调式文件服务](ADR-084-async-file-service.md)
 - [ADR-085：渲染资产分阶段读取与纯内存解码](ADR-085-render-asset-loading.md)
-
 - [ADR-086：场景对象身份与资源 RID 分离](ADR-086-scene-object-identities.md)
-
 - [ADR-087：类型化渲染资源与服务生命周期](ADR-087-render-resource-model.md)
 - [ADR-088：Prefab 直接实例化与非原子替换](ADR-088-prefab-direct-instantiation.md)
-
 - [ADR-089：固定 Granit 后端依赖](ADR-089-required-granit-backend.md)
-
-- [ADR-090：场景对象运行时状态收敛](ADR-090-scene-object-storage.md)
-
+- [ADR-090：场景树和 ECS 作为运行时对象状态的权威来源](ADR-090-scene-object-storage.md)
 - [ADR-091：Prefab 作为普通对象的来源元数据](ADR-091-prefab-object-metadata.md)
 - [ADR-092：共享默认 Meta 注册表](ADR-092-default-meta-registry.md)
 - [ADR-093：场景与 Prefab 使用类型化组件描述列表](ADR-093-component-descriptions.md)
 - [ADR-094：内存对象身份使用 guid](ADR-094-guid-object-identity.md)
-
 - [ADR-095：场景当前状态以编辑 World 为准](ADR-095-scene-data-authority.md)
-
 - [ADR-096：Function 层注册描述与运行组件的转换](ADR-096-scene-component-adapters.md)
-
 - [ADR-097：Prefab 组件结构覆盖与冲突边界](ADR-097-prefab-component-overrides.md)
-
 - [ADR-098：共享对象引用统一到 Core](ADR-098-object-reference-ownership.md)
-
 - [ADR-099：统一 CPU 加载协议与缓存生命周期](ADR-099-unified-cpu-loading.md)
-
-- [ADR-100：加载保护边界](ADR-100-loading-limits.md)
-
-- [ADR-101：通用组件检查](ADR-101-component-inspection.md)
-
+- [ADR-100：加载保护集中到文件服务与格式解码器](ADR-100-loading-limits.md)
+- [ADR-101：组件检查复用描述与适配器](ADR-101-component-inspection.md)
 - [ADR-102：导入工具复用 Engine 描述与编码](ADR-102-importer-engine-codecs.md)
-
 - [ADR-103：显式多态与引用按值持久化](ADR-103-inline-polymorphic-references.md)
-
 - [ADR-104：Value 的受约束对象强引用](ADR-104-value-object-reference.md)
-
+- [ADR-105：序列化格式边界](ADR-105-serialization-format-boundary.md)
 - [ADR-106：统一资产服务与场景实例化分离](ADR-106-unified-asset-service.md)
-
+- [ADR-107：以资源对象为中心的加载与持久化](ADR-107-resource-object-loading.md)
+- [ADR-108：宿主唤醒由执行器边界管理](ADR-108-executor-wakeup.md)
+- [ADR-109：结构化值、不可变文档与操作式 Prefab 覆盖](ADR-109-value-document-model.md)
+- [ADR-110：统一 Game Object 存储与 Prefab 文档边界](ADR-110-game-object-runtime-model.md)
+- [ADR-111：局部文档历史与统一运行投影](ADR-111-document-history-projection.md)
+- [ADR-112：资产身份、内容与加载协议分离](ADR-112-asset-loading-protocol.md)
 - [ADR-113：Meta 借用访问与序列化策略边界](ADR-113-meta-serialization-boundaries.md)
-
 - [ADR-114：预期错误、异常边界与进程 OOM](ADR-114-exception-boundaries.md)
-
 - [ADR-115：World 运行对象入口与场景归属](ADR-115-world-scene-ownership.md)
-
 - [ADR-116：加载请求与执行推进分离](ADR-116-loading-request-api.md)
-
+- [ADR-117：应用装配、资产、运行世界与编辑文档边界](ADR-117-application-scene-boundaries.md)
 - [ADR-118：持久渲染场景、增量同步与帧视图边界](ADR-118-persistent-render-scene.md)
-
 - [ADR-119：对象级通知与独立结构化日志](ADR-119-events-and-logging.md)
-
-- [ADR-120 领域命名空间](ADR-120-domain-namespaces.md)
-
+- [ADR-120：目录表达分层，命名空间表达领域](ADR-120-domain-namespaces.md)
 - [ADR-121：基础模块的构建与符号归属](ADR-121-foundation-build-boundaries.md)
-
+- [ADR-122：窗口采集与输入语义边界](ADR-122-window-input-boundaries.md)
+- [ADR-123：Files 后端工厂与服务初始化](ADR-123-files-backend-initialization.md)
+- [ADR-124：平台 IPC 与宿主协议分离](ADR-124-ipc-protocol-boundaries.md)
 - [ADR-125：类型结构与整体值转换独立](ADR-125-meta-value-conversion.md)
-
 - [ADR-126：格式无关的值类型适配](ADR-126-serialization-adapters.md)
-
-- [ADR-127：静态类型表示能力](ADR-127-static-representation.md)
-
+- [ADR-127：表示转换作为静态类型能力](ADR-127-static-representation.md)
+- [ADR-128：分层目录与完整领域构建目标](ADR-128-foundation-modules.md)
 - [ADR-129：Application 调度与宿主状态组合](ADR-129-application-scheduling.md)
-
+- [ADR-130：World 提供系统注册与更新入口](ADR-130-world-system-scheduling.md)
 - [ADR-131：宿主会话与业务状态归属](ADR-131-host-business-ownership.md)
-- [ADR-132：Meta 原生值与属性位置](ADR-132-meta-value-and-location.md)
-- [ADR-133：新资产系统的所有权与替换策略](ADR-133-asset-system-replacement.md)
+- [ADR-132 Meta 原生值与属性位置](ADR-132-meta-value-and-location.md)
+- [ADR-133 新资产系统的所有权与替换策略](ADR-133-asset-system-replacement.md)
 - [ADR-134：由宿主构建并发布显式 Meta 注册表](ADR-134-meta-registry-publication.md)
 - [ADR-135：按所有者组织引擎模块](ADR-135-engine-module-layout.md)

@@ -2,7 +2,7 @@
   "agent_spec": {
     "bundle_sha256": "b488d9c497a6e17dac4d49d8c5cd13669ca0c8dd9ab46e35be425e997dfb0dd1",
     "commit": "223514d17285659b021597d3d7ddab8ad07f0a9a",
-    "files_sha256": "20565e96230255226bf19e16482c8394b7f816b66ee46868eb4c402bb5c04838",
+    "files_sha256": "8c7ee417ae0f09c79418c776443e3bcc4351109b8e714729a4dd9942f3899d1d",
     "release": "1.0.0-rc.10",
     "source": "synchronized/engineering-agent-spec"
   },
@@ -15,7 +15,7 @@
     ".agents/skills/dev-flow/SKILL.md": "d491d188ceb509ca02e78019acf78cf5486407c6a7e7889f57f8dace27adb63c",
     ".agents/skills/dev-flow/references/project-adaptation.md": "fe800572de5d8438e5bae0542fa1cf0aba55239eec1d0488bb2300ff728c2acd",
     ".agents/skills/documentation-maintenance/SKILL.md": "63fbbc452a7e688ea11d41426290776680288aeb3fc71c425aab0a62e1be37c4",
-    ".agents/skills/documentation-maintenance/references/project-adaptation.md": "aaf3b77c4f2e702ea4f79f41a903b77f344022bd85d1e2fe76030d085636c772",
+    ".agents/skills/documentation-maintenance/references/project-adaptation.md": "9d3ed772a03e74addc8db92435150a837ee2c08927299a01a3cd1251180b82c1",
     ".agents/skills/engineering-review/SKILL.md": "26b042e35140f36d18b40747e39e061da3592edf5e7daf26d8c7d3b3944ab3aa",
     ".agents/skills/engineering-task/SKILL.md": "3dcac128ba89f6d4bc8fbb8e9f59900bc4623fe87997027875aabd000cb129e2",
     ".agents/skills/experimental-validation/SKILL.md": "394593b04238740f38a4d9c6ac43113d03e3206cb139499a8ed184c705d034f6",
@@ -24,18 +24,18 @@
     ".agents/skills/source-investigation/SKILL.md": "1e42cddad67f489943c8af6479affd410e04c038f5c74531a2eb2688e0836103",
     ".agents/skills/source-investigation/references/project-adaptation.md": "8314cd367d16e25213490a5997ff16a84da08174ada8baf0bf7adbbcfb6cbd75",
     ".agents/skills/technical-investigation/SKILL.md": "5b45fc2cc40c07a06dc8c3a63bc467ee8002cf49cac7347204ae25ab3b00cf33",
-    "AGENTS.md": "67989e1614dd8c2ecc69f6cdce6cb7139c2be1ff5ba40de1b886e3a0c3f5f5f4"
+    "AGENTS.md": "a8cdc35a36bc7c27f03bdc6199781be49bef963e03f013259d4a5e28d02c7103"
   },
   "inputs": {
     ".agent-spec/adapters/delivery-verification/project-adaptation.md": "5889299bbf4d8885a7ebef7a894c8d6bbc4877470543b885c8fd5118a5c951bc",
     ".agent-spec/adapters/design-evaluation/project-adaptation.md": "3cd0f51557261ab5b743e90164885ebbb856a83edfea8f2320e49be50f91e308",
     ".agent-spec/adapters/dev-flow/project-adaptation.md": "fe800572de5d8438e5bae0542fa1cf0aba55239eec1d0488bb2300ff728c2acd",
-    ".agent-spec/adapters/documentation-maintenance/project-adaptation.md": "aaf3b77c4f2e702ea4f79f41a903b77f344022bd85d1e2fe76030d085636c772",
+    ".agent-spec/adapters/documentation-maintenance/project-adaptation.md": "9d3ed772a03e74addc8db92435150a837ee2c08927299a01a3cd1251180b82c1",
     ".agent-spec/adapters/experimental-validation/project-adaptation.md": "dc093dfa83a5d5dfef891979f09e4f7efe58b81cceba053b2047711448f8006a",
     ".agent-spec/adapters/source-investigation/project-adaptation.md": "8314cd367d16e25213490a5997ff16a84da08174ada8baf0bf7adbbcfb6cbd75",
     ".agent-spec/manifest.json": "ce008f4b9a46071388c3f0a74a3325c31c782d43e907ee7f64051868525372f0",
-    ".agent-spec/project-profile.md": "c8ec189d7e0a0801881213b05ac6ed5e10c7f52daa8bafc5fe1af0c9dea2d929",
-    ".agent-spec/project-workflow.md": "e6a54cfed657ce0dfaaeb4a5c94ecd849f6aa99efcdc2dbacbedc44a51368eee"
+    ".agent-spec/project-profile.md": "45cdf5223ef91e895d8e4d337d8af95de97074875833a0e625b784ee2b681a7c",
+    ".agent-spec/project-workflow.md": "306717773c28f32896232e959b34cc7eb457d2231f62adb22463fa6a39260e71"
   },
   "project": {
     "adapters": [

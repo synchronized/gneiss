@@ -109,7 +109,6 @@ HTTP(S) 地址使用 Fetch URL 基址。借用目录不会在后端销毁时被�
 Render 私有表持有渲染所需内容，Loader 与宿主通过 RID 接口操作，CPU 快照可独立保活。
 功能层资产管理器负责强引用创建、元信息及材质依赖，详见 [Render 资源与服务边界](render.md)。
 
-
 `asset_manager` 唯一持有最终资产弱索引，按「来源域 + URI + C++ 类型 + 加载参数」区分身份。
 加载参数包含完整纹理 profile；reload 不参与身份。运行资源使用管理器绑定的 profile，
 调用方传入不匹配的显式 profile 会被拒绝。自定义资产与内置资产共享索引，同 URI 的不同资产类型独立。
@@ -301,7 +300,6 @@ ActionMap 使用 `load<action_map>` 返回共享资产；`snapshot()` 取得不�
 资产模块内部的 `resource_load_group` 仅为场景与编辑器串行组合单资源请求、汇总显式请求结果；
 它不读文件、不解析依赖、不创建后端资源，且不占用资源服务的全局加载槽位。
 
-
 asset_manager 的 load 请求通过 files::service 读取有界字节；每阶段文件完成回调交付字节后提交一次
 asset-decode 任务。等待文件期间不轮询 CPU 任务，不使用同步文件适配。
 普通类型解码器只消费字节。宿主先分发文件完成，再由 advance 推进解码结果登记。
@@ -344,7 +342,7 @@ asset_manager 不设统一的单资源输出额度，也不累计描述与负载
 
 加载回执的 applied 表示 CPU 内容已被采用，不表示 GPU 已可用；上传与 GPU 生命周期由 Render 独立管理。
 读取失败不上传半成品，更新失败保留旧内容；取消请求放弃观察，迟到文件回调只持有弱引用。
-完整加载链路的实施边界见 [PLAN-052](../plans/PLAN-052-async-render-assets.md)。
+
 反射 fallback 使用类型的序列化配置，已登记属性的类型可使用通用字段遍历。
 
 ### Scene 与 Prefab 描述
@@ -391,7 +389,6 @@ World、场景实例及编辑会话仍由场景服务管理，不进入资源缓
 诊断文本分配失败返回 out_of_memory 和空消息；编码失败不返回部分字节。
 解码视图仍借用输入字节，不能超过输入存储的生命周期。64 字节 Header 与封装布局不变。
 
-
 ## 描述编解码入口
 
 材质、Action Map、Scene 与 Prefab 使用 `serialization::json::encode_bytes(value)` 与 `serialization::json::decode<T>(bytes)`，
@@ -418,13 +415,11 @@ invalid_argument；不再按资源类型或版本新旧采用不同错误码。�
 
 场景准备、运行实例、捕获结果与编辑历史同时保留来源资产强引用和当次描述快照。
 身份引用保证同 URI 继续共享资产；描述快照固定实例采用的内容，编辑不会写回共享资产。
-纯内存创建的编辑对象允许没有来源资产。加载生命周期统一仍处于迁移期，
-最终缓存与引用入口的收敛见 [PLAN-102](../plans/PLAN-102-resource-object-loading.md)。
+纯内存创建的编辑对象允许没有来源资产。
 
 Scene/Prefab 描述的 `load/store/find` 和对应 Decoder 注册返回 `unsupported`。
 描述不能单独登记 URI 缓存；文件加载统一返回资产对象。反射编解码与不登记缓存的
 `create(description)` 仍可用；编辑快照由调用方持有，不覆盖文件资产内容。
-
 
 Prefab 插入/刷新期间，编辑器使用 `editor::prefab_header_snapshot` 成组保存实例属性、固定来源描述和
 Prefab 资产身份。`editor::freeze_prefab_snapshot` 消费此快照及显式资源映射，不接受带排序/深度的准备数据，
@@ -480,7 +475,6 @@ collect_unused 仍检查资源引用与弱缓存，释放无观察者的渲染�
 
 批次统一通过 `begin` 提交，回执不携带编辑器 session/revision。缓存命中复用资产身份，
 在途请求收到完成通知后才领取结果；成功终态为 completed，不表示 GPU 上传或编辑操作已完成。
-
 
 ## 管理器内部所有权
 

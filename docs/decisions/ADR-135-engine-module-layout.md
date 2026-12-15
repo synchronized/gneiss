@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2026 Gneiss contributors -->
 # ADR-135：按所有者组织引擎模块
 
-2026-11-29 接受。[PLAN-134](../plans/PLAN-134-engine-module-layout.md) 负责迁移。
+2026-11-29 接受。
 
 同一组件目前可能跨 engine/include、engine/src 及旧职责层分布。Base、Core、Meta、Serialization 已有独立职责，资产与 IO 的新调用链也跨越多套目录。
 

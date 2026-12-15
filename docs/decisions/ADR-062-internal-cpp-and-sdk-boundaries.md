@@ -10,8 +10,7 @@
 
 Gneiss 已有 C ABI、C++ RAII SDK 和独立游戏模块。内部职责整理需要避免为了内部调用
 重复执行 C 描述与原生类型转换，同时保持独立消费者的明确接口和生命周期约束。
-用户确认内部 C++、外部 C ABI 及其 RAII 包装分工，见
-[0.51 版本计划](../plans/VER-051-0.51.0-architecture-boundaries.md)。
+用户确认内部 C++、外部 C ABI 及其 RAII 包装分工。
 
 ## 决策
 

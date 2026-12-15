@@ -12,7 +12,7 @@
 
 ## 背景
 
-[M-329 审计](../records/M-329-architecture-audit.md) 确认加载事务与活动域切换分散在
+当时的审计确认加载事务与活动域切换分散在
 `scene_load_service` 和 `application_state` 中。用户确认采用方案 A。
 
 ## 决策
@@ -32,8 +32,7 @@ Editor 保留用户意图、文档状态和进度显示。
 Application 按原有依赖顺序关闭。阻塞和线程契约必须显式保留。
 
 0.51 首批实现围绕这条完整链路及相关依赖约束、回归展开。不同时重排所有子系统，不新增
-公开 API 或顶层目录，不指定下一版本编号。其余审计与验收要求见
-[DEV-051](../plans/DEV-051-architecture-boundaries.md)。
+公开 API 或顶层目录，不指定下一版本编号。
 
 ## 替代方案与影响
 

@@ -5,7 +5,7 @@
 
 ## 状态
 
-2026-11-10：已接受，按 [PLAN-111](../plans/PLAN-111-loading-request-api.md) 实施。
+2026-11-10：已接受。
 
 ## 背景
 
@@ -28,4 +28,4 @@ Host 保留协议关联信息。请求句柄不延长 Application 生命周期�
 ## 后续决策
 
 2026-11-11：[ADR-117](ADR-117-application-scene-boundaries.md) 局部取代候选 World、
-显式激活与退休 World 的共享协议设计；实现待 PLAN-113 迁移。其余异步查询和取消规则保留。
+显式激活与退休 World 的共享协议设计。其余异步查询和取消规则保留。

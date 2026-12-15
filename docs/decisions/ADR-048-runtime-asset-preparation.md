@@ -61,4 +61,3 @@ GPU 失败、CPU 准备失败和候选过期均不能发布半个批次；首次
 本决策计划细化 ADR-036 的候选构造位置，不改变修订批次原子性。
 初始场景和混合批次保留同步加载，渲染所有权继续遵守
 [ADR-038](ADR-038-render-thread-ownership.md)。
-开发顺序及后端能力核对见 [0.40 开发计划](../plans/DEV-040-runtime-task-integration.md)。

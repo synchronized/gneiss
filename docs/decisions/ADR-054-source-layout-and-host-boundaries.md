@@ -7,7 +7,7 @@
 
 2026-10-05 已接受，纳入 0.45；Core、Platform、Asset 与 Function 已按新布局迁移；C ABI 已迁至 `src/engine/api/`，Editor 可复用实现与 Apps 宿主装配已拆分，最终平台矩阵待验收。
 本决策替代 [ADR-053](ADR-053-cpp-core-and-c-abi.md) 的旧目标目录，保留其接口、ABI 与所有权约束。
-实施顺序与迁移映射见 [DEV-045](../plans/DEV-045-cpp-boundaries.md)，当前路径见
+当前路径见
 [源码目录说明](../concepts/repository-layout.md)。
 
 参考 GAMES104 的功能、资源、基础和平台分层；Engine/Editor/Runtime 是库与宿主的组织维度，
@@ -118,7 +118,7 @@ Runtime 面板只借用镜像与宿主提供的同步操作，不直接依赖进
 用户确认只整理现有公共头目录。规范路径改为 `include/gneiss/engine/`，保留根总入口，
 旧路径以转发头保持源码兼容；不改变原 C ABI 或 C++ 类型。不公开 Editor API，不开发插件，
 也不创建相关占位目录。公共头独立编译与安装消费者需覆盖新路径，原路径测试继续保留。
-当前路径与兼容规则见 [源码布局](../concepts/repository-layout.md#公共头路径)。
+当前路径与兼容规则见 [源码布局](../concepts/repository-layout.md#仓内头路径)。
 
 后续决策：0.47 计划移除上述旧路径转发兼容，见 [ADR-055](ADR-055-native-cpp-sdk.md)。
 本段保留 0.46 的决策背景，规范目录与宿主边界不变。

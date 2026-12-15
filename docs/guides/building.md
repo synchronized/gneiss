@@ -389,18 +389,16 @@ Windows 也可以直接向 CMake 传入 SDK 的 Emscripten.cmake 和作为 CMAKE
 
 ## 真实大场景测量
 
-Sponza 是显式下载的外部测试资产，不随仓库和源码 Release 分发。先按
-[固定资产审计与基线记录](../records/M-272-sponza-baseline.md) 获取、校验并生成日常/完整配置，
+Sponza 是显式下载的外部测试资产，不随仓库和源码 Release 分发。请自行准备已校验的日常和完整场景配置，
 再构建 `gneiss_scene_load_baseline`。`scripts/performance/measure_scene_loading.py --help` 给出
 Release 路径、可选 Debug 功能矩阵与输出目录参数；工具顺序运行两种模式，每配置三次，保存 JSON、呈现观测 CSV
 和 GPU 回读 PPM。输出目录必须不存在，资产缺失直接报错，不把缺少外部数据记为通过。
 性能门槛只检查 Release，两种执行模式均检查响应性。`--daily-assets`、`--full-assets`
 可指定现有 Cook 目录；默认资源数为 505，旧夹具需显式使用 `--expected-resources 458`。
-`--baseline docs/records/artifacts/0.49-baseline-release.json` 还会比较加载中位数、进程峰值与图像。
+`--baseline <自备基线报告路径>` 还会比较加载中位数、进程峰值与图像。
 结构早激活后，`load_ms` 仅记录激活时间；完整资源就绪使用 `load_and_drain_ms`，
 基线吞吐比较也使用后者。最终资源数量与回读图像在视觉队列排空后采样。
 普通加载只包含 I/O/CPU 阶段，取消用例不等待 GPU 上传；GPU 生命周期单独验收。
-资产身份和门槛见 [0.49 基线记录](../records/M-312-loading-stability-baseline.md)。
 
 当前基准直接加载场景资产并实例化，不再经过候选激活协议。`activation_ms` 测量组合、
 实例化、相机选择及旧场景卸载的同步耗时；不能与历史候选交换耗时直接比较。
@@ -411,7 +409,6 @@ Release 路径、可选 Debug 功能矩阵与输出目录参数；工具顺序�
 生命周期脚本不再提供 `cancel-gpu`。`failure` 使用损坏的场景 JSON；视觉依赖缺失不属于结构打开失败。
 旧候选内存、上传预算、异步回滚清理统计不再输出或校验；仍保留进程峰值、图像、资源数量、
 关闭后保留任务数及响应性检查。GPU 与内存预算验收须单独测量，不能从删除的指标推断通过。
-
 
 诊断后台加载的长间隔时，可单独运行测量程序并追加 `trace`：
 
@@ -502,7 +499,6 @@ CPU 值来自同线程内核态和用户态计数增量，`-1` 表示未采集�
 循环 CSV 的 `peak:<阶段>` 行保留各阶段最大耗时所在的完整循环，不受最长 128 轮筛选影响；
 同一轮可能被多个阶段保留，关联工具按 frame 去重，且检查重复上下文一致。
 
-
 Windows 下可使用下列工具顺序测量实际 Runtime 的进程/主线程 CPU 时间，并交替运行诊断开关：
 
 ```powershell
@@ -512,11 +508,11 @@ python -X utf8 -B scripts/performance/measure_runtime_loop.py `
   --output build/runtime-cpu-baseline --repeat 3
 ```
 
-0.50 候选采样完成后，用冻结基线检查 CPU、吞吐、工作集和循环最大间隔；输出文件须尚不存在：
+独立采集对照组和候选组后，用对照组的 `summary.json` 检查 CPU、吞吐、工作集和循环最大间隔；输出文件须尚不存在：
 
 ```powershell
 python -X utf8 -B scripts/performance/validate_runtime_loop.py `
-  docs/records/artifacts/0.50-runtime-cpu-baseline.json `
+  build/runtime-cpu-control/summary.json `
   build/runtime-cpu-baseline/summary.json --output build/runtime-cpu-gates.json
 ```
 
@@ -534,7 +530,6 @@ main_thread_core_equivalent 为主线程 CPU 时间 / 进程墙钟时间，1 表
 它不是 GPU 显存，也不是资产候选预算。Runtime smoke 没有测量交互输入延迟或捕获验收图像。
 
 普通 CI 使用原创小夹具进行 GPU 像素、候选原子性与 IPC 生命周期回归，不下载数 GiB 的 Sponza。
-大场景结果与测量边界见 [0.42 验收记录](../records/M-273-278-0.42.0-validation.md)。
 
 ## 常见问题
 
@@ -547,7 +542,6 @@ main_thread_core_equivalent 为主线程 CPU 时间 / 进程墙钟时间，1 表
 - 找不到 Granit：确认安装前缀包含 `lib/cmake/granit/granitConfig.cmake`，且安装时包含 Window
   组件；源码联调时由父工程先添加 Granit，再添加 Gneiss；无网络环境使用 `PACKAGE`，避免 AUTO
   在 package 缺失时尝试下载。
-
 
 手动 Windows/Linux Actions 的 `scope` 默认为 `all`，运行完整发布矩阵。只修改 Editor/Runtime
 或其测试后可选 `editor` 补验宿主矩阵；该范围不能代替首次完整验收，未执行的核心、Web 和安装
@@ -585,8 +579,6 @@ Runtime 集成回归可运行 `gneiss.runtime.async-input-startup`（启用 Runt
 libuv、ImGui、ImGuizmo、MikkTSpace、bc7enc_rdo、fastgltf、Granit（默认锁定版本）、
 simdjson 和 Tracy 使用仓库级
 `vendor/cache` 保存已校验归档与源码，构建产物仍在当前 preset 的 `build/<preset>/_deps`。
-实施范围与验收见
-[源码缓存实施计划](../plans/PLAN-051-dependency-source-cache.md)。
 
 - `GNEISS_DEPENDENCY_SOURCE_CACHE_DIR`：缓存根目录，默认仓库下 `vendor/cache`。
 - `GNEISS_DEPENDENCY_OFFLINE=ON`：缓存获取禁止下载；支持完整源码命中或从已有有效归档解压。
@@ -618,8 +610,7 @@ Shader 工具链仍使用 Granit 自身机制，不受 Gneiss 源码离线开关
 材质文档与 Mesh 使用标准库只读共享引用，不继承第三方资源基类。
 Mesh 先读取和解析，再移动数组到共享对象；材质保留来源身份和内容摘要索引。
 这些共享对象用于减少解析数据复制；运行时资源引用跟随最新成功内容，不提供固定版本采用。
-Asset Manager 不拥有 GPU、World 或编辑历史。剩余简化事项见
-[资产管理替换计划](../plans/PLAN-051-asset-manager-replacement.md)。
+Asset Manager 不拥有 GPU、World 或编辑历史。
 
 ## 测试源码目录
 
@@ -655,5 +646,4 @@ JSON、Resource、Logging、Tasks、IO、Files、Window 均提供完整实现和
 共享构建的身份表与默认服务仅由所属 DLL 持有，IO 消费者共享 libuv 动态库；静态构建复用
 同一依赖图和上游 uv_a，安装包保留链接闭包，不重复编译实现。
 安装包包含这些运行模块，不新增头文件 SDK。源码归属见
-[目录与模块所有权](../concepts/repository-layout.md)，验收见
-[PLAN-124](../plans/PLAN-124-foundation-modules.md)。
+[目录与模块所有权](../concepts/repository-layout.md)。

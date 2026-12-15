@@ -23,8 +23,6 @@ scene_session 负责场景域切换，application_scene_state 持有 World 和�
 不合并 session 和 instance；直接合并会把场景切换与节点管理重新混在一起。
 不删除文档 World 身份检查或被 UI 消费的镜像；需要进一步核对消费者才能减少这些状态。
 
-编译验收与延后行为验证按[实施计划](../plans/PLAN-051-scene-responsibilities.md)执行。
-
 ## 补充决策：同步实例化
 
 用户确认删除普通场景的跨帧结构构建。后台读取、解析与来源校验完成后，

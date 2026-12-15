@@ -5,7 +5,6 @@
 
 - 状态：已接受，尚未实施。
 - 日期：2026-11-11。
-- 实施计划：[PLAN-113](../plans/PLAN-113-application-scene-boundaries.md)。
 
 ## 背景
 
@@ -35,7 +34,7 @@
 保留 [ADR-115](ADR-115-world-scene-ownership.md) 的 World 所有权、对象句柄和场景归属规则。
 局部取代 [ADR-116](ADR-116-loading-request-api.md) 中候选 World、显式激活和退休 World
 作为共享场景请求协议的设计；其查询不推进、所属线程消费、取消不破坏共享加载等规则继续适用。
-上述是目标边界，现有 API 在 PLAN-113 完成前仍按当前 Reference 执行。
+上述是目标边界，现有 API 仍按当前 Reference 执行。
 
 ## 影响
 

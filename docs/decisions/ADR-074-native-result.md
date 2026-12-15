@@ -29,5 +29,3 @@ C ABI 保留 gneiss_result 与全部既有数值。engine/api/result_conversion.
 普通内部实现不依赖 engine/api 转换头。游戏模块回调和 IPC 编解码在各自边界显式构造
 内部结果或调用 code()；反射 C 回调在注册时适配，并保留原回调身份用于重复绑定判等。
 宿主与独立底层目标通过受限内部头清单共享结果值，不暴露整个 src 目录。
-
-实施顺序及验证状态见[迁移计划](../plans/PLAN-051-native-result.md)。

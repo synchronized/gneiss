@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2026 Gneiss contributors -->
 # ADR-097：Prefab 组件结构覆盖与冲突边界
 
-状态：已接受，2026-10-30。实施见 [PLAN-086](../plans/PLAN-086-prefab-component-overrides.md)。
+状态：已接受，2026-10-30。
 
 ## 决策
 
@@ -19,7 +19,7 @@ Prefab 引用持有组件新增/移除记录，与属性覆盖共用来源对象
 
 操作结果可预测，错误可定位，保留后续人工修复空间；代价是冲突需要用户修正来源或明确丢弃覆盖。
 同步 Scene 接口只消费已准备资源；编辑器网格恢复来源复用异步资产入口，历史保留实际资源引用。
-PLAN-087 扩展决定：Apply/Unpack 删除旧的 Transform JSON 专用算法，复用有效描述生成入口，
+扩展决定：Apply/Unpack 删除旧的 Transform JSON 专用算法，复用有效描述生成入口，
 避免实例化与作者操作出现两套覆盖规则。Apply 写入前检查当前场景全部同源实例，冲突拒绝整个操作；
 不扩大为项目全局扫描或多文件事务。Unpack 物化有效组件并移除来源关联，保留快照撤销；
-Apply 来源保存仍为历史边界。实施见 [PLAN-087](../plans/PLAN-087-prefab-apply-unpack.md)。
+Apply 来源保存仍为历史边界。

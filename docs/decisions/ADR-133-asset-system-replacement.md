@@ -3,7 +3,7 @@
 
 # ADR-133 新资产系统的所有权与替换策略
 
-2026-11-25，已接受。依据为[资产架构设计 v0.5](../design/asset-architecture-v0.5.md)。
+2026-11-25，已接受。
 
 ## 决策
 
@@ -21,7 +21,6 @@
 [ADR-107](ADR-107-resource-object-loading.md) 中的 URI 持久化和以薄资产基类约束加载的目标，由新链路逐步替换。
 [ADR-087](ADR-087-render-resource-model.md) 中的运行资源强引用仍解释既有消费者；迁入的持久字段改用弱身份。
 [ADR-112](ADR-112-asset-loading-protocol.md) 的固定快照、CPU/GPU 分离、失败保留已发布内容及集中依赖调度继续适用。
-各旧链路的实际退出以 [PLAN-132](../plans/PLAN-132-asset-architecture-rebuild.md) 的验收为准。
 
 ## 影响
 

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Gneiss contributors
 
-"""检查 DEV-050 已冻结的 Runtime CPU、吞吐、工作集与循环门槛。"""
+"""检查 Runtime CPU、吞吐、工作集与循环门槛。"""
 
 import argparse
 import json

@@ -3,7 +3,7 @@
 
 # ADR-095：场景当前状态以编辑 World 为准
 
-状态：已接受，实施见 [PLAN-082](../plans/PLAN-082-scene-data-authority.md)。
+状态：已接受。
 
 ## 背景
 
@@ -29,8 +29,6 @@ Prefab 的覆盖意图仍须单独保留，不能只根据运行值推断。
 
 ## 编辑资源准备的职责边界
 
-实施见 [PLAN-097](../plans/PLAN-097-editor-resource-preparation.md)。
-
 编辑命令通过 Application 借用既有 `scene_service`，由其检查宿主线程、关闭状态和场景加载互斥。
 `resource_load_group` 统一复用就绪引用、筛选缺失资源和汇总异步结果；不另建编辑器加载服务。
 Application 保留 I/O 推进和关闭职责，不提供编辑专用缓存查询、清理或资源准备方法。
@@ -45,4 +43,3 @@ Application 保留 I/O 推进和关闭职责，不提供编辑专用缓存查询
 依赖等待期间检查文档身份、生命周期及历史占用；资源就绪后、提交前比较当前内容与开始时的
 基线。当前不引入覆盖不全的修订号：ECS 可变指针及 Prefab 独立覆盖记录尚无统一修改通知。
 该选择减少等待期间重复编码，但内容冲突延迟到提交前报告，不检测已恢复原值的中间修改。
-审计及验收见 [PLAN-099](../plans/PLAN-099-document-conflict-validation.md)。

@@ -27,8 +27,7 @@ engine/asset 与 function/asset 分散资源能力，统一管理器仍混合缓
 - 不新增全局 locator，不并行实现第二套资源状态机，不改变公共 SDK 命名规则。
 - 复用已有对象；最终名称与文件以实际职责确定，不为布局图增加包装类。
 
-目标文件与对象布局、实施批次及验收统一见
-[模块布局计划](../plans/PLAN-051-module-layout.md)。本决策细化 ADR-068 的资源归属，
+本决策细化 ADR-068 的资源归属，
 替代其将资源管理长期放在 function/asset 的目录安排；保留其接入与平台契约。
 ADR-064 的共享资产和一 World 多 Scene 决策保持有效。
 
@@ -48,7 +47,6 @@ ADR-064 的共享资产和一 World 多 Scene 决策保持有效。
 用户确认命名空间与模块职责对应：Engine 使用 gneiss::engine 及领域子空间，Runtime
 使用 gneiss::runtime，Editor 使用 gneiss::editor。去除业务模块的 xxx_internal 命名，
 不保留别名；内部 C++ 接口不承诺二进制兼容，须一起重编译。命名空间不替代依赖检查。
-分批迁移与冲突处理以[模块布局计划](../plans/PLAN-051-module-layout.md)为准。
 
 ## 文档编辑生命周期收敛
 

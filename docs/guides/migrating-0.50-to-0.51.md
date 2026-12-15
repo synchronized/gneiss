@@ -25,8 +25,7 @@ World 管理对象和 ECS，Scene 管理场景成员与 Prefab 来源/覆盖，D
 普通资源逐项采用，不提供跨资源批次回滚；场景/Prefab 的具体操作边界见
 [场景实例参考](../reference/scene-instance.md)。
 
-反射使用 `meta` 原生类型视图、属性与容器接口；CPU 数据加载与渲染资源准备分工见
-[模块布局计划](../plans/PLAN-051-module-layout.md)。旧资产格式和私有结构不保证兼容，应重新导入资产。
+反射使用 `meta` 原生类型视图、属性与容器接口。旧资产格式和私有结构不保证兼容，应重新导入资产。
 
 架构决策见 [ADR-082](../decisions/ADR-082-remove-dynamic-game-module.md)，构建验证见
-[构建指南](building.md)，发布状态以[验收记录](../records/2026-11-01-0.51.0-release-validation.md)为准。
+[构建指南](building.md)，发布状态以[验收记录](../versions/0.51.0-acceptance.md)为准。

@@ -4,7 +4,7 @@
 
 ## 状态
 
-已接受，实现进度见 [PLAN-061](../plans/PLAN-061-guid-object-identity.md)。
+已接受。
 
 ## 背景与决策
 
