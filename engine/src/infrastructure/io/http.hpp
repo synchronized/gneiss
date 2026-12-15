@@ -2,15 +2,9 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #pragma once
-#include "function/io/vfs.hpp"
-
-namespace gneiss::vfs {
-// 已校验清单中的不可变远端对象。路径相对挂载根，版本是带双引号的强 ETag。
-struct http_entry {
-  std::string path;
-  std::uint64_t size;
-  std::string etag;
-};
+#include "infrastructure/io/file.hpp"
+#include <string>
+namespace gneiss::io {
 struct http_response {
   int status;
   std::string range;
@@ -27,6 +21,6 @@ struct http_transport {
 // 仅限浏览器主线程。由宿主持续让出事件循环，直到响应和撤销回调完成。
 std::shared_ptr<const http_transport> browser_fetch(io::runtime&);
 #endif
-result<mount_source> http(io::runtime&, std::string base, std::vector<http_entry> manifest,
-                          std::shared_ptr<const http_transport> transport);
-} // namespace gneiss::vfs
+file_handle remote_file(runtime& owner, std::string url, std::string etag, std::uint64_t size,
+                        std::shared_ptr<const http_transport> transport);
+}

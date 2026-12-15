@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "function/io/file.hpp"
+#include "infrastructure/io/file.hpp"
 #include <algorithm>
 #include <limits>
 #include <utility>
@@ -34,7 +34,10 @@ private:
 }
 file_handle::file_handle(std::shared_ptr<limits> state, std::shared_ptr<const source> input,
                          std::optional<std::uint64_t> size)
-    : state_(std::move(state)), input_(std::move(input)), size_(size) {}
+    : state_(std::move(state)), input_(std::move(input)), size_(size) {
+  if (valid())
+    caps_ = {size.has_value(), input_->random_access(), input_->read_all()};
+}
 file_handle file_handle::memory(std::shared_ptr<limits> state, bytes data) {
   auto size = data.view().size();
   return {std::move(state), std::make_shared<memory_source>(std::move(data)), size};
@@ -45,12 +48,15 @@ result<file_handle> file_handle::subrange(std::uint64_t offset, std::uint64_t co
     return caors::unexpected{error::invalid};
   if (state_->closed)
     return caors::unexpected{error::closed};
+  if (!caps_.random_access)
+    return caors::unexpected{error::unsupported};
   const auto bound = size_.value_or(UINT64_MAX - base_);
   if (offset > bound || count > bound - offset)
     return caors::unexpected{error::range};
   auto child = *this;
   child.base_ += offset;
   child.size_ = count;
+  child.caps_ = {true, true, true};
   return child;
 }
 
@@ -67,15 +73,21 @@ read_task file_handle::read(file_handle file, std::uint64_t offset, std::size_t 
     co_return caors::unexpected{error::invalid};
   if (file.state_->closed)
     co_return caors::unexpected{error::closed};
+  if (!(until_eof ? file.caps_.read_all : file.caps_.random_access))
+    co_return caors::unexpected{error::unsupported};
   if (until_eof && file.size_) {
     if (*file.size_ > count)
       co_return caors::unexpected{error::limit};
     count = static_cast<std::size_t>(*file.size_);
     until_eof = false;
   }
+  if (until_eof)
+    count = std::min(count, file.state_->max_read);
   const auto bound = file.size_.value_or(UINT64_MAX - file.base_);
   if (offset > bound || count > bound - offset)
     co_return caors::unexpected{error::range};
+  if (count > file.state_->max_read)
+    co_return caors::unexpected{error::limit};
   if (!until_eof && !count)
     co_return bytes{};
   caors::byte_buffer output(file.state_->budget);

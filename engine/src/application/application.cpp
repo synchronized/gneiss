@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "function/application/application.hpp"
+#include "application/application.hpp"
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -145,7 +145,7 @@ vfs::mount_source application::directory(std::filesystem::path root, std::size_t
     return {};
   if (!native_)
     native_.emplace(storage_);
-  return native_->directory(std::move(root), max_bytes);
+  return vfs::directory(*native_, std::move(root), max_bytes);
 }
 #endif
 

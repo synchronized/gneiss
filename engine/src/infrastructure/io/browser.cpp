@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "function/io/http.hpp"
+#include "infrastructure/io/http.hpp"
 #include <array>
 #include <caors/async/completion.h>
 #include <emscripten.h>
@@ -61,7 +61,7 @@ EM_JS(void, begin_read, (void* id, const char* address, const char* version,
 });
 // clang-format on
 
-namespace gneiss::vfs {
+namespace gneiss::io {
 namespace {
 using response = result<http_response>;
 struct transfer {
@@ -142,4 +142,4 @@ extern "C" EMSCRIPTEN_KEEPALIVE void gneiss_fetch_finish(void* id, int status) {
 std::shared_ptr<const http_transport> browser_fetch(io::runtime& runtime) {
   return std::make_shared<browser>(runtime.state());
 }
-} // namespace gneiss::vfs
+} // namespace gneiss::io

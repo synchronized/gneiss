@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "function/application/application.hpp"
+#include "application/application.hpp"
+#include <barrier>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
@@ -39,6 +40,32 @@ void check_directory(const std::filesystem::path& root) {
   check(open("res://too-large").error() == io::error::limit);
   auto f = open("res://exact");
   check(f && f->size() == 131072);
+  check(f->capabilities().random_access && f->capabilities().known_size);
+  check(app.storage().state()->budget.used() == 0);
+  {
+    auto start = world.spawn(f->read_at_async(0, 1));
+    auto across = world.spawn(f->read_at_async(65535, 65537));
+    check(start && across);
+    while (!start->ready() || !across->ready())
+      app.poll();
+    auto first = std::move(*start).get();
+    auto range = std::move(*across).get();
+    check(first && first->view()[0] == std::byte{'a'});
+    check(range && range->view().size() == 65537 && range->view()[0] == std::byte{'b'} &&
+          range->view()[65536] == std::byte{'z'});
+  }
+  {
+    std::vector<io::file_handle> held;
+    for (int i = 0; i < 63; ++i) {
+      auto another = open("res://exact");
+      check(bool(another));
+      held.push_back(std::move(*another));
+    }
+    check(open("res://exact").error() == io::error::busy);
+    held.back().reset();
+    auto replacement = open("res://input.json");
+    check(replacement && replacement->size() != 131072);
+  }
   auto scene = project.load_scene_file("res://input.json", 512);
   check(bool(scene));
   std::jthread remove([&] { check(bool(files.unmount("res://", 0))); });
@@ -60,6 +87,70 @@ void check_directory(const std::filesystem::path& root) {
     app.poll();
     std::this_thread::yield();
   }
+}
+template <class T> T run(caors::task<T> task) {
+  caors::manual_executor executor{8};
+  caors::async_runtime host;
+  auto job = host.root_scope().spawn(std::move(task), caors::executor_ref{executor});
+  check(bool(job));
+  while (!job->ready() || !host.drained()) {
+    executor.poll();
+    std::this_thread::yield();
+  }
+  executor.close();
+  return std::move(*job).get();
+}
+void concurrent_reads(const std::filesystem::path& root) {
+  io::file_handle file;
+  vfs::mount_source directory;
+  {
+    io::runtime rt;
+    io::native_loop loop(rt);
+    directory = vfs::directory(loop, root, 131072);
+    vfs::mounts mounts;
+    auto id = mounts.mount("res://", 0, directory);
+    check(bool(id));
+    auto opened = run(mounts.open("res://exact"));
+    check(bool(opened));
+    file = *opened;
+    auto index = run(mounts.open("res://index"));
+    check(bool(index));
+    auto package = run(vfs::package_async(file, *index));
+    check(package && mounts.mount("pack://", 1, *package));
+    auto item = run(mounts.open("pack://tail"));
+    check(item && run(item->read_all_async(1))->view()[0] == std::byte{'z'});
+    std::barrier gate(9);
+    std::vector<std::jthread> readers;
+    for (int i = 0; i < 8; ++i) {
+      readers.emplace_back([&, i] {
+        auto task = mounts.open("res://exact");
+        gate.arrive_and_wait();
+        auto another = run(std::move(task));
+        check(bool(another));
+        for (int j = 0; j < 8; ++j) {
+          auto offset = (i + j) % 2 ? 65535u : 0u;
+          auto read = run(file.read_at_async(offset, 1));
+          check(read && read->view()[0] == (offset ? std::byte{'b'} : std::byte{'a'}));
+        }
+      });
+    }
+    gate.arrive_and_wait();
+    check(bool(mounts.unmount(*id)));
+    readers.clear();
+    mounts.close();
+    check(run(file.read_at_async(0, 1))->view()[0] == std::byte{'a'});
+    // 截断已经打开的文件，确认严格读取不交付前半段。
+    auto short_file = run(directory->open("shrink"));
+    check(short_file && short_file->size() == 5);
+    std::filesystem::resize_file(root / "shrink", 2);
+    check(run(short_file->read_all_async(5)).error() == io::error::truncated);
+    loop.close();
+    while (!loop.stopped())
+      std::this_thread::yield();
+    check(run(file.read_at_async(0, 1)).error() == io::error::closed);
+  }
+  check(run(file.read_at_async(0, 1)).error() == io::error::closed);
+  check(run(directory->open("exact")).error() == io::error::closed);
 }
 void stop_pending(const std::filesystem::path& root) {
   application app;
@@ -88,8 +179,14 @@ int main() {
   auto root = std::filesystem::current_path() / "native-input";
   std::filesystem::create_directories(root);
   std::ofstream(root / "input.json") << R"({"revision":53})";
-  std::ofstream(root / "exact", std::ios::binary) << std::string(131072, 'z');
+  std::string content(131072, 'z');
+  content[0] = 'a';
+  content[65535] = 'b';
+  std::ofstream(root / "exact", std::ios::binary) << content;
   std::ofstream(root / "too-large", std::ios::binary) << std::string(131073, 'y');
+  std::ofstream(root / "index", std::ios::binary) << "GNEISS-VFS-1\n131071\t1\ttail\n";
+  std::ofstream(root / "shrink", std::ios::binary) << "abcde";
   check_directory(root);
+  concurrent_reads(root);
   stop_pending(root);
 }

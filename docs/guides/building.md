@@ -31,7 +31,7 @@ Set-Content -LiteralPath build/foundation/scene.json -Encoding utf8 -Value '{"re
 输入包含必填整数 `revision` 和可选网格引用 `geometry`，本轮运行时拒绝未知字段。
 无效记录或任务失败返回 1，参数错误或文件不可读返回 2。此入口验证最小记录，未承诺完整场景格式或作者文档回写。
 
-[Application](../../engine/src/function/application/application.hpp) 启动后才提供项目借用。两个 World 共享同一次解码。
+[Application](../../engine/src/application/application.hpp) 启动后才提供项目借用。两个 World 共享同一次解码。
 A 暂停并取消等待后，B 仍可读取结果。Game 和解码在同一宿主线程分轮执行。
 只有 `tick` 推进帧，`poll` 只处理任务。停止后重复调用 `poll` 直到 `stopped`，再销毁宿主。
 外部操作必须保活所属注册代。项目及 World 指针不可跨关闭完成点使用。
@@ -48,8 +48,21 @@ ctest --test-dir build/io-uv -C Release --output-on-failure --no-tests=error
 ```
 
 原生后端仅用于可信目录，允许操作系统解析符号链接。逻辑路径区分大小写，物理文件按宿主规则查找。
-独立循环一次处理一个文件，最多保留 32 个待处理请求。打开时读至 EOF，确认关闭文件后交付不可变内存快照。
-后续区间读取共享快照。关闭项目时停止接纳，应用继续推进回调，直至实际请求和循环都已排空。
+打开时保留只读文件描述符和当时的大小。读取按显式偏移提交，单块最多 64 KiB。文件被截短后，跨越新文件尾的读取返回 `truncated`。
+单个应用的循环有 4 个执行槽、32 个待处理位置和 64 个文件记录。队列或记录已满时返回 `busy`。
+单次逻辑读取上限和动态缓冲总预算默认各为 64 MiB。聚合短读会同时占用中间块和目标缓冲，实际可读大小还取决于预算余量。
+关闭项目时停止挂载接纳。应用停止时继续推进完成通知，直至请求、描述符关闭回调和循环排空。
+
+### 挂载未压缩文件包
+
+将包文件和索引分别打开为 `io::file_handle`。索引也可取自包文件的 `subrange`。
+在 Caors 任务中调用 `co_await vfs::package_async(parent, index)`，成功后将结果传给 `mounts.mount(prefix, priority, *provider)`。
+保存成功返回的 ID，用于同一张表的 `unmount(id)`。重新挂载相同前缀会产生新 ID。
+
+[内部索引](../../engine/src/infrastructure/vfs/package.cpp)使用 UTF-8 和 LF，首行为 `GNEISS-VFS-1`。
+后续每行依次为十进制字节偏移、长度和局部路径，以单个制表符分隔，末行也需换行。
+偏移相对父文件起点。索引上限 1 MiB、16384 项。规范化后重名、越界、整数溢出或截断会使整个索引失败。
+该格式仅用于仓内只读挂载，不承诺发布兼容性。检查步骤见 [IO 与 VFS 验收](../checklists/io-vfs.md)。
 
 ## 浏览器区间读取
 
@@ -63,7 +76,7 @@ python tests/integration/caors/check_browser.py build/io-web/app --chrome "$env:
 ```
 
 [测试服务](../../tests/integration/caors/check_browser.py)仅绑定本机回环地址。浏览器按轮推进 Caors 执行器，使用同源响应检查 URL 编码、区间、强 ETag、超限拒绝和取消。
-[浏览器传输](../../engine/src/function/io/browser.cpp)仅供单线程主循环使用。清单必须指定文件大小和强 ETag。
+[浏览器传输](../../engine/src/infrastructure/io/browser.cpp)仅供单线程主循环使用。清单必须指定文件大小和强 ETag。
 跨源 HTTPS 部署须允许 Range 和 If-Match 请求并暴露 Content-Range、ETag、Content-Encoding，禁止重定向和压缩变换。
 只接受与请求匹配的 206 响应。上限针对应用实际接收的正文，浏览器内部网络缓冲不在 Wasm 预算中。
 挂载与传输能力可独立验证，完整 Web 宿主调度和发布平台仍按 051 单独验收。

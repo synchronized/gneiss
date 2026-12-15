@@ -32,13 +32,15 @@ using read_task = caors::task<result<bytes>>;
 
 // 文件只保留轻量的接纳状态和预算，不持有宿主或执行器。
 struct limits {
-  explicit limits(std::size_t capacity) : budget(capacity) {}
+  limits(std::size_t capacity, std::size_t maximum) : budget(capacity), max_read(maximum) {}
   caors::memory_budget budget;
+  const std::size_t max_read;
   std::atomic_bool closed{};
 };
 class runtime {
 public:
-  explicit runtime(std::size_t capacity = 64u << 20) : state_(std::make_shared<limits>(capacity)) {}
+  explicit runtime(std::size_t capacity = 64u << 20, std::size_t max_read = 64u << 20)
+      : state_(std::make_shared<limits>(capacity, max_read)) {}
   runtime(const runtime&) = delete;
   runtime& operator=(const runtime&) = delete;
   ~runtime() { close(); }
@@ -49,8 +51,13 @@ private:
   std::shared_ptr<limits> state_;
 };
 
+struct file_capabilities {
+  bool known_size{}, random_access{}, read_all{};
+};
 // 返回至多 count 字节，空区间表示 EOF。后端必须自行保活在途写入。
 struct source {
+  virtual bool random_access() const noexcept { return true; }
+  virtual bool read_all() const noexcept { return true; }
   virtual ~source() = default;
   virtual read_task read_some(std::uint64_t offset, std::size_t count) const = 0;
 };
@@ -62,7 +69,11 @@ public:
               std::optional<std::uint64_t> size);
   static file_handle memory(std::shared_ptr<limits> state, bytes data);
   [[nodiscard]] bool valid() const { return state_ && input_; }
-  [[nodiscard]] auto size() const { return size_; }
+  void reset() noexcept { *this = {}; }
+  [[nodiscard]] file_capabilities capabilities() const noexcept {
+    return valid() ? caps_ : file_capabilities{};
+  }
+  [[nodiscard]] auto size() const { return valid() ? size_ : std::nullopt; }
   [[nodiscard]] result<file_handle> subrange(std::uint64_t offset, std::uint64_t count) const;
   [[nodiscard]] read_task read_at_async(std::uint64_t offset, std::size_t count) const;
   [[nodiscard]] read_task read_all_async(std::size_t limit) const;
@@ -73,5 +84,6 @@ private:
   std::shared_ptr<const source> input_;
   std::optional<std::uint64_t> size_;
   std::uint64_t base_{};
+  file_capabilities caps_;
 };
 } // namespace gneiss::io

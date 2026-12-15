@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "function/io/vfs.hpp"
+#include "infrastructure/vfs/vfs.hpp"
 #include <algorithm>
 namespace gneiss {
 namespace {
@@ -75,32 +75,32 @@ result<std::string> relative_path(std::string_view path) {
   return std::string(parsed->path());
 }
 result<mount_source> memory(io::runtime& runtime, std::vector<memory_entry> entries) {
-  auto out = std::make_shared<file_index>();
+  file_index::entries out;
   for (auto& e : entries) {
     auto path = relative_path(e.path);
     if (!path ||
-        !out->files.emplace(*path, file_handle::memory(runtime.state(), std::move(e.data))).second)
+        !out.emplace(*path, file_handle::memory(runtime.state(), std::move(e.data))).second)
       return caors::unexpected{error::invalid};
   }
-  return mount_source{out};
+  return mount_source{std::make_shared<file_index>(std::move(out))};
 }
 
 result<mount_source> package(const file_handle& parent, const std::vector<package_entry>& entries) {
   if (!parent.valid() || !parent.size())
     return caors::unexpected{error::invalid};
-  auto out = std::make_shared<file_index>();
+  file_index::entries out;
   for (auto& e : entries) {
     auto path = relative_path(e.path);
     auto child = parent.subrange(e.offset, e.length);
     if (!child)
       return caors::unexpected{child.error()};
-    if (!path || !out->files.emplace(*path, std::move(*child)).second)
+    if (!path || !out.emplace(*path, std::move(*child)).second)
       return caors::unexpected{error::invalid};
   }
-  return mount_source{out};
+  return mount_source{std::make_shared<file_index>(std::move(out))};
 }
 
-result<void> mounts::mount(std::string_view prefix, int priority, mount_source source) {
+result<mount_id> mounts::mount(std::string_view prefix, int priority, mount_source source) {
   auto path = vfs_path::parse(prefix);
   if (!path || !source)
     return caors::unexpected{error::invalid};
@@ -108,28 +108,47 @@ result<void> mounts::mount(std::string_view prefix, int priority, mount_source s
   if (*closed_)
     return caors::unexpected{error::closed};
   auto next = std::make_shared<table>(*current_);
-  for (auto& e : *next)
+  for (auto& e : next->entries)
     if (e.prefix == path->string() && e.priority == priority)
       return caors::unexpected{error::invalid};
-  next->push_back({std::string(path->string()), priority, std::move(source)});
-  std::sort(next->begin(), next->end(), [](auto& a, auto& b) {
+  if (next->revision == UINT64_MAX)
+    return caors::unexpected{error::limit};
+  mount_id id{++next->revision};
+  next->entries.push_back({std::string(path->string()), priority, std::move(source), id});
+  std::sort(next->entries.begin(), next->entries.end(), [](auto& a, auto& b) {
     return a.prefix.size() != b.prefix.size() ? a.prefix.size() > b.prefix.size()
                                               : a.priority > b.priority;
   });
   current_ = std::move(next);
-  return {};
+  return id;
 }
 result<void> mounts::unmount(std::string_view prefix, int priority) {
   auto path = vfs_path::parse(prefix);
   if (!path)
     return caors::unexpected{error::invalid};
+  return remove({}, path->string(), priority);
+}
+result<void> mounts::unmount(mount_id id) {
+  if (!id.value)
+    return caors::unexpected{error::invalid};
+  return remove(id, {}, 0);
+}
+std::uint64_t mounts::revision() const {
+  std::lock_guard lock(mutex_);
+  return current_ ? current_->revision : 0;
+}
+result<void> mounts::remove(mount_id id, std::string_view prefix, int priority) {
   std::unique_lock lock(mutex_);
   if (*closed_)
     return caors::unexpected{error::closed};
   auto next = std::make_shared<table>(*current_);
-  if (!std::erase_if(*next,
-                     [&](auto& e) { return e.prefix == path->string() && e.priority == priority; }))
+  if (!std::erase_if(next->entries, [&](auto& e) {
+        return id.value ? e.id == id : (e.prefix == prefix && e.priority == priority);
+      }))
     return caors::unexpected{error::not_found};
+  if (next->revision == UINT64_MAX)
+    return caors::unexpected{error::limit};
+  ++next->revision;
   auto old = std::exchange(current_, std::move(next));
   lock.unlock();
   return {};
@@ -145,7 +164,7 @@ open_task mounts::resolve(std::shared_ptr<const table> snapshot,
     co_return caors::unexpected{error::closed};
   if (!path || path->path().empty())
     co_return caors::unexpected{error::invalid};
-  for (auto& e : *snapshot) {
+  for (auto& e : snapshot->entries) {
     auto rest = path->string();
     if (!rest.starts_with(e.prefix))
       continue;

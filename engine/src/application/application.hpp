@@ -4,10 +4,10 @@
 #ifndef GNEISS_HEADLESS_APPLICATION_HPP_
 #define GNEISS_HEADLESS_APPLICATION_HPP_
 
-#include "function/io/vfs.hpp"
-#include "function/scene/scene_record.hpp"
+#include "infrastructure/vfs/vfs.hpp"
+#include "resource/scene/scene_record.hpp"
 #ifdef GNEISS_NATIVE_IO
-#include "function/io/native.hpp"
+#include "infrastructure/vfs/directory.hpp"
 #endif
 #include "function/world/world_runtime.hpp"
 #include <caors/execution/manual_executor.h>

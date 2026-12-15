@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "function/application/application.hpp"
+#include "application/application.hpp"
 #include <chrono>
 #include <cstdlib>
 #include <iostream>

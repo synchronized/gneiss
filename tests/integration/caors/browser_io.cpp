@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "function/io/http.hpp"
+#include "infrastructure/vfs/http.hpp"
 #include <caors/execution/manual_executor.h>
 #include <emscripten.h>
 #include <optional>
@@ -20,7 +20,7 @@ struct session {
   int waiting{};
 
   caors::task<int> verify() {
-    auto transport = vfs::browser_fetch(storage);
+    auto transport = io::browser_fetch(storage);
     std::vector<vfs::http_entry> entries;
     for (auto name : {"item %", "large", "ignored", "gone", "changed", "slow"})
       entries.push_back({name, 8, "\"v1\""});
