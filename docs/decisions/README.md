@@ -5,7 +5,7 @@
 
 按编号查阅决策当时的背景和取舍。已取代的决策保留原文及替代关系。
 文中的实施状态、目标和时间安排只反映记录时点，不能据此推断当前实现或后续开发范围。
-交付事实见[版本归档](../versions/README.md)，现行接口见[文档中心](../README.md#api-参考)。
+交付事实见[版本归档](../versions/README.md)，现行接口见[模块参考](../reference/README.md)。
 
 - [ADR-001：Granit 依赖接入边界](ADR-001-granit-dependency.md)
 - [ADR-002：ECS、反射与序列化边界](ADR-002-ecs-reflection-boundary.md)
