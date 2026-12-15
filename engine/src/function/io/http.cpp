@@ -47,8 +47,12 @@ struct remote final : io::source {
 }
 result<mount_source> http(io::runtime& runtime, std::string base, std::vector<http_entry> manifest,
                           std::shared_ptr<const http_transport> transport) {
-  if (!transport || !base.starts_with("https://") || base.size() <= 8 || base[8] == '/' ||
-      base.find_first_of("?#\\@ \r\n\t") != base.npos || base.find('\0') != base.npos)
+  bool allowed = base.starts_with("https://") && base.size() > 8 && base[8] != '/';
+#if defined(__EMSCRIPTEN__)
+  allowed = allowed || (base.starts_with('/') && !base.starts_with("//"));
+#endif
+  if (!transport || !allowed || base.find_first_of("?#\\@ \r\n\t") != base.npos ||
+      base.find('\0') != base.npos)
     return caors::unexpected{error::invalid};
   if (!base.ends_with('/'))
     base += '/';

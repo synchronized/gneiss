@@ -64,6 +64,17 @@ ctest --test-dir build/check-foundation -C Release --output-on-failure
 | 046 | [场景记录用例](../../cmake/testing/fixtures/caors_consumer/scene_record.cpp)核对候选失败、跨代拒绝和旧操作保活 | 组件和资产目录、可卸载模块代码寿命 |
 | 047、048 | [场景根](../../engine/src/function/scene/scene_record.cpp)的 JSON 和 MessagePack 往返、必填字段拒绝、缺失与空引用区分、未解析引用定位、扫描预算 | 真实作者文档、未知字段保留、容器失效和资产解析 |
 
+## 文件与读取的复核范围
+
+按[构建指南](../guides/building.md#文件读取与挂载)分别运行默认、原生和浏览器专项。原生扩展需要显式启用，浏览器检查不计入桌面 CTest。
+
+| 任务 | 入口与检查 | 限制 |
+| --- | --- | --- |
+| 070、071 | [读取测试](../../tests/integration/caors/io.cpp)覆盖切片、预算、越界、底层短读、提前 EOF、未知大小和关闭后启动 | 未提供内存映射、流式解压 |
+| 072、077、079 | [原生目录测试](../../tests/integration/caors/native_io.cpp)覆盖受限快照、卸载、在途停止和循环排空 | 单文件串行，可信目录，仍需验证其他平台及文件描述符复用故障注入 |
+| 073、074、078 | [浏览器测试](../../tests/integration/caors/browser_io.cpp)验证真实 Fetch 的接收上限、状态码、版本、取消及释放 | 仅区间清单和同源夹具，完整 Web 宿主依赖 051 |
+| 075、076、080 | [挂载实现](../../engine/src/function/io/vfs.cpp)按段匹配，打开时捕获快照。验证重复键、回退、旧句柄和子区间 | 文件包接收已解析的未压缩索引，未定义磁盘格式或异步索引解析器 |
+
 [World 运行时](../../engine/src/function/world/world_runtime.hpp)由宿主在 Game 域驱动。暂停只停止模拟时间。停止后禁止新工作，宿主继续推进执行器直到任务域排空。完成结果仍需在实际写回时校验所属 World、实体和请求版本。实际服务接入和版本交付按原任务复核。
 
 ## 怎样判断任务可以验收

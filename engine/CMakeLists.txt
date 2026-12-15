@@ -25,3 +25,7 @@ if(GNEISS_NATIVE_IO)
   include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/dependencies/libuv.cmake")
   gneiss_native_io()
 endif()
+
+if(EMSCRIPTEN)
+  target_sources(gneiss_io PRIVATE src/function/io/browser.cpp)
+endif()

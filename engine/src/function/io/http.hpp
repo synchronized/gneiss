@@ -23,6 +23,10 @@ struct http_transport {
   virtual caors::task<result<http_response>>
   fetch(std::string url, std::string etag, std::uint64_t offset, std::size_t count) const = 0;
 };
+#if defined(__EMSCRIPTEN__)
+// 仅限浏览器主线程。由宿主持续让出事件循环，直到响应和撤销回调完成。
+std::shared_ptr<const http_transport> browser_fetch(io::runtime&);
+#endif
 result<mount_source> http(io::runtime&, std::string base, std::vector<http_entry> manifest,
                           std::shared_ptr<const http_transport> transport);
 } // namespace gneiss::vfs

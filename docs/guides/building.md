@@ -51,6 +51,23 @@ ctest --test-dir build/io-uv -C Release --output-on-failure --no-tests=error
 独立循环一次处理一个文件，最多保留 32 个待处理请求。打开时读至 EOF，确认关闭文件后交付不可变内存快照。
 后续区间读取共享快照。关闭项目时停止接纳，应用继续推进回调，直至实际请求和循环都已排空。
 
+## 浏览器区间读取
+
+使用已激活的 Emscripten、Ninja、Python 3.10 以上和 Chrome。先为相同工具链构建并安装单线程静态 Caors。
+将 CAORS_WEB_PREFIX 设为该安装前缀，CHROME 设为浏览器可执行文件。此专项不需要窗口或 Granit。
+
+```powershell
+emcmake cmake -G Ninja -S . -B build/io-web/app "-Dcaors_DIR=$env:CAORS_WEB_PREFIX/lib/cmake/caors" -DCMAKE_BUILD_TYPE=Release
+cmake --build build/io-web/app --target gneiss_browser_io
+python tests/integration/caors/check_browser.py build/io-web/app --chrome "$env:CHROME"
+```
+
+[测试服务](../../tests/integration/caors/check_browser.py)仅绑定本机回环地址。浏览器按轮推进 Caors 执行器，使用同源响应检查 URL 编码、区间、强 ETag、超限拒绝和取消。
+[浏览器传输](../../engine/src/function/io/browser.cpp)仅供单线程主循环使用。清单必须指定文件大小和强 ETag。
+跨源 HTTPS 部署须允许 Range 和 If-Match 请求并暴露 Content-Range、ETag、Content-Encoding，禁止重定向和压缩变换。
+只接受与请求匹配的 206 响应。上限针对应用实际接收的正文，浏览器内部网络缓冲不在 Wasm 预算中。
+挂载与传输能力可独立验证，完整 Web 宿主调度和发布平台仍按 051 单独验收。
+
 ## 旧版复现
 
 [旧构建说明](legacy-building.md)适用于隔离前的基线。需要重现完整工程时执行以下命令，目标路径应为空。

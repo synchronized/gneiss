@@ -228,8 +228,10 @@ struct native_loop::directory_source final : vfs::provider {
         loop->submit({std::string(full.begin(), full.end()), limit, std::move(pair->first), token});
     if (!accepted)
       co_return caors::unexpected{accepted.error()};
-    auto result = co_await pair->second;
-    co_return *result;
+    auto result = co_await pair->second.observe();
+    if (!result)
+      co_return caors::unexpected{token.stop_requested() ? error::cancelled : error::failed};
+    co_return **result;
   }
 };
 native_loop::native_loop(runtime& owner) : loop_(std::make_shared<worker>(owner.state())) {}

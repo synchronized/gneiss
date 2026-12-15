@@ -81,7 +81,9 @@ read_task file_handle::read(file_handle file, std::uint64_t offset, std::size_t 
   caors::byte_buffer output(file.state_->budget);
   auto token = co_await caors::this_coro::cancellation_token{};
   for (;;) {
-    if (token.stop_requested() || file.state_->closed)
+    if (token.stop_requested())
+      co_return caors::unexpected{error::cancelled};
+    if (file.state_->closed)
       co_return caors::unexpected{error::closed};
     auto left = count - output.size();
     // 达到上限后只探测一个字节，区分刚好 EOF 与超限。
@@ -89,7 +91,9 @@ read_task file_handle::read(file_handle file, std::uint64_t offset, std::size_t 
     auto part = co_await file.input_->read_some(file.base_ + offset + output.size(), request);
     if (!part)
       co_return caors::unexpected{part.error()};
-    if (token.stop_requested() || file.state_->closed)
+    if (token.stop_requested())
+      co_return caors::unexpected{error::cancelled};
+    if (file.state_->closed)
       co_return caors::unexpected{error::closed};
     auto data = part->view();
     if (data.size() > request)

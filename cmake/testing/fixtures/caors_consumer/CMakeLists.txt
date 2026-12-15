@@ -19,7 +19,7 @@ if(CaorsBuild_DIR)
   endif()
 endif()
 find_package(CaorsBuild ${gneiss_caors_version} EXACT CONFIG REQUIRED
-             PATHS "${build_package}" NO_DEFAULT_PATH)
+             PATHS "${build_package}" NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
 file(REAL_PATH "${CaorsBuild_DIR}" resolved_build_package)
 if(NOT resolved_build_package STREQUAL build_package)
   message(FATAL_ERROR "CaorsBuild 与 caors 安装来源不一致")

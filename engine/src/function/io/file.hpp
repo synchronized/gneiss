@@ -13,6 +13,7 @@ enum class error {
   invalid,
   not_found,
   closed,
+  cancelled,
   range,
   truncated,
   limit,
