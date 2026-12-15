@@ -12,13 +12,19 @@ using detail::pinned;
 // 数据域只构造候选，完成交付时返回发起任务所在的 Game 域。
 caors::task<result<pinned>> decode(std::shared_ptr<const reflection_generation> generation,
                                    caors::memory_budget::reservation charge, loader_ops ops,
-                                   io::bytes bytes, encoding format, caors::guid id,
-                                   std::uint64_t revision) {
-  auto value = ops.build()(*generation, bytes.view(), format);
+                                   io::bytes bytes, source target, caors::guid id) {
+  if (target.expected) {
+    auto content = read_loose(bytes, id, target);
+    if (!content)
+      co_return caors::unexpected{content.error()};
+    bytes = std::move(content->payload);
+  }
+  auto value = ops.build()(*generation, bytes.view(), target.format);
   if (!value)
     co_return caors::unexpected{error::decode};
   co_return std::make_shared<const detail::version>(std::move(generation), std::move(charge), id,
-                                                    revision, std::move(value));
+                                                    target.revision, target.profile,
+                                                    std::move(value));
 }
 
 // 移出旧版本后在锁外销毁。失去发布资格的结果仍可交给原目标的等待者。
@@ -63,18 +69,76 @@ result<void> manager::set_source(caors::guid id, source location) {
       !generation_->loaders.find(location.type))
     return caors::unexpected{error::unsupported};
   location.path = path->string();
-  auto found = records_.find(id);
+  const key k{id, location.profile};
+  if (location.expected)
+    return caors::unexpected{error::invalid};
+  auto found = records_.find(k);
   if (found == records_.end()) {
-    records_.emplace(id, record{std::move(location), false, {}});
+    records_.emplace(k, record{std::move(location), false, {}});
     return {};
   }
   auto& row = found->second;
+  if (row.location.expected)
+    return caors::unexpected{error::invalid};
   if (row.location.type != location.type)
     return caors::unexpected{error::type_mismatch};
   if (location.revision <= row.location.revision)
     return caors::unexpected{error::stale};
   row.location = std::move(location);
   row.removed = false;
+  refresh(id, row);
+  return {};
+}
+
+// 每次安装完整替换索引管理的键，保留独立登记的工具输入。预检期间不触碰共享条目。
+result<void> manager::install_index(const io::bytes& data, const caors::sha256_digest& trusted) {
+  if (closed_)
+    return caors::unexpected{error::closed};
+  auto parsed = read_index(data, trusted);
+  if (!parsed)
+    return caors::unexpected{parsed.error()};
+  if (parsed->generation <= index_generation_)
+    return caors::unexpected{error::stale};
+  auto next = records_;
+  for (auto& [k, location] : parsed->rows) {
+    if (!generation_->loaders.find(location.type))
+      return caors::unexpected{error::unsupported};
+    auto old = next.find(k);
+    if (old == next.end()) {
+      next.emplace(k, record{std::move(location), false, {}});
+      continue;
+    }
+    auto& row = old->second;
+    if (!row.location.expected)
+      return caors::unexpected{error::invalid};
+    if (row.location.type != location.type)
+      return caors::unexpected{error::type_mismatch};
+    if (!row.removed && row.location == location)
+      continue;
+    if (location.revision <= row.location.revision)
+      return caors::unexpected{error::stale};
+    row.location = std::move(location);
+    row.removed = false;
+  }
+  for (auto& [k, row] : next)
+    if (row.location.expected && !parsed->rows.contains(k)) {
+      row.removed = true;
+      row.item.reset();
+    }
+  records_.swap(next);
+  index_generation_ = parsed->generation;
+  for (auto& [k, old] : next) {
+    if (!old.item)
+      continue;
+    auto& row = records_.at(k);
+    if (row.removed)
+      old.item->retire(phase::removed);
+    else if (row.location.revision != old.location.revision)
+      refresh(k.first, row);
+  }
+  return {};
+}
+void manager::refresh(caors::guid id, record& row) {
   if (row.item) {
     // 每次新的定位使旧操作失去发布权。无驻留需求时延迟到下次显式请求。
     auto& item = *row.item;
@@ -88,12 +152,11 @@ result<void> manager::set_source(caors::guid id, source location) {
     if (item.demand.load())
       (void)ensure(id, row);
   }
-  return {};
 }
-result<const manager::record*> manager::lookup(caors::guid id, caors::type_id type) const {
+result<const manager::record*> manager::lookup(key id, caors::type_id type) const {
   if (closed_)
     return caors::unexpected{error::closed};
-  if (!id)
+  if (!id.first)
     return caors::unexpected{error::invalid};
   auto it = records_.find(id);
   if (it == records_.end())
@@ -105,16 +168,16 @@ result<const manager::record*> manager::lookup(caors::guid id, caors::type_id ty
     return caors::unexpected{error::type_mismatch};
   return &it->second;
 }
-result<manager::record*> manager::lookup(caors::guid id, caors::type_id type) {
+result<manager::record*> manager::lookup(key id, caors::type_id type) {
   auto found = std::as_const(*this).lookup(id, type);
   if (!found)
     return caors::unexpected{found.error()};
   return &records_.find(id)->second;
 }
-result<void> manager::remove(caors::guid id) {
+result<void> manager::remove(caors::guid id, variant profile) {
   if (closed_)
     return caors::unexpected{error::closed};
-  auto it = records_.find(id);
+  auto it = records_.find({id, profile});
   if (it == records_.end())
     return caors::unexpected{error::missing};
   auto& row = it->second;
@@ -125,8 +188,8 @@ result<void> manager::remove(caors::guid id) {
     item->retire(phase::removed);
   return {};
 }
-bool manager::evict(caors::guid id) {
-  auto it = records_.find(id);
+bool manager::evict(caors::guid id, variant profile) {
+  auto it = records_.find({id, profile});
   if (it == records_.end() || !it->second.item)
     return false;
   auto& item = it->second.item;
@@ -187,6 +250,8 @@ caors::task<void> manager::produce(entry_ptr item, std::uint64_t attempt, caors:
     auto file = co_await std::move(opening);
     if (!file)
       co_return finish(caors::unexpected{error::read}, file.error());
+    if (target.expected && file->size() && *file->size() != target.limit)
+      co_return finish(caors::unexpected{error::bounds});
     auto bytes = co_await file->read_all_async(target.limit);
     if (!bytes)
       co_return finish(caors::unexpected{error::read}, bytes.error());
@@ -194,9 +259,8 @@ caors::task<void> manager::produce(entry_ptr item, std::uint64_t attempt, caors:
     auto charge = budget_.try_reserve(ops.size());
     if (!charge)
       co_return finish(caors::unexpected{error::budget});
-    auto build = tasks_.spawn(decode(generation_, std::move(charge), ops, std::move(*bytes),
-                                     target.format, id, target.revision),
-                              data_);
+    auto build = tasks_.spawn(
+        decode(generation_, std::move(charge), ops, std::move(*bytes), target, id), data_);
     if (!build)
       co_return finish(caors::unexpected{error::busy});
     auto candidate = co_await std::move(*build).observe();

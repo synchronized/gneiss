@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #pragma once
-#include "infrastructure/vfs/vfs.hpp"
+#include "resource/asset/artifact.hpp"
 #include "resource/asset/catalog.hpp"
 #include "resource/asset/ref.hpp"
 #include <atomic>
@@ -12,21 +12,6 @@
 #include <mutex>
 
 namespace gneiss::asset {
-enum class error {
-  invalid,
-  missing,
-  removed,
-  closed,
-  type_mismatch,
-  unsupported,
-  stale,
-  busy,
-  read,
-  decode,
-  budget,
-  cancelled
-};
-template <class T> using result = caors::result<T, error>;
 struct failure {
   error reason;
   std::uint64_t revision;
@@ -39,14 +24,6 @@ struct status {
   std::size_t demand{};
   std::optional<failure> last_error;
 };
-// 单一 CPU 变体。调用者为不可变输入指定递增版本，路径只用于定位。
-struct source {
-  caors::stable_type_id type;
-  std::uint64_t revision;
-  std::string path;
-  std::size_t limit;
-  encoding format{encoding::json};
-};
 namespace detail {
 // 逆序析构，先释放数据，再归还预算和注册代。
 struct version {
@@ -54,6 +31,7 @@ struct version {
   caors::memory_budget::reservation charge;
   caors::guid id;
   std::uint64_t revision;
+  variant profile;
   loader_ops::payload value;
 };
 using pinned = std::shared_ptr<const version>;
@@ -95,6 +73,7 @@ public:
   [[nodiscard]] ref<T> reference() const noexcept {
     return version_ ? ref<T>{version_->id} : ref<T>{};
   }
+  [[nodiscard]] variant profile() const noexcept { return version_ ? version_->profile : 0; }
   [[nodiscard]] std::uint64_t revision() const noexcept {
     return version_ ? version_->revision : 0;
   }
@@ -157,12 +136,14 @@ public:
   manager& operator=(const manager&) = delete;
   ~manager() { close(); }
   [[nodiscard]] result<void> set_source(caors::guid id, source location);
-  [[nodiscard]] result<void> remove(caors::guid id);
-  [[nodiscard]] bool evict(caors::guid id);
+  [[nodiscard]] result<void> install_index(const io::bytes& data,
+                                           const caors::sha256_digest& trusted);
+  [[nodiscard]] result<void> remove(caors::guid id, variant profile = 0);
+  [[nodiscard]] bool evict(caors::guid id, variant profile = 0);
   [[nodiscard]] std::size_t resident_bytes() const noexcept { return budget_.used(); }
   void close();
-  template <class T> [[nodiscard]] result<handle<T>> acquire(ref<T> id) {
-    auto r = lookup(id.id(), caors::type_id_of<T>());
+  template <class T> [[nodiscard]] result<handle<T>> acquire(ref<T> id, variant profile = 0) {
+    auto r = lookup({id.id(), profile}, caors::type_id_of<T>());
     if (!r)
       return caors::unexpected{r.error()};
     auto& row = **r;
@@ -170,8 +151,9 @@ public:
     (void)ensure(id.id(), row);
     return handle<T>{id, row.item};
   }
-  template <class T> [[nodiscard]] std::optional<snapshot<T>> find_resident(ref<T> id) const {
-    auto r = lookup(id.id(), caors::type_id_of<T>());
+  template <class T>
+  [[nodiscard]] std::optional<snapshot<T>> find_resident(ref<T> id, variant profile = 0) const {
+    auto r = lookup({id.id(), profile}, caors::type_id_of<T>());
     if (!r || !(*r)->item)
       return {};
     auto& item = *(*r)->item;
@@ -181,8 +163,9 @@ public:
     return snapshot<T>{item.current};
   }
   // 调用时固定目标，等待协程不借用 Manager 或 World。
-  template <class T> [[nodiscard]] caors::task<result<snapshot<T>>> load_async(ref<T> id) {
-    auto r = lookup(id.id(), caors::type_id_of<T>());
+  template <class T>
+  [[nodiscard]] caors::task<result<snapshot<T>>> load_async(ref<T> id, variant profile = 0) {
+    auto r = lookup({id.id(), profile}, caors::type_id_of<T>());
     if (!r)
       return observe<T>(caors::unexpected{r.error()});
     return observe<T>(ensure(id.id(), **r));
@@ -202,8 +185,8 @@ private:
       co_return caors::unexpected{outcome.error()};
     co_return snapshot<T>{*outcome};
   }
-  result<record*> lookup(caors::guid id, caors::type_id type);
-  result<const record*> lookup(caors::guid id, caors::type_id type) const;
+  result<record*> lookup(key id, caors::type_id type);
+  result<const record*> lookup(key id, caors::type_id type) const;
   result<ticket> ensure(caors::guid id, record& row);
   caors::task<void> produce(entry_ptr item, std::uint64_t attempt, caors::guid id, source target,
                             vfs::open_task opening,
@@ -214,6 +197,8 @@ private:
   caors::executor_ref game_, data_;
   caors::memory_budget budget_;
   bool closed_{};
-  std::map<caors::guid, record> records_;
+  void refresh(caors::guid id, record& row);
+  std::uint64_t index_generation_{};
+  std::map<key, record> records_;
 };
 } // namespace gneiss::asset

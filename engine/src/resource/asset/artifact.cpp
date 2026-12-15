@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Gneiss contributors
+
+#include "resource/asset/artifact.hpp"
+#include <cstring>
+
+namespace gneiss::asset {
+namespace {
+// 仅在已验证长度的固定区间内读取。字段按小端编码，GUID 与摘要保持标准字节顺序。
+using view = std::span<const std::byte>;
+std::uint32_t u32(view v, std::size_t pos) {
+  std::uint32_t value{};
+  for (unsigned i = 0; i < 4; ++i)
+    value |= std::to_integer<std::uint32_t>(v[pos + i]) << (8 * i);
+  return value;
+}
+std::uint64_t u64(view v, std::size_t pos) {
+  return u32(v, pos) | (std::uint64_t{u32(v, pos + 4)} << 32);
+}
+caors::guid guid(view v, std::size_t pos) {
+  caors::guid::byte_array b;
+  std::memcpy(b.data(), v.data() + pos, b.size());
+  return caors::guid::from_bytes(b);
+}
+caors::sha256_digest digest(view v, std::size_t pos) {
+  caors::sha256_digest b;
+  std::memcpy(b.data(), v.data() + pos, b.size());
+  return b;
+}
+constexpr std::size_t min_file = 112 + 72 + 1;
+constexpr std::size_t max_file = 64u << 20;
+}
+result<artifact> read_loose(const io::bytes& file, caors::guid id, const source& target) {
+  const auto v = file.view();
+  if (!target.expected || !id || !target.type.value())
+    return caors::unexpected{error::invalid};
+  if (v.size() < min_file || v.size() > max_file || v.size() != target.limit ||
+      u64(v, 72) != v.size())
+    return caors::unexpected{error::bounds};
+  if (std::memcmp(v.data(), "GNLA", 4) != 0)
+    return caors::unexpected{error::corrupt};
+  if (u32(v, 4) != 1 || u32(v, 8) != 112 || u32(v, 12) || u32(v, 16) || u32(v, 20) != 1 ||
+      u32(v, 28) != 1 || u32(v, 36) || u32(v, 104) != 1 || u32(v, 108))
+    return caors::unexpected{error::unsupported};
+  if ((u32(v, 24) != 1 && u32(v, 24) != 2) ||
+      (target.format != encoding::json && target.format != encoding::messagepack))
+    return caors::unexpected{error::unsupported};
+  if (guid(v, 40) != id || guid(v, 56) != target.type.value() || u32(v, 32) != target.profile ||
+      u32(v, 24) != (target.format == encoding::json ? 1u : 2u))
+    return caors::unexpected{error::wrong_target};
+  const auto metadata = u64(v, 88), table = u64(v, 96);
+  if (u64(v, 80) != 112 || metadata > v.size() - 112 || table != 112 + metadata ||
+      v.size() - table < 72)
+    return caors::unexpected{error::bounds};
+  const auto block = v.subspan(static_cast<std::size_t>(table), 72);
+  if (u32(block, 0) != 1 || u32(block, 4) != 1 || u32(block, 8) || u32(block, 12))
+    return caors::unexpected{error::unsupported};
+  const auto offset = u64(block, 16), length = u64(block, 24);
+  if (offset < table + 72 || offset > v.size() || !length || length != v.size() - offset ||
+      length != u64(block, 32))
+    return caors::unexpected{error::bounds};
+  const auto data = v.subspan(static_cast<std::size_t>(offset));
+  if (*caors::sha256(v) != target.expected->physical || *caors::sha256(data) != digest(block, 40))
+    return caors::unexpected{error::corrupt};
+  // 固定逻辑版本、类型、Schema 与编码、元数据长度与内容、块身份、逻辑长度与摘要。
+  caors::sha256_hasher logical;
+  constexpr std::string_view domain = "GNL1";
+  for (auto part :
+       {std::as_bytes(std::span{domain}), v.subspan(56, 16), v.subspan(20, 12), v.subspan(88, 8),
+        v.subspan(112, static_cast<std::size_t>(metadata)), block.first(8), block.subspan(32)})
+    if (logical.update(part).failed())
+      return caors::unexpected{error::bounds};
+  if (logical.digest() != target.expected->logical)
+    return caors::unexpected{error::corrupt};
+  return artifact{*file.slice(112, static_cast<std::size_t>(metadata)),
+                  *file.slice(static_cast<std::size_t>(offset), data.size())};
+}
+
+result<index> read_index(const io::bytes& bytes, const caors::sha256_digest& trusted) {
+  auto v = bytes.view();
+  if (v.size() < 24 || v.size() > (4u << 20))
+    return caors::unexpected{error::bounds};
+  if (*caors::sha256(v) != trusted || std::memcmp(v.data(), "GNIX", 4) != 0)
+    return caors::unexpected{error::corrupt};
+  if (u32(v, 4) != 1 || u32(v, 20))
+    return caors::unexpected{error::unsupported};
+  index candidate{u64(v, 8), {}};
+  const auto count = u32(v, 16);
+  if (!candidate.generation || count > 16384)
+    return caors::unexpected{error::invalid};
+  v = v.subspan(24);
+  for (std::uint32_t i = 0; i < count; ++i) {
+    if (v.size() < 128)
+      return caors::unexpected{error::bounds};
+    const auto size = u64(v, 48);
+    const auto n = u32(v, 120);
+    if (size < min_file || size > max_file || !n || n > 4096 || n > v.size() - 128)
+      return caors::unexpected{error::bounds};
+    if (u32(v, 124) || (u32(v, 44) != 1 && u32(v, 44) != 2))
+      return caors::unexpected{error::unsupported};
+    const auto id = guid(v, 0);
+    const auto profile = u32(v, 40);
+    const std::string path(reinterpret_cast<const char*>(v.data() + 128), n);
+    auto parsed = vfs_path::parse(path);
+    if (!id || !guid(v, 16) || !u64(v, 32) || !parsed || parsed->path().empty() ||
+        parsed->string() != path)
+      return caors::unexpected{error::invalid};
+    source row{caors::stable_type_id{guid(v, 16)},
+               u64(v, 32),
+               path,
+               static_cast<std::size_t>(size),
+               u32(v, 44) == 1 ? encoding::json : encoding::messagepack,
+               profile,
+               hashes{digest(v, 56), digest(v, 88)}};
+    if (!candidate.rows.emplace(key{id, profile}, std::move(row)).second)
+      return caors::unexpected{error::invalid};
+    v = v.subspan(128 + n);
+  }
+  if (!v.empty())
+    return caors::unexpected{error::bounds};
+  return candidate;
+}
+}

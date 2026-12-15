@@ -5,8 +5,10 @@
 #include <caors/platform/detection.h>
 #include <caors/serialization/messagepack.h>
 #include <cstdlib>
+#include <cstring>
 #include <iostream>
 #include <source_location>
+#include <vector>
 #if !CAORS_PLATFORM_WEB
 #include <thread>
 #endif
@@ -24,6 +26,7 @@ void check(bool ok, std::source_location at = std::source_location::current()) {
 }
 struct files final : vfs::provider {
   std::shared_ptr<io::limits> storage;
+  io::bytes loose, other;
   mutable int opened{};
   io::bytes binary;
   std::optional<caors::shared_operation<void>> gate;
@@ -40,6 +43,8 @@ struct files final : vfs::provider {
       if (!wait)
         co_return caors::unexpected{io::error::cancelled};
     }
+    if (path == "loose" || path == "other")
+      co_return io::file_handle::memory(storage, path == "loose" ? loose : other);
     if (path == "binary")
       co_return io::file_handle::memory(storage, binary);
     std::string_view json = path == "bad"      ? "{}"
@@ -73,6 +78,141 @@ struct fixture {
       app.poll();
   }
 };
+
+// 由 Python struct.pack 与 hashlib 独立编码的固定样本，含两字节元数据与六字节填充。
+using buffer = std::vector<std::byte>;
+buffer unhex(std::string_view s) {
+  buffer out;
+  auto nibble = [](char c) { return c >= 'a' ? c - 'a' + 10 : c - '0'; };
+  for (std::size_t j = 0; j < s.size(); j += 2)
+    out.push_back(std::byte((nibble(s[j]) << 4) | nibble(s[j + 1])));
+  return out;
+}
+void loose_assets() {
+  auto blob = unhex("474e4c4101000000700000000000000000000000010000000100000001000000"
+                    "000000000000000028c9b77fd4f14a07a84e1c8ac51d74aab46a50dafbd746a2"
+                    "8f3c3a327e0f1705ce0000000000000070000000000000000200000000000000"
+                    "720000000000000001000000000000007b7d0100000001000000000000000000"
+                    "0000c0000000000000000e000000000000000e00000000000000d8560b7658c7"
+                    "92bdded69837b055e2ed54708be6123b7bb4cc9fadf261ea091f000000000000"
+                    "7b227265766973696f6e223a317d");
+  auto manifest = unhex("474e4958010000000100000000000000010000000000000028c9b77fd4f14a07"
+                        "a84e1c8ac51d74aab46a50dafbd746a28f3c3a327e0f17050100000000000000"
+                        "0000000001000000ce00000000000000c91dcdb527c60ab5292f6172669e8f5c"
+                        "1bd07fa924df7c4b660bcaffc26287883d472656b3f9201c8f3baa77ebfda8d9"
+                        "1fd349c57907330e61fd7943b74091e80b000000000000007265733a2f2f6c6f"
+                        "6f7365");
+  auto index = asset::read_index(io::bytes::copy(manifest), *caors::sha256(manifest));
+  check(index && index->rows.size() == 1);
+  auto target = index->rows.begin()->second;
+  auto open = [&](const buffer& b) {
+    return asset::read_loose(io::bytes::copy(b), scene_id, target);
+  };
+  auto content = open(blob);
+  check(content && content->metadata.view().size() == 2 && content->payload.view().size() == 14);
+  for (auto pos : {4, 12, 20, 24, 28, 36, 104, 122}) {
+    auto bad = blob;
+    bad[pos] = std::byte{9};
+    check(open(bad).error() == error::unsupported);
+  }
+  for (auto pos : {32, 40, 56}) {
+    auto bad = blob;
+    bad[pos] ^= std::byte{1};
+    check(open(bad).error() == error::wrong_target);
+  }
+  for (auto pos : {79, 95, 103, 130, 137, 145, 153}) {
+    auto bad = blob;
+    bad[pos] = std::byte{255};
+    check(open(bad).error() == error::bounds);
+  }
+  auto mismatch = blob;
+  mismatch[24] = std::byte{2};
+  check(open(mismatch).error() == error::wrong_target);
+  auto truncated = blob;
+  truncated.pop_back();
+  check(open(truncated).error() == error::bounds);
+  auto overlap = blob;
+  overlap[130] = std::byte{185};
+  check(open(overlap).error() == error::bounds);
+  auto padded = blob;
+  padded[191] = std::byte{1};
+  check(open(padded).error() == error::corrupt);
+  target.expected->physical = *caors::sha256(padded);
+  check(bool(open(padded)));
+  padded.back() ^= std::byte{1};
+  target.expected->physical = *caors::sha256(padded);
+  check(open(padded).error() == error::corrupt);
+  target.expected->physical = *caors::sha256(blob);
+  target.expected->logical = {};
+  check(open(blob).error() == error::corrupt);
+
+  fixture f;
+  auto& m = f.manager();
+  auto install = [&](const buffer& b) {
+    return m.install_index(io::bytes::copy(b), *caors::sha256(b));
+  };
+  auto other = blob;
+  other[32] = std::byte{1};
+  f.input->loose = io::bytes::copy(blob);
+  f.input->other = io::bytes::copy(other);
+  buffer second(manifest.begin() + 24, manifest.end());
+  second[40] = std::byte{1};
+  auto hash = *caors::sha256(other);
+  std::copy(hash.begin(), hash.end(), second.begin() + 56);
+  constexpr std::string_view path = "other";
+  std::memcpy(second.data() + second.size() - path.size(), path.data(), path.size());
+  manifest[16] = std::byte{2};
+  manifest.insert(manifest.end(), second.begin(), second.end());
+  check(bool(install(manifest)));
+  auto& w = *f.app.project()->create_world();
+  auto a = w.spawn(m.load_async(scene));
+  auto b = w.spawn(m.load_async(scene));
+  auto c = w.spawn(m.load_async(scene));
+  auto d = w.spawn(m.load_async(scene, 1));
+  f.drain();
+  check(a->ready() && b->ready() && c->ready() && d->ready() && f.input->opened == 2);
+  auto first = std::move(*a).get();
+  auto alt = std::move(*d).get();
+  check(first && alt && first->profile() == 0 && alt->profile() == 1 && first->get() != alt->get());
+  check(first->get() == std::move(*b).get()->get() && first->get() == std::move(*c).get()->get());
+  auto active = *m.acquire(scene);
+  auto removed = *m.acquire(scene, 1);
+  check(install(manifest).error() == error::stale);
+  manifest[8] = std::byte{2};
+  check(m.install_index(io::bytes::copy(manifest), {}).error() == error::corrupt);
+  auto cut = manifest;
+  cut.pop_back();
+  check(install(cut).error() == error::bounds);
+  auto bad = manifest;
+  bad[56] = std::byte{2};
+  bad[manifest.size() - second.size() + 40] = std::byte{};
+  check(install(bad).error() == error::invalid);
+  bad = manifest;
+  bad[56] = std::byte{2};
+  bad[manifest.size() - second.size() + 56] ^= std::byte{1};
+  check(install(bad).error() == error::stale);
+  f.drain();
+  check(f.input->opened == 2 && active.ready() && removed.ready());
+  manifest.resize(manifest.size() - second.size());
+  manifest[16] = std::byte{1};
+  check(bool(install(manifest)));
+  check(removed.status().state == phase::removed && (*alt)->revision == 1 &&
+        !m.find_resident(scene, 1));
+  manifest[8] = std::byte{3};
+  manifest[56] = std::byte{2};
+  manifest[80] ^= std::byte{1};
+  check(bool(install(manifest)));
+  f.drain();
+  check(active.status().last_error->reason == error::corrupt &&
+        active.try_snapshot()->get() == first->get() && f.input->opened == 3);
+  manifest[8] = std::byte{4};
+  manifest[56] = std::byte{3};
+  manifest[80] ^= std::byte{1};
+  check(bool(install(manifest)));
+  f.drain();
+  check(active.try_snapshot()->revision() == 3 && first->revision() == 1 &&
+        !active.status().last_error && f.input->opened == 4);
+}
 void catalog_checks() {
   fixture f;
   auto generation = f.app.project()->reflection();
@@ -281,6 +421,7 @@ void shutdown() {
 }
 }
 int main() {
+  loose_assets();
   catalog_checks();
   binary_reload();
   residency();
