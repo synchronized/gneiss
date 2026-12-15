@@ -33,7 +33,7 @@ template <class T> T run(caors::task<T> task) {
   return std::move(*job).get();
 }
 struct chunks : io::source {
-  io::read_task read_some(std::uint64_t offset, std::size_t count) const override {
+  io::read_task read_some(std::uint64_t offset, std::size_t count, io::priority) const override {
     std::string_view value = "abcdef";
     if (offset >= value.size())
       co_return io::bytes{};

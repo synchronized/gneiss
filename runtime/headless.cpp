@@ -108,6 +108,12 @@ int main(int argc, char** argv) {
     app.poll();
     std::this_thread::yield();
   }
+#ifdef GNEISS_NATIVE_IO
+  if (app.native_close_failed()) {
+    std::cerr << "原生文件关闭失败\n";
+    return 2;
+  }
+#endif
   if (status == 1)
     std::cerr << "场景解码或任务交付失败\n";
   if (status == 2)

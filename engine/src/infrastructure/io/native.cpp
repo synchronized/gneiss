@@ -5,7 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <caors/async/completion.h>
-#include <deque>
+#include <list>
 #include <mutex>
 #include <sys/stat.h>
 #include <system_error>
@@ -26,6 +26,7 @@ struct native_loop::worker : std::enable_shared_from_this<worker> {
     lease file;
     std::optional<caors::completion_source<result<file_handle>>> opened;
     std::optional<caors::completion_source<result<bytes>>> read;
+    priority rank{priority::normal};
     std::stop_token stop;
   };
   struct slot {
@@ -39,8 +40,9 @@ struct native_loop::worker : std::enable_shared_from_this<worker> {
   uv_loop_t loop{};
   uv_async_t wake{};
   std::mutex mutex;
-  std::deque<request> pending;
-  std::atomic_bool closing{}, drained{};
+  std::list<request> pending;
+  unsigned bypasses{};
+  std::atomic_bool closing{}, drained{}, close_failed{};
   std::thread thread;
   std::array<lease, 64> records{};
   std::array<slot, 4> slots{};
@@ -80,10 +82,11 @@ struct native_loop::worker : std::enable_shared_from_this<worker> {
           uv_async_send(&backend->wake);
       }
     }
-    read_task read_some(std::uint64_t offset, std::size_t count) const override {
+    read_task read_some(std::uint64_t offset, std::size_t count, priority hint) const override {
       request job;
       job.file = file;
       job.offset = offset;
+      job.rank = hint;
       job.count = count;
       return execute<bytes>(owner, std::move(job));
     }
@@ -186,17 +189,20 @@ struct native_loop::worker : std::enable_shared_from_this<worker> {
     if (job.path.empty() || job.path.find('\0') != std::string::npos)
       return finish(s, error::invalid);
     *it = job.file = std::make_shared<record>();
-    submitted(s, uv_fs_open(&loop, &s.fs, job.path.c_str(), UV_FS_O_RDONLY, 0, [](uv_fs_t* op) {
-                auto fd = op->result;
-                auto& current = complete(op);
-                auto& self = *current.owner;
-                if (fd == UV_ECANCELED)
-                  return self.finish(current, error::cancelled);
-                if (fd < 0)
-                  return self.finish(current, fd == UV_ENOENT ? error::not_found : error::failed);
-                current.work->file->fd = static_cast<uv_file>(fd);
-                self.stat_file(current);
-              }));
+    // 避免在确认普通文件之前因命名管道没有写端而挂住关闭。
+    submitted(s, uv_fs_open(&loop, &s.fs, job.path.c_str(), UV_FS_O_RDONLY | UV_FS_O_NONBLOCK, 0,
+                            [](uv_fs_t* op) {
+                              auto fd = op->result;
+                              auto& current = complete(op);
+                              auto& self = *current.owner;
+                              if (fd == UV_ECANCELED)
+                                return self.finish(current, error::cancelled);
+                              if (fd < 0)
+                                return self.finish(current, fd == UV_ENOENT ? error::not_found
+                                                                            : error::failed);
+                              current.work->file->fd = static_cast<uv_file>(fd);
+                              self.stat_file(current);
+                            }));
   }
   void stat_file(slot& s) {
     if (cancelled(s))
@@ -246,11 +252,16 @@ struct native_loop::worker : std::enable_shared_from_this<worker> {
       return;
     s.releasing = true;
     if (uv_fs_close(&loop, &s.fs, fd, [](uv_fs_t* op) {
+          auto failed = op->result < 0;
           auto& current = complete(op);
+          if (failed)
+            current.owner->close_failed = true;
           current.owner->recycle(current);
         }) < 0) {
       uv_fs_req_cleanup(&s.fs);
-      uv_fs_close(&loop, &s.fs, fd, nullptr);
+      // 仅异步提交未被接纳时同步关闭，回调报错时数值可能已复用，不可重试。
+      if (uv_fs_close(&loop, &s.fs, fd, nullptr) < 0)
+        close_failed = true;
       uv_fs_req_cleanup(&s.fs);
       recycle(s);
     }
@@ -288,8 +299,15 @@ struct native_loop::worker : std::enable_shared_from_this<worker> {
         std::lock_guard lock(mutex);
         if (pending.empty())
           continue;
-        s.work.emplace(std::move(pending.front()));
-        pending.pop_front();
+        // 同级按提交顺序。队首最多被后来的请求越过八次。
+        auto next = pending.begin();
+        if (!stopping && bypasses < 8)
+          next =
+              std::max_element(pending.begin(), pending.end(),
+                               [](const request& a, const request& b) { return a.rank < b.rank; });
+        bypasses = next == pending.begin() ? 0 : bypasses + 1;
+        s.work.emplace(std::move(*next));
+        pending.erase(next);
       }
       start(s);
     }
@@ -312,6 +330,7 @@ native_loop::~native_loop() {
   loop_->thread.join();
 }
 void native_loop::close() noexcept { loop_->close(); }
+bool native_loop::close_failed() const noexcept { return loop_->close_failed; }
 bool native_loop::stopped() const noexcept { return loop_->drained; }
 native_loop::opener native_loop::open_file() const {
   return [owner = std::weak_ptr<worker>(loop_)](std::string path, std::size_t limit) {

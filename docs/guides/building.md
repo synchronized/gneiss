@@ -51,8 +51,12 @@ ctest --test-dir build/io-uv -C Release --output-on-failure --no-tests=error
 原生后端仅用于可信目录，允许操作系统解析符号链接。逻辑路径区分大小写，物理文件按宿主规则查找。
 打开时保留只读文件描述符和当时的大小。读取按显式偏移提交，单块最多 64 KiB。文件被截短后，跨越新文件尾的读取返回 `truncated`。
 单个应用的循环有 4 个执行槽、32 个待处理位置和 64 个文件记录。队列或记录已满时返回 `busy`。
+`read_at_async` 和 `read_all_async` 的最后一个可选参数为 `io::priority`，可取 `background`、`normal`（默认）或 `urgent`。
+原生后端只对排队中的请求排序，打开文件按普通优先级排队。同级按提交顺序发起。队首被越过八次后优先发起，避免长期饥饿。
+调度提示不保证完成顺序，不抢占在途读取。内存和浏览器直接沿用各自的执行方式。
 单次逻辑读取上限和动态缓冲总预算默认各为 64 MiB。聚合短读会同时占用中间块和目标缓冲，实际可读大小还取决于预算余量。
 关闭项目时停止挂载接纳。应用停止时继续推进完成通知，直至请求、描述符关闭回调和循环排空。
+原生构建可在停止后检查 `application::native_close_failed()`。异步关闭提交失败时循环尝试同步关闭一次。关闭回调报告失败时记录错误，不重试可能已复用的描述符。
 
 ### 挂载未压缩文件包
 
@@ -80,7 +84,9 @@ python tests/integration/caors/check_browser.py build/io-web/app --chrome "$env:
 [浏览器传输](../../engine/src/infrastructure/io/browser.cpp)仅供单线程主循环使用。清单必须指定文件大小和强 ETag。
 跨源 HTTPS 部署须允许 Range 和 If-Match 请求并暴露 Content-Range、ETag、Content-Encoding，禁止重定向和压缩变换。
 只接受与请求匹配的 206 响应。上限针对应用实际接收的正文，浏览器内部网络缓冲不在 Wasm 预算中。
-挂载与传输能力可独立验证，完整 Web 宿主调度和发布平台仍按 051 单独验收。
+专项通过 Application 和 World 推进 Fetch、场景解码和带在途请求的停止。输出中 `sync_ms` 是最长单轮同步耗时，
+`gap_ms` 是上一轮结束到下一轮启动的最长间隔，`callback_ms` 是收到响应头到下一轮宿主推进的最长等待时间。
+这是同源无窗口验收，发布平台和跨源服务需另验。
 
 ## 旧版复现
 

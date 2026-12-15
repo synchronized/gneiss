@@ -48,7 +48,8 @@ struct directory_source final : provider {
   }
 };
 mount_source directory(io::native_loop& loop, std::filesystem::path root, std::size_t limit) {
-  if (!root.is_absolute())
+  if (!root.is_absolute() || root.native().find(std::filesystem::path::value_type{}) !=
+                                 std::filesystem::path::string_type::npos)
     return {};
   auto provider = std::make_shared<directory_source>();
   provider->submit = loop.open_file();

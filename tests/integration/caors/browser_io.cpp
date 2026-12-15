@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
+#include "application/application.hpp"
 #include "infrastructure/vfs/http.hpp"
-#include <caors/execution/manual_executor.h>
+#include <algorithm>
 #include <emscripten.h>
 #include <optional>
 
@@ -10,20 +11,23 @@ namespace {
 using namespace gneiss;
 using io::error;
 struct session {
-  io::runtime storage;
-  vfs::mounts files;
-  caors::manual_executor game{8};
-  caors::async_runtime host;
+  application app;
+  std::optional<shared_scene> scene, pending;
+  double previous{}, longest{}, delay{};
+  int status{};
   std::optional<caors::join_handle<int>> job;
   std::optional<caors::join_handle<io::result<io::bytes>>> cancelled;
   int turns{};
-  int waiting{};
 
   caors::task<int> verify() {
+    auto& storage = app.storage();
+    auto& files = app.project()->files();
     auto transport = io::browser_fetch(storage);
     std::vector<vfs::http_entry> entries;
     for (auto name : {"item %", "large", "ignored", "gone", "changed", "slow"})
       entries.push_back({name, 8, "\"v1\""});
+    for (auto name : {"scene", "pending"})
+      entries.push_back({name, 15, "\"v1\""});
     auto provider = vfs::http(storage, "/files", std::move(entries), transport);
     if (!provider || !files.mount("res://", 0, *provider))
       co_return 1;
@@ -48,41 +52,112 @@ struct session {
     auto slow = co_await files.open("res://slow");
     if (!slow)
       co_return 6;
-    auto wait = host.root_scope().spawn(slow->read_at_async(2, 3), caors::executor_ref{game});
+    auto wait = app.project()->create_world()->spawn(slow->read_at_async(2, 3));
     if (!wait)
       co_return 7;
     cancelled.emplace(std::move(*wait));
     co_return 0;
   }
 
-  void poll() {
-    ++turns;
-    bool started = cancelled.has_value();
-    game.poll_n(8);
-    if (started && ++waiting >= 3 && !cancelled->ready())
-      (void)cancelled->request_cancel();
-    if (!job->ready() || !host.drained())
+  void advance() {
+    if (app.phase() == application_phase::stopping) {
+      app.poll();
       return;
-    auto result = std::move(*job).try_get();
-    int status = result ? *result : 8;
-    if (!status && (!cancelled || turns < 3 || storage.state()->budget.used() != 0))
-      status = 9;
-    if (!status) {
+    }
+    if (!app.tick(simulation_clock::seconds{1.0 / 60}))
+      status = 11;
+    if (!status && job) {
+      if (!job->ready())
+        return;
+      auto result = std::move(*job).try_get();
+      job.reset();
+      status = result ? *result : 8;
+      if (!status && !cancelled)
+        status = 9;
+    }
+    if (!status && cancelled) {
+      if (!cancelled->ready()) {
+        if (EM_ASM_INT({ return Module["slowHeaders"] ? 1 : 0; }))
+          (void)cancelled->request_cancel();
+        return;
+      }
       auto outcome = std::move(*cancelled).try_get();
+      cancelled.reset();
       if (!outcome || *outcome || outcome->error() != error::cancelled)
         status = 10;
+      else {
+        auto load = app.project()->load_scene_file("res://scene", 15);
+        if (!load)
+          status = 12;
+        else
+          scene.emplace(*load);
+      }
     }
-    game.close();
+    if (!status && scene) {
+      if (!scene->ready())
+        return;
+      auto loaded = scene->try_get();
+      scene.reset();
+      if (!loaded || !(*loaded)->scene || (*loaded)->scene->record.revision != 53)
+        status = 13;
+      else {
+        auto load = app.project()->load_scene_file("res://pending", 15);
+        if (!load)
+          status = 14;
+        else
+          pending.emplace(*load);
+      }
+    }
+    // 等服务端响应头确实抵达后，再在正文尚未收完时停止。
+    if (!status && pending && !pending->ready() &&
+        !EM_ASM_INT({ return Module['pendingHeaders'] ? 1 : 0; }))
+      return;
+    if (!status && (!pending || pending->ready()))
+      status = 15;
+    app.request_stop();
+    app.request_stop();
+  }
+  void poll() {
+    double start = emscripten_get_now();
+    // 记录响应头回调到下一轮宿主推进的最长等待时间。
+    EM_ASM({
+      if (Number.isFinite(Module.firstHeader)) {
+        Module.callbackDelay =
+            Math.max(Module.callbackDelay || 0, performance.now() - Module.firstHeader);
+        delete Module.firstHeader;
+      }
+    });
+    if (turns++)
+      delay = std::max(delay, start - previous);
+    advance();
+    previous = emscripten_get_now();
+    longest = std::max(longest, previous - start);
+    if (app.phase() != application_phase::stopped)
+      return;
+    if (!status && (!pending->ready() || app.storage().state()->budget.used() || app.project()))
+      status = 16;
+    if (!status) {
+      auto outcome = pending->try_get();
+      if (outcome && (*outcome)->scene)
+        status = 17;
+    }
     emscripten_cancel_main_loop();
-    EM_ASM({ document.body.textContent = "GNEISS_RESULT=" + $0; }, status);
+    EM_ASM(
+        {
+          document.body.textContent = "GNEISS_RESULT=" + $0 + " turns=" + $1 + " sync_ms=" + $2 +
+                                      " gap_ms=" + $3 + " callback_ms=" + Module.callbackDelay;
+        },
+        status, turns, longest, delay);
   }
 };
 }
 int main() {
   static session run;
-  auto job = run.host.root_scope().spawn(run.verify(), caors::executor_ref{run.game});
-  if (!job)
+  if (run.app.start() != start_result::ready)
     return 1;
+  auto job = run.app.project()->create_world()->spawn(run.verify());
+  if (!job)
+    return 2;
   run.job.emplace(std::move(*job));
   emscripten_set_main_loop([] { run.poll(); }, 60, 0);
 }

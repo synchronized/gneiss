@@ -8,7 +8,7 @@ struct remote final : io::source {
   std::shared_ptr<const http_transport> transport;
   std::string url, etag;
   std::uint64_t size{};
-  io::read_task read_some(std::uint64_t offset, std::size_t count) const override {
+  io::read_task read_some(std::uint64_t offset, std::size_t count, priority) const override {
     auto response = co_await transport->fetch(url, etag, offset, count);
     if (!response)
       co_return caors::unexpected{response.error()};

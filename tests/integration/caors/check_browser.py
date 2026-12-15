@@ -4,6 +4,7 @@
 """用本地 HTTP 夹具和独立的无头浏览器验证真实 Fetch。"""
 
 import argparse
+import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import subprocess
@@ -26,6 +27,16 @@ def run(build, chrome):
                 function report() {fetch("/complete");}
                 onerror = (m,s,l,c,e) => {console.error(e.stack);document.body.textContent=m; report();};
                 var Module = {printErr: m => console.error(m)};
+                const originalFetch = window.fetch.bind(window);
+                window.fetch = async (...args) => {
+                  const response = await originalFetch(...args);
+                  if (response.url.includes("/files/")) {
+                    Module.firstHeader ??= performance.now();
+                  }
+                  if (response.url.endsWith("/files/slow")) Module.slowHeaders = true;
+                  if (response.url.endsWith("/files/pending")) Module.pendingHeaders = true;
+                  return response;
+                };
                 new MutationObserver(() => {
                   if(document.body.textContent.startsWith("GNEISS_RESULT=")) report();
                 }).observe(document.body, {childList:true});
@@ -45,21 +56,25 @@ def run(build, chrome):
                 return self.reply(200, wasm, "application/wasm")
             if not self.path.startswith("/files/"):
                 return self.send_error(404)
-            if self.headers.get("Range") != "bytes=2-4" or self.headers.get("If-Match") != '"v1"':
+            scene = self.path in {"/files/scene", "/files/pending"}
+            interval = "0-14" if scene else "2-4"
+            if self.headers.get("Range") != "bytes=" + interval or self.headers.get("If-Match") != '"v1"':
                 return self.send_error(400)
             name = self.path[7:]
             requests.add(name)
             status = {"ignored": 200, "gone": 416}.get(name, 206)
             body = b"cdef" if name == "large" else b"cde"
+            if scene:
+                body = b'{"revision":53}'
             self.send_response(status)
-            self.send_header("Content-Range", "bytes 2-4/8")
+            self.send_header("Content-Range", f"bytes {interval}/{15 if scene else 8}")
             self.send_header("ETag", '"v2"' if name == "changed" else '"v1"')
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             try:
                 self.wfile.write(body[:1])
                 self.wfile.flush()
-                if name == "slow":
+                if name in {"slow", "pending"}:
                     complete.wait(12)
                 self.wfile.write(body[1:])
             except (ConnectionResetError, BrokenPipeError, ConnectionAbortedError):
@@ -90,9 +105,13 @@ def run(build, chrome):
         finally:
             server.shutdown()
     if b"GNEISS_RESULT=0" not in result.stdout or requests != {
-        "item%20%25", "ignored", "gone", "large", "changed", "slow"
+        "item%20%25", "ignored", "gone", "large", "changed", "slow", "scene", "pending"
     }:
         raise SystemExit(f"浏览器读取失败 {requests} {result.stdout[-250:]} {result.stderr[-1900:]}")
+    timing = re.search(rb"GNEISS_RESULT=0 turns=\d+ sync_ms=[\d.]+ gap_ms=[\d.]+ callback_ms=[\d.]+", result.stdout)
+    if not timing:
+        raise SystemExit("缺少宿主计时数据")
+    print(timing.group().decode())
     print("浏览器区间、上限、版本、取消和回调排空通过")
 
 

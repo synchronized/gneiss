@@ -71,8 +71,8 @@ ctest --test-dir build/check-foundation -C Release --output-on-failure
 | 任务 | 入口与检查 | 限制 |
 | --- | --- | --- |
 | 070、071 | [读取测试](../../tests/integration/caors/io.cpp)覆盖切片、预算、越界、底层短读、提前 EOF、未知大小和关闭后启动 | 未提供内存映射、流式解压 |
-| 072、077、079 | [原生目录测试](../../tests/integration/caors/native_io.cpp)覆盖按需读取、文件截断、并发卸载、在途停止和循环排空 | 可信目录，仍需验证其他平台及文件描述符复用故障注入 |
-| 073、074、078 | [浏览器测试](../../tests/integration/caors/browser_io.cpp)验证真实 Fetch 的接收上限、状态码、版本、取消及释放 | 仅区间清单和同源夹具，完整 Web 宿主依赖 051 |
+| 072、077、079 | [原生目录测试](../../tests/integration/caors/native_io.cpp)覆盖按需读取、文件截断、并发卸载、在途停止和循环排空 | 可信目录，描述符复用通过故障测试模拟，原生平台分别验收 |
+| 073、074、078 | [浏览器测试](../../tests/integration/caors/browser_io.cpp)验证真实 Fetch 的接收上限、状态码、版本、取消及释放 | 通过 Application 加载场景并在途中停止，覆盖 051 无窗口推进，同源夹具不覆盖发布部署 |
 | 075、076、080 | [挂载实现](../../engine/src/infrastructure/vfs/vfs.cpp)按段匹配，打开时捕获快照。验证重复键、回退、旧句柄和子区间 | 支持异步内部索引及未压缩区间，压缩与资产语义另行处理 |
 
 [World 运行时](../../engine/src/function/world/world_runtime.hpp)由宿主在 Game 域驱动。暂停只停止模拟时间。停止后禁止新工作，宿主继续推进执行器直到任务域排空。完成结果仍需在实际写回时校验所属 World、实体和请求版本。实际服务接入和版本交付按原任务复核。

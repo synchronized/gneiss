@@ -51,6 +51,8 @@ private:
   std::shared_ptr<limits> state_;
 };
 
+// 仅提示排队顺序，不影响接纳、在途操作和完成顺序。
+enum class priority { background, normal, urgent };
 struct file_capabilities {
   bool known_size{}, random_access{}, read_all{};
 };
@@ -59,7 +61,7 @@ struct source {
   virtual bool random_access() const noexcept { return true; }
   virtual bool read_all() const noexcept { return true; }
   virtual ~source() = default;
-  virtual read_task read_some(std::uint64_t offset, std::size_t count) const = 0;
+  virtual read_task read_some(std::uint64_t offset, std::size_t count, priority) const = 0;
 };
 
 class file_handle {
@@ -75,11 +77,13 @@ public:
   }
   [[nodiscard]] auto size() const { return valid() ? size_ : std::nullopt; }
   [[nodiscard]] result<file_handle> subrange(std::uint64_t offset, std::uint64_t count) const;
-  [[nodiscard]] read_task read_at_async(std::uint64_t offset, std::size_t count) const;
-  [[nodiscard]] read_task read_all_async(std::size_t limit) const;
+  [[nodiscard]] read_task read_at_async(std::uint64_t offset, std::size_t count,
+                                        priority hint = priority::normal) const;
+  [[nodiscard]] read_task read_all_async(std::size_t limit, priority hint = priority::normal) const;
 
 private:
-  static read_task read(file_handle file, std::uint64_t offset, std::size_t count, bool until_eof);
+  static read_task read(file_handle file, std::uint64_t offset, std::size_t count, bool until_eof,
+                        priority hint);
   std::shared_ptr<limits> state_;
   std::shared_ptr<const source> input_;
   std::optional<std::uint64_t> size_;

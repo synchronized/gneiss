@@ -72,6 +72,9 @@ public:
   void request_stop() noexcept;
   [[nodiscard]] io::runtime& storage() noexcept { return storage_; }
 #ifdef GNEISS_NATIVE_IO
+  [[nodiscard]] bool native_close_failed() const noexcept {
+    return native_ && native_->close_failed();
+  }
   [[nodiscard]] vfs::mount_source directory(std::filesystem::path root, std::size_t max_bytes);
 #endif
 

@@ -21,7 +21,7 @@ namespace {
 class memory_source final : public source {
 public:
   explicit memory_source(bytes data) : data_(std::move(data)) {}
-  read_task read_some(std::uint64_t offset, std::size_t count) const override {
+  read_task read_some(std::uint64_t offset, std::size_t count, priority) const override {
     auto slice = data_.slice(static_cast<std::size_t>(offset), count);
     if (!slice)
       co_return caors::unexpected{error::range};
@@ -61,14 +61,14 @@ result<file_handle> file_handle::subrange(std::uint64_t offset, std::uint64_t co
 }
 
 // 入口不是协程，调用时即复制句柄，允许任务启动前销毁原句柄。
-read_task file_handle::read_at_async(std::uint64_t offset, std::size_t count) const {
-  return read(*this, offset, count, false);
+read_task file_handle::read_at_async(std::uint64_t offset, std::size_t count, priority hint) const {
+  return read(*this, offset, count, false, hint);
 }
-read_task file_handle::read_all_async(std::size_t limit) const {
-  return read(*this, 0, limit, true);
+read_task file_handle::read_all_async(std::size_t limit, priority hint) const {
+  return read(*this, 0, limit, true, hint);
 }
 read_task file_handle::read(file_handle file, std::uint64_t offset, std::size_t count,
-                            bool until_eof) {
+                            bool until_eof, priority hint) {
   if (!file.valid())
     co_return caors::unexpected{error::invalid};
   if (file.state_->closed)
@@ -100,7 +100,7 @@ read_task file_handle::read(file_handle file, std::uint64_t offset, std::size_t 
     auto left = count - output.size();
     // 达到上限后只探测一个字节，区分刚好 EOF 与超限。
     auto request = until_eof ? std::min<std::size_t>(left ? left : 1, 65536) : left;
-    auto part = co_await file.input_->read_some(file.base_ + offset + output.size(), request);
+    auto part = co_await file.input_->read_some(file.base_ + offset + output.size(), request, hint);
     if (!part)
       co_return caors::unexpected{part.error()};
     if (token.stop_requested())

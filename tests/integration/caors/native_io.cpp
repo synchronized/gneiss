@@ -3,11 +3,16 @@
 
 #include "application/application.hpp"
 #include <barrier>
+#include <caors/platform/detection.h>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <source_location>
 #include <thread>
+#include <uv.h>
+#if !CAORS_PLATFORM_WINDOWS
+#include <sys/stat.h>
+#endif
 
 namespace {
 using namespace gneiss;
@@ -36,6 +41,16 @@ void check_directory(const std::filesystem::path& root) {
   };
   for (auto path : {"res://../data", "res://NUL.txt", "res://C:bad", "res://data.", "res://com1"})
     check(!open(path));
+  check(!app.directory(".", 10));
+  check(!app.directory(
+      std::filesystem::path{root.native() + std::filesystem::path::string_type(1, 0)}, 10));
+  auto upper = open("res://EXACT");
+  if (std::filesystem::exists(root / "EXACT"))
+    check(upper && upper->size() == 131072);
+  else
+    check(!upper && upper.error() == io::error::not_found);
+  if (upper)
+    upper->reset();
   check(open("res://absent.json").error() == io::error::not_found);
   check(open("res://too-large").error() == io::error::limit);
   auto f = open("res://exact");
@@ -186,6 +201,44 @@ int main() {
   std::ofstream(root / "too-large", std::ios::binary) << std::string(131073, 'y');
   std::ofstream(root / "index", std::ios::binary) << "GNEISS-VFS-1\n131071\t1\ttail\n";
   std::ofstream(root / "shrink", std::ios::binary) << "abcde";
+  {
+    // 可信目录允许链接指向挂载根外，目标仍位于测试工作目录内。
+    auto outside = std::filesystem::current_path() / "native-link-target";
+    std::filesystem::create_directories(outside);
+    std::ofstream(outside / "item", std::ios::binary) << "linked";
+    auto link = root / "trusted-directory";
+    if (!std::filesystem::exists(link)) {
+      std::error_code ec;
+      std::filesystem::create_directory_symlink(outside, link, ec);
+#if CAORS_PLATFORM_WINDOWS
+      // 没有创建符号链接权限的 Windows 主机仍可验证目录联接。
+      if (ec) {
+        auto a = outside.u8string(), b = link.u8string();
+        uv_fs_t request{};
+        auto rc =
+            uv_fs_symlink(nullptr, &request, std::string(a.begin(), a.end()).c_str(),
+                          std::string(b.begin(), b.end()).c_str(), UV_FS_SYMLINK_JUNCTION, nullptr);
+        uv_fs_req_cleanup(&request);
+        check(rc == 0);
+      }
+#else
+      check(!ec);
+#endif
+    }
+    check(std::filesystem::equivalent(link, outside));
+    io::runtime storage;
+    io::native_loop loop(storage);
+    auto provider = vfs::directory(loop, root, 131072);
+    auto linked = run(provider->open("trusted-directory/item"));
+    check(linked && linked->size() == 6);
+    check(run(provider->open("../native-link-target/item")).error() == io::error::invalid);
+#if !CAORS_PLATFORM_WINDOWS
+    auto pipe = root / "pipe";
+    if (!std::filesystem::exists(pipe))
+      check(mkfifo(pipe.c_str(), 0600) == 0);
+    check(run(provider->open("pipe")).error() == io::error::unsupported);
+#endif
+  }
   check_directory(root);
   concurrent_reads(root);
   stop_pending(root);

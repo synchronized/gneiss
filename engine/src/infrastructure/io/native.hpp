@@ -15,6 +15,7 @@ public:
   using opener = std::function<caors::task<result<file_handle>>(std::string, std::size_t)>;
   [[nodiscard]] opener open_file() const;
   void close() noexcept;
+  [[nodiscard]] bool close_failed() const noexcept;
   [[nodiscard]] bool stopped() const noexcept;
 
 private:
