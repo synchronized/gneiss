@@ -37,3 +37,10 @@ target_compile_options(gneiss_application_test PRIVATE "$<$<CXX_COMPILER_ID:MSVC
 set_target_properties(gneiss_application_test PROPERTIES FOLDER "Tests")
 add_test(NAME gneiss_application_test COMMAND gneiss_application_test)
 set_tests_properties(gneiss_application_test PROPERTIES TIMEOUT 10 LABELS "headless;caors;integration")
+
+add_executable(gneiss_io_test io.cpp)
+target_link_libraries(gneiss_io_test PRIVATE gneiss_io)
+target_compile_options(gneiss_io_test PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/utf-8;/W4;/WX>")
+set_target_properties(gneiss_io_test PROPERTIES FOLDER "Tests")
+add_test(NAME gneiss_io_test COMMAND gneiss_io_test)
+set_tests_properties(gneiss_io_test PROPERTIES TIMEOUT 15 LABELS "io;caors;integration")

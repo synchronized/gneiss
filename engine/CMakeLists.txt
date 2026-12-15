@@ -14,3 +14,8 @@ target_compile_options(gneiss_scene_data PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/utf
 add_library(gneiss_application STATIC src/function/application/application.cpp)
 target_link_libraries(gneiss_application PUBLIC gneiss_scene_data)
 target_compile_options(gneiss_application PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/utf-8;/W4;/WX>")
+
+add_library(gneiss_io STATIC src/function/io/file.cpp src/function/io/vfs.cpp src/function/io/http.cpp)
+target_link_libraries(gneiss_io PUBLIC gneiss_foundation)
+target_compile_options(gneiss_io PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/utf-8;/W4;/WX>")
+target_link_libraries(gneiss_application PUBLIC gneiss_io)
