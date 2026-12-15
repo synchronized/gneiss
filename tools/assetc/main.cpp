@@ -142,11 +142,16 @@ int run(int argc, char** argv) {
   }
   tools::recipe settings{};
   std::uint64_t generation{};
+  if (argc > 1 && std::string_view(argv[1]) == "--deflate") {
+    settings.compiler.deflate = true;
+    --argc;
+    ++argv;
+  }
   if (argc < 6 || !number(argv[1], settings.target.id) || !number(argv[2], generation) ||
       !generation ||
       (std::string_view(argv[3]) != "json" && std::string_view(argv[3]) != "msgpack")) {
-    std::cerr
-        << "用法 gneiss_assetc <目标编号> <正版本号> <json|msgpack> <新目录> <场景.json> ...\n";
+    std::cerr << "用法 gneiss_assetc [--deflate] <目标编号> <正版本号> <json|msgpack> <新目录> "
+                 "<场景.json> ...\n";
     return 2;
   }
   if (std::string_view(argv[3]) == "json")

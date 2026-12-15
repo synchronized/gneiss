@@ -40,8 +40,9 @@ outcome<logical_scene> compile_scene(const request& ctx, const scene_record& rec
       return caors::unexpected{problem::invalid_output};
     data = io::bytes::copy(binary->view());
   }
-  return logical_scene{
-      ctx.type, {ctx.input.asset_id, ctx.settings.target.id}, format, std::move(data), ctx.ordered};
+  return logical_scene{ctx.type,    {ctx.input.asset_id, ctx.settings.target.id},
+                       format,      std::move(data),
+                       ctx.ordered, ctx.settings.compiler.deflate};
 }
 outcome<product_ref> emit(const request& ctx, logical_scene&& value) {
   return write_loose(value, ctx.signature);

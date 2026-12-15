@@ -20,7 +20,7 @@
 | cpptrace | 1.0.4 | libassert 的栈回溯依赖 | MIT |
 | yyjson | 0.12.0 | JSON 解析与写出 | MIT |
 | libspng | 0.7.4 | PNG 解码 | BSD-2-Clause |
-| miniz | 3.1.2 | libspng 的 Deflate 实现 | MIT |
+| miniz | 3.1.2 | PNG 与可选资产块 Deflate 编解码 | MIT |
 | libuv | 1.52.1 | 原生线程构建的资产文件 I/O；Editor/Runtime 平台 I/O | MIT |
 
 Granit 是 Gneiss 的外部运行时依赖，由父工程、已安装 package 或锁定源码构建提供；Gneiss 安装树

@@ -50,8 +50,8 @@ class chunk_service {
   bool closed_{};
   bool evict_one();
   static chunk_task observe(completion readers);
-  static chunk_task verify(io::bytes input, caors::guid id, source target,
-                           caors::memory_budget::reservation charge);
+  chunk_task verify(io::bytes input, caors::guid id, source target,
+                    caors::memory_budget::reservation charge);
   caors::task<void> produce(std::list<slot>::iterator item, vfs::open_task opening,
                             caors::memory_budget::reservation charge,
                             caors::completion_source<result<chunk>> done);

@@ -10,6 +10,7 @@ struct logical_scene {
   encoding format;
   io::bytes payload;
   std::vector<dependency> dependencies;
+  bool deflate{};
 };
 [[nodiscard]] caors::sha256_digest fingerprint(const scene_input& input, const recipe& settings,
                                                caors::stable_type_id type,

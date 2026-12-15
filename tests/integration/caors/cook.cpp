@@ -181,6 +181,44 @@ void builds() {
   check(opened && m.install_package(*opened));
   drain();
   check(parent.status().current_revision == 2 && (*parent.try_snapshot())->revision == 7);
+  settings.compiler.deflate = true;
+  auto compressed = tool.cook(inputs, settings, 3);
+#ifdef GNEISS_TEST_DEFLATE
+  check(bool(compressed));
+  auto plain = json->products.at({a, 5});
+  auto coded = compressed->products.at({a, 5});
+  check(coded->digests.logical == plain->digests.logical &&
+        coded->digests.physical != plain->digests.physical &&
+        coded->fingerprint != plain->fingerprint);
+  asset::source target{
+      type, 3, "res://item", coded->loose.view().size(), asset::encoding::json, 5, coded->digests};
+  caors::memory_budget tiny{1}, enough{1u << 20};
+  check(asset::read_loose(coded->loose, a, target, &tiny).error() == asset::error::budget &&
+        tiny.used() == 0);
+  {
+    auto item = asset::read_loose(coded->loose, a, target, &enough);
+    check(item && item->decoded && enough.used() >= item->payload.view().size());
+  }
+  check(enough.used() == 0);
+  std::vector<std::byte> damaged(coded->loose.view().begin(), coded->loose.view().end());
+  damaged.back() ^= std::byte{1};
+  target.expected->physical = *caors::sha256(damaged);
+  check(asset::read_loose(io::bytes::copy(damaged), a, target, &enough).error() ==
+            asset::error::corrupt &&
+        enough.used() == 0);
+  auto next = w.spawn(
+      asset::package::open_async(io::file_handle::memory(app.storage().state(), compressed->packed),
+                                 compressed->descriptor, compressed->packed_index));
+  drain();
+  auto mounted = std::move(*next).get();
+  check(mounted && m.install_package(*mounted));
+  drain();
+  check(parent.status().current_revision == 3 && (*parent.try_snapshot())->revision == 7);
+  m.trim_chunks();
+  check(m.chunk_bytes() == 0);
+#else
+  check(!compressed);
+#endif
   app.request_stop();
   drain();
   check(app.phase() == application_phase::stopped);

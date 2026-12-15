@@ -68,9 +68,15 @@ chunk_task chunk_service::read(caors::guid id, const source& target, vfs::open_t
 
 chunk_task chunk_service::verify(io::bytes input, caors::guid id, source target,
                                  caors::memory_budget::reservation charge) {
-  auto checked = read_loose(input, id, target);
+  auto checked = read_loose(input, id, target, &capacity_);
   if (!checked)
     co_return caors::unexpected{checked.error()};
+  // 解压后的缓冲已独立持有预算，退还读取前的预留。
+  if (checked->decoded) {
+    charge = {};
+    co_return chunk{std::make_shared<const chunk::backing>(
+        std::move(charge), std::move(checked->payload), std::move(checked->dependencies))};
+  }
   // 缓存持有独立副本，避免小块长期固定 IO 工作缓冲或整个包。
   co_return chunk{std::make_shared<const chunk::backing>(std::move(charge),
                                                          io::bytes::copy(checked->payload.view()),

@@ -17,3 +17,7 @@ foreach(input IN ITEMS src/cook.cpp src/cook.hpp src/writer.cpp src/writer.hpp s
 endforeach()
 string(SHA256 signature "${implementation}")
 target_compile_definitions(gneiss_asset_tools PRIVATE GNEISS_TOOL_FINGERPRINT="${signature}")
+
+if(TARGET gneiss_miniz)
+  target_link_libraries(gneiss_asset_tools PRIVATE gneiss_miniz)
+endif()

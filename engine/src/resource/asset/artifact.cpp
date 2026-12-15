@@ -4,6 +4,9 @@
 #include "resource/asset/artifact.hpp"
 #include <cstring>
 #include <set>
+#ifdef GNEISS_DEFLATE
+#include <miniz.h>
+#endif
 
 namespace gneiss::asset {
 namespace {
@@ -28,6 +31,37 @@ caors::sha256_digest digest(view v, std::size_t pos) {
   std::memcpy(b.data(), v.data() + pos, b.size());
   return b;
 }
+result<io::bytes> inflate_block(view input, std::size_t length, caors::memory_budget* budget) {
+#ifdef GNEISS_DEFLATE
+  if (!budget)
+    return caors::unexpected{error::budget};
+  // 同时覆盖解压临时区、解码状态和最终共享缓冲，任何一项失败都不进入解压。
+  auto scratch = budget->try_reserve(length + sizeof(tinfl_decompressor));
+  caors::byte_buffer output(*budget);
+  if (!scratch || !output.try_reserve(length))
+    return caors::unexpected{error::budget};
+  std::vector<std::byte> tmp(length);
+  tinfl_decompressor state{};
+  tinfl_init(&state);
+  auto size = input.size(), written = length;
+  auto* dst = reinterpret_cast<mz_uint8*>(tmp.data());
+  auto status = tinfl_decompress(
+      &state, reinterpret_cast<const mz_uint8*>(input.data()), &size, dst, dst, &written,
+      TINFL_FLAG_PARSE_ZLIB_HEADER | TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF);
+  if (status != TINFL_STATUS_DONE || size != input.size() || written != length)
+    return caors::unexpected{error::corrupt};
+  output.append(tmp);
+  auto frozen = std::move(output).freeze();
+  if (!frozen)
+    return caors::unexpected{error::budget};
+  return std::move(*frozen);
+#else
+  (void)input;
+  (void)length;
+  (void)budget;
+  return caors::unexpected{error::unsupported};
+#endif
+}
 constexpr std::size_t min_file = 112 + 72 + 1;
 constexpr std::size_t max_file = 64u << 20;
 }
@@ -49,7 +83,8 @@ bool valid_dependencies(std::span<const dependency> deps) {
   }
   return true;
 }
-result<artifact> read_loose(const io::bytes& file, caors::guid id, const source& target) {
+result<artifact> read_loose(const io::bytes& file, caors::guid id, const source& target,
+                            caors::memory_budget* decode_budget) {
   const auto v = file.view();
   if (!target.expected || !id || !target.type.value())
     return caors::unexpected{error::invalid};
@@ -73,14 +108,17 @@ result<artifact> read_loose(const io::bytes& file, caors::guid id, const source&
       table != 112 + metadata + count * 48 || table > v.size() || v.size() - table < 72)
     return caors::unexpected{error::bounds};
   const auto block = v.subspan(static_cast<std::size_t>(table), 72);
-  if (u32(block, 0) != 1 || u32(block, 4) != 1 || u32(block, 8) || u32(block, 12))
+  const auto codec = u32(block, 8);
+  const auto decoded = u64(block, 32);
+  if (u32(block, 0) != 1 || u32(block, 4) != 1 || codec > 1 || (codec && version != 2) ||
+      u32(block, 12))
     return caors::unexpected{error::unsupported};
   const auto offset = u64(block, 16), length = u64(block, 24);
   if (offset < table + 72 || offset > v.size() || !length || length != v.size() - offset ||
-      length != u64(block, 32))
+      !decoded || decoded > max_file || (!codec && length != decoded))
     return caors::unexpected{error::bounds};
   const auto data = v.subspan(static_cast<std::size_t>(offset));
-  if (*caors::sha256(v) != target.expected->physical || *caors::sha256(data) != digest(block, 40))
+  if (*caors::sha256(v) != target.expected->physical)
     return caors::unexpected{error::corrupt};
   // 固定逻辑版本、类型、Schema 与编码、元数据长度与内容、块身份、逻辑长度与摘要。
   caors::sha256_hasher logical;
@@ -105,8 +143,18 @@ result<artifact> read_loose(const io::bytes& file, caors::guid id, const source&
   }
   if (!valid_dependencies(deps))
     return caors::unexpected{error::invalid};
-  return artifact{*file.slice(112, static_cast<std::size_t>(metadata)),
-                  *file.slice(static_cast<std::size_t>(offset), data.size()), std::move(deps)};
+  io::bytes payload;
+  if (codec) {
+    auto inflated = inflate_block(data, static_cast<std::size_t>(decoded), decode_budget);
+    if (!inflated)
+      return caors::unexpected{inflated.error()};
+    payload = std::move(*inflated);
+  } else
+    payload = *file.slice(static_cast<std::size_t>(offset), data.size());
+  if (*caors::sha256(payload.view()) != digest(block, 40))
+    return caors::unexpected{error::corrupt};
+  return artifact{*file.slice(112, static_cast<std::size_t>(metadata)), std::move(payload),
+                  std::move(deps), codec != 0};
 }
 
 result<index> read_index(const io::bytes& bytes, const caors::sha256_digest& trusted) {

@@ -83,8 +83,10 @@ public:
 struct artifact {
   io::bytes metadata, payload;
   std::vector<dependency> dependencies;
+  bool decoded{};
 };
 [[nodiscard]] result<artifact> read_loose(const io::bytes& file, caors::guid id,
-                                          const source& target);
+                                          const source& target,
+                                          caors::memory_budget* decode_budget = nullptr);
 [[nodiscard]] result<index> read_index(const io::bytes& bytes, const caors::sha256_digest& trusted);
 }

@@ -2,6 +2,9 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "writer.hpp"
+#ifdef GNEISS_DEFLATE
+#include <miniz.h>
+#endif
 
 namespace gneiss::asset::tools {
 namespace {
@@ -43,6 +46,7 @@ caors::sha256_digest fingerprint(const scene_input& input, const recipe& setting
   out.u32(settings.target.id);
   out.u32(settings.importer.require_geometry ? 1 : 0);
   out.u32(code(settings.compiler.format));
+  out.u32(settings.compiler.deflate ? 1u : 0u);
   out.bytes(*caors::sha256(std::as_bytes(std::span{input.json})));
   out.deps(ordered);
   return out.hash();
@@ -59,6 +63,22 @@ outcome<product_ref> write_loose(const logical_scene& scene, caors::sha256_diges
   if (data.size() > (64u << 20) - offset)
     return caors::unexpected{problem::oversized};
   const auto digest = *caors::sha256(data);
+  auto stored = data;
+#ifndef GNEISS_DEFLATE
+  if (scene.deflate)
+    return caors::unexpected{problem::invalid_input};
+#else
+  std::vector<std::byte> compressed;
+  if (scene.deflate) {
+    compressed.resize(data.size() + data.size() / 8 + 128);
+    const auto n = tdefl_compress_mem_to_mem(
+        compressed.data(), compressed.size(), data.data(), data.size(),
+        static_cast<int>(TDEFL_DEFAULT_MAX_PROBES) | static_cast<int>(TDEFL_WRITE_ZLIB_HEADER));
+    if (!n || n > (64u << 20) - offset)
+      return caors::unexpected{problem::invalid_output};
+    stored = std::span<const std::byte>{compressed}.first(n);
+  }
+#endif
   buffer out;
   out.text("GNLA");
   out.u32(2);
@@ -71,7 +91,7 @@ outcome<product_ref> write_loose(const logical_scene& scene, caors::sha256_diges
   out.u32(count);
   out.id(scene.identity.first);
   out.id(scene.type.value());
-  out.u64(offset + data.size());
+  out.u64(offset + stored.size());
   out.u64(112);
   out.u64(0);
   out.u64(table);
@@ -80,12 +100,13 @@ outcome<product_ref> write_loose(const logical_scene& scene, caors::sha256_diges
   out.deps(scene.dependencies);
   out.u32(1);
   out.u32(1);
-  out.u64(0);
+  out.u32(scene.deflate ? 1u : 0u);
+  out.u32(0);
   out.u64(offset);
-  out.u64(data.size());
+  out.u64(stored.size());
   out.u64(data.size());
   out.bytes(digest);
-  out.bytes(data);
+  out.bytes(stored);
   buffer logical;
   logical.text("GNL2");
   logical.id(scene.type.value());
@@ -118,6 +139,7 @@ outcome<bundle> pack(std::map<key, product_ref> products, caors::stable_type_id 
     index->u32(count);
     index->u32(0);
   }
+  caors::memory_budget decode_budget{128u << 20};
   std::size_t number = 0;
   for (auto& [k, entry] : products) {
     if (!entry || entry->loose.view().size() > (256u << 20) - total)
@@ -126,7 +148,7 @@ outcome<bundle> pack(std::map<key, product_ref> products, caors::stable_type_id 
     total += n;
     const auto file = "res://" + k.first.string() + "-" + std::to_string(k.second) + ".gnla";
     source target{type, revision, file, n, format, k.second, entry->digests};
-    auto checked = read_loose(entry->loose, k.first, target);
+    auto checked = read_loose(entry->loose, k.first, target, &decode_budget);
     if (!checked)
       return caors::unexpected{problem::invalid_output};
     for (auto& dep : checked->dependencies)

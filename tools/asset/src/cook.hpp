@@ -18,6 +18,7 @@ struct import_settings {
 };
 struct compile_settings {
   encoding format{encoding::messagepack};
+  bool deflate{};
 };
 struct target_profile {
   variant id{};
