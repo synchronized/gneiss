@@ -18,3 +18,13 @@ if(GNEISS_BUILD_TESTS)
   add_test(NAME gneiss_isolation
            COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/testing/check_isolation.cmake")
 endif()
+
+if(PROJECT_IS_TOP_LEVEL)
+  add_executable(gneiss_headless runtime/headless.cpp)
+  target_link_libraries(gneiss_headless PRIVATE gneiss_application)
+  target_compile_options(gneiss_headless PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/utf-8;/W4;/WX>")
+  if(GNEISS_BUILD_TESTS)
+    add_test(NAME gneiss_headless COMMAND gneiss_headless)
+    set_tests_properties(gneiss_headless PROPERTIES TIMEOUT 10 LABELS "headless;integration")
+  endif()
+endif()

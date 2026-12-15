@@ -58,10 +58,11 @@ ctest --test-dir build/check-foundation -C Release --output-on-failure
 | 任务 | 本入口可验证 | 完整验收仍需 |
 | --- | --- | --- |
 | 020、028 | 独立与父工程使用同版本运行库和同安装树的 CaorsBuild。另指定其他安装树的 CaorsBuild_DIR 应配置失败 | 实际产品配置、安装传播及平台矩阵 |
+| 040、041、050 | 从根工程运行[宿主](../../runtime/headless.cpp)和[生命周期测试](../../tests/integration/caors/application.cpp)，核对启动中止、注册失败、Game 队列与数据域续体席位耗尽、停帧排空 | 多线程调度、其他平台、真实服务集成 |
 | 042、043、049 | [双 World 关闭用例](../../tests/integration/caors/world_shutdown.cpp)验证父域取消后拒绝接纳、排队任务撤销、满队列重试、共享等待者独立取消及无新帧排空 | 跨线程竞争、真实加载器、外部 IO 和服务退休 |
-| 044 | [固定步时钟](../../engine/src/function/world/simulation_clock.hpp)按 World 分开计数，验证帧间隔裁剪、缩放、暂停、余量和积压 | World 更新、输入消费与关闭时序 |
-| 046 | [场景记录用例](../../cmake/testing/fixtures/caors_consumer/scene_record.cpp)核对候选失败、跨代拒绝和旧操作保活 | 宿主注册、目录、模块代码寿命 |
-| 047、048 | 同一记录的 JSON 和 MessagePack 往返、必填字段拒绝、缺失与空引用区分、未解析引用定位、扫描预算 | 真实作者文档、未知字段保留、容器失效和资产解析 |
+| 044、045 | [固定步时钟](../../engine/src/function/world/simulation_clock.hpp)按 World 分开计数，验证帧间隔裁剪、缩放、暂停、余量和积压。帧、固定步及模拟时间等待分别唤醒，单独 poll 不推进时间 | World 更新、输入消费与关闭时序 |
+| 046 | [场景记录用例](../../cmake/testing/fixtures/caors_consumer/scene_record.cpp)核对候选失败、跨代拒绝和旧操作保活 | 组件和资产目录、可卸载模块代码寿命 |
+| 047、048 | [场景根](../../engine/src/function/scene/scene_record.cpp)的 JSON 和 MessagePack 往返、必填字段拒绝、缺失与空引用区分、未解析引用定位、扫描预算 | 真实作者文档、未知字段保留、容器失效和资产解析 |
 
 [World 运行时](../../engine/src/function/world/world_runtime.hpp)由宿主在 Game 域驱动。暂停只停止模拟时间。停止后禁止新工作，宿主继续推进执行器直到任务域排空。完成结果仍需在实际写回时校验所属 World、实体和请求版本。实际服务接入和版本交付按原任务复核。
 

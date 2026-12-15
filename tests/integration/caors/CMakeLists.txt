@@ -30,3 +30,10 @@ target_compile_options(gneiss_world_shutdown PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:
 set_target_properties(gneiss_world_shutdown PROPERTIES FOLDER "Tests")
 add_test(NAME gneiss_world_shutdown COMMAND gneiss_world_shutdown)
 set_tests_properties(gneiss_world_shutdown PROPERTIES TIMEOUT 10 LABELS "world;caors;integration")
+
+add_executable(gneiss_application_test application.cpp)
+target_link_libraries(gneiss_application_test PRIVATE gneiss_application)
+target_compile_options(gneiss_application_test PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/utf-8;/W4;/WX>")
+set_target_properties(gneiss_application_test PROPERTIES FOLDER "Tests")
+add_test(NAME gneiss_application_test COMMAND gneiss_application_test)
+set_tests_properties(gneiss_application_test PROPERTIES TIMEOUT 10 LABELS "headless;caors;integration")

@@ -1,6 +1,6 @@
 # Gneiss
 
-Gneiss 是处于重建阶段的 C++20 游戏引擎。当前根工程只构建无图形依赖的基础能力和测试。
+Gneiss 是处于重建阶段的 C++20 游戏引擎。当前根工程提供[无窗口宿主](docs/guides/building.md#运行无窗口宿主)、基础能力和测试。
 从[构建指南](docs/guides/building.md)开始，使用固定版本的 Caors 安装包。无需 Granit、窗口系统或 GPU SDK。
 
 - [当前源码](engine/src/function/)与[集成测试](tests/integration/caors/)用于验证独立能力。

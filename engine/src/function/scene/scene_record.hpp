@@ -13,6 +13,7 @@
 
 namespace gneiss {
 struct asset_domain {};
+// 注册引用目标需要完整类型。此处只表示网格身份，不持有渲染资源。
 struct mesh {};
 struct mesh_ref {
   caors::guid id{};

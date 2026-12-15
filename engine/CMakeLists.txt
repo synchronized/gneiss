@@ -10,3 +10,7 @@ target_link_libraries(gneiss_foundation INTERFACE caors::caors)
 add_library(gneiss_scene_data STATIC src/function/scene/scene_record.cpp)
 target_link_libraries(gneiss_scene_data PUBLIC gneiss_foundation)
 target_compile_options(gneiss_scene_data PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/utf-8;/W4;/WX>")
+
+add_library(gneiss_application STATIC src/function/application/application.cpp)
+target_link_libraries(gneiss_application PUBLIC gneiss_scene_data)
+target_compile_options(gneiss_application PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/utf-8;/W4;/WX>")

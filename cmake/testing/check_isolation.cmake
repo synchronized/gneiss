@@ -4,7 +4,7 @@
 cmake_minimum_required(VERSION 3.23)
 get_filename_component(root "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
 set(files "${root}/CMakeLists.txt")
-foreach(dir IN ITEMS engine cmake tests)
+foreach(dir IN ITEMS engine runtime cmake tests)
   file(GLOB_RECURSE inputs "${root}/${dir}/*.h" "${root}/${dir}/*.hpp"
        "${root}/${dir}/*.cpp" "${root}/${dir}/*.cmake" "${root}/${dir}/CMakeLists.txt")
   list(APPEND files ${inputs})

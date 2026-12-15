@@ -16,6 +16,26 @@ ctest --test-dir build/foundation -C Release --output-on-failure --no-tests=erro
 首次验证请使用空构建目录。旧缓存可能引用已隔离的源码和 Granit。顶层默认启用测试，父工程嵌入时默认关闭。
 [内部目标](../../engine/CMakeLists.txt)只用于同源码构建，当前不提供安装 SDK、编辑器或图形示例。
 
+## 运行无窗口宿主
+
+顶层构建生成 [gneiss_headless](../../runtime/headless.cpp)。下面以 Windows 多配置生成器为例。单配置生成器的程序位于构建目录下。
+
+```powershell
+$exe = "./build/foundation/Release/gneiss_headless.exe"
+& $exe
+Set-Content -LiteralPath build/foundation/scene.json -Encoding utf8 -Value '{"revision":29}'
+& $exe build/foundation/scene.json
+```
+
+无参数时使用内置记录。指定文件时读取 UTF-8 JSON，成功打印 World B 接收的版本号并返回 0。
+输入包含必填整数 `revision` 和可选网格引用 `geometry`，本轮运行时拒绝未知字段。
+无效记录或任务失败返回 1，参数错误或文件不可读返回 2。此入口验证最小记录，未承诺完整场景格式或作者文档回写。
+
+[Application](../../engine/src/function/application/application.hpp) 启动后才提供项目借用。两个 World 共享同一次解码。
+A 暂停并取消等待后，B 仍可读取结果。Game 和解码在同一宿主线程分轮执行。
+只有 `tick` 推进帧，`poll` 只处理任务。停止后重复调用 `poll` 直到 `stopped`，再销毁宿主。
+外部操作必须保活所属注册代。项目及 World 指针不可跨关闭完成点使用。
+
 ## 旧版复现
 
 [旧构建说明](legacy-building.md)适用于隔离前的基线。需要重现完整工程时执行以下命令，目标路径应为空。

@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Gneiss contributors
+
+#ifndef GNEISS_HEADLESS_APPLICATION_HPP_
+#define GNEISS_HEADLESS_APPLICATION_HPP_
+
+#include "function/scene/scene_record.hpp"
+#include "function/world/world_runtime.hpp"
+#include <caors/execution/manual_executor.h>
+#include <list>
+#include <stop_token>
+#include <string>
+
+namespace gneiss {
+enum class application_phase { idle, starting, ready, stopping, stopped };
+enum class start_result { ready, invalid_state, invalid_config, registration_failed, cancelled };
+
+struct scene_load {
+  enum class status { loaded, invalid_data, rejected };
+  status outcome;
+  std::optional<decoded_scene> scene;
+};
+using shared_scene = caors::shared_operation<scene_load>;
+
+// 项目持有注册代和 World，资产生产者的作用域独立于各 World。
+class project_host final {
+public:
+  // 只有 Application 可以创建，防止无注册代或未受宿主管理的项目。
+  class construction_key {
+    friend class application;
+    construction_key() = default;
+  };
+  project_host(construction_key, caors::scope& root, caors::executor_ref game,
+               caors::executor_ref data, generation_ptr generation);
+  [[nodiscard]] generation_ptr reflection() const { return generation_; }
+  // 返回稳定借用，至宿主完成关闭为止。
+  [[nodiscard]] world_runtime* create_world();
+  // 输入随任务移交，同一返回值可供多个 World 等待。队列拒绝时没有在途任务。
+  [[nodiscard]] caors::result<shared_scene, caors::submit_error> load_scene(std::string json);
+
+private:
+  friend class application;
+  void stop() noexcept;
+  void advance(simulation_clock::seconds delta);
+  generation_ptr generation_;
+  caors::executor_ref game_;
+  caors::executor_ref data_;
+  caors::scope project_;
+  caors::scope assets_;
+  std::list<world_runtime> worlds_;
+};
+
+// 全部入口由宿主线程串行调用。停止后继续 poll 到 stopped，再销毁宿主。
+class application final {
+public:
+  explicit application(std::size_t capacity = 64, std::size_t data_capacity = 64);
+  [[nodiscard]] start_result start(register_project extend = nullptr, std::stop_token stop = {});
+  [[nodiscard]] application_phase phase() const noexcept { return phase_; }
+  [[nodiscard]] project_host* project() noexcept;
+  // 仅 tick 产生新帧。poll 只推进本轮已排队的执行与清理。
+  [[nodiscard]] bool tick(simulation_clock::seconds delta);
+  void poll();
+  void request_stop() noexcept;
+
+private:
+  application_phase phase_{application_phase::idle};
+  bool polling_{};
+  std::size_t capacity_;
+  caors::manual_executor game_;
+  caors::manual_executor data_;
+  caors::async_runtime runtime_;
+  std::optional<project_host> project_;
+};
+} // namespace gneiss
+#endif
