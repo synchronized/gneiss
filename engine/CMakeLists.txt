@@ -19,3 +19,9 @@ add_library(gneiss_io STATIC src/function/io/file.cpp src/function/io/vfs.cpp sr
 target_link_libraries(gneiss_io PUBLIC gneiss_foundation)
 target_compile_options(gneiss_io PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/utf-8;/W4;/WX>")
 target_link_libraries(gneiss_application PUBLIC gneiss_io)
+
+option(GNEISS_NATIVE_IO "启用 libuv 可信目录只读快照" OFF)
+if(GNEISS_NATIVE_IO)
+  include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/dependencies/libuv.cmake")
+  gneiss_native_io()
+endif()

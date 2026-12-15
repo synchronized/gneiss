@@ -7,6 +7,16 @@
 #include <utility>
 
 namespace gneiss::io {
+bool reserve_for_append(caors::byte_buffer& output, std::size_t added, std::size_t limit) noexcept {
+  if (output.size() > limit || added > limit - output.size())
+    return false;
+  auto required = output.size() + added;
+  auto capacity = output.capacity();
+  if (required <= capacity)
+    return true;
+  auto target = capacity > limit / 2 ? limit : std::max(required, capacity * 2);
+  return output.try_reserve(target) || (target > required && output.try_reserve(required));
+}
 namespace {
 class memory_source final : public source {
 public:
@@ -93,7 +103,7 @@ read_task file_handle::read(file_handle file, std::uint64_t offset, std::size_t 
       co_return caors::unexpected{error::limit};
     if (!until_eof && data.size() == count)
       co_return std::move(*part);
-    if (!output.try_reserve(output.size() + data.size()))
+    if (!reserve_for_append(output, data.size(), count))
       co_return caors::unexpected{error::budget};
     output.append(data);
     if (!until_eof && output.size() == count)

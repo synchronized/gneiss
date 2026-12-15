@@ -26,6 +26,9 @@ template <class T> using result = caors::result<T, error>;
 using bytes = caors::shared_byte_buffer;
 using read_task = caors::task<result<bytes>>;
 
+[[nodiscard]] bool reserve_for_append(caors::byte_buffer& output, std::size_t added,
+                                      std::size_t limit) noexcept;
+
 // 文件只保留轻量的接纳状态和预算，不持有宿主或执行器。
 struct limits {
   explicit limits(std::size_t capacity) : budget(capacity) {}

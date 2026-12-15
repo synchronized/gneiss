@@ -10,7 +10,22 @@ namespace gneiss {
 namespace {
 // 接纳发生在 Game 域。切换失败时在原域交付拒绝，不把它报告为解码失败。
 caors::task<void> decode_on(caors::executor_ref data, generation_ptr generation, std::string json,
-                            caors::completion_source<scene_load> result) {
+                            caors::completion_source<scene_load> result,
+                            std::optional<vfs::open_task> opening = {}, std::size_t limit = 0) {
+  io::bytes backing;
+  if (opening) {
+    auto file = co_await std::move(*opening);
+    if (!file) {
+      (void)result.try_set_value(scene_load{scene_load::status::read_failed, {}});
+      co_return;
+    }
+    auto bytes = co_await file->read_all_async(limit);
+    if (!bytes) {
+      (void)result.try_set_value(scene_load{scene_load::status::read_failed, {}});
+      co_return;
+    }
+    backing = std::move(*bytes);
+  }
   if (!(co_await caors::schedule_on{data})) {
     (void)result.try_set_value(scene_load{scene_load::status::rejected, {}});
     co_return;
@@ -20,7 +35,11 @@ caors::task<void> decode_on(caors::executor_ref data, generation_ptr generation,
     (void)result.try_set_cancelled();
     co_return;
   }
-  auto record = read_scene(*generation, json);
+  auto view = backing.view();
+  std::string_view text = json;
+  if (!view.empty())
+    text = {reinterpret_cast<const char*>(view.data()), view.size()};
+  auto record = read_scene(*generation, text);
   (void)result.try_set_value(scene_load{
       record ? scene_load::status::loaded : scene_load::status::invalid_data, std::move(record)});
 }
@@ -48,7 +67,21 @@ caors::result<shared_scene, caors::submit_error> project_host::load_scene(std::s
   return std::move(pair->second);
 }
 
+caors::result<shared_scene, caors::submit_error>
+project_host::load_scene_file(std::string_view path, std::size_t max_bytes) {
+  auto pair = caors::make_completion<scene_load>(assets_);
+  if (!pair)
+    return caors::unexpected{pair.error()};
+  auto job = assets_.spawn(
+      decode_on(data_, generation_, {}, std::move(pair->first), files_.open(path), max_bytes),
+      game_);
+  if (!job)
+    return caors::unexpected{job.error()};
+  return std::move(pair->second);
+}
+
 void project_host::stop() noexcept {
+  files_.close();
   project_.close();
   for (auto& world : worlds_)
     world.request_stop();
@@ -106,12 +139,27 @@ bool application::tick(simulation_clock::seconds delta) {
   return true;
 }
 
+#ifdef GNEISS_NATIVE_IO
+vfs::mount_source application::directory(std::filesystem::path root, std::size_t max_bytes) {
+  if (phase_ != application_phase::ready)
+    return {};
+  if (!native_)
+    native_.emplace(storage_);
+  return native_->directory(std::move(root), max_bytes);
+}
+#endif
+
 void application::request_stop() noexcept {
   if (phase_ == application_phase::stopping || phase_ == application_phase::stopped)
     return;
   phase_ = application_phase::stopping;
   if (project_)
     project_->stop();
+  storage_.close();
+#ifdef GNEISS_NATIVE_IO
+  if (native_)
+    native_->close();
+#endif
   runtime_.close();
   runtime_.request_cancel();
 }
@@ -123,7 +171,12 @@ void application::poll() {
   // 两个逻辑域由同一线程分轮驱动，不阻塞等待下一次宿主帧。
   data_.poll_n(capacity_);
   game_.poll_n(capacity_);
-  if (phase_ == application_phase::stopping && runtime_.drained()) {
+  bool drained = runtime_.drained();
+#ifdef GNEISS_NATIVE_IO
+  if (native_ && !native_->stopped())
+    drained = false;
+#endif
+  if (phase_ == application_phase::stopping && drained) {
     project_.reset();
     data_.close();
     game_.close();

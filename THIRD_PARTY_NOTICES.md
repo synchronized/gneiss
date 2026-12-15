@@ -3,7 +3,12 @@
 
 # 第三方软件声明
 
-Gneiss Runtime 的源码或二进制包含下列第三方软件。安装树在 `share/doc/gneiss/licenses` 中保留
+新根工程使用 [Caors 0.14.0](cmake/dependencies/caors_pin.cmake)（MIT）。可选的 [libuv 1.52.1](cmake/dependencies/libuv.cmake)（MIT）私有静态链接到原生文件后端，分发时保留上游许可证。默认只依赖 Caors，宿主可使用标准库有界导入文件。
+采用 libuv 是为了在独立循环上完成异步文件操作和关闭回调，避免在 Game 域阻塞读取。浏览器不依赖 libuv。
+
+## 旧版第三方声明
+
+隔离前的 Gneiss Runtime 源码或二进制包含下列第三方软件。安装树在 `share/doc/gneiss/licenses` 中保留
 对应许可证原文；版本由仓库锁定提交决定。
 
 | 软件 | 版本 | 用途 | 许可证 |

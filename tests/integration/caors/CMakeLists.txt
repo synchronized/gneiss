@@ -44,3 +44,12 @@ target_compile_options(gneiss_io_test PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/utf-8;
 set_target_properties(gneiss_io_test PROPERTIES FOLDER "Tests")
 add_test(NAME gneiss_io_test COMMAND gneiss_io_test)
 set_tests_properties(gneiss_io_test PROPERTIES TIMEOUT 15 LABELS "io;caors;integration")
+
+if(GNEISS_NATIVE_IO)
+  add_executable(gneiss_native_io_test native_io.cpp)
+  target_link_libraries(gneiss_native_io_test PRIVATE gneiss_application)
+  target_compile_options(gneiss_native_io_test PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/utf-8;/W4;/WX>")
+  set_target_properties(gneiss_native_io_test PROPERTIES FOLDER "Tests")
+  add_test(NAME gneiss_native_io_test COMMAND gneiss_native_io_test)
+  set_tests_properties(gneiss_native_io_test PROPERTIES TIMEOUT 20 LABELS "io;caors;native")
+endif()

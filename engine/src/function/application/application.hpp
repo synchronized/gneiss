@@ -4,7 +4,11 @@
 #ifndef GNEISS_HEADLESS_APPLICATION_HPP_
 #define GNEISS_HEADLESS_APPLICATION_HPP_
 
+#include "function/io/vfs.hpp"
 #include "function/scene/scene_record.hpp"
+#ifdef GNEISS_NATIVE_IO
+#include "function/io/native.hpp"
+#endif
 #include "function/world/world_runtime.hpp"
 #include <caors/execution/manual_executor.h>
 #include <list>
@@ -16,7 +20,7 @@ enum class application_phase { idle, starting, ready, stopping, stopped };
 enum class start_result { ready, invalid_state, invalid_config, registration_failed, cancelled };
 
 struct scene_load {
-  enum class status { loaded, invalid_data, rejected };
+  enum class status { loaded, invalid_data, rejected, read_failed };
   status outcome;
   std::optional<decoded_scene> scene;
 };
@@ -38,6 +42,10 @@ public:
   // 输入随任务移交，同一返回值可供多个 World 等待。队列拒绝时没有在途任务。
   [[nodiscard]] caors::result<shared_scene, caors::submit_error> load_scene(std::string json);
 
+  [[nodiscard]] vfs::mounts& files() noexcept { return files_; }
+  [[nodiscard]] caors::result<shared_scene, caors::submit_error>
+  load_scene_file(std::string_view path, std::size_t max_bytes);
+
 private:
   friend class application;
   void stop() noexcept;
@@ -48,6 +56,7 @@ private:
   caors::scope project_;
   caors::scope assets_;
   std::list<world_runtime> worlds_;
+  vfs::mounts files_;
 };
 
 // 全部入口由宿主线程串行调用。停止后继续 poll 到 stopped，再销毁宿主。
@@ -61,6 +70,10 @@ public:
   [[nodiscard]] bool tick(simulation_clock::seconds delta);
   void poll();
   void request_stop() noexcept;
+  [[nodiscard]] io::runtime& storage() noexcept { return storage_; }
+#ifdef GNEISS_NATIVE_IO
+  [[nodiscard]] vfs::mount_source directory(std::filesystem::path root, std::size_t max_bytes);
+#endif
 
 private:
   application_phase phase_{application_phase::idle};
@@ -69,6 +82,10 @@ private:
   caors::manual_executor game_;
   caors::manual_executor data_;
   caors::async_runtime runtime_;
+  io::runtime storage_;
+#ifdef GNEISS_NATIVE_IO
+  std::optional<io::native_loop> native_;
+#endif
   std::optional<project_host> project_;
 };
 } // namespace gneiss

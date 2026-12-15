@@ -4,13 +4,15 @@
 #include "function/application/application.hpp"
 
 #include <chrono>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
-#include <iterator>
 #include <string>
+#include <thread>
 #include <utility>
 
 namespace {
+constexpr std::size_t max_scene_bytes = 16u << 20;
 caors::task<std::optional<int>> load_revision(gneiss::shared_scene pending) {
   auto result = co_await pending;
   if (!result->scene)
@@ -18,54 +20,97 @@ caors::task<std::optional<int>> load_revision(gneiss::shared_scene pending) {
   co_return std::optional{result->scene->record.revision};
 }
 
-bool run(gneiss::application& app, std::string json) {
+int run(gneiss::application& app, const char* filename) {
+  using namespace gneiss;
   auto& project = *app.project();
+  std::string path = "res://scene.json";
+  vfs::mount_source provider;
+#ifdef GNEISS_NATIVE_IO
+  if (filename) {
+    std::error_code ec;
+    auto absolute = std::filesystem::absolute(filename, ec);
+    if (ec)
+      return 2;
+    provider = app.directory(absolute.parent_path(), max_scene_bytes);
+    auto name = absolute.filename().u8string();
+    path = "res://" + std::string(name.begin(), name.end());
+  } else
+#endif
+  {
+    // 仅依赖 Caors 的入口在宿主加载有界输入，运行时统一从内存挂载读取。
+    caors::byte_buffer input(app.storage().state()->budget);
+    if (filename) {
+      std::ifstream file(filename, std::ios::binary);
+      if (!file)
+        return 2;
+      char chunk[65536];
+      while (file) {
+        file.read(chunk, sizeof chunk);
+        auto n = static_cast<std::size_t>(file.gcount());
+        if (n > max_scene_bytes - input.size() ||
+            !io::reserve_for_append(input, n, max_scene_bytes))
+          return 2;
+        input.append(std::as_bytes(std::span{chunk, n}));
+      }
+      if (file.bad())
+        return 2;
+    } else {
+      constexpr std::string_view sample = R"({"revision":1})";
+      input.append(std::as_bytes(std::span{sample}));
+    }
+    auto data = std::move(input).freeze();
+    if (!data)
+      return 2;
+    auto memory = vfs::memory(app.storage(), {{"scene.json", std::move(*data)}});
+    if (!memory)
+      return 2;
+    provider = std::move(*memory);
+  }
+  if (!project.files().mount("res://", 0, std::move(provider)))
+    return 2;
   auto& a = *project.create_world();
   auto& b = *project.create_world();
   a.set_paused(true);
-  auto shared = project.load_scene(std::move(json));
+  auto shared = project.load_scene_file(path, max_scene_bytes);
   if (!shared)
-    return false;
+    return 1;
   auto first = a.spawn(load_revision(*shared));
   auto second = b.spawn(load_revision(*shared));
   if (!first || !second)
-    return false;
-  // 同一场景分别交付两个 World，第一轮注册等待后关闭 A。
+    return 1;
   if (!app.tick(std::chrono::milliseconds{17}))
-    return false;
+    return 1;
   a.request_stop();
-  while (!first->ready() || !second->ready())
+  while (!first->ready() || !second->ready()) {
     app.poll();
+    std::this_thread::yield();
+  }
+  auto scene = shared->try_get();
+  if (scene && (*scene)->outcome == scene_load::status::read_failed)
+    return 2;
   auto revision = std::move(*second).try_get();
   if (!revision || !*revision || !first->cancelled() || !a.stopped())
-    return false;
+    return 1;
   std::cout << "World B 接收场景版本 " << **revision << '\n';
-  return true;
+  return 0;
 }
 } // namespace
 
 int main(int argc, char** argv) {
   if (argc > 2)
     return 2;
-  std::string json = R"({"revision":1})";
-  if (argc == 2) {
-    std::ifstream input(argv[1], std::ios::binary);
-    if (!input) {
-      std::cerr << "无法打开场景文件\n";
-      return 2;
-    }
-    json.assign(std::istreambuf_iterator<char>{input}, {});
-    if (input.bad())
-      return 2;
-  }
   gneiss::application app;
   if (app.start() != gneiss::start_result::ready)
     return 1;
-  bool ok = run(app, std::move(json));
+  int status = run(app, argc == 2 ? argv[1] : nullptr);
   app.request_stop();
-  while (app.phase() != gneiss::application_phase::stopped)
+  while (app.phase() != gneiss::application_phase::stopped) {
     app.poll();
-  if (!ok)
-    std::cerr << "场景读取或任务交付失败\n";
-  return ok ? 0 : 1;
+    std::this_thread::yield();
+  }
+  if (status == 1)
+    std::cerr << "场景解码或任务交付失败\n";
+  if (status == 2)
+    std::cerr << "场景路径、文件读取或大小限制错误\n";
+  return status;
 }

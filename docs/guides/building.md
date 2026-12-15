@@ -36,6 +36,21 @@ A 暂停并取消等待后，B 仍可读取结果。Game 和解码在同一宿�
 只有 `tick` 推进帧，`poll` 只处理任务。停止后重复调用 `poll` 直到 `stopped`，再销毁宿主。
 外部操作必须保活所属注册代。项目及 World 指针不可跨关闭完成点使用。
 
+## 文件读取与挂载
+
+无窗口宿主将场景暴露为 `res://` 下的逻辑文件，输入上限为 16 MiB。默认构建通过宿主的同步文件导入创建内存挂载。
+如需异步原生文件读取，使用独立构建目录并显式启用 libuv。首次配置需要访问固定源码归档，或在 `vendor/cache/archives` 提供[匹配摘要的缓存](../../cmake/dependencies/libuv.cmake)。
+
+```powershell
+cmake -S . -B build/io-uv "-Dcaors_DIR=$env:CAORS_PREFIX/lib/cmake/caors" -DGNEISS_NATIVE_IO=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build build/io-uv --config Release
+ctest --test-dir build/io-uv -C Release --output-on-failure --no-tests=error
+```
+
+原生后端仅用于可信目录，允许操作系统解析符号链接。逻辑路径区分大小写，物理文件按宿主规则查找。
+独立循环一次处理一个文件，最多保留 32 个待处理请求。打开时读至 EOF，确认关闭文件后交付不可变内存快照。
+后续区间读取共享快照。关闭项目时停止接纳，应用继续推进回调，直至实际请求和循环都已排空。
+
 ## 旧版复现
 
 [旧构建说明](legacy-building.md)适用于隔离前的基线。需要重现完整工程时执行以下命令，目标路径应为空。
