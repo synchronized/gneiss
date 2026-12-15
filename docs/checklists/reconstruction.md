@@ -11,7 +11,7 @@
 ## 从哪里开始
 
 1. 000 只读核对现场。001 记录可恢复提交、原始素材和许可，按 [PRC](../design/reconstruction.md) 区分保留、隔离与需授权删除的内容。
-2. 002 核对 [Caors](../design/caors-integration.md) 和 [Granit](../design/granit-integration.md) 的完整验收、可消费版本和共同依赖。按 F03，交接条件未满足时可做文档审计，正式实施仍受阻。交付顺序不产生额外链接依赖。
+2. 002 核对 [Caors](../design/caors-integration.md) 和 [Granit](../design/granit-integration.md) 的完整验收、可消费版本和共同依赖。按 F03，交接条件未满足时可做文档审计，依赖联合交付的实施仍受阻，独立范围见下文。交付顺序不产生额外链接依赖。
 3. 003–006 核对第三方、旧接口、基线与任务差异。遗留编号 GMB/GLR 的兼容范围按 PRC 复核。旧 ACO/DM 的接口清单需对照实际调用方复查。
 4. 020 建立构建入口，028 建立最小测试与证据入口。之后按前置关系推进。GM00–09 用于分组，同组不要求串行。遇到[现行规则与目标的差异](../design/README.md)，先确认涉及的架构决策。
 
@@ -43,6 +43,26 @@ ctest --test-dir build/check-caors -C Release --output-on-failure
 
 逐步检查退出码。核对实际解析的 caors_DIR 与安装来源。检查头库版本一致、同代计划查找成功和跨代拒绝。
 正式交接还要比对 [Granit 固定提交](../../cmake/dependencies/granit_version.cmake) 的依赖与最终链接，验证同进程只有一份运行时。仅通过独立测试不能关闭 002。
+
+## Granit 交付前可独立验证的范围
+
+本轮先推进只依赖 Caors 与标准库的工作。保留原图的完整验收前置，单独记录已经验证的子项。
+在上一节同一安装环境下运行[无图形依赖的父工程](../../tests/integration/caors/CMakeLists.txt)。
+
+```powershell
+cmake -S tests/integration/caors -B build/check-foundation "-Dcaors_DIR=$env:CAORS_PREFIX/lib/cmake/caors" -DCMAKE_BUILD_TYPE=Release
+cmake --build build/check-foundation --config Release
+ctest --test-dir build/check-foundation -C Release --output-on-failure
+```
+
+| 任务 | 本入口可验证 | 完整验收仍需 |
+| --- | --- | --- |
+| 020、028 | 独立与父工程使用同版本运行库和同安装树的 CaorsBuild。另指定其他安装树的 CaorsBuild_DIR 应配置失败 | 实际产品配置、安装传播及平台矩阵 |
+| 044 | [固定步时钟](../../engine/src/function/world/simulation_clock.hpp)按 World 分开计数，验证帧间隔裁剪、缩放、暂停、余量和积压 | World 更新、输入消费与关闭时序 |
+| 046 | [场景记录用例](../../cmake/testing/fixtures/caors_consumer/scene_record.cpp)核对候选失败、跨代拒绝和旧操作保活 | 宿主注册、目录、模块代码寿命 |
+| 047、048 | 同一记录的 JSON 和 MessagePack 往返、必填字段拒绝、缺失与空引用区分、未解析引用定位、扫描预算 | 真实作者文档、未知字段保留、容器失效和资产解析 |
+
+后续可独立验证 041–043 的执行域切换、Scope 接纳与等待者交付，再结合 044 验证 045 和 049 的帧等待与关闭。实际服务接入和版本交付按原任务复核。
 
 ## 怎样判断任务可以验收
 
