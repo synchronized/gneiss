@@ -153,4 +153,60 @@ result<index> read_index(const io::bytes& bytes, const caors::sha256_digest& tru
     return caors::unexpected{error::bounds};
   return candidate;
 }
+
+// GNPK 1 的固定头为 64 字节，每个 128 字节条目指向一个独立校验的单块 GNLA。
+// 先验证可信前缀，再解释其中的注册表摘要和局部条目编号。
+caors::task<result<package_ref>>
+package::open_async(io::file_handle file, package_descriptor descriptor, io::bytes registry) {
+  constexpr std::size_t header = 64, stride = 128;
+  const auto length = descriptor.index_size;
+  if (!file.size() || *file.size() != descriptor.size || length < header ||
+      length > descriptor.size || length > header + 16384 * stride || (length - header) % stride)
+    co_return caors::unexpected{error::bounds};
+  auto bytes = co_await file.read_at_async(0, length);
+  if (!bytes)
+    co_return caors::unexpected{error::read};
+  auto v = bytes->view();
+  if (v.size() != length || *caors::sha256(v) != descriptor.index_digest ||
+      std::memcmp(v.data(), "GNPK", 4) != 0)
+    co_return caors::unexpected{error::corrupt};
+  if (u32(v, 4) != 1 || u32(v, 20))
+    co_return caors::unexpected{error::unsupported};
+  const auto count = u32(v, 16);
+  if (u64(v, 8) != descriptor.size || count != (length - header) / stride || u64(v, 24) != length)
+    co_return caors::unexpected{error::bounds};
+  auto parsed = read_index(registry, digest(v, 32));
+  if (!parsed)
+    co_return caors::unexpected{parsed.error()};
+  if (parsed->rows.size() != count)
+    co_return caors::unexpected{error::wrong_target};
+  package candidate{std::move(*parsed)};
+  std::uint64_t end = length;
+  for (std::uint32_t i = 0; i < count; ++i) {
+    const auto row = v.subspan(header + i * stride, stride);
+    const key k{guid(row, 0), u32(row, 32)};
+    const auto found = candidate.registry_.rows.find(k);
+    if (found == candidate.registry_.rows.end())
+      co_return caors::unexpected{error::wrong_target};
+    const auto& target = found->second;
+    if (u32(row, 36) != 1 || u32(row, 120) || u32(row, 124))
+      co_return caors::unexpected{error::unsupported};
+    const auto offset = u64(row, 40), size = u64(row, 48);
+    if (offset < end || offset > descriptor.size || size > descriptor.size - offset ||
+        size != target.limit)
+      co_return caors::unexpected{error::bounds};
+    if (target.path != "package://" + std::to_string(i) || target.type.value() != guid(row, 16) ||
+        target.expected->logical != digest(row, 56) || target.expected->physical != digest(row, 88))
+      co_return caors::unexpected{error::wrong_target};
+    auto range = file.subrange(offset, size);
+    if (!range)
+      co_return caors::unexpected{error::read};
+    if (!candidate.files_.emplace(k, std::move(*range)).second)
+      co_return caors::unexpected{error::invalid};
+    end = offset + size;
+  }
+  if (end != descriptor.size)
+    co_return caors::unexpected{error::bounds};
+  co_return std::make_shared<const package>(std::move(candidate));
+}
 }

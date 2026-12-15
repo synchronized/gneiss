@@ -139,6 +139,35 @@ auto request = world.spawn(assets.load_async(scene));
 容量不足按最近最少使用顺序驱逐已完成项，无可用额度则返回 `budget`，槽位全部在途则返回 `busy`。
 `trim_chunks()` 仅清除已完成的缓存引用，最后一份结果或切片释放后才归还额度。用 `chunk_bytes()` 查看未归还的额度。
 
+### 打开和切换资产包
+
+宿主从可信清单取得包长度、前部索引长度及索引 SHA-256，并提供对应的 GNIX 注册表字节。
+先在控制域调用 `assets.open_package(path, descriptor, registry)` 并检查接纳结果。不同 World 可分别等待同一操作。
+在控制域协程中处理完成结果，验证失败时不修改现有映射。
+
+```cpp
+auto accepted = assets.open_package(path, descriptor, registry);
+if (!accepted)
+  co_return;
+auto observed = co_await accepted->observe();
+if (!observed)
+  co_return;
+const auto& candidate = **observed;
+if (!candidate || !assets.install_package(*candidate))
+  co_return;
+```
+
+- 同一挂载代、规范路径、包描述和注册表摘要共享在途操作，最多同时打开八个不同目标。
+  已有固定文件句柄时也可调用 `asset::package::open_async`。候选只读，完成读取后由调用方决定是否安装。
+- [GNPK 第 1 版](../../engine/src/resource/asset/artifact.cpp)采用 64 字节头与每项 128 字节的前部索引，
+  头部绑定 GNIX 摘要。注册表的 `package://0` 等位置按包内序号解释。每项独立核对身份、变体、类型、
+  文件长度和两种摘要，物理区间必须有序且不重叠。每个区间存放一个单块 GNLA。
+  打开时验证索引，读取时校验对应产物。该路径未扫描整包或验证发布者签名。
+- 当前一次安装一张全量表，对应一个包或一组 Loose 文件。成功切换后删除项不会回退到旧包。
+  已接纳的读取固定文件子区间，旧版本仍可交付给原等待者。
+  如果还需要解析依赖而注册表已切代，返回 `stale`，由调用方重新请求。
+  此行为与 [VFS 文件归档](../../engine/src/infrastructure/vfs/package.cpp) 的挂载优先级无关。
+
 ## 文件读取与挂载
 
 无窗口宿主将场景暴露为 `res://` 下的逻辑文件，输入上限为 16 MiB。默认构建通过宿主的同步文件导入创建内存挂载。

@@ -62,6 +62,24 @@ struct index {
   std::uint64_t generation;
   std::map<key, source> rows;
 };
+// 可信清单提供物理长度及前部索引摘要。索引绑定独立注册表和各块摘要。
+struct package_descriptor {
+  std::uint64_t size;
+  std::size_t index_size;
+  caors::sha256_digest index_digest;
+};
+class package;
+using package_ref = std::shared_ptr<const package>;
+class package {
+  friend class manager;
+  index registry_;
+  std::map<key, io::file_handle> files_;
+  explicit package(index registry) : registry_(std::move(registry)) {}
+
+public:
+  [[nodiscard]] static caors::task<result<package_ref>>
+  open_async(io::file_handle file, package_descriptor descriptor, io::bytes registry);
+};
 struct artifact {
   io::bytes metadata, payload;
   std::vector<dependency> dependencies;

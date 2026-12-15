@@ -31,6 +31,7 @@ bool reaches(const detail::version& candidate, const entry& target) {
   return false;
 }
 
+vfs::open_task packed_file(io::file_handle file) { co_return std::move(file); }
 chunk_task reject_chunk(error reason) { co_return caors::unexpected{reason}; }
 caors::task<loader_ops::payload> decode(std::shared_ptr<const reflection_generation> generation,
                                         loader_ops ops, io::bytes bytes, std::optional<chunk> block,
@@ -112,10 +113,84 @@ result<void> manager::install_index(const io::bytes& data, const caors::sha256_d
   auto parsed = read_index(data, trusted);
   if (!parsed)
     return caors::unexpected{parsed.error()};
-  if (parsed->generation <= index_generation_)
+  for (const auto& [k, row] : parsed->rows)
+    if (row.path.starts_with("package://"))
+      return caors::unexpected{error::wrong_target};
+  return replace(std::move(*parsed), {});
+}
+// 同一个挂载代内，只有路径和验证输入都相同时才共享开包。完成后由读取者保留文件。
+result<package_open> manager::open_package(std::string_view path, package_descriptor descriptor,
+                                           io::bytes registry) {
+  if (closed_)
+    return caors::unexpected{error::closed};
+  auto parsed = vfs_path::parse(path);
+  if (!parsed || parsed->path().empty())
+    return caors::unexpected{error::invalid};
+  if (registry.view().size() > (4u << 20))
+    return caors::unexpected{error::bounds};
+  open_key request{
+      std::string(parsed->string()), files_.revision(),       descriptor.size,
+      descriptor.index_size,         descriptor.index_digest, *caors::sha256(registry.view())};
+  auto found = opening_.find(request);
+  if (found != opening_.end())
+    return found->second;
+  if (opening_.size() >= 8)
+    return caors::unexpected{error::busy};
+  auto pair = caors::make_completion<result<package_ref>>(tasks_);
+  if (!pair)
+    return caors::unexpected{error::busy};
+  auto job = tasks_.spawn(open_package_file(request, files_.open(path), descriptor,
+                                            std::move(registry), std::move(pair->first)),
+                          game_);
+  if (!job)
+    return caors::unexpected{error::busy};
+  opening_.emplace(std::move(request), pair->second);
+  return std::move(pair->second);
+}
+caors::task<void> manager::open_package_file(open_key request, vfs::open_task opening,
+                                             package_descriptor descriptor, io::bytes registry,
+                                             caors::completion_source<result<package_ref>> done) {
+  auto finish = [&](result<package_ref> value) {
+    opening_.erase(request);
+    if (closed_)
+      (void)done.try_set_value(caors::unexpected{error::closed});
+    else
+      (void)done.try_set_value(std::move(value));
+  };
+#if CAORS_HAS_EXCEPTIONS
+  try {
+#endif
+    auto file = co_await std::move(opening);
+    if (!file)
+      co_return finish(caors::unexpected{error::read});
+    auto job =
+        tasks_.spawn(package::open_async(std::move(*file), descriptor, std::move(registry)), data_);
+    if (!job)
+      co_return finish(caors::unexpected{error::busy});
+    auto opened = co_await std::move(*job).observe();
+    if (!opened)
+      co_return finish(caors::unexpected{error::cancelled});
+    finish(std::move(*opened));
+#if CAORS_HAS_EXCEPTIONS
+  } catch (const caors::operation_cancelled&) {
+    finish(caors::unexpected{error::cancelled});
+  } catch (...) {
+    finish(caors::unexpected{error::read});
+  }
+#endif
+}
+result<void> manager::install_package(const package_ref& candidate) {
+  if (closed_)
+    return caors::unexpected{error::closed};
+  if (!candidate)
+    return caors::unexpected{error::invalid};
+  return replace(candidate->registry_, candidate);
+}
+result<void> manager::replace(index parsed, package_ref files) {
+  if (parsed.generation <= index_generation_)
     return caors::unexpected{error::stale};
   auto next = records_;
-  for (auto& [k, location] : parsed->rows) {
+  for (auto& [k, location] : parsed.rows) {
     if (!generation_->loaders.find(location.type))
       return caors::unexpected{error::unsupported};
     auto old = next.find(k);
@@ -136,12 +211,13 @@ result<void> manager::install_index(const io::bytes& data, const caors::sha256_d
     row.removed = false;
   }
   for (auto& [k, row] : next)
-    if (row.location.expected && !parsed->rows.contains(k)) {
+    if (row.location.expected && !parsed.rows.contains(k)) {
       row.removed = true;
       row.item.reset();
     }
+  packed_.swap(files);
   records_.swap(next);
-  index_generation_ = parsed->generation;
+  index_generation_ = parsed.generation;
   for (auto& [k, old] : next) {
     if (!old.item)
       continue;
@@ -213,6 +289,11 @@ bool manager::evict(caors::guid id, variant profile) {
   item.reset();
   return true;
 }
+vfs::open_task manager::open(key k, const source& target) const {
+  if (packed_ && target.expected)
+    return packed_file(packed_->files_.at(k));
+  return files_.open(target.path);
+}
 chunk_task manager::read_chunk_async(key target, std::uint32_t chunk_id) {
   if (closed_)
     return reject_chunk(error::closed);
@@ -224,7 +305,7 @@ chunk_task manager::read_chunk_async(key target, std::uint32_t chunk_id) {
   if (found->second.removed)
     return reject_chunk(error::removed);
   const auto& location = found->second.location;
-  return chunks_.read(target.first, location, files_.open(location.path));
+  return chunks_.read(target.first, location, open(target, location));
 }
 void manager::close() {
   if (closed_)
@@ -235,6 +316,7 @@ void manager::close() {
     if (row.item)
       row.item->retire(phase::closed);
   records_.clear();
+  packed_.reset();
 }
 
 result<manager::ticket> manager::ensure(caors::guid id, record& row) {
@@ -250,8 +332,10 @@ result<manager::ticket> manager::ensure(caors::guid id, record& row) {
   auto pair = caors::make_completion<result<pinned>>(tasks_);
   if (pair) {
     auto operation = std::make_shared<detail::operation>();
+    operation->registry = index_generation_;
     auto job = tasks_.spawn(produce(row.item, operation, attempt, id, row.location,
-                                    files_.open(row.location.path), std::move(pair->first)),
+                                    open({id, row.location.profile}, row.location),
+                                    std::move(pair->first)),
                             game_);
     if (job) {
       item.active = std::move(operation);
@@ -271,6 +355,9 @@ caors::task<result<void>> manager::prepare(const dependency& dep, detail::operat
                                            std::vector<pinned>& temporary) {
   if (closed_)
     co_return caors::unexpected{error::closed};
+  // 已捕获的文件和版本可以完成。切代后尚未解析的依赖不得借用新表。
+  if (parent.registry != index_generation_)
+    co_return caors::unexpected{error::stale};
   auto found = records_.find(dep.target);
   if (found == records_.end())
     co_return caors::unexpected{error::missing};
@@ -365,7 +452,7 @@ caors::task<void> manager::produce(entry_ptr item, detail::operation_ptr operati
           continue;
         auto ready = co_await prepare(dep, *operation, retained, temporary);
         if (!ready && (dep.need == requirement::required || ready.error() == error::cancelled ||
-                       ready.error() == error::closed))
+                       ready.error() == error::stale || ready.error() == error::closed))
           co_return caors::unexpected{ready.error()};
       }
       co_return result<void>{};

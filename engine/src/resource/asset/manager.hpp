@@ -11,6 +11,7 @@
 #include <caors/memory/memory_budget.h>
 #include <map>
 #include <mutex>
+#include <tuple>
 
 namespace gneiss::asset {
 struct failure {
@@ -38,6 +39,7 @@ struct retention {
 // 每次生产分配独立节点。串行准备时每个节点最多有一条实际等待边。
 struct operation {
   std::shared_ptr<operation> waiting;
+  std::uint64_t registry{};
 };
 using operation_ptr = std::shared_ptr<operation>;
 // 逆序析构，先释放数据，再归还预算和注册代。
@@ -73,6 +75,7 @@ struct lease {
   std::shared_ptr<entry> owner;
 };
 }
+using package_open = caors::shared_operation<result<package_ref>>;
 class manager;
 template <class T> class handle;
 // 固定一次成功发布。裸借用只能在快照有效期间使用。
@@ -159,6 +162,9 @@ public:
   [[nodiscard]] result<void> set_source(caors::guid id, source location);
   [[nodiscard]] result<void> install_index(const io::bytes& data,
                                            const caors::sha256_digest& trusted);
+  [[nodiscard]] result<package_open>
+  open_package(std::string_view path, package_descriptor descriptor, io::bytes registry);
+  [[nodiscard]] result<void> install_package(const package_ref& candidate);
   [[nodiscard]] result<void> remove(caors::guid id, variant profile = 0);
   [[nodiscard]] bool evict(caors::guid id, variant profile = 0);
   [[nodiscard]] std::size_t resident_bytes() const noexcept { return budget_.used(); }
@@ -228,6 +234,15 @@ private:
   void refresh(caors::guid id, record& row);
   std::uint64_t index_generation_{};
   std::uint64_t next_attempt_{}, next_publication_{};
+  result<void> replace(index parsed, package_ref files);
+  vfs::open_task open(key k, const source& target) const;
+  using open_key = std::tuple<std::string, std::uint64_t, std::uint64_t, std::size_t,
+                              caors::sha256_digest, caors::sha256_digest>;
+  std::map<open_key, package_open> opening_;
+  caors::task<void> open_package_file(open_key request, vfs::open_task opening,
+                                      package_descriptor descriptor, io::bytes registry,
+                                      caors::completion_source<result<package_ref>> done);
+  package_ref packed_;
   std::map<key, record> records_;
 };
 } // namespace gneiss::asset

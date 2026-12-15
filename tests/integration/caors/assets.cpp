@@ -176,6 +176,124 @@ void chunk_pressure(const buffer& blob, const buffer& manifest) {
   game.close();
   data.close();
 }
+caors::task<bool> observe_package(asset::package_open operation, asset::manager& m) {
+  auto opened = co_await operation.observe();
+  if (!opened || !(**opened))
+    co_return false;
+  co_return bool(m.install_package(***opened));
+}
+void package_sharing(const buffer& file, const buffer& registry,
+                     asset::package_descriptor descriptor) {
+  fixture f;
+  auto& a = *f.app.project()->create_world();
+  auto& b = *f.app.project()->create_world();
+  f.input->loose = io::bytes::copy(file);
+  f.input->gate = *b.next_frame();
+  auto& m = f.manager();
+  auto first = m.open_package("res://loose", descriptor, io::bytes::copy(registry));
+  auto second = m.open_package("res://loose", descriptor, io::bytes::copy(registry));
+  check(first && second);
+  auto x = a.spawn(observe_package(*first, m));
+  auto y = b.spawn(observe_package(*second, m));
+  f.drain();
+  check(f.input->opened == 1 && !y->ready());
+  a.request_stop();
+  f.drain();
+  check(x->ready() && !y->ready());
+  check(f.app.tick(simulation_clock::seconds{0}));
+  f.drain();
+  check(y->ready() && std::move(*y).get());
+  auto asset = *m.acquire(scene);
+  f.drain();
+  check(asset.ready() && f.input->opened == 1);
+}
+void packages(const buffer& blob, buffer registry) {
+  fixture f;
+  auto& w = *f.app.project()->create_world();
+  auto& m = f.manager();
+  constexpr std::string_view path = "package://0";
+  std::memcpy(registry.data() + 152, path.data(), path.size());
+  check(m.install_index(io::bytes::copy(registry), *caors::sha256(registry)).error() ==
+        error::wrong_target);
+  buffer file(192);
+  auto put = [&](std::size_t pos, std::uint64_t value) {
+    for (unsigned i = 0; i < 8; ++i)
+      file[pos + i] = std::byte((value >> (8 * i)) & 255);
+  };
+  std::memcpy(file.data(), "GNPK", 4);
+  put(4, 1);
+  put(8, 192 + blob.size());
+  put(16, 1);
+  put(24, 192);
+  std::copy_n(registry.begin() + 24, 32, file.begin() + 64);
+  file[100] = std::byte{1};
+  put(104, 192);
+  put(112, blob.size());
+  std::copy_n(registry.begin() + 112, 32, file.begin() + 120);
+  std::copy_n(registry.begin() + 80, 32, file.begin() + 152);
+  file.insert(file.end(), blob.begin(), blob.end());
+  auto describe = [&] {
+    auto hash = *caors::sha256(registry);
+    std::copy(hash.begin(), hash.end(), file.begin() + 32);
+    return asset::package_descriptor{file.size(), 192, *caors::sha256(std::span{file}.first(192))};
+  };
+  auto open = [&](asset::package_descriptor descriptor) {
+    auto input = io::file_handle::memory(f.input->storage, io::bytes::copy(file));
+    auto job = w.spawn(
+        asset::package::open_async(std::move(input), descriptor, io::bytes::copy(registry)));
+    f.drain();
+    check(job && job->ready());
+    return std::move(*job).get();
+  };
+  auto original = describe();
+  package_sharing(file, registry, original);
+  file[70] ^= std::byte{1};
+  check(open(original).error() == error::corrupt);
+  check(open(describe()).error() == error::wrong_target);
+  file[70] ^= std::byte{1};
+  put(104, UINT64_MAX);
+  check(open(describe()).error() == error::bounds);
+  put(104, 191);
+  check(open(describe()).error() == error::bounds);
+  put(104, 192);
+  registry[8] = std::byte{2};
+  check(open(original).error() == error::corrupt);
+  registry[8] = std::byte{1};
+  auto valid = open(describe());
+  check(valid && m.install_package(std::move(*valid)));
+  auto active = *m.acquire(scene);
+  f.drain();
+  check(active.ready() && active.try_snapshot()->revision() == 1 && f.input->opened == 0);
+
+  // 在同一轮控制域操作中换包。旧读取已捕获原来的子区间。
+  registry[8] = registry[56] = std::byte{2};
+  auto second = open(describe());
+  check(second && m.install_package(std::move(*second)));
+  auto pinned = w.spawn(m.load_async(scene));
+  f.drain();
+  check(std::move(*pinned).get()->revision() == 2);
+  registry[8] = registry[56] = std::byte{3};
+  auto third = open(describe());
+  registry[8] = registry[56] = std::byte{4};
+  file.back() ^= std::byte{1};
+  auto damaged = open(describe());
+  check(third && damaged && m.install_package(std::move(*third)));
+  auto old = w.spawn(m.load_async(scene));
+  check(bool(m.install_package(std::move(*damaged))));
+  auto latest = w.spawn(m.load_async(scene));
+  f.drain();
+  auto fixed = std::move(*old).get();
+  check(fixed && fixed->revision() == 3 && std::move(*latest).get().error() == error::corrupt);
+  check(active.status().current_revision == 2 && active.status().last_error->revision == 4);
+  file.pop_back();
+  check(open(original).error() == error::bounds);
+  registry.resize(24);
+  registry[8] = std::byte{5};
+  registry[16] = std::byte{};
+  check(bool(m.install_index(io::bytes::copy(registry), *caors::sha256(registry))));
+  check(m.acquire(scene).error() == error::removed && active.status().state == phase::removed &&
+        (*fixed)->revision == 1 && f.input->opened == 0);
+}
 void loose_assets() {
   auto blob = unhex("474e4c4101000000700000000000000000000000010000000100000001000000"
                     "000000000000000028c9b77fd4f14a07a84e1c8ac51d74aab46a50dafbd746a2"
@@ -227,6 +345,7 @@ void loose_assets() {
     cooked[39] = std::byte{1};
     check(asset::read_loose(io::bytes::copy(cooked), scene_id, expected).error() == error::bounds);
   }
+  packages(blob, manifest);
   shared_chunk(blob, manifest);
   chunk_pressure(blob, manifest);
   auto index = asset::read_index(io::bytes::copy(manifest), *caors::sha256(manifest));
@@ -681,6 +800,25 @@ void retention() {
   a.reset();
   check(m.evict(scene_id) && m.resident_bytes() == 0);
 }
+void changed_session() {
+  graph_fixture f;
+  auto& m = f.manager();
+  auto& w = *f.app.project()->create_world();
+  f.input->gate = *w.next_frame();
+  check(bool(f.put(0, 1, {f.dep(1, binding::pinned)}, "delayed")));
+  auto parent = *m.acquire(scene);
+  f.drain();
+  auto empty = unhex("474e49580100000001000000000000000000000000000000");
+  check(bool(m.install_index(io::bytes::copy(empty), *caors::sha256(empty))));
+  check(bool(f.put(1, 1)));
+  check(f.app.tick(simulation_clock::seconds{0}));
+  f.drain();
+  check(!parent.ready() && parent.status().last_error &&
+        parent.status().last_error->reason == error::stale && f.input->opened == 1);
+  auto retry = *m.acquire(scene);
+  f.drain();
+  check(retry.ready() && parent.ready());
+}
 void distinct_attempts() {
   graph_fixture f;
   auto& m = f.manager();
@@ -756,6 +894,7 @@ void shutdown() {
 int main() {
   waits();
   retention();
+  changed_session();
   distinct_attempts();
   deferred_live();
   dependency_shutdown();
