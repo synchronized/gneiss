@@ -268,7 +268,7 @@ Registry 使用原生共享引用管理，不经全局句柄表。独立表在�
 `serialization::diagnostic.error` 保存预期失败的错误码；C++ 分配、访问器和 codec 异常直接传播。
 JSON 适配层在 yyjson 返回分配失败后抛出 bad_alloc，不从 C 分配回调抛异常。
 语法错误和无法编码的 JSON 值仍返回 invalid_argument；通用 reader/writer 自身返回的错误遵循其接口契约。
-其他模块的分配失败分类仍在 PLAN-109 中迁移。
+其他模块的分配失败行为以各自接口为准。
 Builder 接收返回上述结果的 C++ codec；擦除后的解码回调返回 `result<ref<void>, serialization::diagnostic>`，
 模板接口按已登记的运行期类型 ID 找到回调后移出具体对象，不要求默认构造或移动赋值。
 未冻结返回 not_ready，未知类型返回 not_found，空 Registry 返回 invalid_handle。
@@ -512,7 +512,6 @@ replace 在独立候选中初始化，初始化失败直接返回其错误且不
 
 容器注册、访问与 JSON 规则见[反射容器视图](reflection-containers.md)。
 
-
 ## 原生描述与文件包装
 
 材质的 parameters、texture_uris 以及 Scene/Prefab 的普通对象字段直接注册原生成员。
@@ -694,7 +693,6 @@ Texture 描述注册 source、color_space、usage 三个必填字段；后两者
 反序列化先创建独立默认候选并完成解码，然后调用 setter；解析失败不调用 setter。
 setter 返回的业务错误定位到属性，嵌套解码错误保留具体子路径。
 这只保证单个受约束属性的替换边界，不承诺整个父对象或任意回调副作用的自动回滚。
-
 
 ## 可选值反射
 

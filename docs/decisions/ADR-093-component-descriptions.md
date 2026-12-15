@@ -4,7 +4,7 @@
 
 ## 状态
 
-已接受，实施见 [PLAN-060](../plans/PLAN-060-component-descriptions.md)。
+已接受。
 
 ## 决策与原因
 

@@ -14,16 +14,15 @@
 - **模块化架构**：各系统以独立服务的形式提供，并通过轻量级资源句柄（RID）交互。
 - **高性能数据驱动**：以 ECS 作为核心数据层，改善数据局部性并提高 CPU 缓存利用率。
 - **分层数据管理**：采用场景树与 ECS 双栈架构，兼顾开发便利性和运行效率。
-- **渐进式扩展**：网络、音频、物理和脚本等能力只在真实用例出现后按独立 Service 引入。
 
 ## 架构概览
 
 Gneiss 分为逻辑层、ECS 数据层、服务层与后端层。场景树通过实体 ID 映射到 ECS，
-上层持有引擎资源强引用，Render Service 通过 RID 管理渲染后端对象。网络、音频和物理服务仍为后续方向。
+上层持有引擎资源强引用，Render Service 通过 RID 管理渲染后端对象。
 
 项目解决的问题及与 Granit 的职责划分见[项目目标与边界](docs/concepts/project-scope.md)，完整的
-分层关系和技术方向见[总体架构](docs/concepts/architecture.md)。已完成阶段与后续方向见
-[开发路线图](docs/roadmap.md)。
+分层关系和技术方向见[总体架构](docs/concepts/architecture.md)。已发布版本见
+[版本归档](docs/versions/README.md)。
 
 ## 开始使用
 
@@ -48,7 +47,7 @@ Granit 是当前必需依赖；图形示例需要可用的窗口环境和 GPU �
 
 ## 文档
 
-使用指南、接口参考、架构说明和开发计划统一收录在 [Gneiss 文档中心](docs/README.md)。
+使用指南、接口参考、架构说明和版本归档统一收录在 [Gneiss 文档中心](docs/README.md)。
 面向使用者的版本变化记录在[变更记录](CHANGELOG.md)。
 
 文档的职责、目录、模板和维护规则见[项目文档规范](DOCUMENTATION_GUIDE.md)。

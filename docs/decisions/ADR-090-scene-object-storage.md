@@ -4,7 +4,7 @@
 
 ## 状态
 
-已接受，实施见 [PLAN-057](../plans/PLAN-057-scene-object-storage.md)。
+已接受。
 
 ## 背景与决策
 

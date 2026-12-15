@@ -3,7 +3,7 @@
 
 # ADR-124：平台 IPC 与宿主协议分离
 
-状态：已接受；迁移见 [PLAN-120](../plans/PLAN-120-ipc-protocol-boundaries.md)。
+状态：已接受。
 
 ## 背景
 

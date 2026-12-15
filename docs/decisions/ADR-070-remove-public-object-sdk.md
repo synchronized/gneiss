@@ -28,5 +28,4 @@
 保留 SDK 或仅迁移命名空间仍需同步维护两套接口，因此不采用。
 以后是否提供专门的外部 C++ SDK，应由真实消费需求另行决定；本次不开发插件 API。
 
-迁移说明见 [0.51 迁移指南](../guides/migrating-0.50-to-0.51.md)，
-验证见[实施记录](../records/M-332-public-object-sdk-removal.md)。
+迁移说明见 [0.51 迁移指南](../guides/migrating-0.50-to-0.51.md)。

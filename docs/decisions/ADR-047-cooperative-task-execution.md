@@ -46,9 +46,6 @@ Runtime 纹理异步准备纳入 0.40，依赖模式契约稳定后实施；其�
 - 不创建独立 Web 调度器：重复维护任务状态、失效与取消语义会扩大平台差异。
 - 模式统一不保证吞吐、线程身份或帧时一致；公共契约测试与各执行模式专属测试需要分别维护。
 
-实施阶段、浏览器门禁及待收口接口见
-[VER-040](../plans/VER-040-0.40.0-cooperative-scheduling.md)。
-
 ## 参考
 
 - [Emscripten pthreads 支持与浏览器主线程限制](https://emscripten.org/docs/porting/pthreads.html)

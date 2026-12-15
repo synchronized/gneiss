@@ -24,4 +24,4 @@ resource_service 的 256 MiB 硬上限及场景加载组的额度透传。
 后续流送系统负责总驻留预算、并发调度与淘汰，本次不提前实现。
 PNG 的解压保护与文件服务缓冲预算不受影响。
 
-实施见 [PLAN-095](../plans/PLAN-095-loading-limits.md)，当前契约见[资产参考](../reference/assets.md)。
+当前契约见[资产参考](../reference/assets.md)。

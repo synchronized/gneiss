@@ -41,7 +41,6 @@
 
 拒绝继续以 C 别名加 RAII 声称完整原生 SDK，也拒绝让 C++ SDK 绕过 C ABI 直接暴露内部实现。
 不增加与用户当前需求无关的插件、Editor API 或通用数学框架。
-完整范围及验收见 [VER-047](../plans/VER-047-0.47.0-native-cpp-sdk.md)。
 
 ## Application 回调所有权补充
 

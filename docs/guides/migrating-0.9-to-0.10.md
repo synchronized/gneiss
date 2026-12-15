@@ -33,7 +33,7 @@ gneiss_field_info field = GNEISS_FIELD_INFO_INIT;
 ### Experimental 标记
 
 头文件使用空的 `GNEISS_EXPERIMENTAL` 宏标识仍可能演进的声明。它不表示弃用，也不改变调用约定。
-逐符号分类见 [`abi/api-stability.txt`](../../abi/api-stability.txt)。
+逐符号分类见 [`abi/api-stability.txt`](https://github.com/synchronized/gneiss/blob/v0.10.0/abi/api-stability.txt)。
 
 ## 构建与运行环境
 

@@ -11,7 +11,6 @@ Application 已直接装配后端；普通 CPU、网格和纹理加载统一使�
 旧 VFS、同步准备器和迁移适配器已删除；文件完成后才提交 CPU 解码任务。
 支持已知长度的按需范围读取，以及浏览器未知长度 HTTP 的按需流式读取。
 字节缓存、JS Promise 尚未实现，按需增加。
-后续迁移见[开发计划](../plans/PLAN-051-async-file-service.md)。
 
 ## 对象与所有权
 
@@ -216,7 +215,6 @@ node tests/integration/assets/run_browser_files.cjs <测试.js路径> <浏览器
 
 脚本需要支持原生 fetch/WebSocket 的 Node，使用随机本地端口和产物目录内独立浏览器配置。
 测试配置保留在产物目录以便排查，不使用个人浏览器配置。
-
 
 ## 原生 I/O 执行器
 

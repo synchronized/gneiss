@@ -3,8 +3,7 @@
 
 # 源码目录与模块所有权
 
-本文描述当前目录与构建归属。模块目录的设计依据见 [ADR-135](../decisions/ADR-135-engine-module-layout.md)，
-迁移验收见 [PLAN-134](../plans/PLAN-134-engine-module-layout.md)。
+本文描述当前目录与构建归属。模块目录的设计依据见 [ADR-135](../decisions/ADR-135-engine-module-layout.md)。
 
 ## 顶层目录
 

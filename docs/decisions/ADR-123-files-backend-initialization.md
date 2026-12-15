@@ -31,7 +31,6 @@ Application 只接收服务级完成通知；内联完成通过一次分发处�
 ## 取舍
 
 保留统一异步边界和关闭语义，宿主不维护各后端 ready 标志。没有实际消费者前不提供公开状态
-枚举、重试入口或通用后端枚举配置。Web 既有实现随路径迁移，完整导出仍按路线图另行推进。
+枚举、重试入口或通用后端枚举配置。Web 既有实现随路径迁移，本决策不覆盖完整导出。
 
-接口事实见 [文件服务参考](../reference/file-service.md)，实施见
-[PLAN-119](../plans/PLAN-119-engine-build-test-layout.md)。
+接口事实见 [文件服务参考](../reference/file-service.md)。

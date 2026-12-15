@@ -144,7 +144,7 @@ base color/emissive 的 sRGB 采样转换为线性空间，其余槽使用线性
 场景按材质逐槽选择 UV、寻址和过滤，缺省为 repeat/trilinear。CPU 内容采用即普通加载完成；
 Render 根据帧中使用的资源独立安排 GPU 上传，帧包固定具体 CPU 内容。负缩放切线空间、UV1、顶点色、MASK 阴影及双面可见性已有 GPU 回归；
 BLEND 使用对象级排序和标准透明阶段，不能解决相交三角形或折射，不承诺双面阴影的完整语义。
-已接入项与限制见[上游跟踪](../plans/UPSTREAM-043-granit-pbr.md)，不等同于完整 glTF 材质支持。
+这些回归只覆盖部分 glTF 材质行为。
 
 存在当前帧 UI Draw List 时，Granit 后端在场景 Rendering 结束后通过 Granit Canvas 将 UI 录制到
 同一颜色附件，附件使用 `LOAD` 保留场景结果，整帧仍只提交和 Present 一次。Gneiss 在后端内部将
@@ -250,8 +250,7 @@ RID 表和 Service 接口仍限所属线程。初始化后，场景命令、资�
 **当前限制**：新入口支持多个独立离屏目标和最多一个窗口视图；重复目标返回 invalid_argument。casts_shadows=false 映射为 Granit 的关闭投射标志，主视图仍正常绘制。Granit 0.73.2 的标准 PBR 材质已采样方向光阴影贴图，关闭投射会消除接收面上的对应阴影。
 窗口输入暂未替换为 target RID。新入口携带自有 UI/调试数据并固定 UI 纹理版本，
 UI 纹理尚未就绪返回 not_ready。Runtime/Editor 共用 Application 的普通帧已改用 World 增量绑定；
-截图也使用 frame_request，执行策略为必达帧。当前实现仍逐帧捕获持久场景；后端拆分、目标视图及 GPU 验收按
-[PLAN-115](../plans/PLAN-115-persistent-render-scene.md) 继续实施。
+截图也使用 frame_request，执行策略为必达帧。当前实现仍逐帧捕获持久场景。
 
 ## 内部场景对象
 
@@ -395,7 +394,6 @@ auto submitted = renderer.render(std::move(request));
 
 编辑器 Scene View 已通过 ImGui Image 使用该路径，投影、网格与 Gizmo 使用图像尺寸；GPU 显示待验收。
 
-
 宿主直接构造 `frame_request::views`，每项包含渲染场景、目标和相机矩阵；同一 World 的
 渲染场景可由多个视图共享，并按各目标尺寸计算投影。Render 校验目标归属和重复输出。
 宿主显式添加窗口 UI 视图，不存在 Application 自动追加视图或默认相机的规则。
@@ -414,7 +412,6 @@ Service 的初始化、关闭在所属线程串行调用。初始化使用新执
 回执中的失败状态仍正常返回，包括后端 internal、显式预算 out_of_memory 和暂时 not_ready。
 关闭仍尽力完成设备关闭并优先报告历史执行错误；flush 只等待 CPU 执行与捕获引用释放，
 不保证 GPU 空闲。第三方读回格式异常仍是后端诊断，不按内部回执不变量处理。
-
 
 ## 环境包提交
 
@@ -454,7 +451,7 @@ World 绑定的 resolve(hit) 返回仍存活且属于该绑定的 game_object；
 Gizmo 交互优先。点击按实际图像区域换算为目标像素，场景同步后提交；只保留最新点击。
 文档版本、原选择、目标尺寸或相机变化时丢弃待处理结果。选择不写入文档撤销历史。
 基础命中、背景、身份替换、尺寸变化及首次关闭资源归零已通过真实 GPU 验收，
-完整 MASK/遮挡与取消/失败矩阵仍由 PLAN-115 跟踪。
+尚未验证完整的 MASK/遮挡与取消/失败组合。
 
 Editor 视口状态由 editor::scene_viewport 拥有，包括编辑相机、当前/待释放目标、Gizmo 拖动和拾取请求。
 Application 的 synchronize system 先 flush_changes、同步 world_render_binding，再处理视口拾取；

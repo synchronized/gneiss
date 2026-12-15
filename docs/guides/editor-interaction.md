@@ -40,8 +40,7 @@ Reset Layout 优先于尚未完成的读取，避免迟到结果覆盖重置。
 退出时显示 Closing Editor，先收尾编辑与后台任务并保存布局；写入完成后才退出。
 布局保存失败会记录日志并继续退出，旧配置不会被截断；这不改变场景保存失败的处理。
 `--smoke` 不读取或保存用户布局。Project Manager 正常退出也显式推进服务关闭。
-工程启动目录准备、日志和 Render 最终 GPU 等待仍有同步路径，详见
-[剩余文件访问审计](../plans/PLAN-051-async-file-service.md#剩余文件访问审计与最终验收清单)。
+工程启动目录准备、日志和 Render 最终 GPU 等待仍有同步路径。
 
 ## 选择与变换
 
@@ -79,8 +78,7 @@ ctest --preset windows-clang-debug -R 'gneiss.editor.(transform-gizmo|gizmo-inpu
 Windows 原生窗口测试覆盖连续 resize、最小化恢复及合成 DPI 消息，验证窗口尺寸、指针状态和 UI 提交。
 离屏窗口收到真实鼠标离开消息时，测试要求 ImGui 同样报告指针不在窗口内。
 
-这些测试不验证 GPU 截图、主观拖拽手感或物理多显示器跨屏行为；完整覆盖范围与限制见
-[0.37 验收记录](../records/M-242-245-0.37.0-validation.md)。
+这些测试不验证 GPU 截图、主观拖拽手感或物理多显示器跨屏行为。
 
 ## 工程操作的执行边界
 
