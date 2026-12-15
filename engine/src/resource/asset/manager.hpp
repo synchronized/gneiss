@@ -1,0 +1,219 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Gneiss contributors
+
+#pragma once
+#include "infrastructure/vfs/vfs.hpp"
+#include "resource/asset/catalog.hpp"
+#include "resource/asset/ref.hpp"
+#include <atomic>
+#include <caors/async/completion.h>
+#include <caors/memory/memory_budget.h>
+#include <map>
+#include <mutex>
+
+namespace gneiss::asset {
+enum class error {
+  invalid,
+  missing,
+  removed,
+  closed,
+  type_mismatch,
+  unsupported,
+  stale,
+  busy,
+  read,
+  decode,
+  budget,
+  cancelled
+};
+template <class T> using result = caors::result<T, error>;
+struct failure {
+  error reason;
+  std::uint64_t revision;
+  std::uint64_t attempt;
+  std::optional<io::error> cause{};
+};
+enum class phase { idle, loading, failed, removed, closed };
+struct status {
+  phase state{phase::idle};
+  std::size_t demand{};
+  std::optional<failure> last_error;
+};
+// 单一 CPU 变体。调用者为不可变输入指定递增版本，路径只用于定位。
+struct source {
+  caors::stable_type_id type;
+  std::uint64_t revision;
+  std::string path;
+  std::size_t limit;
+  encoding format{encoding::json};
+};
+namespace detail {
+// 逆序析构，先释放数据，再归还预算和注册代。
+struct version {
+  std::shared_ptr<const reflection_generation> generation;
+  caors::memory_budget::reservation charge;
+  caors::guid id;
+  std::uint64_t revision;
+  loader_ops::payload value;
+};
+using pinned = std::shared_ptr<const version>;
+using completion = caors::shared_operation<result<pinned>>;
+struct entry {
+  std::atomic_size_t demand{};
+  mutable std::mutex mutex;
+  phase state{phase::idle};
+  pinned current;
+  std::optional<failure> last_error;
+  // 以下字段只由控制域读写。
+  std::uint64_t attempt{};
+  std::optional<completion> pending;
+  void retire(phase reason);
+};
+struct lease {
+  explicit lease(std::shared_ptr<entry> item) : owner(std::move(item)) { ++owner->demand; }
+  ~lease() { --owner->demand; }
+  lease(const lease&) = delete;
+  lease& operator=(const lease&) = delete;
+  std::shared_ptr<entry> owner;
+};
+}
+class manager;
+template <class T> class handle;
+// 固定一次成功发布。裸借用只能在快照有效期间使用。
+template <class T> class snapshot {
+  friend class manager;
+  friend class handle<T>;
+  explicit snapshot(detail::pinned version) : version_(std::move(version)) {}
+
+public:
+  explicit operator bool() const noexcept { return bool(version_); }
+  [[nodiscard]] const T* get() const noexcept {
+    return version_ ? static_cast<const T*>(version_->value.get()) : nullptr;
+  }
+  const T* operator->() const noexcept { return get(); }
+  const T& operator*() const noexcept { return *get(); }
+  [[nodiscard]] ref<T> reference() const noexcept {
+    return version_ ? ref<T>{version_->id} : ref<T>{};
+  }
+  [[nodiscard]] std::uint64_t revision() const noexcept {
+    return version_ ? version_->revision : 0;
+  }
+
+private:
+  detail::pinned version_;
+};
+// 每次 acquire 仅计一次需求，句柄副本共享该需求。独立副本可跨线程释放。
+template <class T> class handle {
+  friend class manager;
+  handle(ref<T> id, std::shared_ptr<detail::entry> item)
+      : id_(id), lease_(std::make_shared<detail::lease>(std::move(item))) {}
+
+public:
+  handle() = default;
+  [[nodiscard]] bool empty() const noexcept { return !lease_; }
+  [[nodiscard]] ref<T> reference() const noexcept { return lease_ ? id_ : ref<T>{}; }
+  void reset() noexcept { lease_.reset(); }
+  [[nodiscard]] asset::status status() const {
+    if (!lease_)
+      return {};
+    auto& item = *lease_->owner;
+    std::lock_guard lock(item.mutex);
+    return {item.state, item.demand.load(), item.last_error};
+  }
+  [[nodiscard]] bool ready() const { return try_snapshot().has_value(); }
+  [[nodiscard]] std::optional<snapshot<T>> try_snapshot() const {
+    if (!lease_)
+      return {};
+    auto& item = *lease_->owner;
+    std::lock_guard lock(item.mutex);
+    if (!item.current)
+      return {};
+    return snapshot<T>{item.current};
+  }
+
+private:
+  ref<T> id_;
+  std::shared_ptr<detail::lease> lease_;
+};
+
+// 项目拥有，入口在控制域串行调用。生产者归项目任务域，关闭后须排空该域再销毁。
+class manager {
+  using entry_ptr = std::shared_ptr<detail::entry>;
+  struct record {
+    source location;
+    bool removed{};
+    entry_ptr item;
+  };
+  struct ticket {
+    detail::pinned current;
+    std::optional<detail::completion> pending;
+  };
+
+public:
+  manager(std::shared_ptr<const reflection_generation> generation, vfs::mounts& files,
+          caors::scope& tasks, caors::executor_ref game, caors::executor_ref data,
+          std::size_t capacity = 64u << 20);
+  manager(const manager&) = delete;
+  manager& operator=(const manager&) = delete;
+  ~manager() { close(); }
+  [[nodiscard]] result<void> set_source(caors::guid id, source location);
+  [[nodiscard]] result<void> remove(caors::guid id);
+  [[nodiscard]] bool evict(caors::guid id);
+  [[nodiscard]] std::size_t resident_bytes() const noexcept { return budget_.used(); }
+  void close();
+  template <class T> [[nodiscard]] result<handle<T>> acquire(ref<T> id) {
+    auto r = lookup(id.id(), caors::type_id_of<T>());
+    if (!r)
+      return caors::unexpected{r.error()};
+    auto& row = **r;
+    // 即使队列已满，已登记的资产也可建立驻留需求并观察失败。
+    (void)ensure(id.id(), row);
+    return handle<T>{id, row.item};
+  }
+  template <class T> [[nodiscard]] std::optional<snapshot<T>> find_resident(ref<T> id) const {
+    auto r = lookup(id.id(), caors::type_id_of<T>());
+    if (!r || !(*r)->item)
+      return {};
+    auto& item = *(*r)->item;
+    std::lock_guard lock(item.mutex);
+    if (!item.current)
+      return {};
+    return snapshot<T>{item.current};
+  }
+  // 调用时固定目标，等待协程不借用 Manager 或 World。
+  template <class T> [[nodiscard]] caors::task<result<snapshot<T>>> load_async(ref<T> id) {
+    auto r = lookup(id.id(), caors::type_id_of<T>());
+    if (!r)
+      return observe<T>(caors::unexpected{r.error()});
+    return observe<T>(ensure(id.id(), **r));
+  }
+
+private:
+  template <class T> static caors::task<result<snapshot<T>>> observe(result<ticket> t) {
+    if (!t)
+      co_return caors::unexpected{t.error()};
+    if (t->current)
+      co_return snapshot<T>{std::move(t->current)};
+    auto value = co_await t->pending->observe();
+    if (!value)
+      co_return caors::unexpected{error::cancelled};
+    auto& outcome = **value;
+    if (!outcome)
+      co_return caors::unexpected{outcome.error()};
+    co_return snapshot<T>{*outcome};
+  }
+  result<record*> lookup(caors::guid id, caors::type_id type);
+  result<const record*> lookup(caors::guid id, caors::type_id type) const;
+  result<ticket> ensure(caors::guid id, record& row);
+  caors::task<void> produce(entry_ptr item, std::uint64_t attempt, caors::guid id, source target,
+                            vfs::open_task opening,
+                            caors::completion_source<result<detail::pinned>> done);
+  std::shared_ptr<const reflection_generation> generation_;
+  vfs::mounts& files_;
+  caors::scope& tasks_;
+  caors::executor_ref game_, data_;
+  caors::memory_budget budget_;
+  bool closed_{};
+  std::map<caors::guid, record> records_;
+};
+} // namespace gneiss::asset

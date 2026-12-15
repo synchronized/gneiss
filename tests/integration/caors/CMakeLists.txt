@@ -37,6 +37,13 @@ set_target_properties(gneiss_application_test PROPERTIES FOLDER "Tests")
 add_test(NAME gneiss_application_test COMMAND gneiss_application_test)
 set_tests_properties(gneiss_application_test PROPERTIES TIMEOUT 10 LABELS "headless;caors;integration")
 
+add_executable(gneiss_assets_test assets.cpp)
+target_link_libraries(gneiss_assets_test PRIVATE gneiss_application)
+gneiss_compile_options(gneiss_assets_test)
+set_target_properties(gneiss_assets_test PROPERTIES FOLDER "Tests")
+add_test(NAME gneiss_assets_test COMMAND gneiss_assets_test)
+set_tests_properties(gneiss_assets_test PROPERTIES TIMEOUT 15 LABELS "asset;caors;integration")
+
 add_executable(gneiss_io_test io.cpp)
 target_link_libraries(gneiss_io_test PRIVATE gneiss_vfs)
 gneiss_compile_options(gneiss_io_test)

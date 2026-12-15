@@ -50,7 +50,7 @@ caors::task<void> decode_on(caors::executor_ref data, generation_ptr generation,
 project_host::project_host(construction_key, caors::scope& root, caors::executor_ref game,
                            caors::executor_ref data, generation_ptr generation)
     : generation_(std::move(generation)), game_(game), data_(data), project_(root.make_child()),
-      assets_(project_.make_child()) {}
+      assets_(project_.make_child()), manager_(generation_, files_, assets_, game_, data_) {}
 
 world_runtime* project_host::create_world(simulation_config config) {
   if (stopping_ || !config.valid() || project_.get_stop_token().stop_requested())
@@ -86,6 +86,7 @@ void project_host::stop() noexcept {
   // 来源析构和取消回调可同步重入。先关闭整个项目树的接纳。
   stopping_ = true;
   project_.close();
+  manager_.close();
   files_.close();
   for (auto& world : worlds_)
     world.request_stop();

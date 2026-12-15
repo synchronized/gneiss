@@ -5,6 +5,7 @@
 #define GNEISS_HEADLESS_APPLICATION_HPP_
 
 #include "infrastructure/vfs/vfs.hpp"
+#include "resource/asset/manager.hpp"
 #include "resource/scene/scene_record.hpp"
 #ifdef GNEISS_NATIVE_IO
 #include "infrastructure/vfs/directory.hpp"
@@ -19,7 +20,6 @@ namespace gneiss {
 enum class application_phase { idle, starting, ready, stopping, stopped };
 enum class start_result { ready, invalid_state, invalid_config, registration_failed, cancelled };
 
-enum class scene_format { json, messagepack };
 struct scene_load {
   enum class status { loaded, invalid_data, rejected, read_failed };
   status outcome;
@@ -44,6 +44,7 @@ public:
   // 输入随任务移交，同一返回值可供多个 World 等待。队列拒绝时没有在途任务。
   [[nodiscard]] caors::result<shared_scene, caors::submit_error> load_scene(std::string json);
 
+  [[nodiscard]] asset::manager& assets() noexcept { return manager_; }
   [[nodiscard]] vfs::mounts& files() noexcept { return files_; }
   [[nodiscard]] caors::result<shared_scene, caors::submit_error>
   load_scene_file(std::string_view path, std::size_t max_bytes,
@@ -61,6 +62,7 @@ private:
   caors::scope assets_;
   std::list<world_runtime> worlds_;
   vfs::mounts files_;
+  asset::manager manager_;
 };
 
 // 全部入口由宿主线程串行调用。停止后继续 poll 到 stopped，再销毁宿主。

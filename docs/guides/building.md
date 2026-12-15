@@ -44,6 +44,38 @@ A 暂停并取消等待后，B 仍可读取结果。Game 和解码在同一宿�
 场景中的 `geometry` 是 [`asset::ref<mesh>`](../../engine/src/resource/asset/ref.hpp)，只保存 GUID。
 扫描会校验引用域和声明类型，不会触发加载。缺少字段、显式空 GUID 和未解析引用由 `decoded_scene::geometry` 区分。
 
+## 项目资产与版本读取
+
+[无窗口宿主](../../runtime/headless.cpp)将单份场景输入登记到项目的 [Asset Manager](../../engine/src/resource/asset/manager.hpp)。
+示例 GUID 仅用于当前进程，文件内容不携带该 GUID。实际调用由上层提供稳定身份、不可变来源和单调递增的非零版本号。
+登记前先挂载 VFS 来源。在控制域中使用下列顺序，`id` 是资产 GUID，`world` 是项目创建的 World。
+
+```cpp
+auto& assets = project.assets();
+auto type = project.reflection()->registry.resolve<scene_record>().stable_id();
+asset::ref<scene_record> scene{id};
+auto registered = assets.set_source(id, {type, 1, "res://scene.json", 1u << 20});
+if (!registered)
+  return;
+auto demand = assets.acquire(scene);
+if (!demand)
+  return;
+auto waiting = world.spawn(assets.load_async(scene));
+if (!waiting)
+  return;
+// 将 demand 和 waiting 交给对应的拥有者。宿主继续 poll，结果就绪后再读取。
+```
+
+- `set_source` 校验逻辑路径与同代 Loader，登记成功不保证文件存在。更换来源时提高版本号。资产版本号与场景内容的 `revision` 分别管理。
+- `acquire` 建立驻留需求。复制 Handle 共享一份需求，独立获取分别计数。最后一个副本释放只撤销需求。无需求且没有当前加载任务时可用 `evict` 回收条目。
+- `load_async` 在调用时确定版本并接纳生产者。多个等待者共享读取和解码。单个 World 取消不会撤销项目生产者。只需一次结果时可直接使用它。
+- `try_snapshot` 和 `find_resident` 不发起读取。重新加载失败时，Handle 仍可取得上一次成功的版本，通过 `status().last_error` 查看失败原因。
+- `remove` 使已有 Handle 停止提供快照。同一 GUID 重新登记时建立新条目。删除前接纳的固定版本等待者可以收到旧结果，旧结果不能再次发布。
+- 应用停止后继续推进清理。存活的 Handle 无法再取得新快照。已经取得的 CPU Snapshot 独立保活数据、预算凭证和注册代。
+
+当前只登记场景记录的 JSON 和 MessagePack 读取，按单个 CPU 变体共享。默认版本预算 64 MiB，按固定大小的原生数据计费，IO 缓冲另计。
+路径登记依赖调用者保证输入版本稳定。正式产物头、摘要验证、依赖准备与 GPU 驻留另行验收。
+
 ## 文件读取与挂载
 
 无窗口宿主将场景暴露为 `res://` 下的逻辑文件，输入上限为 16 MiB。默认构建通过宿主的同步文件导入创建内存挂载。

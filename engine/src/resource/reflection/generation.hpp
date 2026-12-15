@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Gneiss contributors
+
+#pragma once
+#include "resource/asset/catalog.hpp"
+namespace gneiss {
+// 跨异步边界保留整个注册代，计划和属性只在代内借用。
+struct reflection_generation {
+  caors::meta::registry_ref registry;
+  caors::serialization::plan_set_ref plans;
+  caors::serialization::data_schema schema;
+  asset::catalog loaders;
+  template <class T> [[nodiscard]] auto plan() const& { return plans.find(registry.resolve<T>()); }
+};
+using generation_ptr = std::shared_ptr<const reflection_generation>;
+} // namespace gneiss

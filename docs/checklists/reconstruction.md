@@ -63,7 +63,10 @@ ctest --test-dir build/check-foundation -C Release --output-on-failure
 | 044、045 | [固定步时钟](../../engine/src/function/world/simulation_clock.hpp)按 World 分开计数，验证不同步长和非法配置拒绝、帧间隔裁剪、缩放、暂停、余量和积压。帧、固定步及模拟时间等待分别唤醒，单独 poll 不推进时间 | World 更新、输入消费与关闭时序 |
 | 046 | [场景记录用例](../../cmake/testing/fixtures/caors_consumer/scene_record.cpp)核对候选失败、跨代拒绝和旧操作保活 | 组件和资产目录、可卸载模块代码寿命 |
 | 047、048 | [场景根](../../engine/src/resource/scene/scene_record.cpp)的 JSON 和 MessagePack 往返、必填字段拒绝、缺失与空引用区分、未解析引用定位、扫描预算 | 真实作者文档、未知字段保留、容器失效和资产解析 |
-| 100 | [类型化资产引用](../../engine/src/resource/asset/ref.hpp)由场景计划绑定，核对 GUID、引用域与目标类型。通过 VFS 加载 MessagePack，核对缺失文件、超限和格式错误 | 其他资产类型、资产目录、驻留与版本管理由后续任务验收 |
+| 100 | [类型化资产引用](../../engine/src/resource/asset/ref.hpp)由场景计划绑定，核对 GUID、引用域与目标类型。通过 VFS 加载 MessagePack，核对缺失文件、超限和格式错误 | 网格仍仅为身份声明 |
+| 101、102 | [资产测试](../../tests/integration/caors/assets.cpp)核对独立需求和副本、跨线程释放、驱逐后预算、失败保留旧版本、删除重建与关闭后快照寿命 | 动态内存计费、实际依赖版本和有销毁线程要求的载荷 |
+| 103 | [Loader 目录](../../engine/src/resource/asset/catalog.hpp)从冻结后的类型能力和同代计划派生，拒绝缺失、重复、跨代及错误类型 | 其他类型、自定义加载器和正式产物读取 |
+| 106（部分） | 同一版本三个等待者只打开一次，取消一个不影响其他等待者。延迟旧结果至新版发布之后，再核对固定版本交付与当前版本 | 104、105 的产物与索引、多个结果变体及依赖版本 |
 
 ## 文件与读取的复核范围
 

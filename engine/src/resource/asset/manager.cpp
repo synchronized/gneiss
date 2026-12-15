@@ -1,0 +1,214 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Gneiss contributors
+
+#include "resource/asset/manager.hpp"
+#include "resource/reflection/generation.hpp"
+#include <utility>
+
+namespace gneiss::asset {
+namespace {
+using detail::entry;
+using detail::pinned;
+// 数据域只构造候选，完成交付时返回发起任务所在的 Game 域。
+caors::task<result<pinned>> decode(std::shared_ptr<const reflection_generation> generation,
+                                   caors::memory_budget::reservation charge, loader_ops ops,
+                                   io::bytes bytes, encoding format, caors::guid id,
+                                   std::uint64_t revision) {
+  auto value = ops.build()(*generation, bytes.view(), format);
+  if (!value)
+    co_return caors::unexpected{error::decode};
+  co_return std::make_shared<const detail::version>(std::move(generation), std::move(charge), id,
+                                                    revision, std::move(value));
+}
+
+// 移出旧版本后在锁外销毁。失去发布资格的结果仍可交给原目标的等待者。
+void publish(entry& item, std::uint64_t attempt, std::uint64_t revision,
+             const result<pinned>& outcome, std::optional<io::error> cause = {}) {
+  if (item.attempt != attempt || item.state == phase::removed || item.state == phase::closed)
+    return;
+  item.pending.reset();
+  pinned previous;
+  std::lock_guard lock(item.mutex);
+  if (outcome) {
+    previous = std::exchange(item.current, *outcome);
+    item.state = phase::idle;
+    item.last_error.reset();
+  } else {
+    item.state = phase::failed;
+    item.last_error = failure{outcome.error(), revision, attempt, cause};
+  }
+}
+}
+void detail::entry::retire(phase reason) {
+  pending.reset();
+  pinned previous;
+  std::lock_guard lock(mutex);
+  previous = std::move(current);
+  state = reason;
+  last_error.reset();
+}
+manager::manager(std::shared_ptr<const reflection_generation> generation, vfs::mounts& files,
+                 caors::scope& tasks, caors::executor_ref game, caors::executor_ref data,
+                 std::size_t capacity)
+    : generation_(std::move(generation)), files_(files), tasks_(tasks), game_(game), data_(data),
+      budget_(capacity), closed_(!generation_) {}
+
+result<void> manager::set_source(caors::guid id, source location) {
+  if (closed_)
+    return caors::unexpected{error::closed};
+  auto path = vfs_path::parse(location.path);
+  if (!id || !path || path->path().empty() || !location.revision || !location.limit)
+    return caors::unexpected{error::invalid};
+  if ((location.format != encoding::json && location.format != encoding::messagepack) ||
+      !generation_->loaders.find(location.type))
+    return caors::unexpected{error::unsupported};
+  location.path = path->string();
+  auto found = records_.find(id);
+  if (found == records_.end()) {
+    records_.emplace(id, record{std::move(location), false, {}});
+    return {};
+  }
+  auto& row = found->second;
+  if (row.location.type != location.type)
+    return caors::unexpected{error::type_mismatch};
+  if (location.revision <= row.location.revision)
+    return caors::unexpected{error::stale};
+  row.location = std::move(location);
+  row.removed = false;
+  if (row.item) {
+    // 每次新的定位使旧操作失去发布权。无驻留需求时延迟到下次显式请求。
+    auto& item = *row.item;
+    ++item.attempt;
+    item.pending.reset();
+    {
+      std::lock_guard lock(item.mutex);
+      item.state = phase::idle;
+      item.last_error.reset();
+    }
+    if (item.demand.load())
+      (void)ensure(id, row);
+  }
+  return {};
+}
+result<const manager::record*> manager::lookup(caors::guid id, caors::type_id type) const {
+  if (closed_)
+    return caors::unexpected{error::closed};
+  if (!id)
+    return caors::unexpected{error::invalid};
+  auto it = records_.find(id);
+  if (it == records_.end())
+    return caors::unexpected{error::missing};
+  if (it->second.removed)
+    return caors::unexpected{error::removed};
+  auto descriptor = generation_->loaders.find(type);
+  if (!descriptor || descriptor->stable != it->second.location.type)
+    return caors::unexpected{error::type_mismatch};
+  return &it->second;
+}
+result<manager::record*> manager::lookup(caors::guid id, caors::type_id type) {
+  auto found = std::as_const(*this).lookup(id, type);
+  if (!found)
+    return caors::unexpected{found.error()};
+  return &records_.find(id)->second;
+}
+result<void> manager::remove(caors::guid id) {
+  if (closed_)
+    return caors::unexpected{error::closed};
+  auto it = records_.find(id);
+  if (it == records_.end())
+    return caors::unexpected{error::missing};
+  auto& row = it->second;
+  if (row.removed)
+    return caors::unexpected{error::removed};
+  row.removed = true;
+  if (auto item = std::exchange(row.item, {}))
+    item->retire(phase::removed);
+  return {};
+}
+bool manager::evict(caors::guid id) {
+  auto it = records_.find(id);
+  if (it == records_.end() || !it->second.item)
+    return false;
+  auto& item = it->second.item;
+  if (item->demand.load() || item->pending)
+    return false;
+  item.reset();
+  return true;
+}
+void manager::close() {
+  if (closed_)
+    return;
+  closed_ = true;
+  for (auto& [id, row] : records_)
+    if (row.item)
+      row.item->retire(phase::closed);
+  records_.clear();
+}
+
+result<manager::ticket> manager::ensure(caors::guid id, record& row) {
+  if (!row.item)
+    row.item = std::make_shared<entry>();
+  auto& item = *row.item;
+  if (item.current && item.current->revision == row.location.revision)
+    return ticket{item.current, {}};
+  if (item.pending)
+    return ticket{{}, item.pending};
+  const auto attempt = ++item.attempt;
+  auto pair = caors::make_completion<result<pinned>>(tasks_);
+  if (pair) {
+    auto job = tasks_.spawn(produce(row.item, attempt, id, row.location,
+                                    files_.open(row.location.path), std::move(pair->first)),
+                            game_);
+    if (job) {
+      item.pending.emplace(std::move(pair->second));
+      std::lock_guard lock(item.mutex);
+      item.state = phase::loading;
+      item.last_error.reset();
+      return ticket{{}, item.pending};
+    }
+  }
+  publish(item, attempt, row.location.revision, caors::unexpected{error::busy});
+  return caors::unexpected{error::busy};
+}
+
+caors::task<void> manager::produce(entry_ptr item, std::uint64_t attempt, caors::guid id,
+                                   source target, vfs::open_task opening,
+                                   caors::completion_source<result<pinned>> done) {
+  auto finish = [&](result<pinned> outcome, std::optional<io::error> cause = {}) {
+    if (closed_)
+      outcome = caors::unexpected{error::closed};
+    publish(*item, attempt, target.revision, outcome, cause);
+    (void)done.try_set_value(std::move(outcome));
+  };
+  // 项目生产者没有外部 join_handle。异常必须交付给共享结果，避免成为未观察的根任务错误。
+#if CAORS_HAS_EXCEPTIONS
+  try {
+#endif
+    auto file = co_await std::move(opening);
+    if (!file)
+      co_return finish(caors::unexpected{error::read}, file.error());
+    auto bytes = co_await file->read_all_async(target.limit);
+    if (!bytes)
+      co_return finish(caors::unexpected{error::read}, bytes.error());
+    auto ops = generation_->loaders.find(target.type)->ops;
+    auto charge = budget_.try_reserve(ops.size());
+    if (!charge)
+      co_return finish(caors::unexpected{error::budget});
+    auto build = tasks_.spawn(decode(generation_, std::move(charge), ops, std::move(*bytes),
+                                     target.format, id, target.revision),
+                              data_);
+    if (!build)
+      co_return finish(caors::unexpected{error::busy});
+    auto candidate = co_await std::move(*build).observe();
+    if (!candidate)
+      co_return finish(caors::unexpected{error::cancelled});
+    finish(std::move(*candidate));
+#if CAORS_HAS_EXCEPTIONS
+  } catch (const caors::operation_cancelled&) {
+    finish(caors::unexpected{error::cancelled});
+  } catch (...) {
+    finish(caors::unexpected{error::read}, io::error::failed);
+  }
+#endif
+}
+} // namespace gneiss::asset

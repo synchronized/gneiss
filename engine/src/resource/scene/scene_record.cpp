@@ -53,7 +53,7 @@ std::optional<decoded_scene> decode(const ser::plan& plan, ser::reader_node root
 
 std::optional<decoded_scene> read_scene(const reflection_generation& current,
                                         std::string_view text) {
-  auto plan = current.scene_plan();
+  auto plan = current.plan<scene_record>();
   if (!plan)
     return {};
   auto reader = ser::json::open_reader(*plan, text);
@@ -64,7 +64,7 @@ std::optional<decoded_scene> read_scene(const reflection_generation& current,
 
 std::optional<decoded_scene> read_scene(const reflection_generation& current,
                                         std::span<const std::byte> bytes) {
-  auto plan = current.scene_plan();
+  auto plan = current.plan<scene_record>();
   if (!plan)
     return {};
   auto reader = ser::messagepack::open_reader(*plan, bytes);
@@ -73,6 +73,21 @@ std::optional<decoded_scene> read_scene(const reflection_generation& current,
   return decode(*plan, (*reader)->root());
 }
 
+namespace {
+std::optional<scene_record> build_scene(const reflection_generation& generation,
+                                        std::span<const std::byte> bytes, scene_format format) {
+  if (bytes.empty())
+    return {};
+  auto decoded =
+      format == scene_format::messagepack
+          ? read_scene(generation, bytes)
+          : read_scene(generation,
+                       std::string_view{reinterpret_cast<const char*>(bytes.data()), bytes.size()});
+  if (!decoded)
+    return {};
+  return decoded->record;
+}
+}
 generation_ptr build_generation(register_project extend) {
   meta::registry_builder types;
   using contract = meta::cap::identity_reference;
@@ -89,6 +104,7 @@ generation_ptr build_generation(register_project extend) {
               caors::stable_type_id::literal("b46a50da-fbd7-46a2-8f3c-3a327e0f1705"))
           .property<&scene_record::revision>("revision")(ser::field{.required = true})
           .property<&scene_record::geometry>("geometry")(ser::field{})
+          .capability<asset::loader>({asset::loader_ops::reflected<scene_record, build_scene>()})
           .metadata(ser::record{})
           .commit()
           .failed()) {
@@ -113,8 +129,12 @@ generation_ptr build_generation(register_project extend) {
   auto schema = root->export_schema();
   if (!schema)
     return {};
+  const caors::stable_type_id roots[]{root->root_type().stable_id()};
+  auto loaders = asset::catalog::build(*registry, *plans, roots);
+  if (!loaders)
+    return {};
   return std::make_shared<const reflection_generation>(std::move(*registry), std::move(*plans),
-                                                       std::move(*schema));
+                                                       std::move(*schema), std::move(*loaders));
 }
 
 } // namespace gneiss

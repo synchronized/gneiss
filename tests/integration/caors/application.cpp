@@ -101,7 +101,7 @@ void binary_scene() {
   check(host.start() == start_result::ready);
   auto& project = *host.project();
   auto generation = project.reflection();
-  auto plan = generation->scene_plan();
+  auto plan = generation->plan<scene_record>();
   check(bool(plan));
   const auto id = caors::guid::literal("898e3044-d439-433c-b029-a89356b1549b");
   auto encoded =

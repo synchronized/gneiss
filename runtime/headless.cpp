@@ -13,13 +13,9 @@
 
 namespace {
 constexpr std::size_t max_scene_bytes = 16u << 20;
-caors::task<std::optional<int>> load_revision(gneiss::shared_scene pending) {
-  auto result = co_await pending;
-  if (!result->scene)
-    co_return std::nullopt;
-  co_return std::optional{result->scene->record.revision};
-}
-
+// 无窗口示例每个进程仅登记一个输入，示例身份不写入原始文件。
+constexpr gneiss::asset::ref<gneiss::scene_record> input_scene{
+    caors::guid::literal("bb9f9f0d-8afd-43e9-96f4-ecfe64f5519c")};
 int run(gneiss::application& app, const char* filename) {
   using namespace gneiss;
   auto& project = *app.project();
@@ -71,11 +67,12 @@ int run(gneiss::application& app, const char* filename) {
   auto& a = *project.create_world();
   auto& b = *project.create_world();
   a.set_paused(true);
-  auto shared = project.load_scene_file(path, max_scene_bytes);
-  if (!shared)
-    return 1;
-  auto first = a.spawn(load_revision(*shared));
-  auto second = b.spawn(load_revision(*shared));
+  auto& manager = project.assets();
+  auto type = project.reflection()->registry.resolve<scene_record>().stable_id();
+  if (!manager.set_source(input_scene.id(), {type, 1, path, max_scene_bytes}))
+    return 2;
+  auto first = a.spawn(manager.load_async(input_scene));
+  auto second = b.spawn(manager.load_async(input_scene));
   if (!first || !second)
     return 1;
   if (!app.tick(std::chrono::milliseconds{17}))
@@ -85,13 +82,19 @@ int run(gneiss::application& app, const char* filename) {
     app.poll();
     std::this_thread::yield();
   }
-  auto scene = shared->try_get();
-  if (scene && (*scene)->outcome == scene_load::status::read_failed)
-    return 2;
-  auto revision = std::move(*second).try_get();
-  if (!revision || !*revision || !first->cancelled() || !a.stopped())
+  auto outcome = std::move(*second).try_get();
+  if (!outcome)
     return 1;
-  std::cout << "World B 接收场景版本 " << **revision << '\n';
+  if (!*outcome)
+    return outcome->error() == asset::error::read ? 2 : 1;
+  if (!a.stopped())
+    return 1;
+  if (!first->cancelled()) {
+    auto stopped = std::move(*first).try_get();
+    if (!stopped || *stopped || stopped->error() != asset::error::cancelled)
+      return 1;
+  }
+  std::cout << "World B 接收场景版本 " << (**outcome)->revision << '\n';
   return 0;
 }
 } // namespace

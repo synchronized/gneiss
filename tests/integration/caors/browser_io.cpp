@@ -12,7 +12,22 @@ using namespace gneiss;
 using io::error;
 struct session {
   application app;
-  std::optional<shared_scene> scene, pending;
+  using load_job = caors::join_handle<asset::result<asset::snapshot<scene_record>>>;
+  std::optional<load_job> scene, pending;
+  bool load(std::optional<load_job>& slot, std::uint64_t revision, std::string path) {
+    constexpr asset::ref<scene_record> ref{
+        caors::guid::literal("28c9b77f-d4f1-4a07-a84e-1c8ac51d74aa")};
+    auto& project = *app.project();
+    auto& assets = project.assets();
+    auto type = project.reflection()->registry.resolve<scene_record>().stable_id();
+    if (!assets.set_source(ref.id(), {type, revision, std::move(path), 15}))
+      return false;
+    auto task = project.create_world()->spawn(assets.load_async(ref));
+    if (!task)
+      return false;
+    slot.emplace(std::move(*task));
+    return true;
+  }
   double previous{}, longest{}, delay{};
   int status{};
   std::optional<caors::join_handle<int>> job;
@@ -85,28 +100,18 @@ struct session {
       cancelled.reset();
       if (!outcome || *outcome || outcome->error() != error::cancelled)
         status = 10;
-      else {
-        auto load = app.project()->load_scene_file("res://scene", 15);
-        if (!load)
-          status = 12;
-        else
-          scene.emplace(*load);
-      }
+      else if (!load(scene, 1, "res://scene"))
+        status = 12;
     }
     if (!status && scene) {
       if (!scene->ready())
         return;
-      auto loaded = scene->try_get();
+      auto loaded = std::move(*scene).try_get();
       scene.reset();
-      if (!loaded || !(*loaded)->scene || (*loaded)->scene->record.revision != 53)
+      if (!loaded || !*loaded || (**loaded)->revision != 53)
         status = 13;
-      else {
-        auto load = app.project()->load_scene_file("res://pending", 15);
-        if (!load)
-          status = 14;
-        else
-          pending.emplace(*load);
-      }
+      else if (!load(pending, 2, "res://pending"))
+        status = 14;
     }
     // 等服务端响应头确实抵达后，再在正文尚未收完时停止。
     if (!status && pending && !pending->ready() &&
@@ -137,8 +142,8 @@ struct session {
     if (!status && (!pending->ready() || app.storage().state()->budget.used() || app.project()))
       status = 16;
     if (!status) {
-      auto outcome = pending->try_get();
-      if (outcome && (*outcome)->scene)
+      auto outcome = std::move(*pending).try_get();
+      if (outcome && *outcome)
         status = 17;
     }
     emscripten_cancel_main_loop();
