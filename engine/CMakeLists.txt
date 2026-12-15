@@ -6,3 +6,7 @@ add_library(gneiss_foundation INTERFACE)
 target_include_directories(gneiss_foundation INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_compile_features(gneiss_foundation INTERFACE cxx_std_20)
 target_link_libraries(gneiss_foundation INTERFACE caors::caors)
+
+add_library(gneiss_scene_data STATIC src/function/scene/scene_record.cpp)
+target_link_libraries(gneiss_scene_data PUBLIC gneiss_foundation)
+target_compile_options(gneiss_scene_data PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/utf-8;/W4;/WX>")

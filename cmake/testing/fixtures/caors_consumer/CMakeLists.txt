@@ -38,3 +38,8 @@ endfunction()
 
 gneiss_caors_test(caors_consumer main.cpp)
 gneiss_caors_test(gneiss_caors_scene_record scene_record.cpp)
+
+if(NOT TARGET gneiss_scene_data)
+  add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/../../../../engine" engine)
+endif()
+target_link_libraries(gneiss_caors_scene_record PRIVATE gneiss_scene_data)

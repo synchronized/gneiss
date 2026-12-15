@@ -1,90 +1,14 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include <caors/meta/cap/identity_reference/model.h>
-#include <caors/meta/registry_builder.h>
+#include "function/scene/scene_record.hpp"
 #include <caors/serialization/json.h>
 #include <caors/serialization/messagepack.h>
-#include <caors/serialization/plan_set.h>
-
 #include <iostream>
-#include <memory>
-#include <utility>
 
 namespace {
+using namespace gneiss;
 namespace ser = caors::serialization;
-namespace meta = caors::meta;
-struct asset_domain {};
-struct mesh {};
-struct mesh_ref {
-  caors::guid id{};
-};
-struct mesh_binding {
-  static constexpr bool enabled = true;
-  using domain_type = asset_domain;
-  using target_type = mesh;
-  using value_type = mesh_ref;
-  static caors::guid read(const mesh_ref& ref) { return ref.id; }
-  static bool write(mesh_ref& ref, caors::guid id) {
-    ref.id = id;
-    return true;
-  }
-};
-
-struct scene_record {
-  int revision{};
-  mesh_ref geometry;
-};
-
-// 最小场景根。计划借用注册代，异步操作只能持有完整代。
-struct generation {
-  meta::registry_ref registry;
-  ser::plan_set_ref plans;
-  ser::data_schema schema;
-};
-using owner = std::shared_ptr<const generation>;
-
-owner build_generation(bool register_reference) {
-  meta::registry_builder types;
-  using contract = meta::cap::identity_reference;
-  if (register_reference &&
-      types.type<mesh_ref>(caors::stable_type_id::literal("bc271deb-9444-4683-857a-8313deeed4be"))
-          .capability<contract>(meta::cap::model<contract, mesh_binding>::make())
-          .commit()
-          .failed()) {
-    return {};
-  }
-  if (types
-          .type<scene_record>(
-              caors::stable_type_id::literal("b46a50da-fbd7-46a2-8f3c-3a327e0f1705"))
-          .property<&scene_record::revision>("revision")(ser::field{.required = true})
-          .property<&scene_record::geometry>("geometry")(ser::field{})
-          .metadata(ser::record{})
-          .commit()
-          .failed()) {
-    return {};
-  }
-  auto registry = types.build();
-  if (!registry)
-    return {};
-  ser::plan_set_builder builder{*registry};
-  if (builder
-          .add_root<scene_record>(ser::plan_operation::capture | ser::plan_operation::restore_into)
-          .failed())
-    return {};
-  auto plans = builder.build();
-  if (!plans)
-    return {};
-  auto root = plans->find(registry->resolve<scene_record>());
-  if (!root)
-    return {};
-  auto schema = root->export_schema();
-  if (!schema)
-    return {};
-  return std::make_shared<const generation>(std::move(*registry), std::move(*plans),
-                                            std::move(*schema));
-}
-
 constexpr auto unresolved = caors::guid::literal("898e3044-d439-433c-b029-a89356b1549b");
 bool check_scan(const ser::plan& plan, ser::reader_node input) {
   auto hits = plan.scan_references(input);
@@ -96,7 +20,7 @@ bool check_scan(const ser::plan& plan, ser::reader_node input) {
          !plan.scan_references(input, {.max_nodes = 1});
 }
 
-bool check_record(const generation& current) {
+bool check_record(const reflection_generation& current) {
   auto root = current.plans.find(current.registry.resolve<scene_record>());
   if (!root)
     return false;
@@ -104,6 +28,14 @@ bool check_record(const generation& current) {
   auto text = ser::json::encode(*root, source);
   auto bytes = ser::messagepack::encode(*root, source);
   if (!text || !bytes)
+    return false;
+  auto from_text = read_scene(current, std::string_view{*text});
+  auto from_bytes = read_scene(current, bytes->view());
+  if (!from_text || !from_bytes || from_text->geometry != reference_state::unresolved ||
+      from_bytes->record.geometry.id != unresolved ||
+      from_bytes->geometry != reference_state::unresolved ||
+      read_scene(current, R"({"revision":1,"unknown":2})") ||
+      read_scene(current, bytes->view().first(bytes->view().size() - 1)))
     return false;
   scene_record a{}, b{};
   if (!ser::json::restore_into(*root, a, *text) ||
@@ -129,25 +61,29 @@ bool check_record(const generation& current) {
     if (!hits || !hits->empty())
       return false;
   }
-  return !ser::json::restore_into(*root, a, "{}");
+  auto missing = read_scene(current, R"({"revision":8})");
+  auto cleared = read_scene(current, std::string_view{*empty_text});
+  return missing && missing->geometry == reference_state::missing && cleared &&
+         cleared->geometry == reference_state::empty && !read_scene(current, "{}");
 }
 } // namespace
 
 int main() {
-  auto active = build_generation(true);
+  auto active = gneiss::build_generation();
   if (!active) {
     std::cerr << "无法构建场景注册代\n";
     return 1;
   }
   auto operation = active;
-  std::weak_ptr<const generation> old = active;
-  if (auto candidate = build_generation(false))
+  std::weak_ptr<const gneiss::reflection_generation> old = active;
+  if (auto candidate =
+          gneiss::build_generation([](caors::meta::registry_builder&) { return false; }))
     active = std::move(candidate);
   if (active != operation || !check_record(*active)) {
-    std::cerr << "缺失引用能力时旧代失效或数据检查失败\n";
+    std::cerr << "项目注册失败时旧代失效或数据检查失败\n";
     return 2;
   }
-  active = build_generation(true);
+  active = gneiss::build_generation();
   if (!active || active->plans.find(operation->registry.resolve<scene_record>()) ||
       !check_record(*operation))
     return 3;
