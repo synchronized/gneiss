@@ -4,14 +4,17 @@
 #pragma once
 #include "pipeline.hpp"
 #include "resource/asset/artifact.hpp"
+#include "resource/physics/material.hpp"
 #include "resource/scene/scene_record.hpp"
 #include <stop_token>
 
 namespace gneiss::asset::tools {
-struct scene_input {
+enum class kind { scene, material };
+struct source_input {
   caors::guid source_id, asset_id;
   std::string json;
   std::vector<dependency> dependencies{};
+  kind domain{kind::scene};
 };
 struct import_settings {
   bool require_geometry{};
@@ -29,6 +32,7 @@ struct recipe {
   compile_settings compiler{};
 };
 struct product {
+  caors::stable_type_id type;
   io::bytes loose;
   hashes digests;
   caors::sha256_digest fingerprint;
@@ -46,7 +50,7 @@ class cooker {
 public:
   explicit cooker(generation_ptr generation) : generation_(std::move(generation)) {}
   // 同一实例由宿主串行调用。仅完整验证成功后提交新缓存，旧结果独立保活。
-  [[nodiscard]] outcome<bundle> cook(std::span<const scene_input> inputs, recipe settings,
+  [[nodiscard]] outcome<bundle> cook(std::span<const source_input> inputs, recipe settings,
                                      std::uint64_t revision, std::stop_token stop = {});
   std::size_t collect();
 };

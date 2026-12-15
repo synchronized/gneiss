@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "resource/scene/scene_record.hpp"
+#include "resource/physics/material.hpp"
 #include <caors/meta/cap/identity_reference/model.h>
 #include <caors/serialization/json.h>
 #include <caors/serialization/messagepack.h>
@@ -110,6 +111,8 @@ generation_ptr build_generation(register_project extend) {
           .failed()) {
     return {};
   }
+  if (!register_material(types))
+    return {};
   if (extend && !extend(types))
     return {};
   auto registry = types.build();
@@ -118,6 +121,11 @@ generation_ptr build_generation(register_project extend) {
   ser::plan_set_builder builder{*registry};
   if (builder
           .add_root<scene_record>(ser::plan_operation::capture | ser::plan_operation::restore_into)
+          .failed())
+    return {};
+  if (builder
+          .add_root<physics_material>(ser::plan_operation::capture |
+                                      ser::plan_operation::restore_into)
           .failed())
     return {};
   auto plans = builder.build();
@@ -129,7 +137,8 @@ generation_ptr build_generation(register_project extend) {
   auto schema = root->export_schema();
   if (!schema)
     return {};
-  const caors::stable_type_id roots[]{root->root_type().stable_id()};
+  const caors::stable_type_id roots[]{root->root_type().stable_id(),
+                                      registry->resolve<physics_material>().stable_id()};
   auto loaders = asset::catalog::build(*registry, *plans, roots);
   if (!loaders)
     return {};

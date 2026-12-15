@@ -17,9 +17,9 @@ ctest --test-dir build/foundation -C Release --output-on-failure --no-tests=erro
 首次验证请使用空构建目录。旧缓存可能引用已隔离的源码和 Granit。顶层默认启用测试，父工程嵌入时默认关闭。
 [内部目标](../../engine/CMakeLists.txt)只用于同源码构建，当前不提供安装 SDK、编辑器或图形示例。
 
-## 离线构建场景
+## 离线构建场景与物理材质
 
-原生顶层构建默认包含 [场景构建库](../../tools/asset/src/cook.hpp) 和 [命令行工具](../../tools/assetc/main.cpp)。
+原生顶层构建默认包含 [资产构建库](../../tools/asset/src/cook.hpp) 和 [命令行工具](../../tools/assetc/main.cpp)。
 用 `-DGNEISS_BUILD_ASSET_TOOLS=OFF` 排除两者。父工程嵌入时默认关闭，交叉编译不构建宿主工具。
 [独立消费者](../../cmake/testing/fixtures/asset_tools_consumer/CMakeLists.txt) 演示通过仓内目标复用构建库。
 
@@ -36,17 +36,34 @@ $scene = Join-Path $work.FullName "scene.json"
 
 - 首次显式初始化产生 `scene.json.meta`，随源文件提交和移动。日常构建只读已有身份，拒绝缺失、重复、未完成提交或未知映射。
   [身份处理](../../tools/asset/src/identity.cpp) 通过稳定局部键保留资产 GUID，删除的键保留墓碑，不按路径、顺序或内容自动分配旧身份。
-  当前 CLI 只导出活动键 `scene`。子资产映射在库中验证。
+  每份输入只有一个活动键，支持 `scene` 和 `physics_material`。子资产映射在库中验证。
 - 在本地单写者窗口初始化或更新身份。若中断留下 `.meta.pending`，使用 `& $assetc --recover $scene`。
   仅当旧内容匹配时继续替换，若新内容已就位则清理日志。遇到其他内容保留现场。仅覆盖进程中断，不保证断电持久性或跨进程互斥。
-- 支持 `json` 和 `msgpack`，可以连续给出多个场景路径。单源上限 16 MiB，输入合计 128 MiB，包上限 256 MiB。
+- 支持 `json` 和 `msgpack`，可以连续给出多个场景和物理材质路径。单源上限 16 MiB，输入合计 128 MiB，包上限 256 MiB。
   保存到新目录，输出每项 GNLA、`loose.gnix`、`packed.gnix`、`assets.gnpk` 与 `manifest.txt`。
   先写入同级临时目录并回读校验，复核输入和身份文件后再改名。已有输出目录不覆盖，失败可能留下 `.cook-*` 临时目录。
 - 清单首行为 `GNBUILD1`，第二行为 Loose 索引摘要，第三行依次为包长度、前部索引长度、前部索引摘要和整包摘要。
   在可信渠道传递清单，按[开包流程](#打开和切换资产包)加载。打包索引由包头中的摘要校验。
 - 复用同一个 Cooker 可命中内存缓存，键包含源内容与身份、目标、导入和编译设置、规范化依赖声明、工具实现与 Caors 固定提交。
   结果仍经运行时读取器校验。调用 `collect()` 回收无人引用的缓存项。当前无跨进程磁盘缓存、并行调度或图形资源构建。
-  普通网格引用只保留 GUID。库调用方可另外声明场景依赖，必需依赖须在同次构建内构成无环闭包。
+  普通网格引用只保留 GUID。库调用方可另外声明类型化依赖，必需依赖须在同次构建内构成无环闭包。
+
+### 在场景包中加入物理材质
+
+[物理材质](../../engine/src/resource/physics/material.hpp) 是 CPU 数据值。以下命令复用上面的工作目录。
+`--init-physics` 写入类型对应的身份键。后续构建通过身份文件选择类型，不根据扩展名猜测。
+
+```powershell
+$material = Join-Path $work.FullName "rubber.json"
+[IO.File]::WriteAllText($material, '{"friction":0.8,"restitution":0.5,"density":1100.0}')
+& $assetc --init-physics $material
+& $assetc 7 2 msgpack (Join-Path $work.FullName "mixed") $scene $material
+```
+
+三个字段均须显式提供有限数值。摩擦系数非负，恢复系数在 0 到 1 之间，密度按 kg/m³ 计且必须大于零。
+未知字段会使输入失败。安装后用 `assets.acquire(asset::ref<physics_material>{id}, 7)` 建立需求。
+同包只表示共同交付，构建库可在 `source_input.dependencies` 单独声明依赖关系。
+本路径不创建刚体或图形资源。
 
 ### 可选的独立块压缩
 
@@ -115,7 +132,7 @@ if (!waiting)
 - `remove` 使已有 Handle 停止提供快照。同一 GUID 重新登记时建立新条目。删除前接纳的固定版本等待者可以收到旧结果，旧结果不能再次发布。
 - 应用停止后继续推进清理。存活的 Handle 无法再取得新快照。已经取得的 CPU Snapshot 独立保活数据、预算凭证和注册代。
 
-当前只登记场景记录的 JSON 和 MessagePack 读取，按 GUID 和结果变体共享 CPU 版本。默认版本预算 64 MiB，按固定大小的原生数据计费，IO 缓冲另计。
+当前登记场景记录与物理材质的 JSON 和 MessagePack 读取，按 GUID 和结果变体共享 CPU 版本。默认版本预算 64 MiB，按固定大小的原生数据计费，IO 缓冲另计。
 控制域在发起读取前尝试预留固定大小的版本输出。若新旧版本重叠超限，立即返回 `budget`，释放旧快照或驱逐后可重试。
 `status()` 同步读取当前版本号、成功发布序号和最近失败信息。重试期间保留上一条错误，发布成功后清除。
 `snapshot.attempt()` 标识生成该快照的加载尝试，条目重建后继续递增。尝试和发布序号仅在同一个 Manager 内比较。

@@ -87,6 +87,7 @@ ctest --test-dir build/check-foundation -C Release --output-on-failure
 | 152–154 | [命令行测试](../../tests/integration/caors/assetc.cmake)覆盖移动改名和冲突，库测试核对稳定键、墓碑、替换前后恢复及外部修改保护 | 单写者单文件，不含 Prefab 组件或跨文件事务 |
 | 155–159 | 两个场景经真实 Loader 从 Loose 和包加载，检查依赖闭包、输入重排、缓存复用、损坏拒绝、取消与已有输出保护 | 单包、进程内缓存，未提供持久 CAS 和多包依赖 |
 | 160 | [外部消费者](../../cmake/testing/fixtures/asset_tools_consumer/CMakeLists.txt)单独链接工具库并运行，检查工具与运行时目标依赖 | 仓内消费，不验证安装包 |
+| 161（部分） | [混合包测试](../../tests/integration/caors/cook.cpp)验证场景固定物理材质版本、拒绝错类型和越界参数、换版后旧快照可用 | Mesh、Texture、渲染材质和后端绑定仍待验证 |
 | 162 | 保留历史产物时仅回收无人引用的内存缓存 | 磁盘回收和跨进程租约 |
 | 163 | 可选 Deflate 读写回环，核对物理摘要变化、逻辑摘要不变、损坏和超预算拒绝及最终释放 | 单块，未验证多块和流式解压 |
 

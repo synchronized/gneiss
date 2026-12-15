@@ -7,7 +7,7 @@ target_include_directories(gneiss_foundation INTERFACE "${CMAKE_CURRENT_SOURCE_D
 target_compile_features(gneiss_foundation INTERFACE cxx_std_20)
 target_link_libraries(gneiss_foundation INTERFACE caors::caors)
 
-add_library(gneiss_scene_data STATIC src/resource/scene/scene_record.cpp)
+add_library(gneiss_scene_data STATIC src/resource/scene/scene_record.cpp src/resource/physics/material.cpp)
 target_link_libraries(gneiss_scene_data PUBLIC gneiss_foundation)
 gneiss_compile_options(gneiss_scene_data)
 

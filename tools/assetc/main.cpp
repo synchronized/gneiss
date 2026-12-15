@@ -103,7 +103,7 @@ std::string_view explain(tools::problem p) {
   case problem::shared_consume:
     return "共享值不能独占消费";
   case problem::invalid_input:
-    return "请检查场景格式、必填字段和目标配置";
+    return "请检查输入格式、必填字段和目标配置";
   case problem::duplicate:
     return "源或资产 GUID 冲突";
   case problem::invalid_output:
@@ -116,18 +116,22 @@ std::string_view explain(tools::problem p) {
   return "未知错误";
 }
 int run(int argc, char** argv) {
-  if (argc == 3 &&
-      (std::string_view(argv[1]) == "--init" || std::string_view(argv[1]) == "--recover")) {
+  const bool material = argc == 3 && std::string_view(argv[1]) == "--init-physics";
+  if (argc == 3 && (material || std::string_view(argv[1]) == "--init" ||
+                    std::string_view(argv[1]) == "--recover")) {
     auto path = fs::path(argv[2]);
     path += ".meta";
-    if (std::string_view(argv[1]) == "--init") {
+    if (material || std::string_view(argv[1]) == "--init") {
       auto json = read(argv[2], 16u << 20);
       auto generation = build_generation();
-      if (!json || !generation || !read_scene(*generation, *json)) {
-        std::cerr << "初始化需要有效的场景输入\n";
+      if (!json || !generation ||
+          !(material ? bool(read_material(*generation, std::as_bytes(std::span{*json}),
+                                          asset::encoding::json))
+                     : bool(read_scene(*generation, *json)))) {
+        std::cerr << "初始化需要与类型匹配的有效输入\n";
         return 1;
       }
-      const std::array<std::string, 1> keys{"scene"};
+      const std::array<std::string, 1> keys{material ? "physics_material" : "scene"};
       auto initial = tools::reconcile({}, keys);
       if (!initial || !tools::stage_identity(path, {}, *initial)) {
         std::cerr << "无法初始化身份，请检查已有文件或未完成的日志\n";
@@ -151,12 +155,12 @@ int run(int argc, char** argv) {
       !generation ||
       (std::string_view(argv[3]) != "json" && std::string_view(argv[3]) != "msgpack")) {
     std::cerr << "用法 gneiss_assetc [--deflate] <目标编号> <正版本号> <json|msgpack> <新目录> "
-                 "<场景.json> ...\n";
+                 "<资产.json> ...\n";
     return 2;
   }
   if (std::string_view(argv[3]) == "json")
     settings.compiler.format = asset::encoding::json;
-  std::vector<tools::scene_input> sources;
+  std::vector<tools::source_input> sources;
   std::vector<captured> inputs;
   std::size_t budget = 128u << 20;
   for (int i = 5; i < argc; ++i) {
@@ -164,21 +168,28 @@ int run(int argc, char** argv) {
     auto meta = std::string(argv[i]) + ".meta";
     auto sidecar = read(meta, 1u << 20);
     auto identity = sidecar ? tools::parse_identities(*sidecar) : std::nullopt;
-    if (!json || !identity || fs::exists(meta + ".pending") ||
-        !identity->entries.contains("scene") || identity->entries.at("scene").removed ||
+    const bool is_material = identity && identity->entries.contains("physics_material") &&
+                             !identity->entries.at("physics_material").removed;
+    const auto role = is_material ? "physics_material" : "scene";
+    if (!json || !identity || fs::exists(meta + ".pending") || !identity->entries.contains(role) ||
+        identity->entries.at(role).removed ||
         std::count_if(identity->entries.begin(), identity->entries.end(),
                       [](auto& row) { return !row.second.removed; }) != 1) {
-      std::cerr << "无法读取完整场景或身份文件 " << argv[i] << "\n";
+      std::cerr << "无法读取完整资产或身份文件 " << argv[i] << "\n";
       return 1;
     }
     budget -= json->size();
     inputs.push_back({argv[i], digest(*json), digest(*sidecar)});
-    sources.push_back({identity->source, identity->entries.at("scene").asset, std::move(*json)});
+    sources.push_back({identity->source,
+                       identity->entries.at(role).asset,
+                       std::move(*json),
+                       {},
+                       is_material ? tools::kind::material : tools::kind::scene});
   }
   tools::cooker cooker{build_generation()};
   auto result = cooker.cook(sources, settings, generation);
   if (!result) {
-    std::cerr << "场景构建失败 " << explain(result.error()) << "\n";
+    std::cerr << "资产构建失败 " << explain(result.error()) << "\n";
     return 1;
   }
   if (!publish(argv[4], *result, inputs)) {

@@ -90,20 +90,84 @@ void sidecars() {
   check(recover_identity(meta) && !fs::exists(log));
   check(fs::remove(meta) && fs::remove(base));
 }
+void mixed_bundle() {
+  application app;
+  check(app.start() == start_result::ready);
+  auto& w = *app.project()->create_world();
+  auto& m = app.project()->assets();
+  auto generation = app.project()->reflection();
+  auto material = generation->registry.resolve<physics_material>().stable_id();
+  cooker tool{generation};
+  std::vector<source_input> inputs{{caors::guid::v5(a, "source"),
+                                    a,
+                                    R"({"revision":12})",
+                                    {{{b, 4},
+                                      material,
+                                      asset::requirement::required,
+                                      asset::binding::pinned,
+                                      asset::stage::before_publish}}},
+                                   {caors::guid::v5(b, "source"),
+                                    b,
+                                    R"({"friction":0.5,"restitution":0.25,"density":1000.0})",
+                                    {},
+                                    kind::material}};
+  auto drain = [&] {
+    for (int i = 0; i < 40; ++i)
+      app.poll();
+  };
+  auto install = [&](std::uint64_t revision, asset::encoding format) {
+    auto built = tool.cook(inputs, recipe{{4}, {}, {format}}, revision);
+    check(bool(built));
+    auto opened = w.spawn(
+        asset::package::open_async(io::file_handle::memory(app.storage().state(), built->packed),
+                                   built->descriptor, built->packed_index));
+    drain();
+    check(opened && opened->ready());
+    auto result = std::move(*opened).get();
+    check(result && m.install_package(*result));
+  };
+  install(1, asset::encoding::messagepack);
+  auto parent = *m.acquire(asset::ref<scene_record>{a}, 4);
+  drain();
+  auto old = m.find_resident(asset::ref<physics_material>{b}, 4);
+  check(parent.ready() && old && (*old)->density == 1000 && (*old)->restitution == 0.25f);
+  check(m.acquire(asset::ref<scene_record>{b}, 4).error() == asset::error::type_mismatch);
+  auto bad = inputs;
+  bad[0].dependencies[0].type = generation->registry.resolve<scene_record>().stable_id();
+  check(tool.cook(bad, recipe{{4}}, 2).error() == problem::wrong_type);
+  for (auto text : {R"({"friction":-1.0,"restitution":0.0,"density":1000.0})",
+                    R"({"friction":0.0,"restitution":1.1,"density":1000.0})",
+                    R"({"friction":0.0,"restitution":0.0,"density":0.0})",
+                    R"({"friction":0.0,"restitution":0.0})",
+                    R"({"friction":0.0,"restitution":0.0,"density":1.0,"extra":true})"}) {
+    inputs[1].json = text;
+    check(tool.cook(inputs, recipe{{4}}, 2).error() == problem::invalid_input);
+  }
+  check(parent.status().current_revision == 1);
+  inputs[1].json = R"({"friction":0.0,"restitution":1.0,"density":250.0})";
+  install(2, asset::encoding::json);
+  drain();
+  auto current = m.find_resident(asset::ref<physics_material>{b}, 4);
+  check(parent.status().current_revision == 2 && current && (*current)->density == 250 &&
+        (*old)->density == 1000 && current->revision() == 2);
+  app.request_stop();
+  drain();
+  check(app.phase() == application_phase::stopped && (*old)->density == 1000);
+}
 void builds() {
   auto generation = build_generation();
   auto type = generation->registry.resolve<scene_record>().stable_id();
   cooker tool{generation};
-  std::vector<scene_input> inputs{{caors::guid::v5(a, "source"),
-                                   a,
-                                   R"({"revision":7})",
-                                   {{{b, 5},
-                                     type,
-                                     asset::requirement::required,
-                                     asset::binding::pinned,
-                                     asset::stage::before_decode},
-                                    {{c, 5}, type}}},
-                                  {caors::guid::v5(b, "source"), b, R"({"revision":9})"}};
+  std::vector<source_input> inputs{{caors::guid::v5(a, "source"),
+                                    a,
+                                    R"({"revision":7})",
+                                    {{{b, 5},
+                                      type,
+                                      asset::requirement::required,
+                                      asset::binding::pinned,
+                                      asset::stage::before_decode},
+                                     {{c, 5}, type}}},
+                                   {caors::guid::v5(b, "source"), b, R"({"revision":9})"}};
   recipe settings{{5}};
   auto first = tool.cook(inputs, settings, 1);
   check(first && first->products.size() == 2);
@@ -135,7 +199,7 @@ void builds() {
   auto altered = *original;
   altered.digests.logical[0] ^= std::byte{1};
   corrupt[{a, 5}] = std::make_shared<const product>(altered);
-  check(pack(corrupt, type, asset::encoding::messagepack, 1).error() == problem::invalid_output);
+  check(pack(corrupt, asset::encoding::messagepack, 1).error() == problem::invalid_output);
   check(tool.collect() == 0);
   {
     auto changed = inputs;
@@ -225,6 +289,7 @@ void builds() {
 }
 }
 int main() {
+  mixed_bundle();
   sidecars();
   graphs();
   builds();

@@ -36,10 +36,10 @@ struct buffer {
 };
 std::uint32_t code(encoding format) { return format == encoding::json ? 1u : 2u; }
 }
-caors::sha256_digest fingerprint(const scene_input& input, const recipe& settings,
+caors::sha256_digest fingerprint(const source_input& input, const recipe& settings,
                                  caors::stable_type_id type, std::span<const dependency> ordered) {
   buffer out;
-  out.text("gneiss-scene-v1/" GNEISS_TOOL_FINGERPRINT);
+  out.text("gneiss-data-v1/" GNEISS_TOOL_FINGERPRINT);
   out.id(type.value());
   out.id(input.source_id);
   out.id(input.asset_id);
@@ -51,7 +51,7 @@ caors::sha256_digest fingerprint(const scene_input& input, const recipe& setting
   out.deps(ordered);
   return out.hash();
 }
-outcome<product_ref> write_loose(const logical_scene& scene, caors::sha256_digest signature) {
+outcome<product_ref> write_loose(const logical_artifact& scene, caors::sha256_digest signature) {
   const auto data = scene.payload.view();
   if (!scene.type || !scene.identity.first || data.empty() ||
       !valid_dependencies(scene.dependencies) ||
@@ -120,12 +120,11 @@ outcome<product_ref> write_loose(const logical_scene& scene, caors::sha256_diges
   logical.u32(1);
   logical.u64(data.size());
   logical.bytes(digest);
-  return std::make_shared<const product>(out.freeze(), hashes{out.hash(), logical.hash()},
-                                         signature);
+  return std::make_shared<const product>(scene.type, out.freeze(),
+                                         hashes{out.hash(), logical.hash()}, signature);
 }
 
-outcome<bundle> pack(std::map<key, product_ref> products, caors::stable_type_id type,
-                     encoding format, std::uint64_t revision) {
+outcome<bundle> pack(std::map<key, product_ref> products, encoding format, std::uint64_t revision) {
   if (!revision || products.empty() || products.size() > 16384)
     return caors::unexpected{problem::invalid_input};
   const auto count = static_cast<std::uint32_t>(products.size());
@@ -147,16 +146,18 @@ outcome<bundle> pack(std::map<key, product_ref> products, caors::stable_type_id 
     const auto n = entry->loose.view().size();
     total += n;
     const auto file = "res://" + k.first.string() + "-" + std::to_string(k.second) + ".gnla";
-    source target{type, revision, file, n, format, k.second, entry->digests};
+    source target{entry->type, revision, file, n, format, k.second, entry->digests};
     auto checked = read_loose(entry->loose, k.first, target, &decode_budget);
     if (!checked)
       return caors::unexpected{problem::invalid_output};
     for (auto& dep : checked->dependencies)
-      if (dep.need == requirement::required && (dep.type != type || !products.contains(dep.target)))
+      if (dep.need == requirement::required &&
+          (!products.contains(dep.target) || !products.at(dep.target) ||
+           products.at(dep.target)->type != dep.type))
         return caors::unexpected{problem::missing_port};
     auto row = [&](buffer& index, const std::string& path) {
       index.id(k.first);
-      index.id(type.value());
+      index.id(entry->type.value());
       index.u64(revision);
       index.u32(k.second);
       index.u32(code(format));
@@ -185,7 +186,7 @@ outcome<bundle> pack(std::map<key, product_ref> products, caors::stable_type_id 
   std::size_t offset = length;
   for (auto& [k, entry] : products) {
     package.id(k.first);
-    package.id(type.value());
+    package.id(entry->type.value());
     package.u32(k.second);
     package.u32(1);
     package.u64(offset);

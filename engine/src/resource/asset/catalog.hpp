@@ -13,7 +13,7 @@ namespace gneiss {
 struct reflection_generation;
 namespace asset {
 enum class encoding { json, messagepack };
-// 首个消费方用无外部依赖的场景根，默认检查只需验证同代计划。
+// 使用同代反射计划解码固定大小的数据值，依赖准备由 Manager 负责。
 class loader_ops {
 public:
   using payload = std::shared_ptr<const void>;

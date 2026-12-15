@@ -8,6 +8,8 @@ gneiss_compile_options(gneiss_asset_tools)
 # 工具实现变化自动使旧构建键失效。只记录内容摘要，不记录宿主路径。
 set(implementation "${gneiss_caors_commit}")
 foreach(input IN ITEMS src/cook.cpp src/cook.hpp src/writer.cpp src/writer.hpp src/pipeline.hpp
+                       ../../engine/src/resource/physics/material.cpp
+                       ../../engine/src/resource/physics/material.hpp
                        ../../engine/src/resource/scene/scene_record.cpp
                        ../../engine/src/resource/scene/scene_record.hpp)
   set(path "${CMAKE_CURRENT_SOURCE_DIR}/${input}")

@@ -4,7 +4,7 @@
 #pragma once
 #include "cook.hpp"
 namespace gneiss::asset::tools {
-struct logical_scene {
+struct logical_artifact {
   caors::stable_type_id type;
   key identity;
   encoding format;
@@ -12,11 +12,11 @@ struct logical_scene {
   std::vector<dependency> dependencies;
   bool deflate{};
 };
-[[nodiscard]] caors::sha256_digest fingerprint(const scene_input& input, const recipe& settings,
+[[nodiscard]] caors::sha256_digest fingerprint(const source_input& input, const recipe& settings,
                                                caors::stable_type_id type,
                                                std::span<const dependency> ordered);
-[[nodiscard]] outcome<product_ref> write_loose(const logical_scene& scene,
+[[nodiscard]] outcome<product_ref> write_loose(const logical_artifact& scene,
                                                caors::sha256_digest signature);
-[[nodiscard]] outcome<bundle> pack(std::map<key, product_ref> products, caors::stable_type_id type,
-                                   encoding format, std::uint64_t revision);
+[[nodiscard]] outcome<bundle> pack(std::map<key, product_ref> products, encoding format,
+                                   std::uint64_t revision);
 }

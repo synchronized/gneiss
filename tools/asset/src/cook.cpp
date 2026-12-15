@@ -11,7 +11,7 @@ namespace gneiss::asset::tools {
 namespace {
 struct request {
   const reflection_generation& generation;
-  const scene_input& input;
+  const source_input& input;
   recipe settings;
   caors::stable_type_id type;
   const std::vector<dependency>& ordered;
@@ -23,8 +23,15 @@ outcome<scene_record> import_scene(const request& ctx) {
     return caors::unexpected{problem::invalid_input};
   return decoded->record;
 }
-outcome<logical_scene> compile_scene(const request& ctx, const scene_record& record) {
-  auto plan = ctx.generation.plan<scene_record>();
+outcome<physics_material> import_material(const request& ctx) {
+  auto value =
+      read_material(ctx.generation, std::as_bytes(std::span{ctx.input.json}), encoding::json);
+  if (!value)
+    return caors::unexpected{problem::invalid_input};
+  return *value;
+}
+template <class T> outcome<logical_artifact> compile_record(const request& ctx, const T& record) {
+  auto plan = ctx.generation.plan<T>();
   if (!plan)
     return caors::unexpected{problem::invalid_input};
   io::bytes data;
@@ -40,16 +47,31 @@ outcome<logical_scene> compile_scene(const request& ctx, const scene_record& rec
       return caors::unexpected{problem::invalid_output};
     data = io::bytes::copy(binary->view());
   }
-  return logical_scene{ctx.type,    {ctx.input.asset_id, ctx.settings.target.id},
-                       format,      std::move(data),
-                       ctx.ordered, ctx.settings.compiler.deflate};
+  return logical_artifact{ctx.type,    {ctx.input.asset_id, ctx.settings.target.id},
+                          format,      std::move(data),
+                          ctx.ordered, ctx.settings.compiler.deflate};
 }
-outcome<product_ref> emit(const request& ctx, logical_scene&& value) {
+outcome<product_ref> emit(const request& ctx, logical_artifact&& value) {
   return write_loose(value, ctx.signature);
 }
+template <class T> auto build_plan(outcome<T> (*importer)(const request&)) {
+  pipeline<request> definition;
+  auto decoded = definition.add(importer);
+  auto compiled = definition.add(compile_record<T>, {decoded});
+  return definition.resolve<product_ref>(definition.add(emit, {compiled}));
+}
+caors::stable_type_id resolve(const reflection_generation& generation, kind domain) {
+  switch (domain) {
+  case kind::scene:
+    return generation.registry.resolve<scene_record>().stable_id();
+  case kind::material:
+    return generation.registry.resolve<physics_material>().stable_id();
+  }
+  return {};
+}
 // 仅必需等待关系必须在发布前形成无环闭包。普通逻辑引用可互指。
-outcome<void> validate(std::span<const scene_input> inputs, variant profile,
-                       caors::stable_type_id type) {
+outcome<void> validate(std::span<const source_input> inputs, variant profile,
+                       const reflection_generation& generation) {
   std::set<caors::guid> sources;
   std::map<key, std::size_t> ids;
   std::vector<std::vector<std::size_t>> children(inputs.size());
@@ -57,8 +79,8 @@ outcome<void> validate(std::span<const scene_input> inputs, variant profile,
   std::size_t remaining = 128u << 20;
   for (std::size_t i = 0; i < inputs.size(); ++i) {
     const auto& in = inputs[i];
-    if (!in.source_id || !in.asset_id || in.asset_id == in.source_id ||
-        !valid_dependencies(in.dependencies))
+    if (!resolve(generation, in.domain) || !in.source_id || !in.asset_id ||
+        in.asset_id == in.source_id || !valid_dependencies(in.dependencies))
       return caors::unexpected{problem::invalid_input};
     if (!sources.insert(in.source_id).second || !ids.emplace(key{in.asset_id, profile}, i).second)
       return caors::unexpected{problem::duplicate};
@@ -68,11 +90,11 @@ outcome<void> validate(std::span<const scene_input> inputs, variant profile,
   }
   for (std::size_t i = 0; i < inputs.size(); ++i) {
     for (auto& dep : inputs[i].dependencies) {
+      auto found = ids.find(dep.target);
+      if (found != ids.end() && dep.type != resolve(generation, inputs[found->second].domain))
+        return caors::unexpected{problem::wrong_type};
       if (dep.need != requirement::required)
         continue;
-      if (dep.type != type)
-        return caors::unexpected{problem::wrong_type};
-      auto found = ids.find(dep.target);
       if (found == ids.end())
         return caors::unexpected{problem::missing_port};
       ++degree[i];
@@ -90,7 +112,7 @@ outcome<void> validate(std::span<const scene_input> inputs, variant profile,
   return {};
 }
 }
-outcome<bundle> cooker::cook(std::span<const scene_input> inputs, recipe settings,
+outcome<bundle> cooker::cook(std::span<const source_input> inputs, recipe settings,
                              std::uint64_t revision, std::stop_token stop) {
   if (stop.stop_requested())
     return caors::unexpected{problem::cancelled};
@@ -98,28 +120,27 @@ outcome<bundle> cooker::cook(std::span<const scene_input> inputs, recipe setting
       (settings.compiler.format != encoding::json &&
        settings.compiler.format != encoding::messagepack))
     return caors::unexpected{problem::invalid_input};
-  auto type = generation_->registry.resolve<scene_record>().stable_id();
-  auto valid = validate(inputs, settings.target.id, type);
+  auto valid = validate(inputs, settings.target.id, *generation_);
   if (!valid)
     return caors::unexpected{valid.error()};
-  pipeline<request> definition;
-  auto decoded = definition.add(import_scene);
-  auto compiled = definition.add(compile_scene, {decoded});
-  auto plan = definition.resolve<product_ref>(definition.add(emit, {compiled}));
-  if (!plan)
-    return caors::unexpected{plan.error()};
+  auto scenes = build_plan(import_scene);
+  auto materials = build_plan(import_material);
+  if (!scenes || !materials)
+    return caors::unexpected{problem::invalid_input};
   std::map<key, product_ref> candidates;
   for (const auto& in : inputs) {
     if (stop.stop_requested())
       return caors::unexpected{problem::cancelled};
     auto deps = in.dependencies;
     std::sort(deps.begin(), deps.end(), [](auto& a, auto& b) { return a.target < b.target; });
+    auto type = resolve(*generation_, in.domain);
     auto signature = fingerprint(in, settings, type, deps);
     auto found = cache_.find(signature);
     auto& value = candidates[{in.asset_id, settings.target.id}];
     if (found != cache_.end())
       value = found->second;
     else {
+      auto& plan = in.domain == kind::scene ? scenes : materials;
       auto result = plan->run({*generation_, in, settings, type, deps, signature});
       if (!result)
         return caors::unexpected{result.error()};
@@ -127,7 +148,7 @@ outcome<bundle> cooker::cook(std::span<const scene_input> inputs, recipe setting
     }
   }
   // 命中和新产物都要经过同一份读取器校验。
-  auto result = pack(std::move(candidates), type, settings.compiler.format, revision);
+  auto result = pack(std::move(candidates), settings.compiler.format, revision);
   if (!result)
     return caors::unexpected{result.error()};
   if (stop.stop_requested())
