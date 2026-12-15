@@ -23,6 +23,8 @@ struct status {
   phase state{phase::idle};
   std::size_t demand{};
   std::optional<failure> last_error;
+  std::uint64_t current_revision{};
+  std::uint64_t publication{};
 };
 namespace detail {
 struct lease;
@@ -44,6 +46,7 @@ struct version {
   caors::guid id;
   std::uint64_t revision;
   variant profile;
+  std::uint64_t attempt;
   retention retained;
   loader_ops::payload value;
 };
@@ -53,6 +56,7 @@ struct entry {
   mutable std::mutex mutex;
   phase state{phase::idle};
   pinned current;
+  std::uint64_t publication{};
   std::optional<failure> last_error;
   // 以下字段只由控制域读写。
   std::uint64_t attempt{};
@@ -86,6 +90,7 @@ public:
   [[nodiscard]] ref<T> reference() const noexcept {
     return version_ ? ref<T>{version_->id} : ref<T>{};
   }
+  [[nodiscard]] std::uint64_t attempt() const noexcept { return version_ ? version_->attempt : 0; }
   [[nodiscard]] variant profile() const noexcept { return version_ ? version_->profile : 0; }
   [[nodiscard]] std::uint64_t revision() const noexcept {
     return version_ ? version_->revision : 0;
@@ -110,7 +115,8 @@ public:
       return {};
     auto& item = *lease_->owner;
     std::lock_guard lock(item.mutex);
-    return {item.state, item.demand.load(), item.last_error};
+    return {item.state, item.demand.load(), item.last_error,
+            item.current ? item.current->revision : 0, item.publication};
   }
   [[nodiscard]] bool ready() const { return try_snapshot().has_value(); }
   [[nodiscard]] std::optional<snapshot<T>> try_snapshot() const {
@@ -216,6 +222,7 @@ private:
   bool closed_{};
   void refresh(caors::guid id, record& row);
   std::uint64_t index_generation_{};
+  std::uint64_t next_attempt_{}, next_publication_{};
   std::map<key, record> records_;
 };
 } // namespace gneiss::asset

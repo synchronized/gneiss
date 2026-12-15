@@ -40,7 +40,7 @@ caors::task<loader_ops::payload> decode(std::shared_ptr<const reflection_generat
 }
 
 // 移出旧版本后在锁外销毁。失去发布资格的结果仍可交给原目标的等待者。
-void publish(entry& item, std::uint64_t attempt, std::uint64_t revision,
+void publish(std::uint64_t& publication, entry& item, std::uint64_t attempt, std::uint64_t revision,
              const result<pinned>& outcome, std::optional<io::error> cause = {}) {
   if (item.attempt != attempt || item.state == phase::removed || item.state == phase::closed)
     return;
@@ -49,6 +49,7 @@ void publish(entry& item, std::uint64_t attempt, std::uint64_t revision,
   pinned previous;
   std::lock_guard lock(item.mutex);
   if (outcome) {
+    item.publication = ++publication;
     previous = std::exchange(item.current, *outcome);
     item.state = phase::idle;
     item.last_error.reset();
@@ -64,6 +65,7 @@ void detail::entry::retire(phase reason) {
   pinned previous;
   std::lock_guard lock(mutex);
   previous = std::move(current);
+  publication = 0;
   state = reason;
   last_error.reset();
 }
@@ -156,13 +158,12 @@ void manager::refresh(caors::guid id, record& row) {
   if (row.item) {
     // 每次新的定位使旧操作失去发布权。无驻留需求时延迟到下次显式请求。
     auto& item = *row.item;
-    ++item.attempt;
+    item.attempt = 0;
     item.pending.reset();
     item.active.reset();
     {
       std::lock_guard lock(item.mutex);
       item.state = phase::idle;
-      item.last_error.reset();
     }
     if (item.demand.load())
       (void)ensure(id, row);
@@ -231,7 +232,8 @@ result<manager::ticket> manager::ensure(caors::guid id, record& row) {
     return ticket{item.current, {}};
   if (item.pending)
     return ticket{{}, item.pending, item.active};
-  const auto attempt = ++item.attempt;
+  const auto attempt = ++next_attempt_;
+  item.attempt = attempt;
   auto pair = caors::make_completion<result<pinned>>(tasks_);
   if (pair) {
     auto operation = std::make_shared<detail::operation>();
@@ -243,11 +245,11 @@ result<manager::ticket> manager::ensure(caors::guid id, record& row) {
       item.pending.emplace(std::move(pair->second));
       std::lock_guard lock(item.mutex);
       item.state = phase::loading;
-      item.last_error.reset();
+
       return ticket{{}, item.pending, item.active};
     }
   }
-  publish(item, attempt, row.location.revision, caors::unexpected{error::busy});
+  publish(next_publication_, item, attempt, row.location.revision, caors::unexpected{error::busy});
   return caors::unexpected{error::busy};
 }
 
@@ -313,13 +315,18 @@ caors::task<void> manager::produce(entry_ptr item, detail::operation_ptr operati
     if (outcome && item->attempt == attempt && item->state != phase::removed &&
         reaches(**outcome, *item))
       outcome = caors::unexpected{error::retention_cycle};
-    publish(*item, attempt, target.revision, outcome, cause);
+    publish(next_publication_, *item, attempt, target.revision, outcome, cause);
     (void)done.try_set_value(std::move(outcome));
   };
   // 项目生产者没有外部 join_handle。异常必须交付给共享结果，避免成为未观察的根任务错误。
 #if CAORS_HAS_EXCEPTIONS
   try {
 #endif
+    // 在发起读取前覆盖未来输出，依赖也只尝试一次，避免互等。
+    auto ops = generation_->loaders.find(target.type)->ops;
+    auto charge = budget_.try_reserve(ops.size());
+    if (!charge)
+      co_return finish(caors::unexpected{error::budget});
     io::bytes payload;
     {
       auto file = co_await std::move(opening);
@@ -361,10 +368,6 @@ caors::task<void> manager::produce(entry_ptr item, detail::operation_ptr operati
     auto ready = co_await prepare_stage(stage::before_decode);
     if (!ready)
       co_return finish(caors::unexpected{ready.error()});
-    auto ops = generation_->loaders.find(target.type)->ops;
-    auto charge = budget_.try_reserve(ops.size());
-    if (!charge)
-      co_return finish(caors::unexpected{error::budget});
     auto build = tasks_.spawn(decode(generation_, ops, std::move(payload), target.format), data_);
     if (!build)
       co_return finish(caors::unexpected{error::busy});
@@ -382,7 +385,7 @@ caors::task<void> manager::produce(entry_ptr item, detail::operation_ptr operati
       if (live->owner->state == phase::removed)
         co_return finish(caors::unexpected{error::removed});
     finish(std::make_shared<const detail::version>(generation_, std::move(charge), id,
-                                                   target.revision, target.profile,
+                                                   target.revision, target.profile, attempt,
                                                    std::move(retained), std::move(*candidate)));
 #if CAORS_HAS_EXCEPTIONS
   } catch (const caors::operation_cancelled&) {

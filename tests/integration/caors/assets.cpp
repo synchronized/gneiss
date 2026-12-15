@@ -366,7 +366,16 @@ void residency() {
   }
   check(survivor.status().state == phase::closed && !survivor.ready());
   check(!generation.expired() && (*retained)->revision == 2);
+#if !CAORS_PLATFORM_WEB
+  std::jthread late([h = std::move(survivor), s = std::move(retained)]() mutable {
+    check(!h.try_snapshot() && (*s)->revision == 2);
+    h.reset();
+    s.reset();
+  });
+  late.join();
+#else
   retained.reset();
+#endif
   check(generation.expired());
 }
 void out_of_order(bool remove) {
@@ -406,6 +415,56 @@ void out_of_order(bool remove) {
     check(old.try_snapshot()->revision() == 2);
   check(m.remove(scene_id) && !current.ready() && !m.find_resident(scene) && (*s)->revision == 1);
 }
+void publication() {
+  fixture f;
+  auto& m = f.manager();
+  auto& world = *f.app.project()->create_world();
+  f.input->gate = *world.next_frame();
+  f.set(1, "first");
+  auto h = *m.acquire(scene);
+  f.drain();
+  auto initial = h.status();
+  check(initial.publication && initial.current_revision == 1);
+  f.set(2, "delayed");
+  auto pending = world.spawn(m.load_async(scene));
+  f.drain();
+  f.set(3, "bad");
+  f.drain();
+  auto failed = h.status();
+  check(failed.publication == initial.publication && failed.current_revision == 1 &&
+        failed.last_error && failed.last_error->revision == 3);
+  check(f.app.tick(simulation_clock::seconds{0}));
+  f.drain();
+  auto fixed = std::move(*pending).get();
+  check(fixed && fixed->attempt() < failed.last_error->attempt &&
+        h.status().last_error->attempt == failed.last_error->attempt);
+  f.set(4, "second");
+  check(h.status().last_error && h.status().state == phase::loading);
+  f.drain();
+  check(!h.status().last_error && h.status().publication == initial.publication + 1 &&
+        h.status().current_revision == 4);
+  auto snapshot = h.try_snapshot();
+#if !CAORS_PLATFORM_WEB
+  std::atomic_bool start{};
+  std::jthread release([&start, lease = std::move(h)]() mutable {
+    while (!start.load())
+      std::this_thread::yield();
+    check(lease.try_snapshot()->revision() == 4);
+    lease.reset();
+  });
+  start = true;
+  auto evicted = m.evict(scene_id);
+  release.join();
+  check(evicted || m.evict(scene_id));
+#else
+  h.reset();
+  check(m.evict(scene_id));
+#endif
+  auto rebuilt = *m.acquire(scene);
+  f.drain();
+  check(rebuilt.try_snapshot()->attempt() > snapshot->attempt() && (*snapshot)->revision == 2 &&
+        rebuilt.status().publication == initial.publication + 2);
+}
 void pressure() {
   fixture f;
   caors::manual_executor game{1}, data{1};
@@ -427,6 +486,10 @@ void pressure() {
   check(rejected.status().last_error->reason == error::busy);
   drain();
   check(first.ready() && !rejected.ready());
+  check(bool(m.set_source(scene_id, {f.type(), 2, "res://second", 512})));
+  drain();
+  check(first.status().last_error->reason == error::budget &&
+        first.status().current_revision == 1 && f.input->opened == 1);
   auto pin = first.try_snapshot();
   first.reset();
   check(m.evict(scene_id));
@@ -612,6 +675,7 @@ int main() {
   residency();
   out_of_order(false);
   out_of_order(true);
+  publication();
   pressure();
   shutdown();
 }
