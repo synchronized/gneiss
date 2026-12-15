@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Gneiss contributors
+
+#include "function/world/world_runtime.hpp"
+#include <caors/async/completion.h>
+#include <caors/execution/manual_executor.h>
+#include <chrono>
+#include <cstdlib>
+#include <iostream>
+#include <source_location>
+#include <utility>
+
+namespace {
+using namespace std::chrono_literals;
+
+void check(bool condition, std::source_location where = std::source_location::current()) {
+  if (!condition) {
+    std::cerr << "生命周期检查失败，行号 " << where.line() << std::endl;
+    std::abort();
+  }
+}
+
+caors::task<int> read_asset(caors::shared_operation<int> source) { co_return *(co_await source); }
+
+// 只在 Game 域读取已完成的拥有型结果。协程不捕获 World 或组件借用。
+void shared_load(bool completion_first) {
+  caors::manual_executor game{2};
+  caors::async_runtime host;
+  auto project = host.root_scope().make_child();
+  auto assets = project.make_child();
+  gneiss::world_runtime a{project, caors::executor_ref{game}};
+  gneiss::world_runtime b{project, caors::executor_ref{game}};
+  auto load = caors::make_completion<int>(assets);
+  check(bool(load));
+  a.set_paused(true);
+  check(a.advance(50ms)->steps == 0 && b.advance(50ms)->steps == 3);
+  auto first = a.spawn(read_asset(load->second));
+  auto second = b.spawn(read_asset(load->second));
+  check(first && second && game.poll() == 2);
+  check(!first->ready() && !second->ready());
+
+  if (completion_first)
+    check(load->first.try_set_value(42));
+  a.request_stop();
+  a.request_stop();
+  check(a.stopping() && !a.stopped() && !a.advance(1s));
+  auto late = a.spawn(read_asset(load->second));
+  check(!late && late.error() == caors::submit_error::closed);
+  if (!completion_first) {
+    check(game.poll() == 1 && first->cancelled() && a.stopped());
+    check(!second->ready() && !load->second.ready() && !assets.empty());
+    check(load->first.try_set_value(42));
+  }
+  check(!load->first.try_set_value(99));
+  // 两个完成顺序均不需额外模拟帧。已赢得完成竞争的结果仍须消费。
+  check(game.poll() == (completion_first ? 2u : 1u));
+  check(first->ready() && second->ready() && a.stopped() && !b.stopping());
+  if (completion_first)
+    check(std::move(*first).get() == 42);
+  check(std::move(*second).get() == 42);
+  b.request_stop();
+  check(b.stopped() && assets.empty() && host.drained());
+  game.close();
+  check(game.poll() == 0 && game.state() == caors::executor_state::stopped);
+}
+
+caors::task<void> increment(int& runs) {
+  ++runs;
+  co_return;
+}
+
+void retry_rejected_task() {
+  caors::manual_executor game{1};
+  caors::async_runtime host;
+  gneiss::world_runtime a{host.root_scope(), caors::executor_ref{game}};
+  gneiss::world_runtime b{host.root_scope(), caors::executor_ref{game}};
+  int runs = 0;
+  auto queued = a.spawn(increment(runs));
+  auto pending = increment(runs);
+  auto full = b.spawn(std::move(pending));
+  check(queued && !full && full.error() == caors::submit_error::full);
+  a.request_stop();
+  check(game.poll() == 1 && queued->cancelled() && runs == 0 && a.stopped());
+  auto closed = a.spawn(std::move(pending));
+  check(!closed && closed.error() == caors::submit_error::closed);
+  auto retry = b.spawn(std::move(pending));
+  check(retry && game.poll() == 1 && retry->ready() && runs == 1);
+  std::move(*retry).get();
+  b.request_stop();
+  check(b.stopped() && host.drained());
+  game.close();
+}
+void parent_cancel() {
+  caors::manual_executor game{1};
+  caors::async_runtime host;
+  auto project = host.root_scope().make_child();
+  gneiss::world_runtime child{project, caors::executor_ref{game}};
+  project.request_cancel();
+  check(child.stopped() && !child.advance(10ms));
+  int runs = 0;
+  auto pending = increment(runs);
+  auto late = child.spawn(std::move(pending));
+  check(!late && late.error() == caors::submit_error::closed);
+  check(game.poll() == 0 && runs == 0 && host.drained());
+  game.close();
+}
+} // namespace
+
+int main() {
+  shared_load(false);
+  shared_load(true);
+  retry_rejected_task();
+  parent_cancel();
+}
