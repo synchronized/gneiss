@@ -36,6 +36,13 @@ Set-Content -LiteralPath build/foundation/scene.json -Encoding utf8 -Value '{"re
 A 暂停并取消等待后，B 仍可读取结果。Game 和解码在同一宿主线程分轮执行。
 只有 `tick` 推进帧，`poll` 只处理任务。停止后重复调用 `poll` 直到 `stopped`，再销毁宿主。
 外部操作必须保活所属注册代。项目及 World 指针不可跨关闭完成点使用。
+可向 `create_world(config)` 传入各自的固定步长、单帧裁剪和最大步数。非法配置或停止期间返回空指针。
+注册回调返回失败时不发布项目。启用异常的宿主中，回调抛出异常时先启动清理再向调用者传播异常。
+
+仓内调用 `project.load_scene_file(path, limit)` 默认按 JSON 解码。二进制记录显式传入第三个参数
+`scene_format::messagepack`，不会按扩展名猜测。读取失败时检查 `scene_load::read_error` 获取 IO 错误。
+场景中的 `geometry` 是 [`asset::ref<mesh>`](../../engine/src/resource/asset/ref.hpp)，只保存 GUID。
+扫描会校验引用域和声明类型，不会触发加载。缺少字段、显式空 GUID 和未解析引用由 `decoded_scene::geometry` 区分。
 
 ## 文件读取与挂载
 

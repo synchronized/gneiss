@@ -4,6 +4,11 @@
 #include "function/world/world_runtime.hpp"
 #include <caors/async/completion.h>
 #include <caors/execution/manual_executor.h>
+#include <caors/platform/detection.h>
+#if !CAORS_PLATFORM_WEB
+#include <barrier>
+#include <thread>
+#endif
 #include <chrono>
 #include <cstdlib>
 #include <iostream>
@@ -121,6 +126,40 @@ void frame_waits() {
   game.close();
 }
 
+#if !CAORS_PLATFORM_WEB
+// 生产者仅竞争 Caors 的接纳入口，World 本身仍由 Game 域操作。
+void race_admission() {
+  caors::manual_executor game{8};
+  caors::async_runtime host;
+  int runs = 0, expected = 0;
+  for (int i = 0; i < 64; ++i) {
+    auto project = host.root_scope().make_child();
+    auto jobs = project.make_child();
+    auto sibling = host.root_scope().make_child();
+    auto pending = increment(runs);
+    std::barrier gate(2);
+    std::jthread stop([&] {
+      gate.arrive_and_wait();
+      project.close();
+      project.request_cancel();
+    });
+    gate.arrive_and_wait();
+    auto result = jobs.spawn(std::move(pending), caors::executor_ref{game});
+    stop.join();
+    if (result) {
+      check(game.poll() == 1 && result->cancelled());
+    } else {
+      check(result.error() == caors::submit_error::closed);
+      auto retry = sibling.spawn(std::move(pending), caors::executor_ref{game});
+      check(retry && game.poll() == 1 && retry->ready() && !retry->cancelled());
+      std::move(*retry).get();
+      ++expected;
+    }
+    check(runs == expected && project.empty() && host.drained());
+  }
+  game.close();
+}
+#endif
 void parent_cancel() {
   caors::manual_executor game{1};
   caors::async_runtime host;
@@ -142,5 +181,8 @@ int main() {
   shared_load(true);
   retry_rejected_task();
   parent_cancel();
+#if !CAORS_PLATFORM_WEB
+  race_admission();
+#endif
   frame_waits();
 }

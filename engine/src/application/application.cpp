@@ -11,17 +11,18 @@ namespace {
 // 接纳发生在 Game 域。切换失败时在原域交付拒绝，不把它报告为解码失败。
 caors::task<void> decode_on(caors::executor_ref data, generation_ptr generation, std::string json,
                             caors::completion_source<scene_load> result,
-                            std::optional<vfs::open_task> opening = {}, std::size_t limit = 0) {
+                            std::optional<vfs::open_task> opening = {}, std::size_t limit = 0,
+                            scene_format format = scene_format::json) {
   io::bytes backing;
   if (opening) {
     auto file = co_await std::move(*opening);
     if (!file) {
-      (void)result.try_set_value(scene_load{scene_load::status::read_failed, {}});
+      (void)result.try_set_value(scene_load{scene_load::status::read_failed, {}, file.error()});
       co_return;
     }
     auto bytes = co_await file->read_all_async(limit);
     if (!bytes) {
-      (void)result.try_set_value(scene_load{scene_load::status::read_failed, {}});
+      (void)result.try_set_value(scene_load{scene_load::status::read_failed, {}, bytes.error()});
       co_return;
     }
     backing = std::move(*bytes);
@@ -39,7 +40,8 @@ caors::task<void> decode_on(caors::executor_ref data, generation_ptr generation,
   std::string_view text = json;
   if (!view.empty())
     text = {reinterpret_cast<const char*>(view.data()), view.size()};
-  auto record = read_scene(*generation, text);
+  auto record = format == scene_format::messagepack ? read_scene(*generation, view)
+                                                    : read_scene(*generation, text);
   (void)result.try_set_value(scene_load{
       record ? scene_load::status::loaded : scene_load::status::invalid_data, std::move(record)});
 }
@@ -50,10 +52,10 @@ project_host::project_host(construction_key, caors::scope& root, caors::executor
     : generation_(std::move(generation)), game_(game), data_(data), project_(root.make_child()),
       assets_(project_.make_child()) {}
 
-world_runtime* project_host::create_world() {
-  if (project_.get_stop_token().stop_requested())
+world_runtime* project_host::create_world(simulation_config config) {
+  if (stopping_ || !config.valid() || project_.get_stop_token().stop_requested())
     return nullptr;
-  return &worlds_.emplace_back(project_, game_);
+  return &worlds_.emplace_back(project_, game_, config);
 }
 
 caors::result<shared_scene, caors::submit_error> project_host::load_scene(std::string json) {
@@ -68,21 +70,23 @@ caors::result<shared_scene, caors::submit_error> project_host::load_scene(std::s
 }
 
 caors::result<shared_scene, caors::submit_error>
-project_host::load_scene_file(std::string_view path, std::size_t max_bytes) {
+project_host::load_scene_file(std::string_view path, std::size_t max_bytes, scene_format format) {
   auto pair = caors::make_completion<scene_load>(assets_);
   if (!pair)
     return caors::unexpected{pair.error()};
-  auto job = assets_.spawn(
-      decode_on(data_, generation_, {}, std::move(pair->first), files_.open(path), max_bytes),
-      game_);
+  auto job = assets_.spawn(decode_on(data_, generation_, {}, std::move(pair->first),
+                                     files_.open(path), max_bytes, format),
+                           game_);
   if (!job)
     return caors::unexpected{job.error()};
   return std::move(pair->second);
 }
 
 void project_host::stop() noexcept {
-  files_.close();
+  // 来源析构和取消回调可同步重入。先关闭整个项目树的接纳。
+  stopping_ = true;
   project_.close();
+  files_.close();
   for (auto& world : worlds_)
     world.request_stop();
   project_.request_cancel();
@@ -104,24 +108,29 @@ start_result application::start(register_project extend, std::stop_token stop) {
   if (phase_ != application_phase::idle)
     return start_result::invalid_state;
   phase_ = application_phase::starting;
-  auto fail = [this](start_result error) {
-    request_stop();
-    poll();
-    return error;
-  };
+  // 正常失败、注册回调抛出或项目构造失败均走同一关闭路径。
+  struct rollback {
+    application& host;
+    ~rollback() {
+      if (host.phase() != application_phase::ready) {
+        host.request_stop();
+        host.poll();
+      }
+    }
+  } guard{*this};
   if (!capacity_)
-    return fail(start_result::invalid_config);
+    return start_result::invalid_config;
   if (stop.stop_requested())
-    return fail(start_result::cancelled);
+    return start_result::cancelled;
   auto candidate = build_generation(extend);
   if (!candidate)
-    return fail(start_result::registration_failed);
+    return start_result::registration_failed;
   if (stop.stop_requested() || phase_ != application_phase::starting)
-    return fail(start_result::cancelled);
+    return start_result::cancelled;
   project_.emplace(project_host::construction_key{}, runtime_.root_scope(),
                    caors::executor_ref{game_}, caors::executor_ref{data_}, std::move(candidate));
   if (stop.stop_requested())
-    return fail(start_result::cancelled);
+    return start_result::cancelled;
   phase_ = application_phase::ready;
   return start_result::ready;
 }
@@ -153,15 +162,18 @@ void application::request_stop() noexcept {
   if (phase_ == application_phase::stopping || phase_ == application_phase::stopped)
     return;
   phase_ = application_phase::stopping;
+  // 停止期间的重入 poll 不能提前销毁正在执行 stop 的项目。
+  const bool previous = std::exchange(polling_, true);
+  storage_.close();
   if (project_)
     project_->stop();
-  storage_.close();
 #ifdef GNEISS_NATIVE_IO
   if (native_)
     native_->close();
 #endif
   runtime_.close();
   runtime_.request_cancel();
+  polling_ = previous;
 }
 
 void application::poll() {

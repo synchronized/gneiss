@@ -5,27 +5,25 @@
 #include <caors/meta/cap/identity_reference/model.h>
 #include <caors/serialization/json.h>
 #include <caors/serialization/messagepack.h>
-#include <type_traits>
 #include <utility>
 
 namespace gneiss {
 namespace ser = caors::serialization;
 namespace meta = caors::meta;
 namespace {
-struct mesh_binding {
+template <class T> struct asset_binding {
   static constexpr bool enabled = true;
-  using domain_type = asset_domain;
-  using target_type = mesh;
-  using value_type = mesh_ref;
-  static caors::guid read(const mesh_ref& ref) { return ref.id; }
-  static bool write(mesh_ref& ref, caors::guid id) {
-    ref.id = id;
+  using domain_type = asset::domain;
+  using target_type = T;
+  using value_type = asset::ref<T>;
+  static caors::guid read(const asset::ref<T>& ref) { return ref.id(); }
+  static bool write(asset::ref<T>& ref, caors::guid id) {
+    ref = asset::ref<T>{id};
     return true;
   }
 };
 
-template <class Input>
-std::optional<decoded_scene> decode(const ser::plan& plan, ser::reader_node root, Input input) {
+std::optional<decoded_scene> decode(const ser::plan& plan, ser::reader_node root) {
   const auto count = root.size();
   if (!count || !root.find("revision"))
     return {};
@@ -36,21 +34,18 @@ std::optional<decoded_scene> decode(const ser::plan& plan, ser::reader_node root
   if (!hits || hits->size() > 1)
     return {};
   scene_record record{};
-  if constexpr (std::is_same_v<Input, std::string_view>) {
-    if (!ser::json::restore_into(plan, record, input))
-      return {};
-  } else {
-    if (!ser::messagepack::restore_into(plan, record, input))
-      return {};
-  }
+  // 在同一个只读输入上完成扫描、定位和恢复，避免二次解析。
+  if (!plan.restore_into(meta::make_any_ref(plan.root_type(), record), root))
+    return {};
   if (!hits->empty()) {
     const auto& ref = hits->front();
-    if (!has_geometry || ref.domain != caors::type_id_of<asset_domain>() ||
-        ref.id != record.geometry.id || !ref.locate(root))
+    if (!has_geometry || ref.domain != caors::type_id_of<asset::domain>() ||
+        ref.target_type != caors::type_id_of<mesh>() || ref.id != record.geometry.id() ||
+        !ref.locate(root))
       return {};
     return decoded_scene{record, reference_state::unresolved};
   }
-  if (record.geometry.id != caors::guid{})
+  if (!record.geometry.empty())
     return {};
   return decoded_scene{record, has_geometry ? reference_state::empty : reference_state::missing};
 }
@@ -64,7 +59,7 @@ std::optional<decoded_scene> read_scene(const reflection_generation& current,
   auto reader = ser::json::open_reader(*plan, text);
   if (!reader)
     return {};
-  return decode(*plan, (*reader)->root(), text);
+  return decode(*plan, (*reader)->root());
 }
 
 std::optional<decoded_scene> read_scene(const reflection_generation& current,
@@ -75,14 +70,16 @@ std::optional<decoded_scene> read_scene(const reflection_generation& current,
   auto reader = ser::messagepack::open_reader(*plan, bytes);
   if (!reader)
     return {};
-  return decode(*plan, (*reader)->root(), bytes);
+  return decode(*plan, (*reader)->root());
 }
 
 generation_ptr build_generation(register_project extend) {
   meta::registry_builder types;
   using contract = meta::cap::identity_reference;
-  if (types.type<mesh_ref>(caors::stable_type_id::literal("bc271deb-9444-4683-857a-8313deeed4be"))
-          .capability<contract>(meta::cap::model<contract, mesh_binding>::make())
+  if (types
+          .type<asset::ref<mesh>>(
+              caors::stable_type_id::literal("bc271deb-9444-4683-857a-8313deeed4be"))
+          .capability<contract>(meta::cap::model<contract, asset_binding<mesh>>::make())
           .commit()
           .failed()) {
     return {};

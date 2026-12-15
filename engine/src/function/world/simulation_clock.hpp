@@ -18,6 +18,11 @@ struct simulation_config {
   seconds max_frame_delta{0.25};
   std::uint32_t max_fixed_steps{4};
   bool retain_backlog{false};
+  [[nodiscard]] bool valid() const noexcept {
+    return std::isfinite(fixed_delta.count()) && fixed_delta.count() > 0 &&
+           std::isfinite(max_frame_delta.count()) && max_frame_delta.count() > 0 &&
+           max_fixed_steps > 0;
+  }
 };
 
 struct simulation_frame {
@@ -41,9 +46,7 @@ public:
   [[nodiscard]] std::optional<simulation_frame> advance(seconds delta,
                                                         double scale = 1.0) noexcept {
     if (!std::isfinite(delta.count()) || delta.count() < 0 || !std::isfinite(scale) || scale < 0 ||
-        !std::isfinite(config_.fixed_delta.count()) || config_.fixed_delta.count() <= 0 ||
-        !std::isfinite(config_.max_frame_delta.count()) || config_.max_frame_delta.count() <= 0 ||
-        config_.max_fixed_steps == 0) {
+        !config_.valid()) {
       return std::nullopt;
     }
     if (paused_ || scale == 0) {

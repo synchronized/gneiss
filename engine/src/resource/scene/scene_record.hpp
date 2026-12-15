@@ -4,6 +4,7 @@
 #ifndef GNEISS_SCENE_RECORD_HPP_
 #define GNEISS_SCENE_RECORD_HPP_
 
+#include "resource/asset/ref.hpp"
 #include <caors/meta/registry_builder.h>
 #include <caors/serialization/plan_set.h>
 #include <memory>
@@ -12,15 +13,11 @@
 #include <string_view>
 
 namespace gneiss {
-struct asset_domain {};
 // 注册引用目标需要完整类型。此处只表示网格身份，不持有渲染资源。
 struct mesh {};
-struct mesh_ref {
-  caors::guid id{};
-};
 struct scene_record {
   int revision{};
-  mesh_ref geometry;
+  asset::ref<mesh> geometry;
 };
 
 // 仅冻结已注册的场景根。跨异步边界保留整个注册代，计划和属性只在代内借用。

@@ -19,10 +19,12 @@ namespace gneiss {
 enum class application_phase { idle, starting, ready, stopping, stopped };
 enum class start_result { ready, invalid_state, invalid_config, registration_failed, cancelled };
 
+enum class scene_format { json, messagepack };
 struct scene_load {
   enum class status { loaded, invalid_data, rejected, read_failed };
   status outcome;
   std::optional<decoded_scene> scene;
+  std::optional<io::error> read_error{};
 };
 using shared_scene = caors::shared_operation<scene_load>;
 
@@ -38,18 +40,20 @@ public:
                caors::executor_ref data, generation_ptr generation);
   [[nodiscard]] generation_ptr reflection() const { return generation_; }
   // 返回稳定借用，至宿主完成关闭为止。
-  [[nodiscard]] world_runtime* create_world();
+  [[nodiscard]] world_runtime* create_world(simulation_config config = {});
   // 输入随任务移交，同一返回值可供多个 World 等待。队列拒绝时没有在途任务。
   [[nodiscard]] caors::result<shared_scene, caors::submit_error> load_scene(std::string json);
 
   [[nodiscard]] vfs::mounts& files() noexcept { return files_; }
   [[nodiscard]] caors::result<shared_scene, caors::submit_error>
-  load_scene_file(std::string_view path, std::size_t max_bytes);
+  load_scene_file(std::string_view path, std::size_t max_bytes,
+                  scene_format format = scene_format::json);
 
 private:
   friend class application;
   void stop() noexcept;
   void advance(simulation_clock::seconds delta);
+  bool stopping_{};
   generation_ptr generation_;
   caors::executor_ref game_;
   caors::executor_ref data_;

@@ -58,11 +58,12 @@ ctest --test-dir build/check-foundation -C Release --output-on-failure
 | 任务 | 本入口可验证 | 完整验收仍需 |
 | --- | --- | --- |
 | 020、028 | 独立与父工程使用同版本运行库和同安装树的 CaorsBuild。另指定其他安装树的 CaorsBuild_DIR 应配置失败 | 实际产品配置、安装传播及平台矩阵 |
-| 040、041、050 | 从根工程运行[宿主](../../runtime/headless.cpp)和[生命周期测试](../../tests/integration/caors/application.cpp)，核对启动中止、注册失败、Game 队列与数据域续体席位耗尽、停帧排空 | 多线程调度、其他平台、真实服务集成 |
-| 042、043、049 | [双 World 关闭用例](../../tests/integration/caors/world_shutdown.cpp)验证父域取消后拒绝接纳、排队任务撤销、满队列重试、共享等待者独立取消及无新帧排空 | 跨线程竞争、真实加载器、外部 IO 和服务退休 |
-| 044、045 | [固定步时钟](../../engine/src/function/world/simulation_clock.hpp)按 World 分开计数，验证帧间隔裁剪、缩放、暂停、余量和积压。帧、固定步及模拟时间等待分别唤醒，单独 poll 不推进时间 | World 更新、输入消费与关闭时序 |
+| 040、041、050 | 从根工程运行[宿主](../../runtime/headless.cpp)和[生命周期测试](../../tests/integration/caors/application.cpp)，核对启动中止、注册失败和异常回滚、来源析构时重入停止、Game 队列与数据域续体席位耗尽、停帧排空 | 多线程调度、其他平台、真实服务集成 |
+| 042、043、049 | [双 World 关闭用例](../../tests/integration/caors/world_shutdown.cpp)验证非 Web 平台的父域关闭与提交竞争、父域取消后拒绝接纳、排队任务撤销、满队列重试、共享等待者独立取消及无新帧排空 | 真实加载器、外部服务退休及跨线程 World 请求入口 |
+| 044、045 | [固定步时钟](../../engine/src/function/world/simulation_clock.hpp)按 World 分开计数，验证不同步长和非法配置拒绝、帧间隔裁剪、缩放、暂停、余量和积压。帧、固定步及模拟时间等待分别唤醒，单独 poll 不推进时间 | World 更新、输入消费与关闭时序 |
 | 046 | [场景记录用例](../../cmake/testing/fixtures/caors_consumer/scene_record.cpp)核对候选失败、跨代拒绝和旧操作保活 | 组件和资产目录、可卸载模块代码寿命 |
 | 047、048 | [场景根](../../engine/src/resource/scene/scene_record.cpp)的 JSON 和 MessagePack 往返、必填字段拒绝、缺失与空引用区分、未解析引用定位、扫描预算 | 真实作者文档、未知字段保留、容器失效和资产解析 |
+| 100 | [类型化资产引用](../../engine/src/resource/asset/ref.hpp)由场景计划绑定，核对 GUID、引用域与目标类型。通过 VFS 加载 MessagePack，核对缺失文件、超限和格式错误 | 其他资产类型、资产目录、驻留与版本管理由后续任务验收 |
 
 ## 文件与读取的复核范围
 

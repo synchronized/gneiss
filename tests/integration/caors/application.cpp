@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "application/application.hpp"
+#include <caors/serialization/messagepack.h>
 #include <chrono>
 #include <cstdlib>
 #include <iostream>
@@ -36,9 +37,46 @@ void bootstrap() {
   check(!cancelled.project() && cancelled.phase() == application_phase::stopped);
 }
 
+struct reentrant final : vfs::provider {
+  application& app;
+  project_host& project;
+  world_runtime& world;
+  explicit reentrant(application& host)
+      : app(host), project(*host.project()), world(*project.create_world()) {}
+  ~reentrant() override {
+    check(!project.create_world() && !project.load_scene("{}") && !world.next_frame());
+    check(app.storage().state()->closed);
+    app.request_stop();
+    app.poll();
+    check(app.phase() == application_phase::stopping);
+  }
+  vfs::open_task open(std::string) const override {
+    co_return caors::unexpected{io::error::not_found};
+  }
+};
+void shutdown_reentry() {
+  application host;
+  check(host.start() == start_result::ready);
+  check(bool(host.project()->files().mount("res://", 0, std::make_shared<reentrant>(host))));
+  host.request_stop();
+  host.poll();
+  check(host.phase() == application_phase::stopped);
+#if defined(__cpp_exceptions)
+  application failed;
+  try {
+    (void)failed.start([](caors::meta::registry_builder&) -> bool { throw 1; });
+    check(false);
+  } catch (int) {
+    check(!failed.project() && failed.phase() == application_phase::stopped);
+  }
+#endif
+}
 void world_progress() {
   application host;
   check(host.start() == start_result::ready);
+  check(!host.project()->create_world({.fixed_delta = 0ms}));
+  auto& slow = *host.project()->create_world({.fixed_delta = 40ms});
+  auto due = slow.next_fixed_step();
   auto& a = *host.project()->create_world();
   auto& b = *host.project()->create_world();
   a.set_paused(true);
@@ -49,13 +87,45 @@ void world_progress() {
   host.poll();
   check(!frame->ready() && !fixed->ready() && !other->ready());
   check(host.tick(20ms) && frame->ready() && !fixed->ready() && other->ready());
+  check(due && !due->ready());
   a.request_stop();
+  check(host.tick(20ms) && due->ready());
   check(fixed->ready() && !fixed->try_get() && !b.stopping());
   host.request_stop();
   host.poll();
   check(host.phase() == application_phase::stopped);
 }
 
+void binary_scene() {
+  application host;
+  check(host.start() == start_result::ready);
+  auto& project = *host.project();
+  auto generation = project.reflection();
+  auto plan = generation->scene_plan();
+  check(bool(plan));
+  const auto id = caors::guid::literal("898e3044-d439-433c-b029-a89356b1549b");
+  auto encoded =
+      caors::serialization::messagepack::encode(*plan, scene_record{42, asset::ref<mesh>{id}});
+  check(bool(encoded));
+  auto input = vfs::memory(host.storage(), {{"scene", io::bytes::copy(encoded->view())}});
+  check(input && project.files().mount("res://", 0, *input));
+  auto loaded = project.load_scene_file("res://scene", 1024, scene_format::messagepack);
+  auto missing = project.load_scene_file("res://absent", 1024);
+  auto limited = project.load_scene_file("res://scene", 1, scene_format::messagepack);
+  auto wrong = project.load_scene_file("res://scene", 1024);
+  check(loaded && missing && limited && wrong);
+  while (!loaded->ready() || !missing->ready() || !limited->ready() || !wrong->ready())
+    host.poll();
+  auto result = loaded->try_get();
+  check(result && (*result)->scene && (*result)->scene->geometry == reference_state::unresolved &&
+        (*result)->scene->record.geometry.id() == id);
+  check((*missing->try_get())->read_error == io::error::not_found);
+  check((*limited->try_get())->read_error == io::error::limit);
+  check((*wrong->try_get())->outcome == scene_load::status::invalid_data);
+  host.request_stop();
+  host.poll();
+  check(host.phase() == application_phase::stopped);
+}
 void queue_pressure() {
   application host{2, 1};
   check(host.start() == start_result::ready);
@@ -114,7 +184,9 @@ void shutdown_without_frames(bool submitted) {
 
 int main() {
   bootstrap();
+  shutdown_reentry();
   world_progress();
+  binary_scene();
   queue_pressure();
   shutdown_without_frames(false);
   shutdown_without_frames(true);
