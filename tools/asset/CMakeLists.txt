@@ -1,13 +1,15 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Gneiss contributors
 
-add_library(gneiss_asset_tools STATIC src/cook.cpp src/writer.cpp src/identity.cpp)
+add_library(gneiss_asset_tools STATIC src/media_import.cpp src/cook.cpp src/writer.cpp src/identity.cpp)
 target_include_directories(gneiss_asset_tools PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(gneiss_asset_tools PUBLIC gneiss_scene_data gneiss_artifact)
 gneiss_compile_options(gneiss_asset_tools)
 # 工具实现变化自动使旧构建键失效。只记录内容摘要，不记录宿主路径。
 set(implementation "${gneiss_caors_commit}")
-foreach(input IN ITEMS src/cook.cpp src/cook.hpp src/writer.cpp src/writer.hpp src/pipeline.hpp
+foreach(input IN ITEMS src/media_import.cpp src/media_import.hpp src/cook.cpp src/cook.hpp src/writer.cpp src/writer.hpp src/pipeline.hpp
+                       ../../engine/src/resource/media.cpp
+                       ../../engine/src/resource/media.hpp
                        ../../engine/src/resource/physics/material.cpp
                        ../../engine/src/resource/physics/material.hpp
                        ../../engine/src/resource/scene/scene_record.cpp

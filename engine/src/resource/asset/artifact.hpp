@@ -80,11 +80,21 @@ public:
   [[nodiscard]] static caors::task<result<package_ref>>
   open_async(io::file_handle file, package_descriptor descriptor, io::bytes registry);
 };
+struct stream_header {
+  io::bytes metadata;
+  std::vector<dependency> dependencies;
+  std::vector<stream_part> parts;
+};
+[[nodiscard]] result<std::size_t> prefix_size(std::span<const std::byte> header, std::size_t limit);
+[[nodiscard]] result<stream_header> read_prefix(std::span<const std::byte> prefix, caors::guid id,
+                                                const source& target);
 struct artifact {
   io::bytes metadata, payload;
   std::vector<dependency> dependencies;
   bool decoded{};
 };
+[[nodiscard]] result<artifact> decode_part(const io::bytes& input, const stream_part& part,
+                                           caors::memory_budget* budget);
 [[nodiscard]] result<artifact> read_loose(const io::bytes& file, caors::guid id,
                                           const source& target,
                                           caors::memory_budget* decode_budget = nullptr);

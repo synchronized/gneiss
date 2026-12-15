@@ -488,7 +488,8 @@ void catalog_checks() {
   auto no_loader_plans = draft.build();
   check(no_loader_plans &&
         !asset::catalog::build(*no_loader, *no_loader_plans, std::span{ids}.first(1)));
-  check(!generation->loaders.find(caors::type_id_of<mesh>()));
+  check(generation->loaders.find(caors::type_id_of<mesh>()) &&
+        generation->loaders.find(caors::type_id_of<texture>()));
   auto& m = f.manager();
   check(m.acquire(scene).error() == error::missing);
   check(m.acquire(asset::ref<mesh>{}).error() == error::invalid);

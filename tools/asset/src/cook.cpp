@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "writer.hpp"
+#include "media_import.hpp"
 #include <algorithm>
 #include <caors/serialization/json.h>
 #include <caors/serialization/messagepack.h>
@@ -54,14 +54,29 @@ template <class T> outcome<logical_artifact> compile_record(const request& ctx, 
 outcome<product_ref> emit(const request& ctx, logical_artifact&& value) {
   return write_loose(value, ctx.signature);
 }
+auto import_geometry(const request& ctx) { return import_obj(ctx.input.json); }
+auto import_image(const request& ctx) { return import_ppm(ctx.input.json); }
+template <class T> outcome<logical_artifact> compile_input(const request& ctx, const T& value) {
+  if constexpr (requires { value.chunks; }) {
+    auto artifact = compile_record(ctx, value.descriptor);
+    if (artifact)
+      artifact->chunks = value.chunks;
+    return artifact;
+  } else
+    return compile_record(ctx, value);
+}
 template <class T> auto build_plan(outcome<T> (*importer)(const request&)) {
   pipeline<request> definition;
   auto decoded = definition.add(importer);
-  auto compiled = definition.add(compile_record<T>, {decoded});
+  auto compiled = definition.add(compile_input<T>, {decoded});
   return definition.resolve<product_ref>(definition.add(emit, {compiled}));
 }
 caors::stable_type_id resolve(const reflection_generation& generation, kind domain) {
   switch (domain) {
+  case kind::geometry:
+    return generation.registry.resolve<mesh>().stable_id();
+  case kind::image:
+    return generation.registry.resolve<texture>().stable_id();
   case kind::scene:
     return generation.registry.resolve<scene_record>().stable_id();
   case kind::material:
@@ -125,7 +140,9 @@ outcome<bundle> cooker::cook(std::span<const source_input> inputs, recipe settin
     return caors::unexpected{valid.error()};
   auto scenes = build_plan(import_scene);
   auto materials = build_plan(import_material);
-  if (!scenes || !materials)
+  auto meshes = build_plan(import_geometry);
+  auto textures = build_plan(import_image);
+  if (!scenes || !materials || !meshes || !textures)
     return caors::unexpected{problem::invalid_input};
   std::map<key, product_ref> candidates;
   for (const auto& in : inputs) {
@@ -140,7 +157,10 @@ outcome<bundle> cooker::cook(std::span<const source_input> inputs, recipe settin
     if (found != cache_.end())
       value = found->second;
     else {
-      auto& plan = in.domain == kind::scene ? scenes : materials;
+      auto& plan = in.domain == kind::scene      ? scenes
+                   : in.domain == kind::material ? materials
+                   : in.domain == kind::geometry ? meshes
+                                                 : textures;
       auto result = plan->run({*generation_, in, settings, type, deps, signature});
       if (!result)
         return caors::unexpected{result.error()};

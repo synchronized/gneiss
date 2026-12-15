@@ -52,36 +52,72 @@ caors::sha256_digest fingerprint(const source_input& input, const recipe& settin
   return out.hash();
 }
 outcome<product_ref> write_loose(const logical_artifact& scene, caors::sha256_digest signature) {
-  const auto data = scene.payload.view();
-  if (!scene.type || !scene.identity.first || data.empty() ||
+  const auto payload = scene.payload.view();
+  if (!scene.type || !scene.identity.first || payload.empty() ||
       !valid_dependencies(scene.dependencies) ||
       (scene.format != encoding::json && scene.format != encoding::messagepack))
     return caors::unexpected{problem::invalid_input};
   const auto count = static_cast<std::uint32_t>(scene.dependencies.size());
-  const auto table = 112u + 48u * count;
-  const auto offset = table + 72u;
-  if (data.size() > (64u << 20) - offset)
+  const bool streamed = !scene.chunks.empty();
+  if (scene.chunks.size() > 16 || (streamed && payload.size() > 4096))
     return caors::unexpected{problem::oversized};
-  const auto digest = *caors::sha256(data);
-  auto stored = data;
+  auto meta = streamed ? payload : payload.first(0);
+  auto n = streamed ? static_cast<std::uint32_t>(scene.chunks.size()) : 1u;
+  const auto table = 112u + 48u * count + meta.size();
+  const auto offset = table + 72u * n;
+  buffer logical, rows, body;
+  logical.text(streamed ? "GNL3" : "GNL2");
+  logical.id(scene.type.value());
+  logical.u32(1);
+  logical.u32(code(scene.format));
+  logical.u32(1);
+  logical.u64(meta.size());
+  logical.bytes(meta);
+  logical.u32(count);
+  logical.deps(scene.dependencies);
+  if (streamed)
+    logical.u32(n);
+  for (std::uint32_t i = 0; i < n; ++i) {
+    auto usage = streamed ? scene.chunks[i].usage : semantic::record;
+    auto data = streamed ? scene.chunks[i].bytes.view() : scene.payload.view();
+    if (data.empty() || data.size() > (64u << 20))
+      return caors::unexpected{problem::oversized};
+    const auto digest = *caors::sha256(data);
+    auto stored = data;
 #ifndef GNEISS_DEFLATE
-  if (scene.deflate)
-    return caors::unexpected{problem::invalid_input};
+    if (scene.deflate)
+      return caors::unexpected{problem::invalid_input};
 #else
-  std::vector<std::byte> compressed;
-  if (scene.deflate) {
-    compressed.resize(data.size() + data.size() / 8 + 128);
-    const auto n = tdefl_compress_mem_to_mem(
-        compressed.data(), compressed.size(), data.data(), data.size(),
-        static_cast<int>(TDEFL_DEFAULT_MAX_PROBES) | static_cast<int>(TDEFL_WRITE_ZLIB_HEADER));
-    if (!n || n > (64u << 20) - offset)
-      return caors::unexpected{problem::invalid_output};
-    stored = std::span<const std::byte>{compressed}.first(n);
-  }
+    std::vector<std::byte> compressed;
+    if (scene.deflate) {
+      compressed.resize(data.size() + data.size() / 8 + 128);
+      const auto written = tdefl_compress_mem_to_mem(
+          compressed.data(), compressed.size(), data.data(), data.size(),
+          static_cast<int>(TDEFL_DEFAULT_MAX_PROBES) | static_cast<int>(TDEFL_WRITE_ZLIB_HEADER));
+      if (!written || written > (64u << 20) - offset)
+        return caors::unexpected{problem::invalid_output};
+      stored = std::span<const std::byte>{compressed}.first(written);
+    }
 #endif
+    if (stored.size() > (64u << 20) - offset - body.data.size())
+      return caors::unexpected{problem::oversized};
+    for (auto* dst : {&rows, &logical}) {
+      dst->u32(i + 1);
+      dst->u32(static_cast<std::uint32_t>(usage));
+      if (dst == &rows) {
+        dst->u32(scene.deflate ? 1u : 0u);
+        dst->u32(0);
+        dst->u64(offset + body.data.size());
+        dst->u64(stored.size());
+      }
+      dst->u64(data.size());
+      dst->bytes(digest);
+    }
+    body.bytes(stored);
+  }
   buffer out;
   out.text("GNLA");
-  out.u32(2);
+  out.u32(streamed ? 3u : 2u);
   out.u32(112);
   out.u64(0);
   out.u32(1);
@@ -91,35 +127,16 @@ outcome<product_ref> write_loose(const logical_artifact& scene, caors::sha256_di
   out.u32(count);
   out.id(scene.identity.first);
   out.id(scene.type.value());
-  out.u64(offset + stored.size());
+  out.u64(offset + body.data.size());
   out.u64(112);
-  out.u64(0);
+  out.u64(meta.size());
   out.u64(table);
-  out.u32(1);
+  out.u32(n);
   out.u32(0);
+  out.bytes(meta);
   out.deps(scene.dependencies);
-  out.u32(1);
-  out.u32(1);
-  out.u32(scene.deflate ? 1u : 0u);
-  out.u32(0);
-  out.u64(offset);
-  out.u64(stored.size());
-  out.u64(data.size());
-  out.bytes(digest);
-  out.bytes(stored);
-  buffer logical;
-  logical.text("GNL2");
-  logical.id(scene.type.value());
-  logical.u32(1);
-  logical.u32(code(scene.format));
-  logical.u32(1);
-  logical.u64(0);
-  logical.u32(count);
-  logical.deps(scene.dependencies);
-  logical.u32(1);
-  logical.u32(1);
-  logical.u64(data.size());
-  logical.bytes(digest);
+  out.bytes(rows.data);
+  out.bytes(body.data);
   return std::make_shared<const product>(scene.type, out.freeze(),
                                          hashes{out.hash(), logical.hash()}, signature);
 }

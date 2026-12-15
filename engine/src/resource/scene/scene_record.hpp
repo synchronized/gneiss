@@ -5,6 +5,7 @@
 #define GNEISS_SCENE_RECORD_HPP_
 
 #include "resource/asset/ref.hpp"
+#include "resource/media.hpp"
 #include "resource/reflection/generation.hpp"
 #include <caors/meta/registry_builder.h>
 #include <caors/serialization/plan_set.h>
@@ -15,8 +16,6 @@
 
 namespace gneiss {
 using scene_format = asset::encoding;
-// 注册引用目标需要完整类型。此处只表示网格身份，不持有渲染资源。
-struct mesh {};
 struct scene_record {
   int revision{};
   asset::ref<mesh> geometry;

@@ -9,10 +9,10 @@
 #include <stop_token>
 
 namespace gneiss::asset::tools {
-enum class kind { scene, material };
+enum class kind { scene, material, geometry, image };
 struct source_input {
   caors::guid source_id, asset_id;
-  std::string json;
+  std::string json; // 原始源文件字节，图像可含零字节。
   std::vector<dependency> dependencies{};
   kind domain{kind::scene};
 };

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "cook.hpp"
 #include "identity.hpp"
+#include "media_import.hpp"
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -116,22 +116,29 @@ std::string_view explain(tools::problem p) {
   return "未知错误";
 }
 int run(int argc, char** argv) {
+  const bool obj = argc == 3 && std::string_view(argv[1]) == "--init-mesh";
+  const bool ppm = argc == 3 && std::string_view(argv[1]) == "--init-texture";
   const bool material = argc == 3 && std::string_view(argv[1]) == "--init-physics";
-  if (argc == 3 && (material || std::string_view(argv[1]) == "--init" ||
+  if (argc == 3 && (obj || ppm || material || std::string_view(argv[1]) == "--init" ||
                     std::string_view(argv[1]) == "--recover")) {
     auto path = fs::path(argv[2]);
     path += ".meta";
-    if (material || std::string_view(argv[1]) == "--init") {
+    if (obj || ppm || material || std::string_view(argv[1]) == "--init") {
       auto json = read(argv[2], 16u << 20);
       auto generation = build_generation();
       if (!json || !generation ||
-          !(material ? bool(read_material(*generation, std::as_bytes(std::span{*json}),
-                                          asset::encoding::json))
-                     : bool(read_scene(*generation, *json)))) {
+          !(obj        ? bool(tools::import_obj(*json))
+            : ppm      ? bool(tools::import_ppm(*json))
+            : material ? bool(read_material(*generation, std::as_bytes(std::span{*json}),
+                                            asset::encoding::json))
+                       : bool(read_scene(*generation, *json)))) {
         std::cerr << "初始化需要与类型匹配的有效输入\n";
         return 1;
       }
-      const std::array<std::string, 1> keys{material ? "physics_material" : "scene"};
+      const std::array<std::string, 1> keys{obj        ? "mesh"
+                                            : ppm      ? "texture"
+                                            : material ? "physics_material"
+                                                       : "scene"};
       auto initial = tools::reconcile({}, keys);
       if (!initial || !tools::stage_identity(path, {}, *initial)) {
         std::cerr << "无法初始化身份，请检查已有文件或未完成的日志\n";
@@ -155,7 +162,7 @@ int run(int argc, char** argv) {
       !generation ||
       (std::string_view(argv[3]) != "json" && std::string_view(argv[3]) != "msgpack")) {
     std::cerr << "用法 gneiss_assetc [--deflate] <目标编号> <正版本号> <json|msgpack> <新目录> "
-                 "<资产.json> ...\n";
+                 "<源文件> ...\n";
     return 2;
   }
   if (std::string_view(argv[3]) == "json")
@@ -168,9 +175,13 @@ int run(int argc, char** argv) {
     auto meta = std::string(argv[i]) + ".meta";
     auto sidecar = read(meta, 1u << 20);
     auto identity = sidecar ? tools::parse_identities(*sidecar) : std::nullopt;
-    const bool is_material = identity && identity->entries.contains("physics_material") &&
-                             !identity->entries.at("physics_material").removed;
-    const auto role = is_material ? "physics_material" : "scene";
+    auto active = [&](const char* name) {
+      return identity && identity->entries.contains(name) && !identity->entries.at(name).removed;
+    };
+    const auto role = active("mesh")               ? "mesh"
+                      : active("texture")          ? "texture"
+                      : active("physics_material") ? "physics_material"
+                                                   : "scene";
     if (!json || !identity || fs::exists(meta + ".pending") || !identity->entries.contains(role) ||
         identity->entries.at(role).removed ||
         std::count_if(identity->entries.begin(), identity->entries.end(),
@@ -184,7 +195,10 @@ int run(int argc, char** argv) {
                        identity->entries.at(role).asset,
                        std::move(*json),
                        {},
-                       is_material ? tools::kind::material : tools::kind::scene});
+                       active("mesh")               ? tools::kind::geometry
+                       : active("texture")          ? tools::kind::image
+                       : active("physics_material") ? tools::kind::material
+                                                    : tools::kind::scene});
   }
   tools::cooker cooker{build_generation()};
   auto result = cooker.cook(sources, settings, generation);

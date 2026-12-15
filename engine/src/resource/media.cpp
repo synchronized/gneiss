@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Gneiss contributors
+
+#include "resource/media.hpp"
+#include <algorithm>
+#include <bit>
+#include <caors/serialization/json.h>
+#include <caors/serialization/messagepack.h>
+#include <cmath>
+namespace gneiss {
+namespace {
+namespace ser = caors::serialization;
+using namespace asset;
+template <class T>
+std::optional<T> restore(const reflection_generation& generation, std::span<const std::byte> bytes,
+                         encoding format) {
+  auto plan = generation.plan<T>();
+  if (!plan || bytes.empty())
+    return {};
+  auto read = [&](ser::reader_node root) -> std::optional<T> {
+    T value{};
+    auto count = root.size();
+    if (!count || *count != (std::is_same_v<T, mesh> ? 2u : 3u) ||
+        !plan->restore_into(caors::meta::make_any_ref(plan->root_type(), value), root))
+      return {};
+    return value;
+  };
+  if (format == encoding::json) {
+    auto r = ser::json::open_reader(
+        *plan, std::string_view{reinterpret_cast<const char*>(bytes.data()), bytes.size()});
+    if (r)
+      return read((*r)->root());
+  } else if (format == encoding::messagepack) {
+    auto r = ser::messagepack::open_reader(*plan, bytes);
+    if (r)
+      return read((*r)->root());
+  }
+  return {};
+}
+bool words(std::span<const std::byte> data, std::uint32_t bound) {
+  while (data.size() >= 4) {
+    std::uint32_t v{};
+    for (unsigned j = 0; j < 4; ++j)
+      v |= std::to_integer<std::uint32_t>(data[j]) << (8 * j);
+    if (bound ? v >= bound : !std::isfinite(std::bit_cast<float>(v)))
+      return false;
+    data = data.subspan(4);
+  }
+  return data.empty();
+}
+bool geometry(const mesh& m, std::span<stream_part> parts) {
+  if (!m.vertices || !m.indices || m.indices % 3 || parts.size() != 2 ||
+      parts[0].usage != semantic::positions || parts[1].usage != semantic::indices ||
+      parts[0].decoded != 12ull * m.vertices || parts[1].decoded != 4ull * m.indices)
+    return false;
+  parts[0].validate = parts[1].validate = words;
+  parts[1].bound = m.vertices;
+  return true;
+}
+bool pixels(const texture& t, std::span<stream_part> parts) {
+  auto w = t.width, h = t.height;
+  if (!w || !h || w > 4096 || h > 4096 || t.levels != parts.size() ||
+      parts.size() != static_cast<std::size_t>(std::bit_width(std::max(w, h))))
+    return false;
+  for (auto& part : parts) {
+    if (part.usage != semantic::rgba8 || part.decoded != 4ull * w * h)
+      return false;
+    w = std::max(1u, w / 2);
+    h = std::max(1u, h / 2);
+  }
+  return true;
+}
+}
+bool register_media(caors::meta::registry_builder& types) {
+  return !types.type<mesh>(caors::stable_type_id::literal("7b416a89-f3b9-4d00-a3db-4640082d6de3"))
+              .property<&mesh::vertices>("vertices")(ser::field{.required = true})
+              .property<&mesh::indices>("indices")(ser::field{.required = true})
+              .capability<asset::loader>(
+                  {asset::loader_ops::streamed<mesh, restore<mesh>, geometry>()})
+              .metadata(ser::record{})
+              .commit()
+              .failed() &&
+         !types
+              .type<texture>(caors::stable_type_id::literal("c9a86c9c-1817-4014-bfad-7a7d321e907b"))
+              .property<&texture::width>("width")(ser::field{.required = true})
+              .property<&texture::height>("height")(ser::field{.required = true})
+              .property<&texture::levels>("levels")(ser::field{.required = true})
+              .capability<asset::loader>(
+                  {asset::loader_ops::streamed<texture, restore<texture>, pixels>()})
+              .metadata(ser::record{})
+              .commit()
+              .failed();
+}
+}

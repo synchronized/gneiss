@@ -28,7 +28,8 @@ chunk_task chunk_service::observe(completion readers) {
     co_return caors::unexpected{error::cancelled};
   co_return **value;
 }
-chunk_task chunk_service::read(caors::guid id, const source& target, vfs::open_task opening) {
+chunk_task chunk_service::read(caors::guid id, const source& target, vfs::open_task opening,
+                               std::optional<stream_part> part) {
   if (closed_)
     return reject(error::closed);
   if (!target.expected)
@@ -36,7 +37,8 @@ chunk_task chunk_service::read(caors::guid id, const source& target, vfs::open_t
   for (auto it = slots_.begin(); it != slots_.end(); ++it) {
     const auto& other = it->target;
     // 相同逻辑内容也必须验证各自的容器身份，不能用旧文件掩盖损坏的新版。
-    if (other.expected == target.expected && it->id == id && other.type == target.type &&
+    if (it->part.has_value() == part.has_value() && (!part || it->part->id == part->id) &&
+        other.expected == target.expected && it->id == id && other.type == target.type &&
         other.profile == target.profile && other.format == target.format &&
         other.limit == target.limit && other.revision == target.revision) {
       slots_.splice(slots_.end(), slots_, it);
@@ -56,7 +58,7 @@ chunk_task chunk_service::read(caors::guid id, const source& target, vfs::open_t
   auto pair = caors::make_completion<result<chunk>>(tasks_);
   if (!pair)
     return reject(error::busy);
-  auto it = slots_.insert(slots_.end(), slot{id, target, std::move(pair->second)});
+  auto it = slots_.insert(slots_.end(), slot{id, target, part, std::move(pair->second)});
   auto job = tasks_.spawn(
       produce(it, std::move(opening), std::move(charge), std::move(pair->first)), game_);
   if (!job) {
@@ -67,8 +69,12 @@ chunk_task chunk_service::read(caors::guid id, const source& target, vfs::open_t
 }
 
 chunk_task chunk_service::verify(io::bytes input, caors::guid id, source target,
+                                 std::optional<stream_part> part,
                                  caors::memory_budget::reservation charge) {
-  auto checked = read_loose(input, id, target, &capacity_);
+  auto checked =
+      part ? decode_part(input, *part, &capacity_) : read_loose(input, id, target, &capacity_);
+  if (checked && checked->payload.view().empty())
+    co_return caors::unexpected{error::unsupported};
   if (!checked)
     co_return caors::unexpected{checked.error()};
   // 解压后的缓冲已独立持有预算，退还读取前的预留。
@@ -106,8 +112,8 @@ caors::task<void> chunk_service::produce(std::list<slot>::iterator item, vfs::op
     auto bytes = co_await file->read_all_async(limit);
     if (!bytes)
       co_return finish(caors::unexpected{error::read});
-    auto job =
-        tasks_.spawn(verify(std::move(*bytes), item->id, item->target, std::move(charge)), data_);
+    auto job = tasks_.spawn(
+        verify(std::move(*bytes), item->id, item->target, item->part, std::move(charge)), data_);
     if (!job)
       co_return finish(caors::unexpected{error::busy});
     auto value = co_await std::move(*job).observe();

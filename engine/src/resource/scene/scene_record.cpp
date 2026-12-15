@@ -111,7 +111,7 @@ generation_ptr build_generation(register_project extend) {
           .failed()) {
     return {};
   }
-  if (!register_material(types))
+  if (!register_material(types) || !register_media(types))
     return {};
   if (extend && !extend(types))
     return {};
@@ -128,6 +128,9 @@ generation_ptr build_generation(register_project extend) {
                                       ser::plan_operation::restore_into)
           .failed())
     return {};
+  const auto operations = ser::plan_operation::capture | ser::plan_operation::restore_into;
+  if (builder.add_root<mesh>(operations).failed() || builder.add_root<texture>(operations).failed())
+    return {};
   auto plans = builder.build();
   if (!plans)
     return {};
@@ -137,8 +140,9 @@ generation_ptr build_generation(register_project extend) {
   auto schema = root->export_schema();
   if (!schema)
     return {};
-  const caors::stable_type_id roots[]{root->root_type().stable_id(),
-                                      registry->resolve<physics_material>().stable_id()};
+  const caors::stable_type_id roots[]{
+      root->root_type().stable_id(), registry->resolve<physics_material>().stable_id(),
+      registry->resolve<mesh>().stable_id(), registry->resolve<texture>().stable_id()};
   auto loaders = asset::catalog::build(*registry, *plans, roots);
   if (!loaders)
     return {};

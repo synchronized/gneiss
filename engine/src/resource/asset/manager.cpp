@@ -81,8 +81,9 @@ result<void> manager::set_source(caors::guid id, source location) {
   auto path = vfs_path::parse(location.path);
   if (!id || !path || path->path().empty() || !location.revision || !location.limit)
     return caors::unexpected{error::invalid};
-  if ((location.format != encoding::json && location.format != encoding::messagepack) ||
-      !generation_->loaders.find(location.type))
+  auto loader = generation_->loaders.find(location.type);
+  if ((location.format != encoding::json && location.format != encoding::messagepack) || !loader ||
+      loader->ops.layout())
     return caors::unexpected{error::unsupported};
   location.path = path->string();
   const key k{id, location.profile};
@@ -294,6 +295,22 @@ vfs::open_task manager::open(key k, const source& target) const {
     return packed_file(packed_->files_.at(k));
   return files_.open(target.path);
 }
+chunk_task manager::read_fixed(const detail::pinned& value, std::uint32_t id) {
+  if (closed_)
+    return reject_chunk(error::closed);
+  if (!value || !value->storage || value->storage->owner != owner_)
+    return reject_chunk(error::invalid);
+  auto& data = *value->storage;
+  if (!id || id > data.parts.size())
+    return reject_chunk(error::bounds);
+  auto part = data.parts[id - 1];
+  auto file = data.file.subrange(part.offset, part.stored);
+  if (!file)
+    return reject_chunk(error::bounds);
+  auto target = data.location;
+  target.limit = part.stored;
+  return chunks_.read(value->id, target, packed_file(std::move(*file)), part);
+}
 chunk_task manager::read_chunk_async(key target, std::uint32_t chunk_id) {
   if (closed_)
     return reject_chunk(error::closed);
@@ -305,6 +322,8 @@ chunk_task manager::read_chunk_async(key target, std::uint32_t chunk_id) {
   if (found->second.removed)
     return reject_chunk(error::removed);
   const auto& location = found->second.location;
+  if (auto loader = generation_->loaders.find(location.type); loader && loader->ops.layout())
+    return reject_chunk(error::unsupported);
   return chunks_.read(target.first, location, open(target, location));
 }
 void manager::close() {
@@ -424,12 +443,46 @@ caors::task<void> manager::produce(entry_ptr item, detail::operation_ptr operati
 #endif
     // 在发起读取前覆盖未来输出，依赖也只尝试一次，避免互等。
     auto ops = generation_->loaders.find(target.type)->ops;
-    auto charge = budget_.try_reserve(ops.size());
+    auto charge = budget_.try_reserve(
+        ops.size() +
+        (ops.layout() ? sizeof(detail::stream_storage) + 16 * sizeof(stream_part) : 0));
     if (!charge)
       co_return finish(caors::unexpected{error::budget});
     io::bytes payload;
     std::optional<chunk> block;
-    if (target.expected) {
+    std::shared_ptr<detail::stream_storage> storage;
+    if (ops.layout()) {
+      if (!target.expected)
+        co_return finish(caors::unexpected{error::unsupported});
+      auto file = co_await std::move(opening);
+      if (!file)
+        co_return finish(caors::unexpected{error::read}, file.error());
+      if (file->size() != target.limit)
+        co_return finish(caors::unexpected{error::bounds});
+      auto head = co_await file->read_at_async(0, 112);
+      if (!head)
+        co_return finish(caors::unexpected{error::read}, head.error());
+      auto length = prefix_size(head->view(), target.limit);
+      if (!length)
+        co_return finish(caors::unexpected{length.error()});
+      auto prefix = co_await file->read_at_async(0, *length);
+      if (!prefix)
+        co_return finish(caors::unexpected{error::read}, prefix.error());
+      auto header = read_prefix(prefix->view(), id, target);
+      if (!header)
+        co_return finish(caors::unexpected{header.error()});
+      payload = std::move(header->metadata);
+      storage = std::make_shared<detail::stream_storage>(owner_, std::move(*file),
+                                                         source{target.type,
+                                                                target.revision,
+                                                                {},
+                                                                target.limit,
+                                                                target.format,
+                                                                target.profile,
+                                                                target.expected},
+                                                         std::move(header->parts));
+      target.dependencies = std::move(header->dependencies);
+    } else if (target.expected) {
       auto content = co_await chunks_.read(id, target, std::move(opening));
       if (!content)
         co_return finish(caors::unexpected{content.error()});
@@ -467,7 +520,7 @@ caors::task<void> manager::produce(entry_ptr item, detail::operation_ptr operati
     auto candidate = co_await std::move(*build).observe();
     if (!candidate)
       co_return finish(caors::unexpected{error::cancelled});
-    if (!*candidate)
+    if (!*candidate || (storage && !ops.layout()(candidate->get(), storage->parts)))
       co_return finish(caors::unexpected{error::decode});
     for (auto when : {stage::before_publish, stage::deferred}) {
       auto prepared = co_await prepare_stage(when);
@@ -477,9 +530,9 @@ caors::task<void> manager::produce(entry_ptr item, detail::operation_ptr operati
     for (auto& live : retained.live)
       if (live->owner->state == phase::removed)
         co_return finish(caors::unexpected{error::removed});
-    finish(std::make_shared<const detail::version>(generation_, std::move(charge), id,
-                                                   target.revision, target.profile, attempt,
-                                                   std::move(retained), std::move(*candidate)));
+    finish(std::make_shared<const detail::version>(
+        generation_, std::move(charge), id, target.revision, target.profile, attempt,
+        std::move(retained), std::move(*candidate), std::move(storage)));
 #if CAORS_HAS_EXCEPTIONS
   } catch (const caors::operation_cancelled&) {
     finish(caors::unexpected{error::cancelled});

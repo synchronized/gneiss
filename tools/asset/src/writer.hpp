@@ -4,6 +4,10 @@
 #pragma once
 #include "cook.hpp"
 namespace gneiss::asset::tools {
+struct logical_chunk {
+  semantic usage;
+  io::bytes bytes;
+};
 struct logical_artifact {
   caors::stable_type_id type;
   key identity;
@@ -11,6 +15,7 @@ struct logical_artifact {
   io::bytes payload;
   std::vector<dependency> dependencies;
   bool deflate{};
+  std::vector<logical_chunk> chunks{};
 };
 [[nodiscard]] caors::sha256_digest fingerprint(const source_input& input, const recipe& settings,
                                                caors::stable_type_id type,

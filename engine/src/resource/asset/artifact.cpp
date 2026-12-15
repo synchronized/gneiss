@@ -83,6 +83,94 @@ bool valid_dependencies(std::span<const dependency> deps) {
   }
   return true;
 }
+namespace {
+result<std::vector<dependency>> dependencies(view v, std::uint32_t count, std::uint64_t metadata) {
+  std::vector<dependency> deps;
+  for (std::uint32_t i = 0; i < count; ++i) {
+    auto row = v.subspan(static_cast<std::size_t>(112 + metadata) + i * 48, 48);
+    deps.push_back({{guid(row, 0), u32(row, 32)},
+                    caors::stable_type_id{guid(row, 16)},
+                    requirement(u32(row, 36)),
+                    binding(u32(row, 40)),
+                    stage(u32(row, 44))});
+  }
+  if (!valid_dependencies(deps))
+    return caors::unexpected{error::invalid};
+  return deps;
+}
+}
+result<std::size_t> prefix_size(view v, std::size_t limit) {
+  if (v.size() < 112 || limit > max_file || limit != u64(v, 72) || u64(v, 80) != 112)
+    return caors::unexpected{error::bounds};
+  if (std::memcmp(v.data(), "GNLA", 4) || u32(v, 4) != 3 || u32(v, 8) != 112 || u64(v, 12) ||
+      u32(v, 20) != 1 || u32(v, 28) != 1 || u32(v, 108))
+    return caors::unexpected{error::unsupported};
+  const auto n = u32(v, 104), count = u32(v, 36);
+  auto meta = u64(v, 88), table = u64(v, 96);
+  if (!n || n > 16 || count > 256 || !meta || meta > 4096 || table != 112 + meta + 48 * count ||
+      table + 72 * n >= limit)
+    return caors::unexpected{error::bounds};
+  return static_cast<std::size_t>(table + 72 * n);
+}
+result<stream_header> read_prefix(view v, caors::guid id, const source& target) {
+  auto size = prefix_size(v, target.limit);
+  if (!size || *size != v.size())
+    return caors::unexpected{error::bounds};
+  if (!target.expected || !id || !target.type || guid(v, 40) != id ||
+      guid(v, 56) != target.type.value() || u32(v, 32) != target.profile ||
+      u32(v, 24) != (target.format == encoding::json ? 1u : 2u))
+    return caors::unexpected{error::wrong_target};
+  const auto meta = static_cast<std::size_t>(u64(v, 88));
+  const auto count = u32(v, 36), n = u32(v, 104);
+  caors::sha256_hasher logical;
+  const std::string_view domain = "GNL3";
+  for (auto piece : {std::as_bytes(std::span{domain}), v.subspan(56, 16), v.subspan(20, 12),
+                     v.subspan(88, 8), v.subspan(112, meta), v.subspan(36, 4),
+                     v.subspan(112 + meta, 48 * count), v.subspan(104, 4)})
+    if (logical.update(piece).failed())
+      return caors::unexpected{error::bounds};
+  std::size_t offset = v.size();
+  std::vector<stream_part> parts;
+  parts.reserve(n);
+  for (std::uint32_t i = 0; i < n; ++i) {
+    auto row = v.subspan(112 + meta + 48 * count + 72 * i, 72);
+    const auto codec = u32(row, 8);
+    auto stored = u64(row, 24), decoded = u64(row, 32);
+    if (u32(row, 0) != i + 1 || u32(row, 12) || codec > 1)
+      return caors::unexpected{error::unsupported};
+    if (u64(row, 16) != offset || !stored || stored > target.limit - offset || !decoded ||
+        decoded > max_file || (!codec && stored != decoded))
+      return caors::unexpected{error::bounds};
+    if (logical.update(row.first(8)).failed() || logical.update(row.subspan(32)).failed())
+      return caors::unexpected{error::bounds};
+    parts.push_back({i + 1, semantic(u32(row, 4)), codec, offset, static_cast<std::size_t>(stored),
+                     static_cast<std::size_t>(decoded), digest(row, 40)});
+    offset += parts.back().stored;
+  }
+  if (offset != target.limit || logical.digest() != target.expected->logical)
+    return caors::unexpected{error::corrupt};
+  auto deps = dependencies(v, count, meta);
+  if (!deps)
+    return caors::unexpected{deps.error()};
+  return stream_header{io::bytes::copy(v.subspan(112, meta)), std::move(*deps), std::move(parts)};
+}
+result<artifact> decode_part(const io::bytes& input, const stream_part& part,
+                             caors::memory_budget* budget) {
+  if (input.view().size() != part.stored || !part.decoded || part.decoded > max_file ||
+      part.codec > 1)
+    return caors::unexpected{error::bounds};
+  io::bytes payload = input;
+  if (part.codec) {
+    auto decoded = inflate_block(input.view(), part.decoded, budget);
+    if (!decoded)
+      return caors::unexpected{decoded.error()};
+    payload = std::move(*decoded);
+  }
+  if (payload.view().size() != part.decoded || *caors::sha256(payload.view()) != part.digest ||
+      (part.validate && !part.validate(payload.view(), part.bound)))
+    return caors::unexpected{error::corrupt};
+  return artifact{{}, std::move(payload), {}, part.codec != 0};
+}
 result<artifact> read_loose(const io::bytes& file, caors::guid id, const source& target,
                             caors::memory_budget* decode_budget) {
   const auto v = file.view();
@@ -94,6 +182,23 @@ result<artifact> read_loose(const io::bytes& file, caors::guid id, const source&
   if (std::memcmp(v.data(), "GNLA", 4) != 0)
     return caors::unexpected{error::corrupt};
   const auto version = u32(v, 4), count = u32(v, 36);
+  // 完整文件校验用于打包。运行时通过固定文件读取前缀和指定块。
+  if (version == 3) {
+    if (*caors::sha256(v) != target.expected->physical)
+      return caors::unexpected{error::corrupt};
+    auto size = prefix_size(v, target.limit);
+    if (!size)
+      return caors::unexpected{size.error()};
+    auto header = read_prefix(v.first(*size), id, target);
+    if (!header)
+      return caors::unexpected{header.error()};
+    for (auto& part : header->parts) {
+      auto verified = decode_part(*file.slice(part.offset, part.stored), part, decode_budget);
+      if (!verified)
+        return caors::unexpected{verified.error()};
+    }
+    return artifact{std::move(header->metadata), {}, std::move(header->dependencies)};
+  }
   if ((version != 1 && version != 2) || (version == 1 && count) || u32(v, 8) != 112 || u32(v, 12) ||
       u32(v, 16) || u32(v, 20) != 1 || u32(v, 28) != 1 || u32(v, 104) != 1 || u32(v, 108))
     return caors::unexpected{error::unsupported};
@@ -132,17 +237,9 @@ result<artifact> read_loose(const io::bytes& file, caors::guid id, const source&
       return caors::unexpected{error::bounds};
   if (logical.digest() != target.expected->logical)
     return caors::unexpected{error::corrupt};
-  std::vector<dependency> deps;
-  for (std::uint32_t i = 0; i < count; ++i) {
-    auto row = v.subspan(static_cast<std::size_t>(112 + metadata) + i * 48, 48);
-    deps.push_back({{guid(row, 0), u32(row, 32)},
-                    caors::stable_type_id{guid(row, 16)},
-                    requirement(u32(row, 36)),
-                    binding(u32(row, 40)),
-                    stage(u32(row, 44))});
-  }
-  if (!valid_dependencies(deps))
-    return caors::unexpected{error::invalid};
+  auto deps = dependencies(v, count, metadata);
+  if (!deps)
+    return caors::unexpected{deps.error()};
   io::bytes payload;
   if (codec) {
     auto inflated = inflate_block(data, static_cast<std::size_t>(decoded), decode_budget);
@@ -154,7 +251,7 @@ result<artifact> read_loose(const io::bytes& file, caors::guid id, const source&
   if (*caors::sha256(payload.view()) != digest(block, 40))
     return caors::unexpected{error::corrupt};
   return artifact{*file.slice(112, static_cast<std::size_t>(metadata)), std::move(payload),
-                  std::move(deps), codec != 0};
+                  std::move(*deps), codec != 0};
 }
 
 result<index> read_index(const io::bytes& bytes, const caors::sha256_digest& trusted) {
@@ -202,7 +299,7 @@ result<index> read_index(const io::bytes& bytes, const caors::sha256_digest& tru
   return candidate;
 }
 
-// GNPK 1 的固定头为 64 字节，每个 128 字节条目指向一个独立校验的单块 GNLA。
+// GNPK 1 的固定头为 64 字节，每个 128 字节条目指向一个独立校验的GNLA。
 // 先验证可信前缀，再解释其中的注册表摘要和局部条目编号。
 caors::task<result<package_ref>>
 package::open_async(io::file_handle file, package_descriptor descriptor, io::bytes registry) {

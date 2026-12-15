@@ -5,6 +5,7 @@
 #include "identity.hpp"
 #include "writer.hpp"
 #include <algorithm>
+#include <caors/serialization/json.h>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
@@ -89,6 +90,164 @@ void sidecars() {
   put(encode_identities(*next));
   check(recover_identity(meta) && !fs::exists(log));
   check(fs::remove(meta) && fs::remove(base));
+}
+void streaming() {
+  application app;
+  check(app.start() == start_result::ready);
+  auto& w = *app.project()->create_world();
+  auto& m = app.project()->assets();
+  auto generation = app.project()->reflection();
+  cooker tool{generation};
+  std::vector<source_input> inputs{
+      {caors::guid::v5(a, "mesh"), a, "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n", {}, kind::geometry},
+      {caors::guid::v5(b, "texture"), b, "P6\n3 1\n255\nAAABBBCCC", {}, kind::image}};
+  auto drain = [&] {
+    for (int i = 0; i < 60; ++i)
+      app.poll();
+  };
+  auto mount = [&](const bundle& built, io::bytes file) {
+    auto job =
+        w.spawn(asset::package::open_async(io::file_handle::memory(app.storage().state(), file),
+                                           built.descriptor, built.packed_index));
+    drain();
+    check(job && job->ready());
+    auto value = std::move(*job).get();
+    check(value && m.install_package(*value));
+  };
+  auto read = [&](const auto& snap, std::uint32_t id) {
+    auto job = w.spawn(m.read_chunk_async(snap, id));
+    drain();
+    check(job && job->ready());
+    return std::move(*job).get();
+  };
+  auto encoded = caors::serialization::json::encode(*generation->plan<scene_record>(),
+                                                    scene_record{42, asset::ref<mesh>{a}});
+  check(bool(encoded));
+  inputs.push_back({caors::guid::v5(c, "scene"),
+                    c,
+                    std::string{*encoded},
+                    {{{a, 4},
+                      generation->registry.resolve<mesh>().stable_id(),
+                      asset::requirement::required,
+                      asset::binding::pinned,
+                      asset::stage::before_publish}}});
+  auto invalid = inputs;
+  invalid[0].json += "f 1 2 4\n";
+  check(!tool.cook(invalid, recipe{{4}}, 1));
+  invalid = inputs;
+  invalid[1].json.pop_back();
+  check(!tool.cook(invalid, recipe{{4}}, 1));
+  auto first = tool.cook(inputs, recipe{{4}}, 1);
+  check(bool(first));
+  auto& item = *first->products.at({a, 4});
+  auto bytes = item.loose.view();
+  asset::source target{item.type,   1, "res://mesh", bytes.size(), asset::encoding::messagepack, 4,
+                       item.digests};
+  auto length = asset::prefix_size(bytes, bytes.size());
+  check(length && *length + 48 == bytes.size());
+  auto prefix = bytes.first(*length);
+  auto header = asset::read_prefix(prefix, a, target);
+  check(header && header->parts.size() == 2);
+  std::vector<std::byte> bad(prefix.begin(), prefix.end());
+  bad[112] ^= std::byte{1};
+  check(!asset::read_prefix(bad, a, target));
+  bad[112] ^= std::byte{1};
+  bad[bad.size() - 72 + 16] ^= std::byte{1};
+  check(!asset::read_prefix(bad, a, target));
+  auto ops = generation->loaders.find(item.type)->ops;
+  mesh shape{3, 3};
+  auto& parts = header->parts;
+  check(ops.layout()(&shape, parts));
+  auto indices = bytes.last(12);
+  std::vector<std::byte> out(indices.begin(), indices.end());
+  out[0] = std::byte{3};
+  parts[1].digest = *caors::sha256(out);
+  check(!asset::decode_part(io::bytes::copy(out), parts[1], nullptr));
+  parts[0].decoded = 24;
+  check(!ops.layout()(&shape, parts));
+  mount(*first, first->packed);
+  application loose;
+  check(loose.start() == start_result::ready);
+  auto& other = loose.project()->assets();
+  auto provider = vfs::memory(loose.storage(), {{a.string() + "-4.gnla", item.loose}});
+  check(provider && loose.project()->files().mount("res://", 0, *provider));
+  check(bool(other.install_index(first->loose_index, *caors::sha256(first->loose_index.view()))));
+  auto handle = *other.acquire(asset::ref<mesh>{a}, 4);
+  auto& world2 = *loose.project()->create_world();
+  auto pump = [&] {
+    for (int i = 0; i < 60; ++i)
+      loose.poll();
+  };
+  pump();
+  check(handle.ready() && !other.chunk_bytes());
+  auto foreign = *handle.try_snapshot();
+  auto job = world2.spawn(other.read_chunk_async(foreign, 2));
+  pump();
+  check(job && job->ready() && std::move(*job).get()->view().size() == 12);
+  check(read(foreign, 2).error() == asset::error::invalid);
+  loose.request_stop();
+  pump();
+  check(loose.phase() == application_phase::stopped);
+  auto scene = *m.acquire(asset::ref<scene_record>{c}, 4);
+  drain();
+  auto record = scene.try_snapshot();
+  check(record && (*record)->geometry.id() == a && m.find_resident((*record)->geometry, 4));
+  m.trim_chunks();
+  auto geometry = *m.acquire((*record)->geometry, 4);
+  auto image = *m.acquire(asset::ref<texture>{b}, 4);
+  drain();
+  check(geometry.ready() && image.ready() && m.chunk_bytes() == 0);
+  auto snap = *geometry.try_snapshot();
+  auto old = *image.try_snapshot();
+  check(snap->vertices == 3 && snap->indices == 3 && old->width == 3 && old->levels == 2);
+  check(read(old, 0).error() == asset::error::bounds &&
+        read(old, 3).error() == asset::error::bounds);
+  {
+    auto pos = read(snap, 1);
+    check(pos && pos->view().size() == 36 && m.chunk_bytes() == 36);
+    auto idx = read(snap, 2);
+    check(idx && idx->view().size() == 12 && idx->view()[8] == std::byte{2} &&
+          m.chunk_bytes() == 48);
+  }
+  m.trim_chunks();
+  check(!m.chunk_bytes());
+  inputs[1].json = "P6\n1 1\n255\nXYZ";
+  recipe settings{{4}, {}, {asset::encoding::json}};
+#ifdef GNEISS_TEST_DEFLATE
+  settings.compiler.deflate = true;
+#endif
+  auto second = tool.cook(inputs, settings, 2);
+  check(bool(second));
+  mount(*second, second->packed);
+  drain();
+  m.trim_chunks();
+  auto updated = *image.try_snapshot();
+  check(updated->levels == 1 && old->levels == 2);
+  auto mip = read(old, 2);
+  check(mip && mip->view()[0] == std::byte{'B'} && mip->view()[3] == std::byte{255} &&
+        m.chunk_bytes() == 4);
+  auto current = read(updated, 1);
+  check(current && current->view()[0] == std::byte{'X'});
+  check(bool(read(*geometry.try_snapshot(), 2)));
+  m.trim_chunks();
+  check(m.chunk_bytes() >= 8);
+  // 包内最后一个资产的尾块损坏，不影响其描述和首块。
+  auto third = tool.cook(std::span{inputs}.first(1), recipe{{4}}, 3);
+  check(bool(third));
+  auto packed = third->packed.view();
+  std::vector<std::byte> damaged(packed.begin(), packed.end());
+  damaged.back() ^= std::byte{1};
+  mount(*third, io::bytes::copy(damaged));
+  drain();
+  auto broken = *geometry.try_snapshot();
+  check(broken.revision() == 3 && read(broken, 1) &&
+        read(broken, 2).error() == asset::error::corrupt);
+  check(bool(read(snap, 2)));
+  m.close();
+  check(read(old, 1).error() == asset::error::closed);
+  app.request_stop();
+  drain();
+  check(app.phase() == application_phase::stopped && mip->view()[0] == std::byte{'B'});
 }
 void mixed_bundle() {
   application app;
@@ -289,6 +448,7 @@ void builds() {
 }
 }
 int main() {
+  streaming();
   mixed_bundle();
   sidecars();
   graphs();

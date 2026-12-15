@@ -42,6 +42,12 @@ struct operation {
   std::uint64_t registry{};
 };
 using operation_ptr = std::shared_ptr<operation>;
+struct stream_storage {
+  std::shared_ptr<const int> owner;
+  io::file_handle file;
+  source location;
+  std::vector<stream_part> parts;
+};
 // 逆序析构，先释放数据，再归还预算和注册代。
 struct version {
   std::shared_ptr<const reflection_generation> generation;
@@ -52,6 +58,7 @@ struct version {
   std::uint64_t attempt;
   retention retained;
   loader_ops::payload value;
+  std::shared_ptr<const stream_storage> storage{};
 };
 using completion = caors::shared_operation<result<pinned>>;
 struct entry {
@@ -169,6 +176,11 @@ public:
   [[nodiscard]] bool evict(caors::guid id, variant profile = 0);
   [[nodiscard]] std::size_t resident_bytes() const noexcept { return budget_.used(); }
   [[nodiscard]] chunk_task read_chunk_async(key target, std::uint32_t chunk_id);
+  // 读取请求在控制域提交。换包后仍按快照持有的原始文件寻址。
+  template <class T>
+  [[nodiscard]] chunk_task read_chunk_async(const snapshot<T>& value, std::uint32_t id) {
+    return read_fixed(value.version_, id);
+  }
   [[nodiscard]] std::size_t chunk_bytes() const noexcept { return chunks_.used(); }
   void trim_chunks() { chunks_.trim(); }
   void close();
@@ -230,6 +242,8 @@ private:
   caors::executor_ref game_, data_;
   caors::memory_budget budget_;
   chunk_service chunks_;
+  std::shared_ptr<const int> owner_ = std::make_shared<const int>();
+  chunk_task read_fixed(const detail::pinned& value, std::uint32_t id);
   bool closed_{};
   void refresh(caors::guid id, record& row);
   std::uint64_t index_generation_{};

@@ -34,12 +34,13 @@ public:
   }
 };
 using chunk_task = caors::task<result<chunk>>;
-// 项目控制域独占队列。首版 GNLA 只支持逻辑块 1。
+// 项目控制域独占队列。流式块按版本和块号合并读取。
 class chunk_service {
   using completion = caors::shared_operation<result<chunk>>;
   struct slot {
     caors::guid id;
     source target;
+    std::optional<stream_part> part;
     completion readers;
     bool ready{};
   };
@@ -50,7 +51,7 @@ class chunk_service {
   bool closed_{};
   bool evict_one();
   static chunk_task observe(completion readers);
-  chunk_task verify(io::bytes input, caors::guid id, source target,
+  chunk_task verify(io::bytes input, caors::guid id, source target, std::optional<stream_part> part,
                     caors::memory_budget::reservation charge);
   caors::task<void> produce(std::list<slot>::iterator item, vfs::open_task opening,
                             caors::memory_budget::reservation charge,
@@ -60,7 +61,8 @@ public:
   chunk_service(caors::scope& tasks, caors::executor_ref game, caors::executor_ref data,
                 std::size_t capacity)
       : tasks_(tasks), game_(game), data_(data), capacity_(capacity) {}
-  [[nodiscard]] chunk_task read(caors::guid id, const source& target, vfs::open_task opening);
+  [[nodiscard]] chunk_task read(caors::guid id, const source& target, vfs::open_task opening,
+                                std::optional<stream_part> part = {});
   [[nodiscard]] std::size_t used() const noexcept { return capacity_.used(); }
   void trim();
   void close();
