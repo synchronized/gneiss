@@ -90,6 +90,37 @@ void retry_rejected_task() {
   check(b.stopped() && host.drained());
   game.close();
 }
+caors::task<void> resume_once(caors::shared_operation<void> wait, int& count) {
+  co_await wait;
+  ++count;
+}
+
+void frame_waits() {
+  caors::manual_executor game{4};
+  caors::async_runtime host;
+  gneiss::world_runtime world{host.root_scope(), caors::executor_ref{game}, {.fixed_delta = 10ms}};
+  world.set_paused(true);
+  auto frame = world.next_frame();
+  auto fixed = world.next_fixed_step();
+  auto delayed = world.after_simulation(30ms);
+  check(frame && fixed && delayed && !world.after_simulation(0ms));
+  check(game.poll() == 0 && !frame->ready());
+  check(!world.advance(-1ms) && !frame->ready());
+  check(world.advance(1s)->steps == 0 && frame->ready() && !fixed->ready());
+  world.set_paused(false);
+  check(world.advance(5ms)->steps == 0 && !fixed->ready());
+  check(world.advance(15ms)->steps == 2 && fixed->ready() && !delayed->ready());
+  check(world.advance(10ms)->steps == 1 && delayed->ready());
+  int count = 0;
+  world.set_paused(true);
+  auto waiting = world.spawn(resume_once(*world.next_fixed_step(), count));
+  check(waiting && game.poll() == 1 && !waiting->ready());
+  host.request_cancel();
+  check(game.poll() == 1 && waiting->cancelled() && count == 0 && world.stopped());
+  check(!world.next_frame() && host.drained());
+  game.close();
+}
+
 void parent_cancel() {
   caors::manual_executor game{1};
   caors::async_runtime host;
@@ -111,4 +142,5 @@ int main() {
   shared_load(true);
   retry_rejected_task();
   parent_cancel();
+  frame_waits();
 }

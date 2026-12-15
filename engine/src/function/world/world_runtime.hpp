@@ -5,7 +5,9 @@
 #define GNEISS_FUNCTION_WORLD_WORLD_RUNTIME_HPP_
 
 #include "function/world/simulation_clock.hpp"
-#include <caors/async/runtime.h>
+#include <caors/async/completion.h>
+#include <list>
+#include <stop_token>
 #include <utility>
 
 namespace gneiss {
@@ -23,7 +25,32 @@ public:
                                                         double scale = 1.0) noexcept {
     if (stopping())
       return std::nullopt;
-    return clock_.advance(delta, scale);
+    auto frame = clock_.advance(delta, scale);
+    if (!frame)
+      return std::nullopt;
+    waits_.remove_if([&](const pending_wait& wait) {
+      if (wait.kind == trigger::fixed && !frame->steps)
+        return false;
+      if (wait.kind == trigger::time && clock_.elapsed() < wait.deadline)
+        return false;
+      (void)wait.source.try_set_value();
+      return true;
+    });
+    return frame;
+  }
+
+  using wait_result = caors::result<caors::shared_operation<void>, caors::submit_error>;
+
+  // 在 Game 域注册。一次有效的宿主更新可满足帧等待，单独轮询执行器不会触发。
+  [[nodiscard]] wait_result next_frame() { return schedule(trigger::frame, {}); }
+  [[nodiscard]] wait_result next_fixed_step() { return schedule(trigger::fixed, {}); }
+
+  // 仅计算已执行的模拟步，暂停和丢弃的积压不消耗等待时间。
+  [[nodiscard]] wait_result after_simulation(simulation_clock::seconds delay) {
+    auto deadline = clock_.elapsed() + delay;
+    if (!std::isfinite(deadline.count()) || delay.count() <= 0 || deadline <= clock_.elapsed())
+      return caors::unexpected{caors::submit_error::invalid};
+    return schedule(trigger::time, deadline);
   }
 
   // 只接纳本 World 的工作。共享生产者由独立的资产域持有。
@@ -38,6 +65,7 @@ public:
   void request_stop() noexcept {
     tasks_.close();
     tasks_.request_cancel();
+    waits_.clear();
   }
 
   [[nodiscard]] bool stopping() const noexcept { return tasks_.get_stop_token().stop_requested(); }
@@ -45,9 +73,39 @@ public:
   [[nodiscard]] bool stopped() const noexcept { return stopping() && tasks_.empty(); }
 
 private:
+  enum class trigger { frame, fixed, time };
+
+  struct pending_wait {
+    trigger kind;
+    simulation_clock::seconds deadline;
+    caors::completion_source<void> source;
+    struct cancel {
+      caors::completion_source<void>& source;
+      void operator()() const noexcept { (void)source.try_set_cancelled(); }
+    };
+    // 必须先注销回调再释放完成源。节点地址在整个等待期间保持稳定。
+    std::stop_callback<cancel> cancellation;
+
+    pending_wait(trigger kind_in, simulation_clock::seconds due,
+                 caors::completion_source<void>&& producer, std::stop_token token)
+        : kind(kind_in), deadline(due), source(std::move(producer)),
+          cancellation(token, cancel{source}) {}
+  };
+
+  wait_result schedule(trigger kind, simulation_clock::seconds deadline) {
+    if (stopping())
+      return caors::unexpected{caors::submit_error::closed};
+    auto pair = caors::make_completion<void>(tasks_);
+    if (!pair)
+      return caors::unexpected{pair.error()};
+    waits_.emplace_back(kind, deadline, std::move(pair->first), tasks_.get_stop_token());
+    return std::move(pair->second);
+  }
+
   simulation_clock clock_;
   caors::executor_ref game_;
   caors::scope tasks_;
+  std::list<pending_wait> waits_;
 };
 } // namespace gneiss
 
