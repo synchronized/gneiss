@@ -886,8 +886,8 @@ auto view = sequence.bind(source);
 `provides<C, Model>` 可直接提供 Model。六项具有原生模型的能力支持显式 Traits，生成的绑定进入对应的 builtin 槽。
 Facade 和 View 保活冻结元数据，
 目标对象由调用方保活；跨目标的类型键遵循同工具链、同 ABI 及相同类型定义的约定。
-完整的双模块模板适配和实例调用见[跨目标夹具](../../tests/engine/meta/capability_fixture.hpp)
-与[能力测试](../../tests/engine/meta/type_ops_test.cpp)。
+完整的双模块模板适配和实例调用见[跨目标夹具](../../legacy/tests/engine/meta/capability_fixture.hpp)
+与[能力测试](../../legacy/tests/engine/meta/type_ops_test.cpp)。
 
 ### 元素类型与枚举项
 

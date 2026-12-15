@@ -3,6 +3,8 @@
 
 # 架构与原理
 
+> 隔离前的引擎、工具和接口说明对应 [legacy](../../legacy/README.md)。当前构建见[基础工程](../guides/building.md)。
+
 [文档中心](../README.md) · [目标设计](../design/README.md)
 
 总体架构包含项目边界。具体能力请结合[现行接口](../reference/README.md)核对，源码快照仅描述各页注明的提交。

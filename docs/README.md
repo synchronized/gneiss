@@ -4,12 +4,12 @@
 # Gneiss 文档中心
 
 初次使用请先看[项目介绍](../README.md)，再按[构建指南](guides/building.md)配置环境、构建并运行测试。
-了解现有模块可从[源码布局](concepts/repository-layout.md)开始。评审重构请先看[目标设计与现状差异](design/README.md#实施前需要核对的差异)。
+重建中的实现见[基础源码](../engine/src/function/)。旧版模块可从[源码布局](concepts/repository-layout.md)开始。评审重构请先看[目标设计与现状差异](design/README.md#实施前需要核对的差异)。
 
 | 目录 | 主要问题 | 入口 |
 | --- | --- | --- |
 | guides | 如何构建、接入、调试和参与开发 | [操作与开发指南](guides/README.md) |
-| reference | 当前接口、数据格式和行为有哪些约束 | [模块与政策参考](reference/README.md) |
+| reference | 旧版接口、数据格式和行为有哪些约束 | [模块与政策参考](reference/README.md) |
 | concepts | 模块如何协作，源码中的对象各自负责什么 | [架构与原理](concepts/README.md) |
 | checklists | 怎样复查设计、交接和发布条件 | [验收清单](checklists/README.md) |
 | design | 未来模块需要满足哪些契约 | [目标设计](design/README.md) · [重建边界](design/reconstruction.md) |

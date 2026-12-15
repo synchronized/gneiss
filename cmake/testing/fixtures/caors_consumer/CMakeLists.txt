@@ -8,7 +8,7 @@ if(PROJECT_IS_TOP_LEVEL)
   set_property(GLOBAL PROPERTY USE_FOLDERS ON)
 endif()
 
-include(caors_pin.cmake)
+include("${CMAKE_CURRENT_LIST_DIR}/../../../dependencies/caors_pin.cmake")
 find_package(caors ${gneiss_caors_version} EXACT CONFIG REQUIRED)
 # 仅使用同一安装树内的构建工具，避免混用父工程缓存中的另一份包。
 file(REAL_PATH "${caors_DIR}/../CaorsBuild" build_package)

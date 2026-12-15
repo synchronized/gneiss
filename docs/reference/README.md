@@ -3,6 +3,8 @@
 
 # 模块与政策参考
 
+> 隔离前的引擎、工具和接口说明对应 [legacy](../../legacy/README.md)。当前构建见[基础工程](../guides/building.md)。
+
 [文档中心](../README.md) · [目标设计](../design/README.md)
 
 ## 接口与基础类型

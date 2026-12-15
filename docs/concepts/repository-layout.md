@@ -3,6 +3,8 @@
 
 # 源码目录与模块所有权
 
+> 隔离前的引擎、工具和接口说明对应 [legacy](../../legacy/README.md)。当前构建见[基础工程](../guides/building.md)。
+
 本文描述当前目录与构建归属。模块目录的设计依据见 [ADR-135](../decisions/ADR-135-engine-module-layout.md)。
 
 ## 顶层目录

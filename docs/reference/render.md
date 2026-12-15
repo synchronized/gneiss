@@ -398,7 +398,7 @@ auto submitted = renderer.render(std::move(request));
 渲染场景可由多个视图共享，并按各目标尺寸计算投影。Render 校验目标归属和重复输出。
 宿主显式添加窗口 UI 视图，不存在 Application 自动追加视图或默认相机的规则。
 调用方负责目标生命周期，停止向新帧引用目标后再请求销毁。
-查看器双视图用例见[示例说明](../../examples/README.md)。
+查看器双视图用例见[示例说明](../../legacy/examples/README.md)。
 `view.scene == 0` 表示空输出，不携带场景相机和世界空间调试线。
 编辑器按 Scene View 内容区域与 framebuffer scale 创建目标；尺寸变化时替换，
 最多保留一个待退休目标。背压期间按旧目标比例显示，不阻塞等待；退出时随 Render 关闭释放。

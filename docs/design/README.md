@@ -35,8 +35,8 @@
 | --- | --- |
 | GRL06 的新 C++ 头使用 .h | [现行代码规范](../guides/coding-style.md)和根 Agent 规则仍将公共 .h 留给 C11。确定接口边界后再统一修改。 |
 | MG01 允许直接使用 Caors 公共类型 | [现行规则](../../AGENTS.md)限制第三方类型通过普通公共接口暴露。先确认 Caors 对外边界，再变更公共头或导出策略。 |
-| GRL11 消费 Caors | [模块检查](../../cmake/testing/check_core_boundary.cmake)仍拒绝 Caors 引用。接入前应明确允许的目标和反向依赖反例。 |
-| GRL29 的 Headless 不依赖图形设备 | [顶层配置](../../CMakeLists.txt)解析 Granit，[Engine 装配](../../engine/CMakeLists.txt)链接渲染管线。须在无 GPU SDK 的独立环境验证。 |
+| GRL11 消费 Caors | [基础目标](../../engine/CMakeLists.txt)消费固定安装包。[旧版边界检查](../../legacy/cmake/testing/check_core_boundary.cmake)仅适用于隔离前的源码。 |
+| GRL29 的 Headless 不依赖图形设备 | [根工程](../../CMakeLists.txt)只验证基础能力。完整宿主仍需验证无设备启动、运行与关闭。 |
 | 目标身份、所有权与模块职责 | 对照[历史决策](../decisions/README.md)和实际消费者。涉及核心契约变动时先确认取舍与替代关系。 |
 
 ## 阅读和维护约定

@@ -11,5 +11,5 @@ cmake --build --preset windows-clang-debug --target gneiss_minimal_example
 ctest --test-dir build/windows-clang-debug -R '^gneiss.minimal-example$' --output-on-failure
 ```
 
-完整流程位于一个 [main.cpp](../../examples/minimal/main.cpp)，没有单独的回调包装对象。
-图形加载与测量见[示例入口](../../examples/README.md)。
+完整流程位于一个 [main.cpp](../../legacy/examples/minimal/main.cpp)，没有单独的回调包装对象。
+图形加载与测量见[示例入口](../../legacy/examples/README.md)。

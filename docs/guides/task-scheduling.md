@@ -50,7 +50,7 @@ return application->run();
 桌面 `close_scope` 和析构仍可等待运行中的任务；不得从自身任务销毁调度器或同步等待自身作用域。
 无线程构建只允许宿主线程访问；启用线程后，提交、查询和取消可并发，驱动和最终销毁仍属于宿主。
 
-最小 Emscripten 宿主、异常配置和真实浏览器测试命令见[构建指南](building.md#最小无线程浏览器调度验证)。
+最小 Emscripten 宿主、异常配置和真实浏览器测试命令见[构建指南](legacy-building.md#最小无线程浏览器调度验证)。
 这里只验证调度模块，完整 Runtime/Editor Web 及 Emscripten pthreads 不在已验证范围内。
 
 ## 资产与场景加载
