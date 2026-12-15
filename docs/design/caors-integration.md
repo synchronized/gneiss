@@ -62,6 +62,27 @@ World/Scene 子 scope 追踪自身任务；共享资产操作属于 AssetManager
 
 关闭：关闭业务接纳 → 请求 World/Asset scope 取消 → 持续驱动 game/render executor、IO producer、timer 与 Jobs → 等待各 scope 及外部回调终态 → 释放 World/资产与 GPU 租约（遵循 APP03 和 Render 退休）→ 关闭并排空执行设施 → 释放反射代、内存资源和代码。各阶段按依赖交错，不能先停掉清理所需执行器；取消请求不等于完成，不强制销毁运行帧。
 
+## 执行设施与帧调度 EX01–18
+
+- EX01 Application 持有进程级 game/render executor、后台执行设施、timer、async runtime、jobs、平台 IO。
+- EX02 Project Host 持有 Reflection Generation、Project Scope、Asset Manager、VFS Namespace、World 等领域生命周期。
+- EX03 execution_context 非拥有，显式注入，不使用全局 Service Locator。
+- EX04 逻辑执行域与物理线程分离；首版 Game/Render 同线程，严格线程亲和服务另行约束。
+- EX05 Frame Scheduler 编排平台事件/时间→有限 Game Poll→Fixed/Variable Update→World Commit→Render Prepare/Submit→Retirement。
+- EX06 Game Executor 不等于 World 修改权限；结构变更经阶段安全点及领域命令。
+- EX07 普通 System 同步 Update；跨帧操作状态机及 Scope Task，启动一次，不捕获跨 await 的组件借用。
+- EX08 Application→Project→Asset/World→Scene Scope 树；对象级 Scope 按需。
+- EX09 共享资产 Producer 属 Asset Scope，取消单个 waiter 不取消其他需求。
+- EX10 Async 编排等待与组合，Jobs 同步 CPU DAG，不阻塞 IO；使用 Caors async_jobs 桥接。
+- EX11 Application 统一线程资源配置；Async/Jobs 逻辑入口分离，物理池共享与优先策略待实际 API 和测试确定。
+- EX12 正常帧有限 Poll，工作数量/时间预算为软预算，不抢占单个任务；关闭 Drain 不受正常帧预算阻断。
+- EX13 单调真实时间用于 IO/timeout；Frame Time 与 Simulation Time 分离，暂停/Time Scale 不影响 IO。
+- EX14 领域 Frame Awaitable：下一帧、下一固定步、模拟时间等待。APP04–05 与 EX14 的函数名均为候选，同一语义不重复实现。暂停与停止的验收见[Headless 启动与关闭验收](runtime-lifecycle.md)。
+- EX15 Native/Web 非阻塞统一设计；Web 小粒度后台节点跨帧 pump，不阻塞等待；帧关键计算须有界。
+- EX16 Frame/System/Job 三层调度，不把整帧编译为巨大 CPU DAG。
+- EX17 显式 Close/Cancel/Drain：停止接纳→取消→交错推进 IO/Timer/Jobs/Executor→终态→释放领域对象及 GPU 退休→关闭执行设施；析构不强制销毁运行任务。
+- EX18 Cancellation 与发布资格分离，owner/request generation 等拒绝过期结果。
+
 ## A04.1 Completion / Delivery / World Writeback 统一说明
 
 本节协调 CAE、CI、AS、WRE 与 ECS Scheduler 契约，不新增 Caors 通用框架。
@@ -74,6 +95,8 @@ World/Scene 子 scope 追踪自身任务；共享资产操作属于 AssetManager
 - Shutdown 关闭普通接纳后，仍须保留必要 Completion、Executor、Mailbox 清理及资源退休路径，直至已接纳工作、必要通知和清理完成。Coordinator 不得在其依赖的执行域内等待自身回调。
 
 该流程的 Caors Awaiter / Spawn 具体 API、跨执行域恢复实现、Completion 并发保证及 Web 行为仍须以锁定源码和测试核验；本节是现行架构契约协调，不代表相关上游能力已实现。
+
+## 接入验收
 
 | ID | 阶段 | 验收条件 |
 |---|---|---|

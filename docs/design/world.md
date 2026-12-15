@@ -7,6 +7,18 @@
 
 用两个 World 中相同的局部编号检查身份隔离。访问实体时同时核对所属 World、代次和当前阶段的权限。
 
+## World 身份与存储 GWE01–32
+
+- GWE01–03 由 World 独占 EnTT Registry，直接复用组件存储，移除通用 game_object 入口。
+- GWE04–07 entity_ref 借用 World 和实体。访问时检查 World 域与代次，复用 EnTT 版本机制。
+- GWE08–12 Transform 可缺省，Hierarchy 组件与场景归属独立。系统只在授权阶段取得原生访问，禁止公开可任意写入的 Registry。
+- GWE13–16 组件反射使用 any_ref，编辑器持有逻辑地址。结构修改经过事务，脏标记独立于事件发布。
+- GWE17–20 entity_id 是带域的 64 位强类型，EnTT 原生身份留在内部。非空只表示编码有效，存活性由 World 查询。改动前核对 EnTT 位宽、保留值与复用路径。
+- GWE21 版本有限，回绕后旧身份仍须失效。优先验证槽位退休方案，耗尽时拒绝分配，或仅在合法重建时切换身份域。编码和复用策略待实测，不复制 Registry。
+- GWE22–25 运行时 ID 不持久化，World 不可复制或移动。同步使用受权限限制的借用，异步经 [Endpoint](runtime-lifecycle.md) 交付并重验身份。
+- GWE26–28 无统一组件基类。区分 World Resource 和外部 Service，访问不隐式创建服务。
+- GWE29–32 分开表达销毁实体和销毁子树，有子节点时默认拒绝单体销毁。统一维护场景归属，按[层级契约](transform-hierarchy.md)计算完整仿射变换。
+
 ## ECS System Scheduler ES01–ES17（已确认）
 
 - ES01 普通 C++ System，模板 Model 擦除，每 World 独立实例，initialize/update/shutdown 同步；首版同类型默认单实例。

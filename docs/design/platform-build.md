@@ -179,3 +179,29 @@ Target 与 executable 名称以 Repository Layout 候选矩阵为准；内部共
 | PKG12 | 复用 Caors Package 辅助机制，不统一三个项目的发布策略；沿用下游发布任务，不新增编号。 |
 
 实施候选：CaorsBuild 纯 CMake 安装入口；每个归档包含适用 LICENSE/NOTICE 与 manifest，归档自身摘要放外部清单避免自引用。许可证清单按实际分发内容核验，SPDX/SBOM 可选，不强制新工具。发布流程保留历史证据，未核验具体第三方许可证原件及实际构建，不声称已通过。
+
+## 消费方平台条件
+
+沿用原 CPB 编号。下列条款用于检查宿主组合、平台差异和分发行为。
+
+| 条款 | 消费要求 |
+|---|---|
+| CPB34 | 版本或配置不兼容明确失败，不静默创建第二份冲突依赖；不新增跨项目万能 Dependency Manager。 |
+| CPB35 | Package Version 不等于 ABI 保证；区分 Source/Binary/Runtime Identity/Protocol Compatibility；同版本同工具链受控 C++ ABI，影响共享布局、调用、内联及运行时行为的配置兼容；允许轻量 ABI/Build Info 检查，在普通 C++ 调用及注册前拒绝不兼容模块，不建立通用 ABI Reflection Framework。 |
+| CPB36 | 统一 GLM 与 ABI 配置 |
+| CPB37 | 优先审计 Build Info |
+| CPB38 | 遵守 模块卸载前排空回调的代码寿命约束 |
+| CPB39 | Web 单线程首版基线；Async 保留真实异步完成，Coroutine/Jobs 不等于后台线程；CPU 工作须考虑宿主执行预算；实际可分片任务协作让出宿主，不假定立即 Ready 的 await 会 Yield；不可分割调用须测量，不新增全局 Frame Budget Scheduler |
+| CPB40 | Web Threads 可选 |
+| CPB41 | Web SIMD 可选；架构、工具链、构建启用与运行时支持分离，不预建通用 SIMD Dispatch Framework |
+| CPB42 | Native/Web 生命周期统一 |
+| CPB43 | 无异常正常失败与取消观察；真实可执行错误路径；不全局强制下游异常、RTTI、SIMD 配置，按公共 ABI 与 Usage Requirements 传播 |
+| CPB44 | Web 不强制动态插件 |
+| CPB45 | Static/Shared 分别验收 |
+| CPB46 | Install Consumer Test；保留现有 Include 路径及增量策略，公共头独立编译；必要 Installed Detail 与纯私有头分离。按需聚合头及模板组织，不机械改名。生成头默认位于 Binary Directory；公共接口所需生成头按相同逻辑路径安装，私有 Backend 配置不公开。Build Configuration 与 Runtime Capability 分离。各物理库管理 Export Macro，粒度与名称待实现复核，导出不等于 ABI 稳定。Build/Install Tree 公共 Include 与消费者接口一致，不导出源码根或私有路径，正确声明传递编译及链接依赖；独立安装消费者验证可重定位、必要生成头、依赖、已承诺 Static/Shared 和 Headless 边界，不新增复杂 Packaging Framework。 |
+| CPB47 | 跨项目依赖复用验收；检查直接及传递 Target 依赖、公共类型语义及内部逻辑分层，最小消费者编译链接及适用运行测试；Static/Shared/Auto 不变，Export Macro 按物理库确定；不为隐藏依赖强制 PImpl。 |
+| CPB48 | 未执行测试不标记通过；验证独立构建、共享依赖解析及不兼容拒绝；Native Gameplay 验证跨 DLL 类型身份、Capability、指定 Registry 注册、分配释放、日志、执行设施、ABI 拒绝及关闭代码寿命；按平台记录实际证据。 |
+
+CPB49：CMake 与 C++ 探测独立并验证一致性；各 Target 自行选择源文件、依赖及编译链接选项；不建立万能构建框架。探测模块应支持源码与安装消费者，避免目录变量作用域及全局副作用；通用 Detection 与项目 Build Validation 逻辑分离，增量扩展现有模块，不机械改名或将 Caors 自身限制施加给仅查询平台的消费者。
+
+CPB50：AUTO 优先遵守宿主明确配置（包括 BUILD_SHARED_LIBS），无宿主选择时目标默认 Native Desktop/Android Shared、Web Static；iOS 按部署核验，未知平台要求明确配置。合法显式 Static/Shared 保留，不支持的组合明确失败。Native Gameplay 共享必要 Runtime，不冻结共享库数量。 粗粒度 Shared Runtime 优先作为部署候选，保持独立消费者边界。

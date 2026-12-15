@@ -25,7 +25,7 @@ Worker callback 仅写有界缓冲，不调用 Gameplay/ECS；barrier 后合并�
 
 ## PH11–14 Character、Constraint、Root Motion、Cooking
 
-Jolt Virtual Character 优先；胶囊总高度1.8m/radius .35/step .3 为候选，坡度、地面、移动平台、跳跃；输入 desired_velocity/root_motion/jump，输出实际位移/速度/grounded/normal。与普通 Rigid Body 权威互斥。Constraint 持久 scene::object_reference 两端，同 World，Body 重建重新解析；Fixed/Hinge/Distance 优先。Root Motion 仅意图，碰撞后实际位移反馈，不强补。Collision Mesh 独立 Render Mesh；同源 IR 多输出，退化删除/焊接/hull/简化/decomposition 按需。Triangle Mesh 首版 Static，Dynamic primitive/convex/compound convex；允许版本化 Jolt payload，不写原生对象布局。
+Jolt Virtual Character 优先；胶囊总高度1.8m/radius .35/step .3 为候选，坡度、地面、移动平台、跳跃；输入 desired_velocity/root_motion/jump，输出实际位移/速度/grounded/normal。与普通 Rigid Body 权威互斥。Constraint 持久 scene::object_reference 两端，同 World，Body 重建重新解析；Fixed/Hinge/Distance 优先。Root Motion 仅意图，碰撞后实际位移反馈，不强补。Collision Mesh 独立 Render Mesh；同源 IR 多输出，退化删除/焊接/hull/简化/decomposition 按需。Triangle Mesh 首版 Static，Dynamic primitive/convex/compound convex；允许版本化 Jolt payload，不写原生对象布局。PH14 烘焙输入与载荷须校验顶点有限性、索引范围、几何有效性与载荷长度。
 
 ## PH15–18 执行、平台、调试、API
 
