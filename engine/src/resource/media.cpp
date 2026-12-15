@@ -49,12 +49,20 @@ bool words(std::span<const std::byte> data, std::uint32_t bound) {
   return data.empty();
 }
 bool geometry(const mesh& m, std::span<stream_part> parts) {
-  if (!m.vertices || !m.indices || m.indices % 3 || parts.size() != 2 ||
+  if (!m.vertices || !m.indices || m.indices % 3 || parts.size() < 2 ||
       parts[0].usage != semantic::positions || parts[1].usage != semantic::indices ||
       parts[0].decoded != 12ull * m.vertices || parts[1].decoded != 4ull * m.indices)
     return false;
-  parts[0].validate = parts[1].validate = words;
-  parts[1].bound = m.vertices;
+  parts[0].validate = words;
+  auto previous = parts[1].decoded;
+  for (auto& part : parts.subspan(1)) {
+    if (part.usage != semantic::indices || !part.decoded || part.decoded % 12 ||
+        part.decoded > previous)
+      return false;
+    part.validate = words;
+    part.bound = m.vertices;
+    previous = part.decoded;
+  }
   return true;
 }
 bool pixels(const texture& t, std::span<stream_part> parts) {

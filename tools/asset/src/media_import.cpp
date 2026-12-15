@@ -31,6 +31,16 @@ void word(std::vector<std::byte>& dst, std::uint32_t v) {
 outcome<imported<mesh>> import_obj(std::string_view text) {
   std::vector<std::byte> positions, indices;
   std::uint32_t vertices{}, max_index{};
+  imported<mesh> result;
+  bool grouped = false;
+  auto flush = [&] {
+    if (indices.empty() ||
+        (!result.chunks.empty() && indices.size() > result.chunks.back().bytes.view().size()))
+      return false;
+    result.chunks.push_back({semantic::indices, io::bytes::copy(indices)});
+    indices.clear();
+    return true;
+  };
   while (!text.empty()) {
     auto line = text.substr(0, text.find('\n'));
     text.remove_prefix(line.size());
@@ -40,7 +50,12 @@ outcome<imported<mesh>> import_obj(std::string_view text) {
     auto tag = token(line);
     if (tag.empty())
       continue;
-    if (tag == "v") {
+    if (tag == "g") {
+      if ((grouped && !flush()) || !indices.empty() || result.chunks.size() >= 15 ||
+          token(line) != "lod" + std::to_string(result.chunks.size()))
+        return caors::unexpected{problem::invalid_input};
+      grouped = true;
+    } else if (tag == "v") {
       for (int j = 0; j < 3; ++j) {
         float v{};
         if (!number(line, v) || !std::isfinite(v))
@@ -63,9 +78,13 @@ outcome<imported<mesh>> import_obj(std::string_view text) {
   }
   if (!max_index || max_index > vertices)
     return caors::unexpected{problem::invalid_input};
-  return imported<mesh>{{vertices, static_cast<std::uint32_t>(indices.size() / 4)},
-                        {{semantic::positions, io::bytes::copy(positions)},
-                         {semantic::indices, io::bytes::copy(indices)}}};
+  if (!flush())
+    return caors::unexpected{problem::invalid_input};
+  result.descriptor = {vertices,
+                       static_cast<std::uint32_t>(result.chunks.front().bytes.view().size() / 4)};
+  result.chunks.insert(result.chunks.begin(),
+                       logical_chunk{semantic::positions, io::bytes::copy(positions)});
+  return result;
 }
 outcome<imported<texture>> import_ppm(std::string_view text) {
   std::uint32_t w{}, h{}, maxval{};

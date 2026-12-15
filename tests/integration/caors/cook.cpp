@@ -3,6 +3,7 @@
 
 #include "application/application.hpp"
 #include "identity.hpp"
+#include "resource/residency.hpp"
 #include "writer.hpp"
 #include <algorithm>
 #include <caors/serialization/json.h>
@@ -243,7 +244,50 @@ void streaming() {
   check(broken.revision() == 3 && read(broken, 1) &&
         read(broken, 2).error() == asset::error::corrupt);
   check(bool(read(snap, 2)));
+  inputs[0].json =
+      "v 0 0 0\nv 1 0 0\nv 0 1 0\ng lod0\nf 1 2 3\nf 1 3 2\ng lod1\nf 1 2 3\ng lod2\nf 1 3 2\n";
+  inputs[1].json = "P6\n4 1\n255\nAAABBBCCCDDD";
+  auto levels = tool.cook(inputs, recipe{{4}}, 4);
+  check(bool(levels));
+  mount(*levels, levels->packed);
+  drain();
+  auto restored = *m.acquire(asset::ref<texture>{b}, 4);
+  drain();
+  check(restored.ready() && geometry.ready());
+  auto lod = w.spawn(asset::load_lods(m, *geometry.try_snapshot(), 1));
+  auto mip_job = w.spawn(asset::load_mips(m, *restored.try_snapshot(), 1));
+  drain();
+  check(lod && lod->ready() && mip_job && mip_job->ready());
+  auto resident = std::move(*lod).get();
+  auto tail = std::move(*mip_job).get();
+  check(resident && resident->select(0) == 0 && resident->select(1) == 2 && !resident->indices[1] &&
+        resident->indices[0]->view().size() == 24);
+  check(tail && tail->first == 1 && !tail->levels[0] && tail->levels[2]->view().size() == 4);
+  inputs[0].json += "g lod4\nf 1 2 3\n";
+  check(!tool.cook(inputs, recipe{{4}}, 5));
+  auto partial = tool.cook(std::span{inputs}.subspan(1, 1), recipe{{4}}, 5);
+  check(bool(partial));
+  auto raw = partial->packed.view();
+  std::vector<std::byte> corrupt(raw.begin(), raw.end());
+  corrupt[corrupt.size() - 12] ^= std::byte{1};
+  mount(*partial, io::bytes::copy(corrupt));
+  drain();
+  auto fallback = w.spawn(asset::load_mips(m, *restored.try_snapshot(), 0));
+  drain();
+  check(fallback && fallback->ready());
+  auto result = std::move(*fallback).get();
+  check(result && result->first == 2 && result->failure == asset::error::corrupt &&
+        !result->levels[0] && !result->levels[1]);
+  auto bad_lod = w.spawn(asset::load_lods(m, resident->version, 8));
+  auto bad_level = w.spawn(asset::load_mips(m, tail->version, 3));
+  drain();
+  check(bad_lod && bad_lod->ready() && std::move(*bad_lod).get().error() == asset::error::bounds);
+  check(bad_level && bad_level->ready() &&
+        std::move(*bad_level).get().error() == asset::error::bounds);
   m.close();
+  auto stopped = w.spawn(asset::load_mips(m, tail->version, 0));
+  drain();
+  check(stopped && stopped->ready() && std::move(*stopped).get().error() == asset::error::closed);
   check(read(old, 1).error() == asset::error::closed);
   app.request_stop();
   drain();
@@ -331,6 +375,23 @@ void builds() {
   auto first = tool.cook(inputs, settings, 1);
   check(first && first->products.size() == 2);
   auto original = first->products.at({a, 5});
+  {
+    cooker incremental{generation};
+    auto chain = inputs;
+    chain.push_back({caors::guid::v5(c, "source"), c, R"({"revision":1})"});
+    auto before = incremental.cook(chain, settings, 1);
+    chain.back().json = R"({"revision":2})";
+    auto after = incremental.cook(chain, settings, 2);
+    check(before && after && before->products.at({a, 5}) == after->products.at({a, 5}));
+    chain[1].dependencies = chain[0].dependencies;
+    chain[1].dependencies.resize(1);
+    chain[1].dependencies.front().target.first = c;
+    before = incremental.cook(chain, settings, 3);
+    chain.back().json = R"({"revision":3})";
+    after = incremental.cook(chain, settings, 4);
+    check(before && after && before->products.at({a, 5}) != after->products.at({a, 5}) &&
+          before->products.at({b, 5}) != after->products.at({b, 5}));
+  }
   std::reverse(inputs[0].dependencies.begin(), inputs[0].dependencies.end());
   std::reverse(inputs.begin(), inputs.end());
   auto second = tool.cook(inputs, settings, 1);

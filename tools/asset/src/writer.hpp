@@ -19,7 +19,8 @@ struct logical_artifact {
 };
 [[nodiscard]] caors::sha256_digest fingerprint(const source_input& input, const recipe& settings,
                                                caors::stable_type_id type,
-                                               std::span<const dependency> ordered);
+                                               std::span<const dependency> ordered,
+                                               std::span<const caors::sha256_digest> pinned);
 [[nodiscard]] outcome<product_ref> write_loose(const logical_artifact& scene,
                                                caors::sha256_digest signature);
 [[nodiscard]] outcome<bundle> pack(std::map<key, product_ref> products, encoding format,

@@ -37,7 +37,8 @@ struct buffer {
 std::uint32_t code(encoding format) { return format == encoding::json ? 1u : 2u; }
 }
 caors::sha256_digest fingerprint(const source_input& input, const recipe& settings,
-                                 caors::stable_type_id type, std::span<const dependency> ordered) {
+                                 caors::stable_type_id type, std::span<const dependency> ordered,
+                                 std::span<const caors::sha256_digest> pinned) {
   buffer out;
   out.text("gneiss-data-v1/" GNEISS_TOOL_FINGERPRINT);
   out.id(type.value());
@@ -48,7 +49,10 @@ caors::sha256_digest fingerprint(const source_input& input, const recipe& settin
   out.u32(code(settings.compiler.format));
   out.u32(settings.compiler.deflate ? 1u : 0u);
   out.bytes(*caors::sha256(std::as_bytes(std::span{input.json})));
+  out.u32(static_cast<std::uint32_t>(ordered.size()));
   out.deps(ordered);
+  for (auto& digest : pinned)
+    out.bytes(digest);
   return out.hash();
 }
 outcome<product_ref> write_loose(const logical_artifact& scene, caors::sha256_digest signature) {

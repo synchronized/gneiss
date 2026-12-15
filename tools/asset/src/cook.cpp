@@ -85,8 +85,8 @@ caors::stable_type_id resolve(const reflection_generation& generation, kind doma
   return {};
 }
 // 仅必需等待关系必须在发布前形成无环闭包。普通逻辑引用可互指。
-outcome<void> validate(std::span<const source_input> inputs, variant profile,
-                       const reflection_generation& generation) {
+outcome<std::vector<std::size_t>> validate(std::span<const source_input> inputs, variant profile,
+                                           const reflection_generation& generation) {
   std::set<caors::guid> sources;
   std::map<key, std::size_t> ids;
   std::vector<std::vector<std::size_t>> children(inputs.size());
@@ -124,7 +124,7 @@ outcome<void> validate(std::span<const source_input> inputs, variant profile,
         ready.push_back(child);
   if (ready.size() != inputs.size())
     return caors::unexpected{problem::cycle};
-  return {};
+  return ready;
 }
 }
 outcome<bundle> cooker::cook(std::span<const source_input> inputs, recipe settings,
@@ -145,13 +145,19 @@ outcome<bundle> cooker::cook(std::span<const source_input> inputs, recipe settin
   if (!scenes || !materials || !meshes || !textures)
     return caors::unexpected{problem::invalid_input};
   std::map<key, product_ref> candidates;
-  for (const auto& in : inputs) {
+  for (auto index : *valid) {
+    const auto& in = inputs[index];
     if (stop.stop_requested())
       return caors::unexpected{problem::cancelled};
     auto deps = in.dependencies;
     std::sort(deps.begin(), deps.end(), [](auto& a, auto& b) { return a.target < b.target; });
     auto type = resolve(*generation_, in.domain);
-    auto signature = fingerprint(in, settings, type, deps);
+    // 按拓扑序合成固定依赖的传递指纹。身份引用和实时引用不固定目标内容。
+    std::vector<caors::sha256_digest> pinned;
+    for (auto& dep : deps)
+      if (dep.need == requirement::required && dep.ownership == binding::pinned)
+        pinned.push_back(candidates.at(dep.target)->fingerprint);
+    auto signature = fingerprint(in, settings, type, deps, pinned);
     auto found = cache_.find(signature);
     auto& value = candidates[{in.asset_id, settings.target.id}];
     if (found != cache_.end())

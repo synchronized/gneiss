@@ -96,6 +96,11 @@ public:
   [[nodiscard]] const T* get() const noexcept {
     return version_ ? static_cast<const T*>(version_->value.get()) : nullptr;
   }
+  [[nodiscard]] std::uint32_t chunk_count() const noexcept {
+    return version_ && version_->storage
+               ? static_cast<std::uint32_t>(version_->storage->parts.size())
+               : 0;
+  }
   const T* operator->() const noexcept { return get(); }
   const T& operator*() const noexcept { return *get(); }
   [[nodiscard]] ref<T> reference() const noexcept {
