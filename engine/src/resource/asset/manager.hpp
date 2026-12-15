@@ -4,6 +4,7 @@
 #pragma once
 #include "resource/asset/artifact.hpp"
 #include "resource/asset/catalog.hpp"
+#include "resource/asset/chunks.hpp"
 #include "resource/asset/ref.hpp"
 #include <atomic>
 #include <caors/async/completion.h>
@@ -151,7 +152,7 @@ class manager {
 public:
   manager(std::shared_ptr<const reflection_generation> generation, vfs::mounts& files,
           caors::scope& tasks, caors::executor_ref game, caors::executor_ref data,
-          std::size_t capacity = 64u << 20);
+          std::size_t capacity = 64u << 20, std::size_t chunk_capacity = 64u << 20);
   manager(const manager&) = delete;
   manager& operator=(const manager&) = delete;
   ~manager() { close(); }
@@ -161,6 +162,9 @@ public:
   [[nodiscard]] result<void> remove(caors::guid id, variant profile = 0);
   [[nodiscard]] bool evict(caors::guid id, variant profile = 0);
   [[nodiscard]] std::size_t resident_bytes() const noexcept { return budget_.used(); }
+  [[nodiscard]] chunk_task read_chunk_async(key target, std::uint32_t chunk_id);
+  [[nodiscard]] std::size_t chunk_bytes() const noexcept { return chunks_.used(); }
+  void trim_chunks() { chunks_.trim(); }
   void close();
   template <class T> [[nodiscard]] result<handle<T>> acquire(ref<T> id, variant profile = 0) {
     auto r = lookup({id.id(), profile}, caors::type_id_of<T>());
@@ -219,6 +223,7 @@ private:
   caors::scope& tasks_;
   caors::executor_ref game_, data_;
   caors::memory_budget budget_;
+  chunk_service chunks_;
   bool closed_{};
   void refresh(caors::guid id, record& row);
   std::uint64_t index_generation_{};

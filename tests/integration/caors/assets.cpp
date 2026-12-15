@@ -38,7 +38,7 @@ struct files final : vfs::provider {
 #endif
     if (path == "missing")
       co_return caors::unexpected{io::error::not_found};
-    if (path == "delayed") {
+    if (path == "delayed" || (path == "loose" && gate)) {
       auto wait = co_await gate->observe();
       if (!wait)
         co_return caors::unexpected{io::error::cancelled};
@@ -87,6 +87,94 @@ buffer unhex(std::string_view s) {
   for (std::size_t j = 0; j < s.size(); j += 2)
     out.push_back(std::byte((nibble(s[j]) << 4) | nibble(s[j + 1])));
   return out;
+}
+void shared_chunk(const buffer& blob, const buffer& manifest) {
+  fixture f;
+  auto& a = *f.app.project()->create_world();
+  auto& b = *f.app.project()->create_world();
+  auto& m = f.manager();
+  f.input->loose = io::bytes::copy(blob);
+  f.input->gate = *b.next_frame();
+  check(bool(m.install_index(io::bytes::copy(manifest), *caors::sha256(manifest))));
+  auto first = a.spawn(m.read_chunk_async({scene_id, 0}, 1));
+  auto second = b.spawn(m.read_chunk_async({scene_id, 0}, 1));
+  auto parent = *m.acquire(scene);
+  f.drain();
+  check(f.input->opened == 1 && !second->ready() && m.chunk_bytes() == blob.size());
+  a.request_stop();
+  f.drain();
+  check(first->ready() && !second->ready());
+  check(f.app.tick(simulation_clock::seconds{0}));
+  f.drain();
+  check(second->ready() && parent.ready() && f.input->opened == 1);
+  {
+    auto content = std::move(*second).get();
+    check(content && content->view().size() == 14 && !content->slice(12, 3));
+    auto hit = b.spawn(m.read_chunk_async({scene_id, 0}, 1));
+    f.drain();
+    auto cached = std::move(*hit).get();
+    check(cached && cached->view().data() == content->view().data() && f.input->opened == 1);
+    auto slice = content->slice(1, 4);
+    m.trim_chunks();
+    check(slice && slice->view().data() == content->view().data() + 1 &&
+          m.chunk_bytes() == blob.size());
+  }
+  check(m.chunk_bytes() == 0);
+  auto invalid = b.spawn(m.read_chunk_async({scene_id, 0}, 2));
+  f.drain();
+  check(std::move(*invalid).get().error() == error::unsupported);
+}
+void chunk_pressure(const buffer& blob, const buffer& manifest) {
+  fixture f;
+
+  f.input->loose = io::bytes::copy(blob);
+  caors::manual_executor game{16}, data{16};
+  caors::async_runtime host;
+  asset::manager m{f.app.project()->reflection(),
+                   f.app.project()->files(),
+                   host.root_scope(),
+                   caors::executor_ref{game},
+                   caors::executor_ref{data},
+                   sizeof(scene_record),
+                   blob.size()};
+  auto drain = [&] {
+    for (int i = 0; i < 12; i++) {
+      game.poll();
+      data.poll();
+      f.drain();
+    }
+  };
+  check(bool(m.install_index(io::bytes::copy(manifest), *caors::sha256(manifest))));
+  {
+    auto held = [&] {
+      auto first =
+          host.root_scope().spawn(m.read_chunk_async({scene_id, 0}, 1), caors::executor_ref{game});
+      drain();
+      auto result = std::move(*first).get();
+      check(bool(result));
+      return result->slice(1, 1);
+    }();
+    check(held && m.chunk_bytes() == blob.size());
+    auto updated = manifest;
+    updated[8] = std::byte{2};
+    updated[56] = std::byte{2};
+    check(bool(m.install_index(io::bytes::copy(updated), *caors::sha256(updated))));
+    auto next =
+        host.root_scope().spawn(m.read_chunk_async({scene_id, 0}, 1), caors::executor_ref{game});
+    drain();
+    check(std::move(*next).get().error() == error::budget && f.input->opened == 1 &&
+          held->view()[0] == blob[193]);
+  }
+  check(m.chunk_bytes() == 0);
+  auto retried =
+      host.root_scope().spawn(m.read_chunk_async({scene_id, 0}, 1), caors::executor_ref{game});
+  drain();
+  auto bytes = std::move(*retried).get();
+  check(bytes && f.input->opened == 2);
+  m.close();
+  check(bytes->view().size() == 14 && host.drained());
+  game.close();
+  data.close();
 }
 void loose_assets() {
   auto blob = unhex("474e4c4101000000700000000000000000000000010000000100000001000000"
@@ -139,6 +227,8 @@ void loose_assets() {
     cooked[39] = std::byte{1};
     check(asset::read_loose(io::bytes::copy(cooked), scene_id, expected).error() == error::bounds);
   }
+  shared_chunk(blob, manifest);
+  chunk_pressure(blob, manifest);
   auto index = asset::read_index(io::bytes::copy(manifest), *caors::sha256(manifest));
   check(index && index->rows.size() == 1);
   auto target = index->rows.begin()->second;

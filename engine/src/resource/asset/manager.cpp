@@ -31,12 +31,11 @@ bool reaches(const detail::version& candidate, const entry& target) {
   return false;
 }
 
-caors::task<result<artifact>> verify(io::bytes bytes, caors::guid id, source target) {
-  co_return read_loose(bytes, id, target);
-}
+chunk_task reject_chunk(error reason) { co_return caors::unexpected{reason}; }
 caors::task<loader_ops::payload> decode(std::shared_ptr<const reflection_generation> generation,
-                                        loader_ops ops, io::bytes bytes, encoding format) {
-  co_return ops.build()(*generation, bytes.view(), format);
+                                        loader_ops ops, io::bytes bytes, std::optional<chunk> block,
+                                        encoding format) {
+  co_return ops.build()(*generation, block ? block->view() : bytes.view(), format);
 }
 
 // 移出旧版本后在锁外销毁。失去发布资格的结果仍可交给原目标的等待者。
@@ -71,9 +70,9 @@ void detail::entry::retire(phase reason) {
 }
 manager::manager(std::shared_ptr<const reflection_generation> generation, vfs::mounts& files,
                  caors::scope& tasks, caors::executor_ref game, caors::executor_ref data,
-                 std::size_t capacity)
+                 std::size_t capacity, std::size_t chunk_capacity)
     : generation_(std::move(generation)), files_(files), tasks_(tasks), game_(game), data_(data),
-      budget_(capacity), closed_(!generation_) {}
+      budget_(capacity), chunks_(tasks, game, data, chunk_capacity), closed_(!generation_) {}
 
 result<void> manager::set_source(caors::guid id, source location) {
   if (closed_)
@@ -214,10 +213,24 @@ bool manager::evict(caors::guid id, variant profile) {
   item.reset();
   return true;
 }
+chunk_task manager::read_chunk_async(key target, std::uint32_t chunk_id) {
+  if (closed_)
+    return reject_chunk(error::closed);
+  if (chunk_id != 1)
+    return reject_chunk(error::unsupported);
+  auto found = records_.find(target);
+  if (found == records_.end())
+    return reject_chunk(error::missing);
+  if (found->second.removed)
+    return reject_chunk(error::removed);
+  const auto& location = found->second.location;
+  return chunks_.read(target.first, location, files_.open(location.path));
+}
 void manager::close() {
   if (closed_)
     return;
   closed_ = true;
+  chunks_.close();
   for (auto& [id, row] : records_)
     if (row.item)
       row.item->retire(phase::closed);
@@ -328,29 +341,21 @@ caors::task<void> manager::produce(entry_ptr item, detail::operation_ptr operati
     if (!charge)
       co_return finish(caors::unexpected{error::budget});
     io::bytes payload;
-    {
+    std::optional<chunk> block;
+    if (target.expected) {
+      auto content = co_await chunks_.read(id, target, std::move(opening));
+      if (!content)
+        co_return finish(caors::unexpected{content.error()});
+      block.emplace(std::move(*content));
+      target.dependencies = block->owner_->dependencies;
+    } else {
       auto file = co_await std::move(opening);
       if (!file)
         co_return finish(caors::unexpected{error::read}, file.error());
-      if (target.expected && file->size() && *file->size() != target.limit)
-        co_return finish(caors::unexpected{error::bounds});
       auto bytes = co_await file->read_all_async(target.limit);
       if (!bytes)
         co_return finish(caors::unexpected{error::read}, bytes.error());
-
       payload = std::move(*bytes);
-      if (target.expected) {
-        auto job = tasks_.spawn(verify(std::move(payload), id, target), data_);
-        if (!job)
-          co_return finish(caors::unexpected{error::busy});
-        auto checked = co_await std::move(*job).observe();
-        if (!checked)
-          co_return finish(caors::unexpected{error::cancelled});
-        if (!*checked)
-          co_return finish(caors::unexpected{checked->error()});
-        payload = std::move((**checked).payload);
-        target.dependencies = std::move((**checked).dependencies);
-      }
     }
     detail::retention retained;
     std::vector<pinned> temporary;
@@ -368,7 +373,8 @@ caors::task<void> manager::produce(entry_ptr item, detail::operation_ptr operati
     auto ready = co_await prepare_stage(stage::before_decode);
     if (!ready)
       co_return finish(caors::unexpected{ready.error()});
-    auto build = tasks_.spawn(decode(generation_, ops, std::move(payload), target.format), data_);
+    auto build = tasks_.spawn(
+        decode(generation_, ops, std::move(payload), std::move(block), target.format), data_);
     if (!build)
       co_return finish(caors::unexpected{error::busy});
     auto candidate = co_await std::move(*build).observe();

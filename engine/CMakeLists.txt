@@ -18,7 +18,11 @@ gneiss_compile_options(gneiss_io)
 target_link_libraries(gneiss_vfs PUBLIC gneiss_io)
 gneiss_compile_options(gneiss_vfs)
 
-add_library(gneiss_assets STATIC src/resource/asset/artifact.cpp src/resource/asset/manager.cpp)
+add_library(gneiss_assets STATIC
+  src/resource/asset/artifact.cpp
+  src/resource/asset/chunks.cpp
+  src/resource/asset/manager.cpp
+)
 target_link_libraries(gneiss_assets PUBLIC gneiss_vfs)
 gneiss_compile_options(gneiss_assets)
 add_library(gneiss_application STATIC src/application/application.cpp)
