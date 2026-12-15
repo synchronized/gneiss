@@ -5,6 +5,7 @@
 
 从仓库根目录运行。准备 CMake 3.23 以上、C++20 编译器和 [Caors 固定版本](../../cmake/dependencies/caors_pin.cmake)。
 按[独立核验](../checklists/reconstruction.md#独立核验-caors)校验源码并安装，确保同一安装树含 caors 和 CaorsBuild。
+[构建入口](../../cmake/dependencies/caors.cmake)通过 CaorsBuild 探测目标系统和 C++ 编译器。交叉编译按目标系统选择浏览器后端。
 下例使用 PowerShell，CAORS_PREFIX 指向安装前缀。安装包和消费者的工具链、运行库、配置须匹配。
 
 ```powershell
