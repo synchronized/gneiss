@@ -1,0 +1,141 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Gneiss contributors
+
+#include "writer.hpp"
+#include <algorithm>
+#include <caors/serialization/json.h>
+#include <caors/serialization/messagepack.h>
+#include <set>
+
+namespace gneiss::asset::tools {
+namespace {
+struct request {
+  const reflection_generation& generation;
+  const scene_input& input;
+  recipe settings;
+  caors::stable_type_id type;
+  const std::vector<dependency>& ordered;
+  caors::sha256_digest signature;
+};
+outcome<scene_record> import_scene(const request& ctx) {
+  auto decoded = read_scene(ctx.generation, ctx.input.json);
+  if (!decoded || (ctx.settings.importer.require_geometry && decoded->record.geometry.empty()))
+    return caors::unexpected{problem::invalid_input};
+  return decoded->record;
+}
+outcome<logical_scene> compile_scene(const request& ctx, const scene_record& record) {
+  auto plan = ctx.generation.plan<scene_record>();
+  if (!plan)
+    return caors::unexpected{problem::invalid_input};
+  io::bytes data;
+  const auto format = ctx.settings.compiler.format;
+  if (format == encoding::json) {
+    auto text = caors::serialization::json::encode(*plan, record);
+    if (!text)
+      return caors::unexpected{problem::invalid_output};
+    data = io::bytes::copy(std::as_bytes(std::span{*text}));
+  } else {
+    auto binary = caors::serialization::messagepack::encode(*plan, record);
+    if (!binary)
+      return caors::unexpected{problem::invalid_output};
+    data = io::bytes::copy(binary->view());
+  }
+  return logical_scene{
+      ctx.type, {ctx.input.asset_id, ctx.settings.target.id}, format, std::move(data), ctx.ordered};
+}
+outcome<product_ref> emit(const request& ctx, logical_scene&& value) {
+  return write_loose(value, ctx.signature);
+}
+// 仅必需等待关系必须在发布前形成无环闭包。普通逻辑引用可互指。
+outcome<void> validate(std::span<const scene_input> inputs, variant profile,
+                       caors::stable_type_id type) {
+  std::set<caors::guid> sources;
+  std::map<key, std::size_t> ids;
+  std::vector<std::vector<std::size_t>> children(inputs.size());
+  std::vector<std::size_t> degree(inputs.size()), ready;
+  std::size_t remaining = 128u << 20;
+  for (std::size_t i = 0; i < inputs.size(); ++i) {
+    const auto& in = inputs[i];
+    if (!in.source_id || !in.asset_id || in.asset_id == in.source_id ||
+        !valid_dependencies(in.dependencies))
+      return caors::unexpected{problem::invalid_input};
+    if (!sources.insert(in.source_id).second || !ids.emplace(key{in.asset_id, profile}, i).second)
+      return caors::unexpected{problem::duplicate};
+    if (in.json.size() > remaining || in.json.size() > (16u << 20))
+      return caors::unexpected{problem::oversized};
+    remaining -= in.json.size();
+  }
+  for (std::size_t i = 0; i < inputs.size(); ++i) {
+    for (auto& dep : inputs[i].dependencies) {
+      if (dep.need != requirement::required)
+        continue;
+      if (dep.type != type)
+        return caors::unexpected{problem::wrong_type};
+      auto found = ids.find(dep.target);
+      if (found == ids.end())
+        return caors::unexpected{problem::missing_port};
+      ++degree[i];
+      children[found->second].push_back(i);
+    }
+    if (!degree[i])
+      ready.push_back(i);
+  }
+  for (std::size_t i = 0; i < ready.size(); ++i)
+    for (auto child : children[ready[i]])
+      if (!--degree[child])
+        ready.push_back(child);
+  if (ready.size() != inputs.size())
+    return caors::unexpected{problem::cycle};
+  return {};
+}
+}
+outcome<bundle> cooker::cook(std::span<const scene_input> inputs, recipe settings,
+                             std::uint64_t revision, std::stop_token stop) {
+  if (stop.stop_requested())
+    return caors::unexpected{problem::cancelled};
+  if (!generation_ || !revision || inputs.empty() || inputs.size() > 16384 ||
+      (settings.compiler.format != encoding::json &&
+       settings.compiler.format != encoding::messagepack))
+    return caors::unexpected{problem::invalid_input};
+  auto type = generation_->registry.resolve<scene_record>().stable_id();
+  auto valid = validate(inputs, settings.target.id, type);
+  if (!valid)
+    return caors::unexpected{valid.error()};
+  pipeline<request> definition;
+  auto decoded = definition.add(import_scene);
+  auto compiled = definition.add(compile_scene, {decoded});
+  auto plan = definition.resolve<product_ref>(definition.add(emit, {compiled}));
+  if (!plan)
+    return caors::unexpected{plan.error()};
+  std::map<key, product_ref> candidates;
+  for (const auto& in : inputs) {
+    if (stop.stop_requested())
+      return caors::unexpected{problem::cancelled};
+    auto deps = in.dependencies;
+    std::sort(deps.begin(), deps.end(), [](auto& a, auto& b) { return a.target < b.target; });
+    auto signature = fingerprint(in, settings, type, deps);
+    auto found = cache_.find(signature);
+    auto& value = candidates[{in.asset_id, settings.target.id}];
+    if (found != cache_.end())
+      value = found->second;
+    else {
+      auto result = plan->run({*generation_, in, settings, type, deps, signature});
+      if (!result)
+        return caors::unexpected{result.error()};
+      value = std::move(*result);
+    }
+  }
+  // 命中和新产物都要经过同一份读取器校验。
+  auto result = pack(std::move(candidates), type, settings.compiler.format, revision);
+  if (!result)
+    return caors::unexpected{result.error()};
+  if (stop.stop_requested())
+    return caors::unexpected{problem::cancelled};
+  for (auto& [k, value] : result->products)
+    cache_.emplace(value->fingerprint, value);
+  return result;
+}
+std::size_t cooker::collect() {
+  return std::erase_if(cache_, [](const auto& item) { return item.second.use_count() == 1; });
+}
+}

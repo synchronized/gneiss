@@ -1,0 +1,181 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Gneiss contributors
+
+#include "writer.hpp"
+
+namespace gneiss::asset::tools {
+namespace {
+struct buffer {
+  std::vector<std::byte> data;
+  void u32(std::uint32_t v) {
+    for (unsigned i = 0; i < 4; ++i)
+      data.push_back(std::byte((v >> (8 * i)) & 255));
+  }
+  void u64(std::uint64_t v) {
+    u32(static_cast<std::uint32_t>(v));
+    u32(static_cast<std::uint32_t>(v >> 32));
+  }
+  void bytes(std::span<const std::byte> v) { data.insert(data.end(), v.begin(), v.end()); }
+  void text(std::string_view v) { bytes(std::as_bytes(std::span{v})); }
+  void id(caors::guid guid) { bytes(std::as_bytes(std::span{guid.bytes()})); }
+  void deps(std::span<const dependency> list) {
+    for (auto& dep : list) {
+      id(dep.target.first);
+      id(dep.type.value());
+      u32(dep.target.second);
+      u32(static_cast<std::uint32_t>(dep.need));
+      u32(static_cast<std::uint32_t>(dep.ownership));
+      u32(static_cast<std::uint32_t>(dep.when));
+    }
+  }
+  caors::sha256_digest hash() const { return *caors::sha256(data); }
+  io::bytes freeze() const { return io::bytes::copy(data); }
+};
+std::uint32_t code(encoding format) { return format == encoding::json ? 1u : 2u; }
+}
+caors::sha256_digest fingerprint(const scene_input& input, const recipe& settings,
+                                 caors::stable_type_id type, std::span<const dependency> ordered) {
+  buffer out;
+  out.text("gneiss-scene-v1/" GNEISS_TOOL_FINGERPRINT);
+  out.id(type.value());
+  out.id(input.source_id);
+  out.id(input.asset_id);
+  out.u32(settings.target.id);
+  out.u32(settings.importer.require_geometry ? 1 : 0);
+  out.u32(code(settings.compiler.format));
+  out.bytes(*caors::sha256(std::as_bytes(std::span{input.json})));
+  out.deps(ordered);
+  return out.hash();
+}
+outcome<product_ref> write_loose(const logical_scene& scene, caors::sha256_digest signature) {
+  const auto data = scene.payload.view();
+  if (!scene.type || !scene.identity.first || data.empty() ||
+      !valid_dependencies(scene.dependencies) ||
+      (scene.format != encoding::json && scene.format != encoding::messagepack))
+    return caors::unexpected{problem::invalid_input};
+  const auto count = static_cast<std::uint32_t>(scene.dependencies.size());
+  const auto table = 112u + 48u * count;
+  const auto offset = table + 72u;
+  if (data.size() > (64u << 20) - offset)
+    return caors::unexpected{problem::oversized};
+  const auto digest = *caors::sha256(data);
+  buffer out;
+  out.text("GNLA");
+  out.u32(2);
+  out.u32(112);
+  out.u64(0);
+  out.u32(1);
+  out.u32(code(scene.format));
+  out.u32(1);
+  out.u32(scene.identity.second);
+  out.u32(count);
+  out.id(scene.identity.first);
+  out.id(scene.type.value());
+  out.u64(offset + data.size());
+  out.u64(112);
+  out.u64(0);
+  out.u64(table);
+  out.u32(1);
+  out.u32(0);
+  out.deps(scene.dependencies);
+  out.u32(1);
+  out.u32(1);
+  out.u64(0);
+  out.u64(offset);
+  out.u64(data.size());
+  out.u64(data.size());
+  out.bytes(digest);
+  out.bytes(data);
+  buffer logical;
+  logical.text("GNL2");
+  logical.id(scene.type.value());
+  logical.u32(1);
+  logical.u32(code(scene.format));
+  logical.u32(1);
+  logical.u64(0);
+  logical.u32(count);
+  logical.deps(scene.dependencies);
+  logical.u32(1);
+  logical.u32(1);
+  logical.u64(data.size());
+  logical.bytes(digest);
+  return std::make_shared<const product>(out.freeze(), hashes{out.hash(), logical.hash()},
+                                         signature);
+}
+
+outcome<bundle> pack(std::map<key, product_ref> products, caors::stable_type_id type,
+                     encoding format, std::uint64_t revision) {
+  if (!revision || products.empty() || products.size() > 16384)
+    return caors::unexpected{problem::invalid_input};
+  const auto count = static_cast<std::uint32_t>(products.size());
+  const auto length = 64u + 128u * count;
+  std::size_t total = length;
+  buffer loose, packed;
+  for (auto* index : {&loose, &packed}) {
+    index->text("GNIX");
+    index->u32(1);
+    index->u64(revision);
+    index->u32(count);
+    index->u32(0);
+  }
+  std::size_t number = 0;
+  for (auto& [k, entry] : products) {
+    if (!entry || entry->loose.view().size() > (256u << 20) - total)
+      return caors::unexpected{problem::oversized};
+    const auto n = entry->loose.view().size();
+    total += n;
+    const auto file = "res://" + k.first.string() + "-" + std::to_string(k.second) + ".gnla";
+    source target{type, revision, file, n, format, k.second, entry->digests};
+    auto checked = read_loose(entry->loose, k.first, target);
+    if (!checked)
+      return caors::unexpected{problem::invalid_output};
+    for (auto& dep : checked->dependencies)
+      if (dep.need == requirement::required && (dep.type != type || !products.contains(dep.target)))
+        return caors::unexpected{problem::missing_port};
+    auto row = [&](buffer& index, const std::string& path) {
+      index.id(k.first);
+      index.id(type.value());
+      index.u64(revision);
+      index.u32(k.second);
+      index.u32(code(format));
+      index.u64(n);
+      index.bytes(entry->digests.physical);
+      index.bytes(entry->digests.logical);
+      index.u32(static_cast<std::uint32_t>(path.size()));
+      index.u32(0);
+      index.text(path);
+    };
+    row(loose, file);
+    row(packed, "package://" + std::to_string(number++));
+  }
+  auto a = loose.freeze(), b = packed.freeze();
+  if (!read_index(a, loose.hash()) || !read_index(b, packed.hash()))
+    return caors::unexpected{problem::invalid_output};
+  buffer package;
+  package.data.reserve(total);
+  package.text("GNPK");
+  package.u32(1);
+  package.u64(total);
+  package.u32(count);
+  package.u32(0);
+  package.u64(length);
+  package.bytes(packed.hash());
+  std::size_t offset = length;
+  for (auto& [k, entry] : products) {
+    package.id(k.first);
+    package.id(type.value());
+    package.u32(k.second);
+    package.u32(1);
+    package.u64(offset);
+    package.u64(entry->loose.view().size());
+    package.bytes(entry->digests.logical);
+    package.bytes(entry->digests.physical);
+    package.u64(0);
+    offset += entry->loose.view().size();
+  }
+  package_descriptor descriptor{total, length, package.hash()};
+  for (auto& [k, entry] : products)
+    package.bytes(entry->loose.view());
+  return bundle{std::move(products), std::move(a), std::move(b), package.freeze(), descriptor};
+}
+}

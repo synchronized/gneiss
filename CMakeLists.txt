@@ -11,6 +11,12 @@ option(GNEISS_BUILD_TESTS "构建无图形依赖的基础测试" ${PROJECT_IS_TO
 include(cmake/dependencies/caors.cmake)
 add_subdirectory(engine)
 
+option(GNEISS_BUILD_ASSET_TOOLS "构建宿主端资产工具" ${PROJECT_IS_TOP_LEVEL})
+if(GNEISS_BUILD_ASSET_TOOLS AND NOT CMAKE_CROSSCOMPILING)
+  add_subdirectory(tools/asset)
+  add_subdirectory(tools/assetc)
+endif()
+
 if(GNEISS_BUILD_TESTS)
   enable_testing()
   add_subdirectory(tests/integration/caors)

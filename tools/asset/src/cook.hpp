@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Gneiss contributors
+
+#pragma once
+#include "pipeline.hpp"
+#include "resource/asset/artifact.hpp"
+#include "resource/scene/scene_record.hpp"
+#include <stop_token>
+
+namespace gneiss::asset::tools {
+struct scene_input {
+  caors::guid source_id, asset_id;
+  std::string json;
+  std::vector<dependency> dependencies{};
+};
+struct import_settings {
+  bool require_geometry{};
+};
+struct compile_settings {
+  encoding format{encoding::messagepack};
+};
+struct target_profile {
+  variant id{};
+};
+struct recipe {
+  target_profile target;
+  import_settings importer{};
+  compile_settings compiler{};
+};
+struct product {
+  io::bytes loose;
+  hashes digests;
+  caors::sha256_digest fingerprint;
+};
+using product_ref = std::shared_ptr<const product>;
+struct bundle {
+  std::map<key, product_ref> products;
+  io::bytes loose_index, packed_index, packed;
+  package_descriptor descriptor;
+};
+class cooker {
+  generation_ptr generation_;
+  std::map<caors::sha256_digest, product_ref> cache_;
+
+public:
+  explicit cooker(generation_ptr generation) : generation_(std::move(generation)) {}
+  // 同一实例由宿主串行调用。仅完整验证成功后提交新缓存，旧结果独立保活。
+  [[nodiscard]] outcome<bundle> cook(std::span<const scene_input> inputs, recipe settings,
+                                     std::uint64_t revision, std::stop_token stop = {});
+  std::size_t collect();
+};
+}

@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Gneiss contributors
+
+add_library(gneiss_asset_tools STATIC src/cook.cpp src/writer.cpp src/identity.cpp)
+target_include_directories(gneiss_asset_tools PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(gneiss_asset_tools PUBLIC gneiss_scene_data gneiss_artifact)
+gneiss_compile_options(gneiss_asset_tools)
+# 工具实现变化自动使旧构建键失效。只记录内容摘要，不记录宿主路径。
+set(implementation "${gneiss_caors_commit}")
+foreach(input IN ITEMS src/cook.cpp src/cook.hpp src/writer.cpp src/writer.hpp src/pipeline.hpp
+                       ../../engine/src/resource/scene/scene_record.cpp
+                       ../../engine/src/resource/scene/scene_record.hpp)
+  set(path "${CMAKE_CURRENT_SOURCE_DIR}/${input}")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${path}")
+  file(SHA256 "${path}" digest)
+  string(APPEND implementation "${digest}")
+endforeach()
+string(SHA256 signature "${implementation}")
+target_compile_definitions(gneiss_asset_tools PRIVATE GNEISS_TOOL_FINGERPRINT="${signature}")

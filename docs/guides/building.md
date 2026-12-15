@@ -17,6 +17,37 @@ ctest --test-dir build/foundation -C Release --output-on-failure --no-tests=erro
 首次验证请使用空构建目录。旧缓存可能引用已隔离的源码和 Granit。顶层默认启用测试，父工程嵌入时默认关闭。
 [内部目标](../../engine/CMakeLists.txt)只用于同源码构建，当前不提供安装 SDK、编辑器或图形示例。
 
+## 离线构建场景
+
+原生顶层构建默认包含 [场景构建库](../../tools/asset/src/cook.hpp) 和 [命令行工具](../../tools/assetc/main.cpp)。
+用 `-DGNEISS_BUILD_ASSET_TOOLS=OFF` 排除两者。父工程嵌入时默认关闭，交叉编译不构建宿主工具。
+[独立消费者](../../cmake/testing/fixtures/asset_tools_consumer/CMakeLists.txt) 演示通过仓内目标复用构建库。
+
+以下 PowerShell 命令在新的工作目录中运行。输入为 UTF-8 无 BOM 的场景 JSON，目标编号与正版本号由调用者指定。
+
+```powershell
+$assetc = (Resolve-Path build/foundation/tools/assetc/Release/gneiss_assetc.exe).Path
+$work = New-Item -ItemType Directory -Path ("build/scene-" + [guid]::NewGuid())
+$scene = Join-Path $work.FullName "scene.json"
+[IO.File]::WriteAllText($scene, '{"revision":29}')
+& $assetc --init $scene
+& $assetc 7 1 msgpack (Join-Path $work.FullName "build-1") $scene
+```
+
+- 首次显式初始化产生 `scene.json.meta`，随源文件提交和移动。日常构建只读已有身份，拒绝缺失、重复、未完成提交或未知映射。
+  [身份处理](../../tools/asset/src/identity.cpp) 通过稳定局部键保留资产 GUID，删除的键保留墓碑，不按路径、顺序或内容自动分配旧身份。
+  当前 CLI 只导出活动键 `scene`。子资产映射在库中验证。
+- 在本地单写者窗口初始化或更新身份。若中断留下 `.meta.pending`，使用 `& $assetc --recover $scene`。
+  仅当旧内容匹配时继续替换，若新内容已就位则清理日志。遇到其他内容保留现场。仅覆盖进程中断，不保证断电持久性或跨进程互斥。
+- 支持 `json` 和 `msgpack`，可以连续给出多个场景路径。单源上限 16 MiB，输入合计 128 MiB，包上限 256 MiB。
+  保存到新目录，输出每项 GNLA、`loose.gnix`、`packed.gnix`、`assets.gnpk` 与 `manifest.txt`。
+  先写入同级临时目录并回读校验，复核输入和身份文件后再改名。已有输出目录不覆盖，失败可能留下 `.cook-*` 临时目录。
+- 清单首行为 `GNBUILD1`，第二行为 Loose 索引摘要，第三行依次为包长度、前部索引长度、前部索引摘要和整包摘要。
+  在可信渠道传递清单，按[开包流程](#打开和切换资产包)加载。打包索引由包头中的摘要校验。
+- 复用同一个 Cooker 可命中内存缓存，键包含源内容与身份、目标、导入和编译设置、规范化依赖声明、工具实现与 Caors 固定提交。
+  结果仍经运行时读取器校验。调用 `collect()` 回收无人引用的缓存项。当前无跨进程磁盘缓存、并行调度或图形资源构建。
+  普通网格引用只保留 GUID。库调用方可另外声明场景依赖，必需依赖须在同次构建内构成无环闭包。
+
 ## 运行无窗口宿主
 
 顶层构建生成 [gneiss_headless](../../runtime/headless.cpp)。下面以 Windows 多配置生成器为例。单配置生成器的程序位于构建目录下。
