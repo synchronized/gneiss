@@ -3,6 +3,7 @@
 
 #pragma once
 #include "infrastructure/io/file.hpp"
+#include <caors/platform/detection.h>
 #include <string>
 namespace gneiss::io {
 struct http_response {
@@ -17,7 +18,7 @@ struct http_transport {
   virtual caors::task<result<http_response>>
   fetch(std::string url, std::string etag, std::uint64_t offset, std::size_t count) const = 0;
 };
-#if defined(__EMSCRIPTEN__)
+#if CAORS_PLATFORM_WEB
 // 仅限浏览器主线程。由宿主持续让出事件循环，直到响应和撤销回调完成。
 std::shared_ptr<const http_transport> browser_fetch(io::runtime&);
 #endif

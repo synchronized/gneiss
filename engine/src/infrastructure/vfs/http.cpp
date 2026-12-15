@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "infrastructure/vfs/http.hpp"
+#include <caors/platform/detection.h>
 namespace gneiss::vfs {
 namespace {
 std::string encode(std::string_view path) {
@@ -23,7 +24,7 @@ std::string encode(std::string_view path) {
 result<mount_source> http(io::runtime& runtime, std::string base, std::vector<http_entry> manifest,
                           std::shared_ptr<const io::http_transport> transport) {
   bool allowed = base.starts_with("https://") && base.size() > 8 && base[8] != '/';
-#if defined(__EMSCRIPTEN__)
+#if CAORS_PLATFORM_WEB
   allowed = allowed || (base.starts_with('/') && !base.starts_with("//"));
 #endif
   if (!transport || !allowed || base.find_first_of("?#\\@ \r\n\t") != base.npos ||
