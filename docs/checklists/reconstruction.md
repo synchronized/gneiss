@@ -15,6 +15,35 @@
 3. 003–006 核对第三方、旧接口、基线与任务差异。遗留编号 GMB/GLR 的兼容范围按 PRC 复核。旧 ACO/DM 的接口清单需对照实际调用方复查。
 4. 020 建立构建入口，028 建立最小测试与证据入口。之后按前置关系推进。GM00–09 用于分组，同组不要求串行。遇到[现行规则与目标的差异](../design/README.md)，先确认涉及的架构决策。
 
+## 现场核对入口
+
+在 000–002 复查以下实际依赖。按[模块处置](../design/reconstruction.md)保护素材、许可和可复现输入，逐条记录变化。
+
+| 入口 | 当前依赖与复核动作 |
+| --- | --- |
+| [基础模块](../../engine/CMakeLists.txt) | Base、Math、Core、Meta、Serialization、Events、Async、Logging 分别装配。先核对类型身份、序列化格式、事件和任务寿命。保留 [Caors 派生代码许可](../../3rd/caors-core-values-LICENSE)。 |
+| [资源](../../engine/src/resource/CMakeLists.txt) 与 [文件](../../engine/src/function/files/CMakeLists.txt) | 资源消费本地序列化，文件访问消费 Tasks 和 IO。隔离旧运行时，保留输入样本及取消、排空反例。 |
+| [宿主窗口](../../engine/src/platform/window/CMakeLists.txt) 与 [Engine](../../engine/CMakeLists.txt) | 窗口依赖 granit::window，Engine 直接链接渲染管线。复核宿主与呈现分工，单独验证无设备路径。 |
+| [工具链](../../tooling/CMakeLists.txt) | Tooling 公开链接 Engine。分别核对 glTF、切线、纹理编码和 PNG 输入输出，限定可复用算法。 |
+| [项目配置](../../project/CMakeLists.txt)、[编辑器](../../editor/CMakeLists.txt) 和 [运行宿主](../../runtime/CMakeLists.txt) | 三者均消费 Engine。复核离线文档读取、进程间协议、Play 关闭与作者数据隔离。 |
+
+## 独立核验 Caors
+
+[候选版本与摘要](../../cmake/testing/fixtures/caors_consumer/caors_pin.cmake)仅供独立消费者使用。
+从 [Caors 发布页](https://github.com/synchronized/caors-core/releases)取得对应源码制品，先校验摘要，再从该归档构建并安装到空前缀。
+在仓库根目录执行以下 PowerShell 命令，环境变量分别指定归档文件和安装前缀。切换安装包时使用新构建目录。
+
+```powershell
+$fixture = "cmake/testing/fixtures/caors_consumer"
+cmake "-Darchive=$env:CAORS_ARCHIVE" -P "$fixture/caors_pin.cmake"
+cmake -S $fixture -B build/check-caors "-Dcaors_DIR=$env:CAORS_PREFIX/lib/cmake/caors" -DCMAKE_BUILD_TYPE=Release
+cmake --build build/check-caors --config Release
+ctest --test-dir build/check-caors -C Release --output-on-failure
+```
+
+逐步检查退出码。核对实际解析的 caors_DIR 与安装来源。检查头库版本一致、同代计划查找成功和跨代拒绝。
+正式交接还要比对 [Granit 固定提交](../../cmake/dependencies/granit_version.cmake) 的依赖与最终链接，验证同进程只有一份运行时。仅通过独立测试不能关闭 002。
+
 ## 怎样判断任务可以验收
 
 - 技术前置（requires）表示消费关系。证据（evidence）表示验收时必须具备的其他结果。两类边合并后须无环。例如 021 和 630 的验收依赖 028，运行时不需要链接测试组件。
