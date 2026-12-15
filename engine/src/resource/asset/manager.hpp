@@ -25,6 +25,18 @@ struct status {
   std::optional<failure> last_error;
 };
 namespace detail {
+struct lease;
+struct version;
+using pinned = std::shared_ptr<const version>;
+struct retention {
+  std::vector<std::shared_ptr<lease>> live;
+  std::vector<pinned> fixed;
+};
+// 每次生产分配独立节点。串行准备时每个节点最多有一条实际等待边。
+struct operation {
+  std::shared_ptr<operation> waiting;
+};
+using operation_ptr = std::shared_ptr<operation>;
 // 逆序析构，先释放数据，再归还预算和注册代。
 struct version {
   std::shared_ptr<const reflection_generation> generation;
@@ -32,9 +44,9 @@ struct version {
   caors::guid id;
   std::uint64_t revision;
   variant profile;
+  retention retained;
   loader_ops::payload value;
 };
-using pinned = std::shared_ptr<const version>;
 using completion = caors::shared_operation<result<pinned>>;
 struct entry {
   std::atomic_size_t demand{};
@@ -45,6 +57,7 @@ struct entry {
   // 以下字段只由控制域读写。
   std::uint64_t attempt{};
   std::optional<completion> pending;
+  operation_ptr active;
   void retire(phase reason);
 };
 struct lease {
@@ -126,6 +139,7 @@ class manager {
   struct ticket {
     detail::pinned current;
     std::optional<detail::completion> pending;
+    detail::operation_ptr active{};
   };
 
 public:
@@ -188,8 +202,11 @@ private:
   result<record*> lookup(key id, caors::type_id type);
   result<const record*> lookup(key id, caors::type_id type) const;
   result<ticket> ensure(caors::guid id, record& row);
-  caors::task<void> produce(entry_ptr item, std::uint64_t attempt, caors::guid id, source target,
-                            vfs::open_task opening,
+  caors::task<result<void>> prepare(const dependency& dep, detail::operation& parent,
+                                    detail::retention& retained,
+                                    std::vector<detail::pinned>& temporary);
+  caors::task<void> produce(entry_ptr item, detail::operation_ptr operation, std::uint64_t attempt,
+                            caors::guid id, source target, vfs::open_task opening,
                             caors::completion_source<result<detail::pinned>> done);
   std::shared_ptr<const reflection_generation> generation_;
   vfs::mounts& files_;

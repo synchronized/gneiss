@@ -3,28 +3,40 @@
 
 #include "resource/asset/manager.hpp"
 #include "resource/reflection/generation.hpp"
+#include <unordered_set>
 #include <utility>
 
 namespace gneiss::asset {
 namespace {
 using detail::entry;
 using detail::pinned;
-// 数据域只构造候选，完成交付时返回发起任务所在的 Game 域。
-caors::task<result<pinned>> decode(std::shared_ptr<const reflection_generation> generation,
-                                   caors::memory_budget::reservation charge, loader_ops ops,
-                                   io::bytes bytes, source target, caors::guid id) {
-  if (target.expected) {
-    auto content = read_loose(bytes, id, target);
-    if (!content)
-      co_return caors::unexpected{content.error()};
-    bytes = std::move(content->payload);
+// 只沿实际所有权边遍历。候选是新版本，唯一可能新增的入边来自目标条目。
+bool reaches(const detail::version& candidate, const entry& target) {
+  std::vector<const detail::version*> stack{&candidate};
+  std::unordered_set<const detail::version*> visited;
+  while (!stack.empty()) {
+    auto* v = stack.back();
+    stack.pop_back();
+    if (!visited.insert(v).second)
+      continue;
+    for (auto& dep : v->retained.live) {
+      if (dep->owner.get() == &target)
+        return true;
+      if (dep->owner->current)
+        stack.push_back(dep->owner->current.get());
+    }
+    for (auto& dep : v->retained.fixed)
+      stack.push_back(dep.get());
   }
-  auto value = ops.build()(*generation, bytes.view(), target.format);
-  if (!value)
-    co_return caors::unexpected{error::decode};
-  co_return std::make_shared<const detail::version>(std::move(generation), std::move(charge), id,
-                                                    target.revision, target.profile,
-                                                    std::move(value));
+  return false;
+}
+
+caors::task<result<artifact>> verify(io::bytes bytes, caors::guid id, source target) {
+  co_return read_loose(bytes, id, target);
+}
+caors::task<loader_ops::payload> decode(std::shared_ptr<const reflection_generation> generation,
+                                        loader_ops ops, io::bytes bytes, encoding format) {
+  co_return ops.build()(*generation, bytes.view(), format);
 }
 
 // 移出旧版本后在锁外销毁。失去发布资格的结果仍可交给原目标的等待者。
@@ -33,6 +45,7 @@ void publish(entry& item, std::uint64_t attempt, std::uint64_t revision,
   if (item.attempt != attempt || item.state == phase::removed || item.state == phase::closed)
     return;
   item.pending.reset();
+  item.active.reset();
   pinned previous;
   std::lock_guard lock(item.mutex);
   if (outcome) {
@@ -47,6 +60,7 @@ void publish(entry& item, std::uint64_t attempt, std::uint64_t revision,
 }
 void detail::entry::retire(phase reason) {
   pending.reset();
+  active.reset();
   pinned previous;
   std::lock_guard lock(mutex);
   previous = std::move(current);
@@ -70,7 +84,7 @@ result<void> manager::set_source(caors::guid id, source location) {
     return caors::unexpected{error::unsupported};
   location.path = path->string();
   const key k{id, location.profile};
-  if (location.expected)
+  if (location.expected || !valid_dependencies(location.dependencies))
     return caors::unexpected{error::invalid};
   auto found = records_.find(k);
   if (found == records_.end()) {
@@ -144,6 +158,7 @@ void manager::refresh(caors::guid id, record& row) {
     auto& item = *row.item;
     ++item.attempt;
     item.pending.reset();
+    item.active.reset();
     {
       std::lock_guard lock(item.mutex);
       item.state = phase::idle;
@@ -215,31 +230,89 @@ result<manager::ticket> manager::ensure(caors::guid id, record& row) {
   if (item.current && item.current->revision == row.location.revision)
     return ticket{item.current, {}};
   if (item.pending)
-    return ticket{{}, item.pending};
+    return ticket{{}, item.pending, item.active};
   const auto attempt = ++item.attempt;
   auto pair = caors::make_completion<result<pinned>>(tasks_);
   if (pair) {
-    auto job = tasks_.spawn(produce(row.item, attempt, id, row.location,
+    auto operation = std::make_shared<detail::operation>();
+    auto job = tasks_.spawn(produce(row.item, operation, attempt, id, row.location,
                                     files_.open(row.location.path), std::move(pair->first)),
                             game_);
     if (job) {
+      item.active = std::move(operation);
       item.pending.emplace(std::move(pair->second));
       std::lock_guard lock(item.mutex);
       item.state = phase::loading;
       item.last_error.reset();
-      return ticket{{}, item.pending};
+      return ticket{{}, item.pending, item.active};
     }
   }
   publish(item, attempt, row.location.revision, caors::unexpected{error::busy});
   return caors::unexpected{error::busy};
 }
 
-caors::task<void> manager::produce(entry_ptr item, std::uint64_t attempt, caors::guid id,
-                                   source target, vfs::open_task opening,
+caors::task<result<void>> manager::prepare(const dependency& dep, detail::operation& parent,
+                                           detail::retention& retained,
+                                           std::vector<pinned>& temporary) {
+  if (closed_)
+    co_return caors::unexpected{error::closed};
+  auto found = records_.find(dep.target);
+  if (found == records_.end())
+    co_return caors::unexpected{error::missing};
+  auto& row = found->second;
+  if (row.removed)
+    co_return caors::unexpected{error::removed};
+  if (row.location.type != dep.type)
+    co_return caors::unexpected{error::type_mismatch};
+  auto child = ensure(dep.target.first, row);
+  if (!child)
+    co_return caors::unexpected{child.error()};
+  auto live = dep.ownership == binding::live ? std::make_shared<detail::lease>(row.item) : nullptr;
+  if (dep.when != stage::deferred) {
+    auto value = child->current;
+    if (!value) {
+      for (auto* node = child->active.get(); node; node = node->waiting.get())
+        if (node == &parent)
+          co_return caors::unexpected{error::wait_cycle};
+      parent.waiting = child->active;
+      struct guard {
+        detail::operation& op;
+        ~guard() { op.waiting.reset(); }
+      } cleanup{parent};
+      auto observed = co_await child->pending->observe();
+      if (!observed)
+        co_return caors::unexpected{error::cancelled};
+      const auto& outcome = **observed;
+      if (!outcome)
+        co_return caors::unexpected{outcome.error()};
+      value = *outcome;
+    }
+    if (dep.ownership == binding::pinned)
+      retained.fixed.push_back(std::move(value));
+    else
+      temporary.push_back(std::move(value));
+  }
+  if (live) {
+    if (live->owner->state == phase::removed)
+      co_return caors::unexpected{error::removed};
+    if (dep.when != stage::deferred && !live->owner->current)
+      co_return caors::unexpected{error::stale};
+    retained.live.push_back(std::move(live));
+  }
+  co_return result<void>{};
+}
+
+caors::task<void> manager::produce(entry_ptr item, detail::operation_ptr operation,
+                                   std::uint64_t attempt, caors::guid id, source target,
+                                   vfs::open_task opening,
                                    caors::completion_source<result<pinned>> done) {
   auto finish = [&](result<pinned> outcome, std::optional<io::error> cause = {}) {
     if (closed_)
       outcome = caors::unexpected{error::closed};
+    // 过期结果仅交给固定等待者，没有条目指向新版本，因而不增加成环的入边。
+    if (outcome && item->attempt == attempt && item->state != phase::removed &&
+        reaches(**outcome, *item))
+      outcome = caors::unexpected{error::retention_cycle};
     publish(*item, attempt, target.revision, outcome, cause);
     (void)done.try_set_value(std::move(outcome));
   };
@@ -247,26 +320,70 @@ caors::task<void> manager::produce(entry_ptr item, std::uint64_t attempt, caors:
 #if CAORS_HAS_EXCEPTIONS
   try {
 #endif
-    auto file = co_await std::move(opening);
-    if (!file)
-      co_return finish(caors::unexpected{error::read}, file.error());
-    if (target.expected && file->size() && *file->size() != target.limit)
-      co_return finish(caors::unexpected{error::bounds});
-    auto bytes = co_await file->read_all_async(target.limit);
-    if (!bytes)
-      co_return finish(caors::unexpected{error::read}, bytes.error());
+    io::bytes payload;
+    {
+      auto file = co_await std::move(opening);
+      if (!file)
+        co_return finish(caors::unexpected{error::read}, file.error());
+      if (target.expected && file->size() && *file->size() != target.limit)
+        co_return finish(caors::unexpected{error::bounds});
+      auto bytes = co_await file->read_all_async(target.limit);
+      if (!bytes)
+        co_return finish(caors::unexpected{error::read}, bytes.error());
+
+      payload = std::move(*bytes);
+      if (target.expected) {
+        auto job = tasks_.spawn(verify(std::move(payload), id, target), data_);
+        if (!job)
+          co_return finish(caors::unexpected{error::busy});
+        auto checked = co_await std::move(*job).observe();
+        if (!checked)
+          co_return finish(caors::unexpected{error::cancelled});
+        if (!*checked)
+          co_return finish(caors::unexpected{checked->error()});
+        payload = std::move((**checked).payload);
+        target.dependencies = std::move((**checked).dependencies);
+      }
+    }
+    detail::retention retained;
+    std::vector<pinned> temporary;
+    auto prepare_stage = [&](stage when) -> caors::task<result<void>> {
+      for (auto& dep : target.dependencies) {
+        if (dep.need == requirement::reference || dep.when != when)
+          continue;
+        auto ready = co_await prepare(dep, *operation, retained, temporary);
+        if (!ready && (dep.need == requirement::required || ready.error() == error::cancelled ||
+                       ready.error() == error::closed))
+          co_return caors::unexpected{ready.error()};
+      }
+      co_return result<void>{};
+    };
+    auto ready = co_await prepare_stage(stage::before_decode);
+    if (!ready)
+      co_return finish(caors::unexpected{ready.error()});
     auto ops = generation_->loaders.find(target.type)->ops;
     auto charge = budget_.try_reserve(ops.size());
     if (!charge)
       co_return finish(caors::unexpected{error::budget});
-    auto build = tasks_.spawn(
-        decode(generation_, std::move(charge), ops, std::move(*bytes), target, id), data_);
+    auto build = tasks_.spawn(decode(generation_, ops, std::move(payload), target.format), data_);
     if (!build)
       co_return finish(caors::unexpected{error::busy});
     auto candidate = co_await std::move(*build).observe();
     if (!candidate)
       co_return finish(caors::unexpected{error::cancelled});
-    finish(std::move(*candidate));
+    if (!*candidate)
+      co_return finish(caors::unexpected{error::decode});
+    for (auto when : {stage::before_publish, stage::deferred}) {
+      auto prepared = co_await prepare_stage(when);
+      if (!prepared)
+        co_return finish(caors::unexpected{prepared.error()});
+    }
+    for (auto& live : retained.live)
+      if (live->owner->state == phase::removed)
+        co_return finish(caors::unexpected{error::removed});
+    finish(std::make_shared<const detail::version>(generation_, std::move(charge), id,
+                                                   target.revision, target.profile,
+                                                   std::move(retained), std::move(*candidate)));
 #if CAORS_HAS_EXCEPTIONS
   } catch (const caors::operation_cancelled&) {
     finish(caors::unexpected{error::cancelled});

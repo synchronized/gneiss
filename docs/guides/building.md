@@ -74,7 +74,7 @@ if (!waiting)
 - 应用停止后继续推进清理。存活的 Handle 无法再取得新快照。已经取得的 CPU Snapshot 独立保活数据、预算凭证和注册代。
 
 当前只登记场景记录的 JSON 和 MessagePack 读取，按 GUID 和结果变体共享 CPU 版本。默认版本预算 64 MiB，按固定大小的原生数据计费，IO 缓冲另计。
-直接登记路径时由调用者保证输入版本稳定。依赖准备与 GPU 驻留另行验收。
+直接登记路径时由调用者保证输入版本稳定。GPU 驻留另行验收。
 
 ### 通过 Loose 索引加载场景
 
@@ -88,13 +88,41 @@ if (!waiting)
   同键内容或位置变更、删除后恢复都要求更高的资产版本。未变化的记录沿用驻留对象和在途操作。
 - 索引整体校验失败时保留原映射。成功替换时移除新表中缺席的索引项，保留直接登记项。
   若随后读取新产物失败，已驻留的旧快照仍可用，固定新版本的等待者收到失败。
-- [内部读取格式](../../engine/src/resource/asset/artifact.cpp)当前为 GNIX 和 GNLA 第 1 版。
+- [内部读取格式](../../engine/src/resource/asset/artifact.cpp)支持 GNIX 第 1 版、GNLA 第 1 和第 2 版。
   整数采用小端，GUID 按 Caors 字节顺序。索引最大 4 MiB、16384 项，规范 VFS 路径最长 4096 字节。
   单文件最大 64 MiB，实际读取仍受 IO 限额约束。首版整文件读取，仅接收一个无压缩场景块，
-  Schema 和编码版本均为 1，不支持依赖表或扩展特性。格式尚未对外冻结。
+  Schema 和编码版本均为 1，第 2 版在元数据后增加依赖表，不支持扩展特性。格式尚未对外冻结。
 - 完整文件、逻辑内容和块各自使用 SHA-256。逻辑摘要覆盖域标记、类型、Schema、编码、元数据长度与内容、
-  块编号与语义、逻辑长度和块摘要。填充和物理位置不参与逻辑摘要，GUID 和变体单独核对。
+  第 2 版的依赖数量与表内容、块编号与语义、逻辑长度和块摘要。填充和物理位置不参与逻辑摘要，GUID 和变体单独核对。
   从待检查的索引本身计算摘要只能测试解析流程，无法证明来源。
+
+### 声明和检查场景依赖
+
+直接登记时在调用 `set_source` 前填写 `source.dependencies`，索引加载时从 GNLA 第 2 版读取。
+每条记录依次为资产 GUID、预期类型 GUID、变体、要求、持有方式和准备阶段，后四项为小端 32 位整数。
+每个来源最多 256 项，目标键不可重复。第 1 版没有依赖表。场景中的普通 Ref 不隐式触发加载。
+
+例如，使用上面的 `assets`、`type` 和 `scene`，先登记另一个场景 `child_id`，再登记需要它的父场景。
+父场景首次加载时会等待子场景就绪，后续父快照固定当时的子版本。
+
+```cpp
+if (!assets.set_source(child_id, {type, 1, "res://child.json", 4096}))
+  return;
+asset::source parent{type, 2, "res://parent.json", 4096};
+parent.dependencies.push_back({{child_id, 0}, type, asset::requirement::required,
+                               asset::binding::pinned, asset::stage::before_decode});
+if (!assets.set_source(scene.id(), std::move(parent)))
+  return;
+auto request = world.spawn(assets.load_async(scene));
+```
+
+- `reference` 只允许 `identity + deferred`，逻辑互引合法。`required` 必须在解码前或发布前成功。
+  `optional_skip` 允许跳过准备失败的依赖，取消和关闭会终止加载。仅可选 Live 支持延后发起且不等待。
+- 等待按声明顺序逐项进行，每次生产有独立的等待节点，等待环返回 `wait_cycle`。
+  `identity` 只在准备期间临时持有版本，`live` 建立条目需求，`pinned` 保留具体版本。
+  发布前沿真实持有关系检查环，若返回 `retention_cycle` 则保留旧版本。旧快照会继续保有自己的依赖。
+- 当前场景解码器只消费本身的字节。依赖用于就绪检查和保活，尚无动态 Loader 请求、固定整份清单的读取会话或基于依赖内容构建的派生数据。
+  父场景不会因子场景变化自动重建。停止项目后继续轮询直至排空，释放最后一份快照才会归还它保留的版本预算。
 
 ## 文件读取与挂载
 

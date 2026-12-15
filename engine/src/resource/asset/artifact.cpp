@@ -3,6 +3,7 @@
 
 #include "resource/asset/artifact.hpp"
 #include <cstring>
+#include <set>
 
 namespace gneiss::asset {
 namespace {
@@ -30,6 +31,24 @@ caors::sha256_digest digest(view v, std::size_t pos) {
 constexpr std::size_t min_file = 112 + 72 + 1;
 constexpr std::size_t max_file = 64u << 20;
 }
+bool valid_dependencies(std::span<const dependency> deps) {
+  if (deps.size() > 256)
+    return false;
+  std::set<key> seen;
+  for (const auto& dep : deps) {
+    if (!dep.target.first || !dep.type || !seen.insert(dep.target).second ||
+        dep.need > requirement::optional_skip || dep.ownership > binding::pinned ||
+        dep.when > stage::before_publish)
+      return false;
+    if (dep.need == requirement::reference) {
+      if (dep.ownership != binding::identity || dep.when != stage::deferred)
+        return false;
+    } else if (dep.when == stage::deferred &&
+               (dep.need != requirement::optional_skip || dep.ownership != binding::live))
+      return false;
+  }
+  return true;
+}
 result<artifact> read_loose(const io::bytes& file, caors::guid id, const source& target) {
   const auto v = file.view();
   if (!target.expected || !id || !target.type.value())
@@ -39,8 +58,9 @@ result<artifact> read_loose(const io::bytes& file, caors::guid id, const source&
     return caors::unexpected{error::bounds};
   if (std::memcmp(v.data(), "GNLA", 4) != 0)
     return caors::unexpected{error::corrupt};
-  if (u32(v, 4) != 1 || u32(v, 8) != 112 || u32(v, 12) || u32(v, 16) || u32(v, 20) != 1 ||
-      u32(v, 28) != 1 || u32(v, 36) || u32(v, 104) != 1 || u32(v, 108))
+  const auto version = u32(v, 4), count = u32(v, 36);
+  if ((version != 1 && version != 2) || (version == 1 && count) || u32(v, 8) != 112 || u32(v, 12) ||
+      u32(v, 16) || u32(v, 20) != 1 || u32(v, 28) != 1 || u32(v, 104) != 1 || u32(v, 108))
     return caors::unexpected{error::unsupported};
   if ((u32(v, 24) != 1 && u32(v, 24) != 2) ||
       (target.format != encoding::json && target.format != encoding::messagepack))
@@ -49,8 +69,8 @@ result<artifact> read_loose(const io::bytes& file, caors::guid id, const source&
       u32(v, 24) != (target.format == encoding::json ? 1u : 2u))
     return caors::unexpected{error::wrong_target};
   const auto metadata = u64(v, 88), table = u64(v, 96);
-  if (u64(v, 80) != 112 || metadata > v.size() - 112 || table != 112 + metadata ||
-      v.size() - table < 72)
+  if (u64(v, 80) != 112 || metadata > v.size() - 112 || count > 256 ||
+      table != 112 + metadata + count * 48 || table > v.size() || v.size() - table < 72)
     return caors::unexpected{error::bounds};
   const auto block = v.subspan(static_cast<std::size_t>(table), 72);
   if (u32(block, 0) != 1 || u32(block, 4) != 1 || u32(block, 8) || u32(block, 12))
@@ -64,16 +84,29 @@ result<artifact> read_loose(const io::bytes& file, caors::guid id, const source&
     return caors::unexpected{error::corrupt};
   // 固定逻辑版本、类型、Schema 与编码、元数据长度与内容、块身份、逻辑长度与摘要。
   caors::sha256_hasher logical;
-  constexpr std::string_view domain = "GNL1";
+  const std::string_view domain = version == 1 ? "GNL1" : "GNL2";
   for (auto part :
        {std::as_bytes(std::span{domain}), v.subspan(56, 16), v.subspan(20, 12), v.subspan(88, 8),
-        v.subspan(112, static_cast<std::size_t>(metadata)), block.first(8), block.subspan(32)})
+        v.subspan(112, static_cast<std::size_t>(metadata)), v.subspan(36, version == 2 ? 4 : 0),
+        v.subspan(static_cast<std::size_t>(112 + metadata), count * 48), block.first(8),
+        block.subspan(32)})
     if (logical.update(part).failed())
       return caors::unexpected{error::bounds};
   if (logical.digest() != target.expected->logical)
     return caors::unexpected{error::corrupt};
+  std::vector<dependency> deps;
+  for (std::uint32_t i = 0; i < count; ++i) {
+    auto row = v.subspan(static_cast<std::size_t>(112 + metadata) + i * 48, 48);
+    deps.push_back({{guid(row, 0), u32(row, 32)},
+                    caors::stable_type_id{guid(row, 16)},
+                    requirement(u32(row, 36)),
+                    binding(u32(row, 40)),
+                    stage(u32(row, 44))});
+  }
+  if (!valid_dependencies(deps))
+    return caors::unexpected{error::invalid};
   return artifact{*file.slice(112, static_cast<std::size_t>(metadata)),
-                  *file.slice(static_cast<std::size_t>(offset), data.size())};
+                  *file.slice(static_cast<std::size_t>(offset), data.size()), std::move(deps)};
 }
 
 result<index> read_index(const io::bytes& bytes, const caors::sha256_digest& trusted) {

@@ -102,6 +102,43 @@ void loose_assets() {
                         "1bd07fa924df7c4b660bcaffc26287883d472656b3f9201c8f3baa77ebfda8d9"
                         "1fd349c57907330e61fd7943b74091e80b000000000000007265733a2f2f6c6f"
                         "6f7365");
+  {
+    // GNLA 2 中同一 GUID 的变体 0 在解码前要求变体 1 驻留。
+    auto cooked = blob;
+    auto row = unhex("28c9b77fd4f14a07a84e1c8ac51d74aab46a50dafbd746a28f3c3a327e0f17050100000001000"
+                     "0000100000001000000");
+    cooked.insert(cooked.begin() + 114, row.begin(), row.end());
+    cooked[4] = std::byte{2};
+    cooked[36] = std::byte{1};
+    cooked[72] = std::byte{254};
+    cooked[96] = std::byte{162};
+    cooked[178] = std::byte{240};
+    auto registry = manifest;
+    registry[72] = std::byte{254};
+    auto physical = *caors::sha256(cooked);
+    auto logical = unhex("81d3238103016b7ead9d7f6b17fffd9f616396549bca871edaeeac628e257735");
+    std::copy(physical.begin(), physical.end(), registry.begin() + 80);
+    std::copy(logical.begin(), logical.end(), registry.begin() + 112);
+    fixture test;
+    test.input->loose = io::bytes::copy(cooked);
+    auto& assets = test.manager();
+    check(bool(assets.install_index(io::bytes::copy(registry), *caors::sha256(registry))));
+    check(bool(assets.set_source(scene_id,
+                                 {test.type(), 1, "res://second", 512, asset::encoding::json, 1})));
+    auto parent = *assets.acquire(scene);
+    test.drain();
+    check(parent.ready() && test.input->opened == 2 && !assets.evict(scene_id, 1));
+    parent.reset();
+    check(assets.evict(scene_id) && assets.evict(scene_id, 1));
+    auto expected = asset::read_index(io::bytes::copy(registry), *caors::sha256(registry))
+                        ->rows.begin()
+                        ->second;
+    cooked[150] = std::byte{2};
+    expected.expected->physical = *caors::sha256(cooked);
+    check(asset::read_loose(io::bytes::copy(cooked), scene_id, expected).error() == error::corrupt);
+    cooked[39] = std::byte{1};
+    check(asset::read_loose(io::bytes::copy(cooked), scene_id, expected).error() == error::bounds);
+  }
   auto index = asset::read_index(io::bytes::copy(manifest), *caors::sha256(manifest));
   check(index && index->rows.size() == 1);
   auto target = index->rows.begin()->second;
@@ -406,6 +443,149 @@ void pressure() {
   game.close();
   data.close();
 }
+using asset::binding;
+using asset::requirement;
+using asset::stage;
+struct graph_fixture : fixture {
+  asset::dependency dep(asset::variant profile, binding owner,
+                        requirement need = requirement::required,
+                        stage when = stage::before_decode) {
+    return {{scene_id, profile}, type(), need, owner, when};
+  }
+  asset::result<void> put(asset::variant profile, std::uint64_t revision,
+                          std::vector<asset::dependency> deps = {}, std::string path = "first") {
+    asset::source source{type(), revision, "res://" + path, 1024};
+    source.profile = profile;
+    source.dependencies = std::move(deps);
+    return manager().set_source(scene_id, std::move(source));
+  }
+};
+void waits() {
+  graph_fixture f;
+  auto& m = f.manager();
+  check(!f.put(0, 1, {f.dep(1, binding::live, requirement::reference, stage::deferred)}));
+  check(!f.put(0, 1, {f.dep(1, binding::pinned, requirement::required, stage::deferred)}));
+  check(!f.put(0, 1, {f.dep(1, binding::pinned), f.dep(1, binding::live)}));
+  check(bool(f.put(0, 1, {f.dep(1, binding::identity, requirement::reference, stage::deferred)})));
+  check(bool(f.put(1, 1, {f.dep(0, binding::identity, requirement::reference, stage::deferred)})));
+  auto a = *m.acquire(scene);
+  f.drain();
+  check(a.ready() && f.input->opened == 1);
+  auto b = *m.acquire(scene, 1);
+  f.drain();
+  check(b.ready() && f.input->opened == 2);
+  // 同时在途的两个新目标跨阶段互等，均须结束，且旧版本仍可读。
+  check(bool(f.put(0, 2, {f.dep(1, binding::identity)})));
+  check(
+      bool(f.put(1, 2, {f.dep(0, binding::pinned, requirement::required, stage::before_publish)})));
+  f.drain();
+  check(a.status().last_error && a.status().last_error->reason == error::wait_cycle &&
+        b.status().last_error && b.status().last_error->reason == error::wait_cycle);
+  check(a.try_snapshot()->revision() == 1 && b.try_snapshot()->revision() == 1);
+  check(bool(f.put(0, 3,
+                   {f.dep(0, binding::identity, requirement::optional_skip),
+                    f.dep(9, binding::pinned, requirement::optional_skip)})));
+  f.drain();
+  check(a.try_snapshot()->revision() == 3 && !a.status().last_error);
+  check(bool(f.put(0, 4, {f.dep(9, binding::pinned)})));
+  f.drain();
+  check(a.status().last_error->reason == error::missing);
+  check(bool(f.put(0, 5, {f.dep(0, binding::identity)})));
+  f.drain();
+  check(a.status().last_error->reason == error::wait_cycle);
+}
+void retention() {
+  graph_fixture f;
+  auto& m = f.manager();
+  check(bool(f.put(0, 1)));
+  check(bool(f.put(1, 1, {f.dep(0, binding::live)})));
+  auto b = *m.acquire(scene, 1);
+  f.drain();
+  auto a = *m.acquire(scene);
+  check(b.ready() && a.status().demand == 2);
+  for (auto mode : {binding::live, binding::pinned}) {
+    check(bool(f.put(0, mode == binding::live ? 2 : 3, {f.dep(1, mode)})));
+    f.drain();
+    check(a.status().last_error && a.status().last_error->reason == error::retention_cycle);
+    check(a.try_snapshot()->revision() == 1 && b.status().demand == 1);
+  }
+  auto old = b.try_snapshot();
+  check(bool(f.put(1, 2)));
+  f.drain();
+  check(b.try_snapshot()->revision() == 2 && a.status().demand == 2);
+  check(bool(f.put(0, 4, {f.dep(1, binding::pinned)})));
+  f.drain();
+  check(a.try_snapshot()->revision() == 4 && !a.status().last_error);
+  b.reset();
+  check(m.evict(scene_id, 1) && m.resident_bytes() == 3 * sizeof(scene_record));
+#if !CAORS_PLATFORM_WEB
+  std::thread release([pin = std::move(old)]() mutable { pin.reset(); });
+  release.join();
+#else
+  old.reset();
+#endif
+  check(a.status().demand == 1 && m.resident_bytes() == 2 * sizeof(scene_record));
+  a.reset();
+  check(m.evict(scene_id) && m.resident_bytes() == 0);
+}
+void distinct_attempts() {
+  graph_fixture f;
+  auto& m = f.manager();
+  auto& w = *f.app.project()->create_world();
+  f.input->gate = *w.next_frame();
+  // A 等 B1，B2 等 A。两个 B 是不同操作，最终固定版本链无环。
+  check(bool(f.put(1, 1, {}, "delayed")));
+  check(bool(f.put(0, 1, {f.dep(1, binding::pinned)})));
+  auto a = *m.acquire(scene);
+  f.drain();
+  check(f.input->opened == 2 && !a.ready());
+  check(bool(f.put(1, 2, {f.dep(0, binding::pinned)})));
+  auto b = *m.acquire(scene, 1);
+  f.drain();
+  check(b.status().state == phase::loading && !a.ready());
+  check(f.app.tick(simulation_clock::seconds{0}));
+  f.drain();
+  check(a.ready() && b.ready() && b.try_snapshot()->revision() == 2);
+  a.reset();
+  check(m.evict(scene_id) && m.resident_bytes() == 3 * sizeof(scene_record));
+  b.reset();
+  check(m.evict(scene_id, 1) && m.resident_bytes() == 0);
+}
+void deferred_live() {
+  graph_fixture f;
+  auto& m = f.manager();
+  auto& w = *f.app.project()->create_world();
+  f.input->gate = *w.next_frame();
+  check(bool(f.put(1, 1, {}, "delayed")));
+  check(bool(f.put(0, 1, {f.dep(1, binding::live, requirement::optional_skip, stage::deferred)})));
+  auto parent = *m.acquire(scene);
+  f.drain();
+  check(parent.ready() && f.input->opened == 2 && !m.find_resident(scene, 1));
+  check(f.app.tick(simulation_clock::seconds{0}));
+  f.drain();
+  check(m.find_resident(scene, 1) && !m.evict(scene_id, 1));
+  check(bool(m.remove(scene_id, 1)));
+  check(bool(f.put(1, 2, {f.dep(0, binding::pinned)})));
+  auto replacement = *m.acquire(scene, 1);
+  f.drain();
+  check(replacement.ready() && replacement.status().demand == 1);
+}
+void dependency_shutdown() {
+  graph_fixture f;
+  auto& w = *f.app.project()->create_world();
+  f.input->gate = *w.next_frame();
+  check(bool(f.put(1, 1, {}, "delayed")));
+  check(bool(f.put(0, 1, {f.dep(1, binding::live)})));
+  auto parent = *f.manager().acquire(scene);
+  f.drain();
+  check(f.input->opened == 2 && parent.status().state == phase::loading);
+  auto child = *f.manager().acquire(scene, 1);
+  check(child.status().demand == 2);
+  f.app.request_stop();
+  f.drain();
+  check(f.app.phase() == application_phase::stopped && parent.status().state == phase::closed &&
+        child.status().demand == 1);
+}
 void shutdown() {
   fixture f;
   auto& b = *f.app.project()->create_world();
@@ -421,6 +601,11 @@ void shutdown() {
 }
 }
 int main() {
+  waits();
+  retention();
+  distinct_attempts();
+  deferred_live();
+  dependency_shutdown();
   loose_assets();
   catalog_checks();
   binary_reload();

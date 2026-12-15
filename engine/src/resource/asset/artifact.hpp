@@ -23,11 +23,25 @@ enum class error {
   cancelled,
   corrupt,
   wrong_target,
-  bounds
+  bounds,
+  wait_cycle,
+  retention_cycle
 };
 template <class T> using result = caors::result<T, error>;
 using variant = std::uint32_t;
 using key = std::pair<caors::guid, variant>;
+enum class requirement : std::uint32_t { reference, required, optional_skip };
+enum class binding : std::uint32_t { identity, live, pinned };
+enum class stage : std::uint32_t { deferred, before_decode, before_publish };
+struct dependency {
+  key target;
+  caors::stable_type_id type;
+  requirement need{requirement::reference};
+  binding ownership{binding::identity};
+  stage when{stage::deferred};
+  bool operator==(const dependency&) const = default;
+};
+[[nodiscard]] bool valid_dependencies(std::span<const dependency> deps);
 struct hashes {
   caors::sha256_digest physical, logical;
   bool operator==(const hashes&) const = default;
@@ -41,6 +55,7 @@ struct source {
   encoding format{encoding::json};
   variant profile{};
   std::optional<hashes> expected{};
+  std::vector<dependency> dependencies{};
   bool operator==(const source&) const = default;
 };
 struct index {
@@ -49,6 +64,7 @@ struct index {
 };
 struct artifact {
   io::bytes metadata, payload;
+  std::vector<dependency> dependencies;
 };
 [[nodiscard]] result<artifact> read_loose(const io::bytes& file, caors::guid id,
                                           const source& target);
