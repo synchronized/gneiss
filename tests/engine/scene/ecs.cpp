@@ -105,6 +105,21 @@ void reflected() {
   command_buffer batch;
   transaction create;
   const number initial{7};
+  auto* foreign = other->components.find(number_id);
+  auto* different = current->components.find(caors::type_id_of<voice>());
+  auto part = component_adapter::prepare<number>(*entry, initial);
+  check(foreign && different && part && !component_adapter::prepare<voice>(*entry, initial));
+  transaction wrong_generation, wrong_type, once, again;
+  check(!component_adapter::install_prepared(*foreign, wrong_generation, wrong_generation.create(),
+                                             std::move(*part)));
+  check(!component_adapter::install_prepared(*different, wrong_type, wrong_type.create(),
+                                             std::move(*part)));
+  check(component_adapter::install_prepared(*entry, once, once.create(), std::move(*part)));
+  check(!component_adapter::install_prepared(*entry, again, again.create(), std::move(*part)));
+  auto installed = batch.submit(std::move(once));
+  auto reused = batch.submit(std::move(again));
+  check(s.commit(batch) && installed.status() == outcome::committed && installed.installed(0) &&
+        reused.status() == outcome::rejected && s.destroy(installed.created()));
   check(component_adapter::install(*entry, create, create.create(),
                                    caors::meta::make_any_ref(entry->type, initial)));
   auto result = batch.submit(std::move(create));

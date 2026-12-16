@@ -131,13 +131,17 @@ caors::result<prepared, failure> prepared::build(generation_ptr generation, ecs:
       auto* entry = generation->components.find(component.type);
       if (!entry || !entry->ops.persistent())
         return caors::unexpected{failure::component};
-      auto plan = generation->plans.find(entry->description);
-      auto it = ready.find(&component);
-      if (entry->type.capability<preparation>().operations().prepare && it == ready.end())
-        return caors::unexpected{failure::component};
-      if (!plan || !ecs::component_adapter::restore(*entry, tx, targets[i], *plan, component.data,
-                                                    it == ready.end() ? nullptr : &it->second))
-        return caors::unexpected{failure::component};
+      if (entry->type.capability<preparation>().operations().prepare) {
+        auto it = ready.find(&component);
+        if (it == ready.end() || !ecs::component_adapter::install_prepared(*entry, tx, targets[i],
+                                                                           std::move(it->second)))
+          return caors::unexpected{failure::component};
+      } else {
+        auto plan = generation->plans.find(entry->description);
+        if (!plan ||
+            !ecs::component_adapter::restore(*entry, tx, targets[i], *plan, component.data))
+          return caors::unexpected{failure::component};
+      }
       positions->components.emplace(
           component_address{object.address, component.instance_id},
           instance::index::binding{component.type, positions->components.size()});

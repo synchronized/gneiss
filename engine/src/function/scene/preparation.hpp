@@ -9,8 +9,10 @@ namespace gneiss::scene {
 // 只有场景实例化需要解析资产。组件的安装仍由 ECS 事务追踪。
 class preparation_view;
 struct preparation {
-  using installer = ecs::component_adapter::installer;
-  using callback = caors::task<std::optional<installer>> (*)(const caors::serialization::plan&,
+  using descriptor = ecs::component_catalog::descriptor;
+  using candidate = ecs::component_adapter::candidate;
+  using callback = caors::task<std::optional<candidate>> (*)(const descriptor&,
+                                                             const caors::serialization::plan&,
                                                              const caors::value&, asset::manager&,
                                                              asset::variant);
   struct ops_type {
@@ -24,20 +26,17 @@ struct preparation {
   template <class T> static ops_type describe() {
     using traits = ecs::component_traits<T>;
     using D = typename traits::description;
-    callback fn = [](const caors::serialization::plan& plan, const caors::value& source,
-                     asset::manager& assets,
-                     std::uint32_t profile) -> caors::task<std::optional<installer>> {
+    callback fn = [](const descriptor& entry, const caors::serialization::plan& plan,
+                     const caors::value& source, asset::manager& assets,
+                     std::uint32_t profile) -> caors::task<std::optional<candidate>> {
       D d{};
       if (!plan.restore_into(caors::meta::make_any_ref(plan.root_type(), d), source) ||
           !ecs::component_adapter::validate<T>(d))
         co_return std::nullopt;
-      auto candidate = co_await traits::prepare_async(std::move(d), assets, profile);
-      if (!candidate)
+      auto result = co_await traits::prepare_async(std::move(d), assets, profile);
+      if (!result)
         co_return std::nullopt;
-      co_return installer{
-          [v = std::move(*candidate)](ecs::transaction& tx, ecs::transaction::pending id) mutable {
-            return tx.emplace<T>(id, std::move(v));
-          }};
+      co_return ecs::component_adapter::prepare<T>(entry, std::move(*result));
     };
 
     return {caors::type_id_of<T>(), fn};

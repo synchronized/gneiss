@@ -5,6 +5,7 @@
 #include "function/ecs/commands.hpp"
 #include "infrastructure/reflection/components.hpp"
 #include <caors/meta/value/any_ref.h>
+#include <utility>
 
 namespace gneiss::ecs {
 // 作者描述用独立类型注册。原生借用只读，强更新在结构窗口内准备和提交。
@@ -14,7 +15,14 @@ class component_adapter {
   using visitor = caors::unique_function<void(value)>;
 
 public:
-  using installer = caors::unique_function<bool(transaction&, transaction::pending)>;
+  // 候选只能由指定类型的原位构造参数产生。保留元类型，拒绝跨注册代安装。
+  class candidate {
+    friend class component_adapter;
+    using action = caors::unique_function<bool(transaction&, transaction::pending)>;
+    caors::meta::type type_;
+    action install_;
+    candidate(caors::meta::type type, action install) : type_(type), install_(std::move(install)) {}
+  };
 
 private:
   bool (*restore_)(transaction&, transaction::pending, const caors::serialization::plan&,
@@ -113,16 +121,38 @@ public:
     ops.persistent_ = persistent;
     return ops;
   }
+  template <class T, class P>
+  static std::optional<candidate> prepare(const descriptor& entry, P value_in) {
+    if (!valid(entry) || !entry.ops.persistent() || entry.type.id() != caors::type_id_of<T>())
+      return {};
+    return candidate{entry.type,
+                     candidate::action{[v = std::move(value_in)](transaction& tx,
+                                                                 transaction::pending id) mutable {
+                       return tx.emplace<T>(id, std::move(v));
+                     }}};
+  }
+
+  // 移交后即使事务被取消也不能重放同一份候选。
+  static bool install_prepared(const descriptor& entry, transaction& tx,
+                               transaction::pending target, candidate&& part) {
+    if (!valid(entry) || !entry.ops.persistent() || !entry.type.same_context_type(part.type_) ||
+        !part.install_)
+      return tx.valid_ = false;
+    auto install = std::exchange(part.install_, {});
+    if (!install(tx, target))
+      return tx.valid_ = false;
+    tx.steps_.back().track = entry.ops.adapter()->version_;
+    return true;
+  }
+
   // 由冻结描述计划恢复拥有型候选，按记录顺序保留实际安装身份供持久地址复核。
   static bool restore(const descriptor& entry, transaction& tx, transaction::pending target,
-                      const caors::serialization::plan& plan, const caors::value& source,
-                      installer* candidate = nullptr) {
+                      const caors::serialization::plan& plan, const caors::value& source) {
     if (!valid(entry) || !entry.ops.persistent() ||
         !entry.description.same_context_type(plan.root_type()))
       return tx.valid_ = false;
     auto* table = entry.ops.adapter();
-    if (candidate ? !(*candidate)(tx, target)
-                  : (!table->restore_ || !table->restore_(tx, target, plan, source)))
+    if (!table->restore_ || !table->restore_(tx, target, plan, source))
       return tx.valid_ = false;
     tx.steps_.back().track = table->version_;
     return true;

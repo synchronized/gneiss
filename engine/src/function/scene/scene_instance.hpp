@@ -98,7 +98,7 @@ class prepared {
   prepared(generation_ptr generation, instance view, std::unique_ptr<ecs::command_buffer> commands)
       : generation_(std::move(generation)), view_(std::move(view)), commands_(std::move(commands)) {
   }
-  using candidates = std::map<const component_record*, ecs::component_adapter::installer>;
+  using candidates = std::map<const component_record*, ecs::component_adapter::candidate>;
   static caors::result<prepared, failure>
   build(generation_ptr, ecs::endpoint, const graph&, bool,
         std::shared_ptr<const instance::index> previous = {}, candidates ready = {});
@@ -124,7 +124,7 @@ class prepared {
           auto plan = generation->plans.find(entry->description);
           if (!plan || !entry->description.same_context_type(plan->root_type()))
             co_return caors::unexpected{failure::component};
-          auto candidate = co_await prepare_part(*plan, part.data, assets, profile);
+          auto candidate = co_await prepare_part(*entry, *plan, part.data, assets, profile);
           if (!candidate)
             co_return caors::unexpected{failure::component};
           ready.emplace(&part, std::move(*candidate));
