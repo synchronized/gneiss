@@ -14,6 +14,7 @@
 #if GNEISS_HAS_NATIVE_IO
 #include <gneiss/infrastructure/vfs/directory.h>
 #endif
+#include <caors/execution/executor_lane.h>
 #include <caors/execution/manual_executor.h>
 #include <gneiss/application/status.h>
 #include <gneiss/function/world/world_runtime.h>
@@ -22,6 +23,9 @@
 #include <string>
 
 namespace gneiss {
+namespace ecs {
+class workers;
+}
 struct scene_load {
   enum class status { loaded, invalid_data, rejected, read_failed };
   status outcome;
@@ -57,22 +61,33 @@ public:
 private:
   friend class application;
   void stop() noexcept;
-  bool advance(simulation_clock::seconds delta);
+  std::size_t prepare_frame() noexcept;
+  bool advance(simulation_clock::seconds delta, std::size_t remaining);
   bool stopping_{};
   generation_ptr generation_;
   caors::executor_ref game_;
   caors::executor_ref data_;
   caors::scope project_;
   caors::scope assets_;
+  std::shared_ptr<ecs::workers> workers_;
   std::list<world_runtime> worlds_;
   vfs::mounts files_;
   asset::manager manager_;
+};
+
+/// 原生后台模式需要至少两个线程。默认手动推进，Web 只接受手动模式。
+struct application_options {
+  std::size_t game_capacity = 64;
+  std::size_t data_capacity = 64;
+  std::size_t background_threads = 0;
 };
 
 // 全部入口由宿主线程串行调用。停止后继续 poll 到 stopped，再销毁宿主。
 class application final {
 public:
   explicit application(std::size_t capacity = 64, std::size_t data_capacity = 64);
+  /// 启用后台模式时，解码回调必须能在后台执行，不能访问 Game 域对象。
+  explicit application(application_options options);
   [[nodiscard]] start_result start(register_project extend = nullptr, std::stop_token stop = {});
   [[nodiscard]] application_phase phase() const noexcept { return phase_; }
 #if GNEISS_HAS_OFFLINE_AUDIO
@@ -95,9 +110,11 @@ public:
 private:
   application_phase phase_{application_phase::idle};
   bool polling_{};
-  std::size_t capacity_;
+  application_options options_;
   caors::manual_executor game_;
-  caors::manual_executor data_;
+  std::optional<caors::manual_executor> data_;
+  std::shared_ptr<ecs::workers> workers_;
+  caors::executor_lane* data_lane_{};
   caors::async_runtime runtime_;
   io::runtime storage_;
 #if GNEISS_HAS_NATIVE_IO

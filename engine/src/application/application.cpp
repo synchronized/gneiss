@@ -2,8 +2,11 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include <algorithm>
+#include <caors/execution/thread_pool.h>
+#include <caors/platform/detection.h>
 #include <cmath>
 #include <gneiss/application/application.h>
+#include <gneiss/function/ecs/scheduler.h>
 #include <utility>
 
 namespace gneiss {
@@ -73,7 +76,13 @@ bool project_host::owns(const world_runtime& target) const noexcept {
 world_runtime* project_host::create_world(simulation_config config) {
   if (stopping_ || !config.valid() || project_.get_stop_token().stop_requested())
     return nullptr;
-  return &worlds_.emplace_back(project_, game_, config);
+  auto& world = worlds_.emplace_back(project_, game_, config);
+  if (workers_ && !world.entities().use_workers(workers_)) {
+    world.request_stop();
+    worlds_.pop_back();
+    return nullptr;
+  }
+  return &world;
 }
 
 caors::result<shared_scene, caors::submit_error> project_host::load_scene(std::string json) {
@@ -111,11 +120,14 @@ void project_host::stop() noexcept {
   project_.request_cancel();
 }
 
-bool project_host::advance(simulation_clock::seconds delta) {
-  // 系统可创建 World 或向兄弟 World 登记等待。本轮只推进帧开始时已有的工作。
-  auto remaining = worlds_.size();
+std::size_t project_host::prepare_frame() noexcept {
+  // Game 回调和系统都能新增 World 或等待，统一在帧入口划定范围。
   for (auto& world : worlds_)
     world.prepare_host_frame();
+  return worlds_.size();
+}
+
+bool project_host::advance(simulation_clock::seconds delta, std::size_t remaining) {
   bool ok = true;
   for (auto& world : worlds_) {
     if (!remaining)
@@ -128,9 +140,10 @@ bool project_host::advance(simulation_clock::seconds delta) {
 }
 
 application::application(std::size_t capacity, std::size_t data_capacity)
-    : capacity_(data_capacity ? capacity : 0), game_(std::max<std::size_t>(1, capacity)),
-      // schedule_on 使用续体席位，普通队列容量不会限制并发解码数。
-      data_(std::max<std::size_t>(1, data_capacity), std::max<std::size_t>(1, data_capacity)) {}
+    : application(application_options{capacity, data_capacity}) {}
+
+application::application(application_options options)
+    : options_(options), game_(std::max<std::size_t>(1, options.game_capacity)) {}
 
 start_result application::start(register_project extend, std::stop_token stop) {
   if (phase_ != application_phase::idle)
@@ -146,7 +159,8 @@ start_result application::start(register_project extend, std::stop_token stop) {
       }
     }
   } guard{*this};
-  if (!capacity_)
+  if (!options_.game_capacity || !options_.data_capacity || options_.background_threads == 1 ||
+      (options_.background_threads && (CAORS_PLATFORM_WEB || !caors::thread_pool::supported())))
     return start_result::invalid_config;
   if (stop.stop_requested())
     return start_result::cancelled;
@@ -155,8 +169,20 @@ start_result application::start(register_project extend, std::stop_token stop) {
     return start_result::registration_failed;
   if (stop.stop_requested() || phase_ != application_phase::starting)
     return start_result::cancelled;
+  const auto capacity = options_.data_capacity;
+  if (options_.background_threads) {
+    workers_ = std::make_shared<ecs::workers>(options_.background_threads);
+    // 后台解码串行执行，普通任务和 schedule_on 续体各自有界。为帧作业留出线程。
+    data_lane_ = workers_->create_lane({capacity, capacity, 1});
+    if (!data_lane_)
+      return start_result::invalid_config;
+  } else {
+    data_.emplace(capacity, capacity);
+  }
+  auto data = data_lane_ ? caors::executor_ref{*data_lane_} : caors::executor_ref{*data_};
   project_.emplace(project_host::construction_key{}, runtime_.root_scope(),
-                   caors::executor_ref{game_}, caors::executor_ref{data_}, std::move(candidate));
+                   caors::executor_ref{game_}, data, std::move(candidate));
+  project_->workers_ = workers_;
   if (stop.stop_requested())
     return start_result::cancelled;
   phase_ = application_phase::ready;
@@ -171,10 +197,16 @@ bool application::tick(simulation_clock::seconds delta) {
   if (phase_ != application_phase::ready || polling_ || !std::isfinite(delta.count()) ||
       delta.count() < 0)
     return false;
-  polling_ = true;
-  bool ok = project_->advance(delta);
-  polling_ = false;
+  // EX05：先交付已排队的 Game 工作。回调可能已发起停止或完成排空。
+  const auto worlds = project_->prepare_frame();
   poll();
+  if (phase_ != application_phase::ready)
+    return false;
+  polling_ = true;
+  bool ok = project_->advance(delta, worlds);
+  polling_ = false;
+  if (phase_ == application_phase::stopping)
+    poll();
   return ok;
 }
 
@@ -214,9 +246,9 @@ void application::poll() {
   if (polling_ || phase_ == application_phase::stopped)
     return;
   polling_ = true;
-  // 两个逻辑域由同一线程分轮驱动，不阻塞等待下一次宿主帧。
-  data_.poll_n(capacity_);
-  game_.poll_n(capacity_);
+  if (data_)
+    data_->poll_n(options_.data_capacity);
+  game_.poll_n(options_.game_capacity);
 #if GNEISS_HAS_OFFLINE_AUDIO
   if (audio_ && phase_ == application_phase::ready)
     audio_->poll();
@@ -231,11 +263,18 @@ void application::poll() {
     audio_.reset();
 #endif
     project_.reset();
-    data_.close();
+    if (data_)
+      data_->close();
+    if (data_lane_)
+      data_lane_->close();
     game_.close();
     if (game_.state() == caors::executor_state::stopped &&
-        data_.state() == caors::executor_state::stopped)
+        (!data_ || data_->state() == caors::executor_state::stopped) &&
+        (!data_lane_ || data_lane_->state() == caors::executor_state::stopped)) {
+      data_lane_ = nullptr;
+      workers_.reset();
       phase_ = application_phase::stopped;
+    }
   }
   polling_ = false;
 }

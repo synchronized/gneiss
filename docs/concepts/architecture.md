@@ -7,6 +7,20 @@
 
 运行时使用同一套 Caors 对象和类型身份。应用退出需等待在途工作排空，关闭路径可对照[宿主用例](../../tests/engine/headers/consumer.cpp)与[World 测试](../../tests/engine/scene/world_shutdown.cpp)。完整渲染与设备协作见[目标设计](../design/README.md)。
 
+## 执行域
+
+Game 由宿主线程推进。后台模式下，Application 为项目创建一个 Caors 线程池，所有新建 World
+默认共享这组 ECS workers。调度器只将标记为 worker 的合适系统交给 Jobs。显式调用
+`use_workers` 可覆盖单个 World 的选择。手动模式保留独立配置 ECS 的能力。
+
+场景解析与资产解码共用一个 Data 队列，普通任务和续体分别按 `data_capacity` 限制。
+通过 Caors executor lane 限制同时执行的解码任务为一个，避免长解码占满帧作业所需的线程。
+该限制不保证固定线程身份或帧延迟。注册代只读共享，回调与 Game 仍可能并发，执行所需的临时状态应按调用隔离。
+资产管理器在 Game 域检查和发布结果。后台任务不能阻塞等待 Game 或其他排在同一队列的任务。
+
+停止时先关闭业务接纳并传播取消，宿主继续轮询。运行时排空后释放项目和 World，关闭 Data 和 Game，
+待执行器停止后再释放共享 workers。已开始的 Jobs 要等实际退休再释放其输出。
+
 ## 源码归属
 
 下表列出 [engine/src](../../engine/src/) 的实现和对应的原生接口领域。目标列使用构建时内部名称。

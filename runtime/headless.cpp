@@ -3,10 +3,13 @@
 
 #include <gneiss/application/application.h>
 
+#include <caors/execution/thread_pool.h>
+#include <caors/platform/detection.h>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <memory>
 #include <string>
 #include <thread>
 #include <utility>
@@ -39,14 +42,16 @@ int run(gneiss::application& app, const char* filename) {
       std::ifstream file(filename, std::ios::binary);
       if (!file)
         return 2;
-      char chunk[65536];
+      // Web 的栈还需容纳解码调用链，读取缓冲只在有文件输入时分配。
+      constexpr std::size_t chunk_size = 65536;
+      auto chunk = std::make_unique_for_overwrite<char[]>(chunk_size);
       while (file) {
-        file.read(chunk, sizeof chunk);
+        file.read(chunk.get(), chunk_size);
         auto n = static_cast<std::size_t>(file.gcount());
         if (n > max_scene_bytes - input.size() ||
             !io::reserve_for_append(input, n, max_scene_bytes))
           return 2;
-        input.append(std::as_bytes(std::span{chunk, n}));
+        input.append(std::as_bytes(std::span{chunk.get(), n}));
       }
       if (file.bad())
         return 2;
@@ -102,7 +107,10 @@ int run(gneiss::application& app, const char* filename) {
 int main(int argc, char** argv) {
   if (argc > 2)
     return 2;
-  gneiss::application app;
+  gneiss::application_options options;
+  if (caors::thread_pool::supported() && !CAORS_PLATFORM_WEB)
+    options.background_threads = 2;
+  gneiss::application app{options};
   if (app.start() != gneiss::start_result::ready)
     return 1;
   int status = run(app, argc == 2 ? argv[1] : nullptr);

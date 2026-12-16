@@ -47,6 +47,12 @@ workers::workers(std::size_t count) {
 }
 workers::~workers() = default;
 bool workers::enabled() const { return bool(pool_); }
+caors::executor_lane* workers::create_lane(caors::executor_lane_options options) {
+  if (!pool_)
+    return nullptr;
+  auto lane = pool_->pool.create_lane(options);
+  return lane ? *lane : nullptr;
+}
 namespace {
 bool conflict(const detail::access& a, const detail::access& b) {
   if (a.exclusive || b.exclusive)

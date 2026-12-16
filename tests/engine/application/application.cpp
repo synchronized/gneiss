@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
+#include <atomic>
+#include <caors/platform/detection.h>
 #include <caors/serialization/messagepack.h>
 #include <chrono>
 #include <cstdlib>
@@ -8,6 +10,7 @@
 #include <gneiss/function/ecs/scheduler.h>
 #include <iostream>
 #include <source_location>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -22,6 +25,9 @@ void check(bool ok, std::source_location where = std::source_location::current()
 }
 
 void bootstrap() {
+  application single{application_options{.background_threads = 1}};
+  check(single.start() == start_result::invalid_config &&
+        single.phase() == application_phase::stopped);
   application invalid{0};
   check(invalid.start() == start_result::invalid_config && !invalid.project());
   application failed;
@@ -169,6 +175,76 @@ void frame_boundary() {
   check(host.phase() == application_phase::stopped);
 }
 
+caors::task<void> stop_before_update(application& host) {
+  host.request_stop();
+  co_return;
+}
+
+caors::task<void> register_during_poll(world_runtime& world,
+                                       std::optional<caors::shared_operation<void>>& wait) {
+  wait = *world.next_frame();
+  co_return;
+}
+
+void game_before_update() {
+  application host;
+  check(host.start() == start_result::ready);
+  auto& world = *host.project()->create_world();
+  std::optional<caors::shared_operation<void>> deferred;
+  auto task = world.spawn(register_during_poll(world, deferred));
+  check(task && host.tick(20ms) && task->ready() && deferred && !deferred->ready());
+  check(host.tick(20ms) && deferred->try_get());
+  auto frame = world.next_frame();
+  auto stop = world.spawn(stop_before_update(host));
+  check(frame && stop && !host.tick(20ms));
+  while (host.phase() != application_phase::stopped)
+    host.poll();
+  check(frame->ready() && !frame->try_get() && stop->ready());
+}
+
+#if !CAORS_PLATFORM_WEB
+struct worker_probe {
+  std::thread::id game;
+  std::atomic_int& calls;
+  void update() const {
+    check(std::this_thread::get_id() != game);
+    ++calls;
+  }
+};
+#endif
+
+void background() {
+  application host{application_options{.background_threads = 2}};
+#if CAORS_PLATFORM_WEB
+  check(host.start() == start_result::invalid_config);
+#else
+  check(host.start() == start_result::ready);
+  auto& project = *host.project();
+  std::atomic_int calls{};
+  for (int i = 0; i < 2; ++i) {
+    auto* world = project.create_world();
+    check(world && world->entities().add<worker_probe>({ecs::phase::update, ecs::affinity::worker},
+                                                       std::this_thread::get_id(), calls));
+  }
+  auto scene = project.load_scene(R"({"revision":17})");
+  check(scene && host.tick(20ms) && calls == 2);
+  // 只等待后台完成，不再调用 poll。手动执行器不能满足这个条件。
+  while (!scene->ready())
+    std::this_thread::yield();
+  auto result = scene->try_get();
+  check(result && (*result)->scene && (*result)->scene->record.revision == 17);
+  auto pending = project.load_scene("{}");
+  check(bool(pending));
+  host.poll();
+  host.request_stop();
+  while (host.phase() != application_phase::stopped) {
+    host.poll();
+    std::this_thread::yield();
+  }
+  check(pending->ready() && calls == 2);
+#endif
+}
+
 void queue_pressure() {
   application host{2, 1};
   check(host.start() == start_result::ready);
@@ -230,6 +306,8 @@ int main() {
   shutdown_reentry();
   world_progress();
   frame_boundary();
+  game_before_update();
+  background();
   binary_scene();
   queue_pressure();
   shutdown_without_frames(false);

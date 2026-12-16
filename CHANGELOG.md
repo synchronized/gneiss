@@ -5,6 +5,9 @@
 
 ## 未发布
 
+- Application 支持[原生后台解码与 ECS 作业共享线程池](docs/guides/building.md#运行无窗口宿主)。
+  `tick` 在更新 World 前轮询已排队的工作。帧内新增的 World 与等待从下一帧起参与推进。
+
 - 重建根工程提供原生 C++20 接口。使用 `<gneiss/...>` 和 `gneiss::engine`，见[构建与接入](docs/guides/building.md)。旧 API、二进制接口及资产格式不承诺兼容。
 - 升级至 caors-core 0.16.0。运行库、宿主和插件需要同步重编译。
 

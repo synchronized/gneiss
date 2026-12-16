@@ -2,15 +2,19 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #pragma once
+#include <caors/execution/executor_lane.h>
 #include <gneiss/function/ecs/endpoint.h>
 #include <stop_token>
 
 namespace gneiss {
+class application;
 class world_runtime;
 }
 namespace gneiss::ecs {
 class workers {
   friend class scheduler;
+  friend class gneiss::application;
+  caors::executor_lane* create_lane(caors::executor_lane_options options);
   struct impl;
   std::unique_ptr<impl> pool_;
 

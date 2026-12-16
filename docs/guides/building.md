@@ -126,8 +126,19 @@ Set-Content -LiteralPath build/foundation/scene.json -Encoding utf8 -Value '{"re
 无效记录或任务失败返回 1，参数错误或文件不可读返回 2。此入口验证最小记录，未承诺完整场景格式或作者文档回写。
 
 [Application](../../engine/include/gneiss/application/application.h) 启动后才提供项目借用。两个 World 共享同一次解码。
-A 暂停并取消等待后，B 仍可读取结果。Game 和解码在同一宿主线程分轮执行。
-只有 `tick` 推进帧，`poll` 只处理任务。停止后重复调用 `poll` 直到 `stopped`，再销毁宿主。
+A 暂停并取消等待后，B 仍可读取结果。无窗口示例在支持后台线程的原生平台启用两个工作线程。
+嵌入宿主默认使用手动模式，需要后台解码时在构造时选择线程数。
+
+```cpp
+gneiss::application app{gneiss::application_options{.background_threads = 2}};
+```
+
+设置为 0 时，Game 和 Data 在宿主线程分轮推进。原生后台模式至少需要两个线程。
+Web 仅支持 0。非法配置使 `start()` 返回 `invalid_config`，不会发布项目。
+解码回调须允许后台调用，不能借用 Game 域对象。线程和队列边界见[执行域](../concepts/architecture.md#执行域)。
+
+只有 `tick` 推进帧。它先确定本帧的 World 与等待范围，再有限轮询任务，最后更新 World。
+轮询期间发起停止时跳过更新。单独 `poll` 只处理任务和清理。停止后重复调用 `poll` 直到 `stopped`，再销毁宿主。
 外部操作必须保活所属注册代。项目及 World 指针不可跨关闭完成点使用。
 可向 `create_world(config)` 传入各自的固定步长、单帧裁剪和最大步数。非法配置或停止期间返回空指针。
 注册回调返回失败时不发布项目。启用异常的宿主中，回调抛出异常时先启动清理再向调用者传播异常。
@@ -143,7 +154,9 @@ A 暂停并取消等待后，B 仍可读取结果。Game 和解码在同一宿�
 
 ```powershell
 emcmake cmake -G Ninja -S . -B build/io-web/app -DCAORS_LIBRARY_TYPE=STATIC -DCMAKE_BUILD_TYPE=Release
-cmake --build build/io-web/app --target gneiss_browser_io gneiss_ecs_test gneiss_assets_test gneiss_scene_instance_test
+cmake --build build/io-web/app --target gneiss_browser_io gneiss_headless gneiss_application_test gneiss_ecs_test gneiss_assets_test gneiss_scene_instance_test
+node build/io-web/app/gneiss_headless.js
+node build/io-web/app/tests/integration/caors/gneiss_application_test.js
 node build/io-web/app/tests/integration/caors/gneiss_ecs_test.js
 node build/io-web/app/tests/integration/caors/gneiss_assets_test.js
 node build/io-web/app/tests/integration/caors/gneiss_scene_instance_test.js
@@ -152,7 +165,7 @@ python tests/integration/caors/check_browser.py build/io-web/app --chrome "$env:
 
 [测试服务](../../tests/integration/caors/check_browser.py)仅绑定本机回环地址。浏览器按轮推进 Caors 执行器，使用同源响应检查 URL 编码、区间、强 ETag、超限拒绝和取消。
 Web 内部目标通过 `gneiss_foundation` 在 C++ 编译和链接时启用 `-fexceptions`。
-Node 运行 ECS 和资产测试，覆盖单线程播放、双 World 写回及文件提供器抛出异常的失败路径。
+Node 运行无窗口宿主、Application、ECS 和资产测试，覆盖手动推进、后台配置拒绝、双 World 写回及文件提供器抛出异常的失败路径。
 [浏览器传输](../../engine/src/infrastructure/io/browser.cpp)仅供单线程主循环使用。清单必须指定文件大小和强 ETag。
 跨源 HTTPS 部署须允许 Range 和 If-Match 请求并暴露 Content-Range、ETag、Content-Encoding，禁止重定向和压缩变换。
 只接受与请求匹配的 206 响应。上限针对应用实际接收的正文，浏览器内部网络缓冲不在 Wasm 预算中。
