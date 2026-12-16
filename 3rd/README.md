@@ -48,6 +48,6 @@ yyjson 固定构建为内部静态库，不安装、不传播其头文件，也�
 
 [上游 0.11.26](https://github.com/mackron/miniaudio/tree/877ea4a7c2601c7b0f2a44e83dfac42e6470fea6)
 由 Git 子模块固定，采用上游 LICENSE 的第二项 MIT No Attribution（MIT-0）。
-[宿主工具](../tools/asset/CMakeLists.txt)和可选的离线混音私有链接[同一静态库](../cmake/dependencies/miniaudio.cmake)，关闭设备、引擎、资源管理、线程、编码与 MP3/FLAC。
+[宿主工具](../tools/asset/CMakeLists.txt)和可选的离线混音私有链接[同一静态库](../cmake/dependencies/miniaudio.cmake)，默认关闭设备和线程。启用原生播放选项时打开设备和线程并链接平台线程与动态加载库。引擎、资源管理、编码与 MP3/FLAC 仍关闭。
 沿用音频目标设计选定的库，复用 PCM 转换。单独引入 dr_wav 也能解码 WAV，但会额外维护一份依赖。
 播放器默认只读取构建后的块。启用离线音频后使用 miniaudio 的浮点混音函数。公共 ABI 不暴露第三方类型、头文件或宏。

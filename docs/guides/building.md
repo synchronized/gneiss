@@ -105,7 +105,7 @@ $material = Join-Path $work.FullName "rubber.json"
 
 ### WAV 导入和按帧读取
 
-原生资产工具需要初始化 [miniaudio 子模块](../../3rd/README.md)，同时关闭工具和离线混音的播放器无需此依赖。
+原生资产工具需要初始化 [miniaudio 子模块](../../3rd/README.md)，关闭资产工具、离线混音和设备输出的播放器无需此依赖。
 首次运行 `& $assetc --init-audio music.wav`，随后用 `& $assetc 7 1 msgpack audio-1 music.wav` 构建。
 [导入器](../../tools/asset/src/audio_import.cpp)接受 RIFF/WAVE 整数 PCM（格式码 1），单声道或双声道、
 16 或 24 位、8000 至 192000 Hz。保持采样率与声道顺序，24 位量化到 16 位会损失精度。
@@ -120,8 +120,8 @@ $material = Join-Path $work.FullName "rubber.json"
 ### 离线播放与混音
 
 配置时加 `-DGNEISS_OFFLINE_AUDIO=ON` 并初始化 miniaudio。选项默认关闭。开启后也不打开设备。
-[离线音频上下文](../../engine/src/application/offline_audio.hpp)由 Application 在启动成功后按需创建。
-所有操作在宿主线程串行执行，不从设备回调调用。以下用例中的 `clip` 是当前项目的音频快照。
+[音频上下文](../../engine/src/application/audio_context.hpp)由 Application 在启动成功后按需创建。
+控制操作和手动混音在宿主线程串行执行，不从设备回调调用。以下用例中的 `clip` 是当前项目的音频快照。
 
 ```cpp
 auto* audio = app.audio(clip->rate);
@@ -155,7 +155,24 @@ return mixed;
 `pause`、`volume`、`seek` 和 `stop` 针对单次播放。跳转撤销旧读取并清空该路缓存。
 欠载补静音并累计 `missing`，媒体游标只推进已消费帧。自然结束后的静音不计入欠载。
 不传 World 的播放属于全局。停止 World 后，混音跳过相关播放，宿主下一轮轮询回收对应槽位。
-宿主停止时先关闭音频再排空项目任务，无需再次混音。此阶段不包含实时命令队列和设备回调。
+宿主停止时先关闭音频再排空项目任务，无需再次混音。
+
+### 可选的原生音频设备
+
+配置 `-DGNEISS_AUDIO_DEVICE=ON` 会启用同一个音频上下文和 miniaudio 设备支持，默认关闭。
+在宿主线程调用 `audio->start_device()` 启动系统默认播放设备，失败时返回 false，仍可离线混音。
+设备运行时 `mix` 拒绝手动输出。用 `app.poll()` 持续推进预填和完成回收，未预填的帧按欠载处理。
+`audio->stop_device()` 等待设备退出并恢复手动输出，保留仍有效的播放和游标。
+整个宿主关闭会自动关闭设备。设备模式下应在 World 停止后继续轮询，直到该域的停止请求已处理。
+
+- 每个 Voice 有一条 16 项的单生产者、单消费者命令队列。暂停和音量提交失败时保留原设置。
+  状态中的暂停表示控制端已接受的设置，混音端在下一批输出时应用。
+- 停止和跳转使用独立标记。控制端撤销旧读取，混音端释放该槽的访问权后才能再次写入新区间或复用槽位。
+  停止后句柄立即失效，回调已经开始处理的一批样本可能继续输出。若设备挂起，可显式关闭设备完成交接。
+- 混音端只访问预分配的命令、PCM 和计数器。结束事实留在每槽的原子标记中，控制端核对后释放快照。
+  关闭设备时先等待 miniaudio 结束回调，再由宿主接管剩余标记，无需额外一次设备回调。
+- 启用资产工具和设备的集成测试显式使用空设备运行独立回调线程。手动运行
+  `gneiss_cook_test --probe-output` 可用静音探测默认播放设备的启动和关闭。该探测不验证扬声器音质。
 
 ### 可选的独立块压缩
 

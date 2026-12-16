@@ -7,10 +7,12 @@
 #include "writer.hpp"
 #include <algorithm>
 #include <caors/serialization/json.h>
+#include <chrono>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <source_location>
+#include <thread>
 
 namespace {
 using namespace gneiss;
@@ -236,6 +238,44 @@ void audio_assets() {
   check(loop && audio->mix(output) && output[0] == output[1] && output[1023] == 0x1234 / 32768.f);
   check(!audio->status(loop)->missing && audio->status(loop)->cursor == 0);
   check(audio->stop(loop));
+  // 命令满时普通操作被拒绝，停止不依赖剩余命令容量。
+  auto full = audio->play(old);
+  drain();
+  for (unsigned i = 0; i < 16; ++i)
+    check(audio->volume(full, 0.25f));
+  check(!audio->pause(full, true) && !audio->status(full)->paused && audio->stop(full));
+#ifdef GNEISS_AUDIO_DEVICE
+  auto timed = [&](auto ready) {
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{2};
+    while (!ready() && std::chrono::steady_clock::now() < deadline) {
+      app.poll();
+      std::this_thread::sleep_for(std::chrono::milliseconds{1});
+    }
+    check(ready());
+  };
+  auto background = audio->play(old, nullptr, true);
+  auto once = audio->play(*sound.try_snapshot());
+  drain();
+  check(audio->start_device(true) && !audio->mix(output) && !audio->start_device(true));
+  timed([&] { return audio->status(once)->ended && audio->status(background)->cursor > 0; });
+  auto endpoint = audio->play(old);
+  check(endpoint && audio->seek(endpoint, 16065));
+  timed([&] { return audio->status(endpoint)->ended; });
+  check(audio->status(endpoint)->cursor == 16385);
+  for (unsigned i = 0; i < 64; ++i) {
+    auto id = audio->play(old);
+    check(id && audio->seek(id, i) && audio->pause(id, true) && audio->stop(id));
+    app.poll();
+    if (i % 8 == 7) {
+      audio->stop_device();
+      check(audio->start_device(true));
+    }
+  }
+  check(audio->stop(background));
+  audio->stop_device();
+  check(audio->mix(output) &&
+        std::all_of(output.begin(), output.end(), [](float v) { return v == 0; }));
+#endif
   for (int i = 0; i < 16; ++i)
     check(bool(audio->play(old)));
   check(!audio->play(old));
@@ -249,6 +289,9 @@ void audio_assets() {
   auto failed = audio->play(old);
   drain();
   check(failed && audio->status(failed)->failure == asset::error::closed);
+#ifdef GNEISS_AUDIO_DEVICE
+  check(audio->start_device(true));
+#endif
 #endif
   check(read(old, 0, 1).error() == asset::error::closed);
   app.request_stop();
@@ -714,7 +757,27 @@ void builds() {
   check(app.phase() == application_phase::stopped);
 }
 }
+#ifdef GNEISS_AUDIO_DEVICE
+int main(int argc, char** argv) {
+  // 手动探测默认播放设备，只提交静音，常规测试使用显式空设备。
+  if (argc == 2 && std::string_view(argv[1]) == "--probe-output") {
+    application host;
+    check(host.start() == start_result::ready);
+    auto* context = host.audio(48000);
+    bool opened = context && context->start_device();
+    if (opened) {
+      std::this_thread::sleep_for(std::chrono::milliseconds{50});
+      context->stop_device();
+    }
+    host.request_stop();
+    while (host.phase() != application_phase::stopped)
+      host.poll();
+    std::cout << (opened ? "播放设备启动和关闭成功" : "默认播放设备不可用") << std::endl;
+    return opened ? 0 : 1;
+  }
+#else
 int main() {
+#endif
   audio_assets();
   streaming();
   mixed_bundle();

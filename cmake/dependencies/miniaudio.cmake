@@ -8,5 +8,11 @@ endif()
 add_library(gneiss_miniaudio STATIC "${miniaudio_dir}/miniaudio.c")
 set_source_files_properties("${miniaudio_dir}/miniaudio.c" PROPERTIES LANGUAGE CXX)
 target_include_directories(gneiss_miniaudio SYSTEM PUBLIC "${miniaudio_dir}")
-target_compile_definitions(gneiss_miniaudio PUBLIC MA_NO_DEVICE_IO MA_NO_ENGINE MA_NO_NODE_GRAPH
-    MA_NO_RESOURCE_MANAGER MA_NO_THREADING MA_NO_GENERATION MA_NO_ENCODING MA_NO_FLAC MA_NO_MP3)
+target_compile_definitions(gneiss_miniaudio PUBLIC MA_NO_ENGINE MA_NO_NODE_GRAPH
+    MA_NO_RESOURCE_MANAGER MA_NO_GENERATION MA_NO_ENCODING MA_NO_FLAC MA_NO_MP3)
+if(GNEISS_AUDIO_DEVICE)
+  find_package(Threads REQUIRED)
+  target_link_libraries(gneiss_miniaudio PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
+else()
+  target_compile_definitions(gneiss_miniaudio PUBLIC MA_NO_DEVICE_IO MA_NO_THREADING)
+endif()

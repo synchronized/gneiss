@@ -5,7 +5,7 @@
 #define GNEISS_HEADLESS_APPLICATION_HPP_
 
 #ifdef GNEISS_OFFLINE_AUDIO
-#include "application/offline_audio.hpp"
+#include "application/audio_context.hpp"
 #endif
 #include "infrastructure/vfs/vfs.hpp"
 #include "resource/asset/manager.hpp"
@@ -33,7 +33,7 @@ using shared_scene = caors::shared_operation<scene_load>;
 
 // 项目持有注册代和 World，资产生产者的作用域独立于各 World。
 class project_host final {
-  friend class offline_audio;
+  friend class audio_context;
 
 public:
   // 只有 Application 可以创建，防止无注册代或未受宿主管理的项目。
@@ -78,7 +78,7 @@ public:
   [[nodiscard]] application_phase phase() const noexcept { return phase_; }
 #ifdef GNEISS_OFFLINE_AUDIO
   // 首次调用固定输出采样率，返回值借用到宿主关闭。
-  [[nodiscard]] offline_audio* audio(std::uint32_t rate);
+  [[nodiscard]] audio_context* audio(std::uint32_t rate);
 #endif
   [[nodiscard]] project_host* project() noexcept;
   // 仅 tick 产生新帧。poll 只推进本轮已排队的执行与清理。
@@ -106,7 +106,7 @@ private:
 #endif
   std::optional<project_host> project_;
 #ifdef GNEISS_OFFLINE_AUDIO
-  std::unique_ptr<offline_audio> audio_;
+  std::unique_ptr<audio_context> audio_;
 #endif
 };
 } // namespace gneiss
