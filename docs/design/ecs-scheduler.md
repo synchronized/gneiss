@@ -7,7 +7,7 @@
 
 从系统参数推导访问集合，再检查并行分片和结构窗口。故障发生后，已接纳的子任务仍需完成清理。
 
-当前实现范围和测试入口见[World 与 ECS](../guides/building.md#world-与-ecs)及[重构检查](../checklists/reconstruction.md)。以下按完整目标列出验收条件。
+当前实现范围和测试入口见[World 与 ECS](../reference/world.md#world-与-ecs)及[重构检查](../engineering/checklists/reconstruction.md)。以下按完整目标列出验收条件。
 
 ## 已确认契约
 

@@ -9,7 +9,7 @@ import re
 from graphlib import TopologicalSorter
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2] / "docs" / "checklists"
+ROOT = Path(__file__).resolve().parents[2] / "docs" / "engineering" / "checklists"
 HEADER = """<!-- SPDX-License-Identifier: MIT -->
 <!-- Copyright (c) 2026 Gneiss contributors -->
 
@@ -34,7 +34,7 @@ def require(condition, message):
 
 
 def design_path(name):
-    return "scenarios.md" if name == "scenarios" else f"../design/{name}.md"
+    return "scenarios.md" if name == "scenarios" else f"../../design/{name}.md"
 
 
 def validate(data):
@@ -125,7 +125,7 @@ def render(data):
             if field == "families":
                 value = "、".join(f"[{name}]({design_path(name)})" for name in value)
             elif key.startswith("接入."):
-                value = f"[Caors {key[3:]}](../design/caors-integration.md#接入验收)"
+                value = f"[Caors {key[3:]}](../../design/caors-integration.md#接入验收)"
             coverage.append(f"| {key} | {value} | {members} |")
         coverage.append("")
     return {"tasks.md": "\n".join(tasks), "coverage.md": "\n".join(coverage)}

@@ -10,11 +10,9 @@
 
 ## 目录归属
 
-引擎测试位于 `tests/engine/`，按 core、meta、serialization、asset、scene、render、
-application、platform 等领域就近维护 CMake 目标；World 与场景层级测试统一归 scene。
-Tooling、Editor、Runtime、Project、Protocol 测试位于同名目录，跨模块流程归 integration。
-共享辅助和输入保留在 support、data、fixtures；不要为目录迁移复制夹具或生产源码。
-独立浏览器任务宿主位于 `tests/engine/task_web/`，不加入桌面默认构建。
+引擎测试位于 `tests/engine/`，按 application、asset、headers、io 和 scene 组织。World 与 ECS 测试归 scene。
+工具测试位于 `tests/tools/`，集成入口见 [Caors 集成测试](../../tests/integration/caors/)。
+独立消费工程位于 `cmake/testing/fixtures/` 和 `tests/engine/headers/`。浏览器测试按[构建指南](building.md#浏览器区间读取)单独执行。
 
 ## 测试目标的 CMake 约定
 

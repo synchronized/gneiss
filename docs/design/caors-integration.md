@@ -5,7 +5,7 @@
 
 [目标设计](README.md) · [注册代与领域反射](reflection.md) · [宿主、执行域与关闭](runtime-lifecycle.md) · [平台、构建与安装消费](platform-build.md)
 
-用同一进程内的两个 World 检验注册身份、执行器与共享加载。每个 World 独立退出，基础运行时只保留一份。候选安装包可[独立核验](../checklists/reconstruction.md#独立核验-caors)，正式集成仍需检查联合消费。
+用同一进程内的两个 World 检验注册身份、执行器与共享加载。每个 World 独立退出，基础运行时只保留一份。候选安装包可[独立核验](../engineering/checklists/reconstruction.md#独立核验-caors)，正式集成仍需检查联合消费。
 
 ## 交接条件
 

@@ -1,0 +1,205 @@
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Copyright (c) 2026 Gneiss contributors -->
+
+# 离线构建资产
+
+原生顶层构建默认包含 [资产构建库](../../tools/asset/src/cook.h) 和 [命令行工具](../../tools/assetc/main.cpp)。
+用 `-DGNEISS_BUILD_ASSET_TOOLS=OFF` 排除两者。父工程嵌入时默认关闭，交叉编译不构建宿主工具。
+[独立消费者](../../cmake/testing/fixtures/asset_tools_consumer/CMakeLists.txt) 演示通过仓内目标复用构建库。
+
+构建库的 `scene_source` 和 `prefab_source` 将上述作者文档合成为独立构建输入。
+缓存指纹包含展开后的内容，已展开模板无需作为运行时依赖随包发布。
+命令行用 `--init-scene level.json` 和 `--init-prefab unit.json` 初始化已展开的自描述 JSON，
+两者均由 `scene::encode` 和 Caors JSON 编码器生成。随后可混合输入普通打包命令。
+独立工具识别内置 Transform，项目组件需使用带相应注册代的构建库。命令行不直接读取未展开的作者文档。
+
+以下 PowerShell 命令在新的工作目录中运行。输入为 UTF-8 无 BOM 的场景 JSON，目标编号与正版本号由调用者指定。
+
+```powershell
+$assetc = (Resolve-Path build/foundation/tools/assetc/Release/gneiss_assetc.exe).Path
+$work = New-Item -ItemType Directory -Path ("build/scene-" + [guid]::NewGuid())
+$scene = Join-Path $work.FullName "scene.json"
+[IO.File]::WriteAllText($scene, '{"revision":29}')
+& $assetc --init $scene
+& $assetc 7 1 msgpack (Join-Path $work.FullName "build-1") $scene
+```
+
+- 首次显式初始化产生 `scene.json.meta`，随源文件提交和移动。日常构建只读已有身份，拒绝缺失、重复、未完成提交或未知映射。
+  [身份处理](../../tools/asset/src/identity.cpp) 通过稳定局部键保留资产 GUID，删除的键保留墓碑，不按路径、顺序或内容自动分配旧身份。
+  每份输入只有一个活动键，支持 `scene`、`physics_material`、`mesh`、`texture` 和 `audio`。子资产映射在库中验证。
+- 在本地单写者窗口初始化或更新身份。若中断留下 `.meta.pending`，使用 `& $assetc --recover $scene`。
+  仅当旧内容匹配时继续替换，若新内容已就位则清理日志。遇到其他内容保留现场。仅覆盖进程中断，不保证断电持久性或跨进程互斥。
+- 支持 `json` 和 `msgpack`，可以连续给出多个场景、物理材质、网格、纹理和音频路径。单源上限 16 MiB，输入合计 128 MiB，包上限 256 MiB。
+  保存到新目录，输出每项 GNLA、`loose.gnix`、`packed.gnix`、`assets.gnpk` 与 `manifest.txt`。
+  先写入同级临时目录并回读校验，复核输入和身份文件后再改名。已有输出目录不覆盖，失败可能留下 `.cook-*` 临时目录。
+- 清单首行为 `GNBUILD1`，第二行为 Loose 索引摘要，第三行依次为包长度、前部索引长度、前部索引摘要和整包摘要。
+  在可信渠道传递清单，按[开包流程](assets.md#打开和切换资产包)加载。打包索引由包头中的摘要校验。
+- 复用同一个 Cooker 可命中内存缓存，键包含源内容与身份、目标、导入和编译设置、规范化依赖声明、工具实现与 Caors 固定提交。
+  结果仍经运行时读取器校验。调用 `collect()` 回收无人引用的缓存项。当前无跨进程磁盘缓存、并行调度或 GPU 资源构建。
+  构建按必需依赖的拓扑序推进。对于同时声明 `required` 和 `pinned` 的边，父项缓存键保守地包含子项的传递指纹。
+  子项变化可能触发父项重建，即使父项输出的字节保持不变。实时绑定和身份引用不传播子项内容变化。
+  普通网格引用只保留 GUID。库调用方可另外声明类型化依赖，必需依赖须在同次构建内构成无环闭包。
+
+## 在场景包中加入物理材质
+
+[物理材质](../../engine/include/gneiss/resource/physics/material_io.h) 是 CPU 数据值。以下命令复用上面的工作目录。
+`--init-physics` 写入类型对应的身份键。后续构建通过身份文件选择类型，不根据扩展名猜测。
+
+```powershell
+$material = Join-Path $work.FullName "rubber.json"
+[IO.File]::WriteAllText($material, '{"friction":0.8,"restitution":0.5,"density":1100.0}')
+& $assetc --init-physics $material
+& $assetc 7 2 msgpack (Join-Path $work.FullName "mixed") $scene $material
+```
+
+三个字段均须显式提供有限数值。摩擦系数非负，恢复系数在 0 到 1 之间，密度按 kg/m³ 计且必须大于零。
+未知字段会使输入失败。安装后用 `assets.acquire(asset::ref<physics_material>{id}, 7)` 建立需求。
+同包只表示共同交付，构建库可在 `source_input.dependencies` 单独声明依赖关系。
+本路径不创建刚体或图形资源。
+
+## 构建并按块读取网格和纹理
+
+使用下列命令初始化两份已有源文件并生成一个新包。输入类型由身份文件中的活动键确定。
+
+```powershell
+& $assetc --init-mesh triangle.obj
+& $assetc --init-texture color.ppm
+& $assetc 7 1 msgpack media-1 triangle.obj color.ppm
+```
+
+[CPU 导入器](../../tools/asset/src/media_import.cpp)只接受以下子集，超出范围会拒绝输入。
+
+- OBJ 可含空行和 `#` 注释。每个 `v` 后有三个有限坐标，每个 `f` 后有三个从 1 开始的正整数索引。
+  单级文件直接写面。多级文件从第一组面前的 `g lod0` 开始，依次写 `g lod1` 等，最多 15 级。
+  各级共享顶点，每级至少一个三角形，三角形数不得递增。精度顺序由作者指定，工具不自动简化网格。
+  块 1 是小端 float32 XYZ，块 i+2 是第 i 级从 0 开始的小端 uint32 三角形索引。没有法线、UV 或材质组。
+- PPM 使用 P6、无注释、最大值 255，宽高各为 1 至 4096，像素紧接头部的分隔符，单源大小限制仍适用。
+  每级为连续 RGBA8，透明度固定为 255。每次宽高减半向下取整，最小为 1，直到 1×1。
+  奇数尺寸按整数区间分配全部样本，按通道对字节求平均并四舍五入，未做色彩空间转换。
+
+从 GNIX 或 GNPK 安装后，用 `assets.acquire(asset::ref<texture>{id}, 7)` 建立需求。
+取得 `handle.try_snapshot()` 后，在项目控制域用 `world.spawn(assets.read_chunk_async(*snapshot, mip + 1))`
+请求单级数据。网格使用 `asset::ref<mesh>` 和上述块号。加载描述时仅读取文件头和前缀，
+版本固定文件句柄和块表，不占用块缓存额度。内存挂载的句柄仍会保活底层文件。
+应以新文件替换旧文件，避免原地改写。换包后原项目仍能读取旧快照。跨项目返回 `invalid`，
+编号越界返回 `bounds`，管理器关闭后拒绝新请求，已取得的块可独立保留。
+块读取失败不会撤销描述快照，调用者应检查每次读取结果。此路径只交付 CPU 字节。
+
+[CPU 驻留](../../engine/include/gneiss/resource/media/residency.h)支持在项目控制域用 World 提交一次性请求。项目应保留至任务排空。
+`world.spawn(asset::load_mips(assets, snapshot, first))` 从最小图开始逐级读取，返回的 `first` 是实际可用范围起点。
+`world.spawn(asset::load_lods(assets, snapshot, mask))` 先读共享位置和最粗级，再读位集合指定的其他级。
+例如掩码 1 请求第 0 级，`select(i)` 优先选第 i 级，缺失时寻找最近的更粗级。
+基础数据失败、关闭或取消会使请求失败。部分成功时检查 `failure` 或 `failures`。
+结果持有块，释放后缓存可驱逐。此流程尚未聚合逐帧需求。
+
+## WAV 导入和按帧读取
+
+原生资产工具需要初始化 [miniaudio 子模块](../../3rd/README.md)，关闭资产工具、离线混音和设备输出的播放器无需此依赖。
+首次运行 `& $assetc --init-audio music.wav`，随后用 `& $assetc 7 1 msgpack audio-1 music.wav` 构建。
+[导入器](../../tools/asset/src/audio_import.cpp)接受 RIFF/WAVE 整数 PCM（格式码 1），单声道或双声道、
+16 或 24 位、8000 至 192000 Hz。保持采样率与声道顺序，24 位量化到 16 位会损失精度。
+产物为小端交错有符号 PCM16。每块最多容纳 `max(16384, ceil(总帧数 / 16))` 帧，末块按实际长度写入。
+
+安装索引后用 `assets.acquire(asset::ref<audio_clip>{id}, 7)` 建立需求。取得快照后，在项目控制域提交
+`world.spawn(asset::read_pcm(assets, snapshot, first, limit))`。帧号从零开始，零长度或起点越界返回 `bounds`。
+读取在当前块末尾或音频末尾停止。每个调用方按 `chunk.view().size() / (2 * snapshot->channels)` 推进各自的帧号。
+到达 `snapshot->frames` 时停止。切片固定对应块，处理完及时释放。管理器关闭后拒绝新读取。
+该路径用于 CPU 数据准备，未接入音频设备、混音回调或 Opus。
+
+## 离线播放与混音
+
+配置时加 `-DGNEISS_OFFLINE_AUDIO=ON` 并初始化 miniaudio。选项默认关闭。开启后也不打开设备。
+[音频上下文](../../engine/include/gneiss/function/audio/audio_context.h)由 Application 在启动成功后按需创建。
+控制操作和手动混音在宿主线程串行执行，不从设备回调调用。以下用例中的 `clip` 是当前项目的音频快照。
+
+```cpp
+auto* audio = app.audio(clip->rate);
+if (!audio)
+  return false;
+auto id = audio->play(clip, &world);
+if (!id)
+  return false;
+std::array<float, 1024> stereo{};
+// 在独立的离线宿主中限次推进，等待第一段数据。
+bool mixed = false;
+for (unsigned round = 0; round < 100; ++round) {
+  app.poll();
+  auto state = audio->status(id);
+  if (!state || state->failure)
+    break;
+  if (state->buffered >= 512 || state->buffered == clip->frames) {
+    mixed = audio->mix(stereo);
+    break;
+  }
+}
+audio->stop(id);
+return mixed;
+```
+
+示例只输出第一段，轮询次数为示例上限。连续播放时由宿主循环调用 `app.poll()` 推进所有 Voice 的预填，按需调用
+`mix` 生成交错浮点立体声，单声道复制到左右两路。首次创建固定输出采样率，输入可使用不同采样率。
+最多 16 路，每路预留 1024 帧立体声，PCM 环总计 128 KiB。音量范围 0 到 1，合成后限幅。
+容量满时拒绝新请求。非拥有句柄销毁不停止播放，结束或失败的状态可查到显式停止或槽位复用为止。
+
+`pause`、`volume`、`seek` 和 `stop` 针对单次播放。跳转撤销旧读取并清空该路缓存。
+欠载补静音并累计 `missing`，媒体游标只推进已消费帧。自然结束后的静音不计入欠载。
+不传 World 的播放属于全局。停止 World 后，混音跳过相关播放，宿主下一轮轮询回收对应槽位。
+宿主停止时先关闭音频再排空项目任务，无需再次混音。
+
+## 路由、渐变和空间音频
+
+所有播放默认送入 `audio_bus::sfx`，内建 `music`、`sfx`、`voice`、`ui` 初始均接入 `master`。
+`route(id, bus)` 改变单次播放的去向。`connect(child, parent)` 调整父总线，拒绝环路和修改主总线的父级。
+枚举仅用于运行时，不要将它序列化为持久身份。以下操作使用同一个已启动的音频上下文。
+
+```cpp
+auto id = audio->play(clip, &world);
+if (!id)
+  return false;
+emitter_pose source;
+source.transform.position = {2, 0, -3};
+if (!audio->route(id, audio_bus::sfx) || !audio->listener(world, {}) ||
+    !audio->emitter(id, source) || !audio->bus_volume(audio_bus::sfx, 0.5f, 2400)) {
+  audio->stop(id);
+  return false;
+}
+```
+
+- `bus_volume` 从当前增益线性变化至目标，单位为输出帧。48 kHz 时 2400 帧为 50 ms。
+  省略帧数则立即切换。`mute(bus, true)` 使整个子树静音，播放和渐变继续推进。
+  总线控制队列容量为 32，满时返回 false，未接纳的修改不会改变路由或目标值。
+- 每个 World 可设置一个监听位姿。使用世界坐标，右手系、+Y 向上、−Z 向前，位置为米，速度为米每秒。
+  先调用 `listener`，再为该 World 的播放调用 `emitter`。外部变换改变时由控制端重新提交位姿。
+  发声锥角使用弧度。空间声源先合为单声道，使用 miniaudio 计算距离衰减、方向增益和多普勒。
+  传入 `std::nullopt` 恢复原声道。全局播放不绑定监听器。
+- `pitch(id, factor)` 接受 0.25 至 4 倍，音高和播放速度同步变化。多普勒系数限制为 0.5 至 2 倍。
+  重采样使用整数相位和线性插值，未增加降采样抗混叠滤波。游标按消耗的源帧计，欠载按缺失的输出帧计。
+  跳转会清空分数相位。高倍速时需更频繁地预填，1024 个源帧不保证覆盖一次大缓冲请求。
+
+## 可选的原生音频设备
+
+配置 `-DGNEISS_AUDIO_DEVICE=ON` 会启用同一个音频上下文和 miniaudio 设备支持，默认关闭。
+在宿主线程调用 `audio->start_device()` 启动系统默认播放设备，失败时返回 false，仍可离线混音。
+设备运行时 `mix` 拒绝手动输出。用 `app.poll()` 持续推进预填和完成回收，未预填的帧按欠载处理。
+`audio->stop_device()` 等待设备退出并恢复手动输出，保留仍有效的播放和游标。
+整个宿主关闭会自动关闭设备。设备模式下应在 World 停止后继续轮询，直到该域的停止请求已处理。
+
+- 每个 Voice 有一条 16 项的单生产者、单消费者命令队列。暂停和音量提交失败时保留原设置。
+  状态中的暂停表示控制端已接受的设置，混音端在下一批输出时应用。
+- 停止和跳转使用独立标记。控制端撤销旧读取，混音端释放该槽的访问权后才能再次写入新区间或复用槽位。
+  停止后句柄立即失效，回调已经开始处理的一批样本可能继续输出。若设备挂起，可显式关闭设备完成交接。
+- 混音端只访问预分配的命令、PCM 和计数器。结束事实留在每槽的原子标记中，控制端核对后释放快照。
+  关闭设备时先等待 miniaudio 结束回调，再由宿主接管剩余标记，无需额外一次设备回调。
+- 启用资产工具和设备的集成测试显式使用空设备运行独立回调线程。手动运行
+  `gneiss_cook_test --probe-output` 可用静音探测默认播放设备的启动和关闭。该探测不验证扬声器音质。
+
+## 可选的独立块压缩
+
+默认输出原始块。要使用 Deflate，初始化 `3rd/miniz` 子模块，在工具与目标构建中都加上
+`-DGNEISS_DEFLATE=ON`，并准备 C 编译器。构建命令可改为
+`& $assetc --deflate 7 2 msgpack (Join-Path $work.FullName "build-2") $scene`。
+GNLA 第 2、3 版的存储编码 1 表示 zlib 封装的独立 Deflate 块。未启用该能力的读取器返回 `unsupported`。
+
+压缩策略改变构建键和物理摘要，逻辑摘要仍基于原始内容。解压前检查物理摘要、逻辑描述、输出长度和预算。
+除整份输入预留外，块预算须同时容纳解码状态、临时输出与最终共享字节。解压后归还临时额度，缓存与切片共享最终额度。
+默认预算可能先于 64 MiB 的单块格式上限耗尽。解码拒绝截断、尾随输入、长度不符与逻辑块摘要不符。

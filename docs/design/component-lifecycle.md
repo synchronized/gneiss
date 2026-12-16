@@ -148,7 +148,7 @@ struct component_update_ops {
 
 ## 验证门禁
 
-已有验证范围见[重构检查](../checklists/reconstruction.md)。Jolt/Granit 隔离和无失败切换、跨领域批次仍需独立验收。历史待讨论段落保留为验证背景；CL13–24 与 CUD 已确认设计，不代表实现完成。
+已有验证范围见[重构检查](../engineering/checklists/reconstruction.md)。Jolt/Granit 隔离和无失败切换、跨领域批次仍需独立验收。历史待讨论段落保留为验证背景；CL13–24 与 CUD 已确认设计，不代表实现完成。
 
 GWE01–16 已确认；遵循 World Design 的身份、借用及结构边界。
 

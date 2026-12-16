@@ -5,7 +5,7 @@
 
 [目标设计](README.md) · [总体架构与执行域](architecture.md) · [领域命名与身份](naming.md) · [平台、构建与安装消费](platform-build.md)
 
-逻辑层次约束引用方向。判断一个模块能否独立构建，需要同时检查源码包含关系和最终链接闭包。GRL06 的实施决策见 [ADR-136](../decisions/ADR-136-native-cpp.md)，头文件约定见[代码规范](../guides/coding-style.md)。
+逻辑层次约束引用方向。判断一个模块能否独立构建，需要同时检查源码包含关系和最终链接闭包。GRL06 的实施决策见 [ADR-136](../engineering/decisions/ADR-136-native-cpp.md)，头文件约定见[代码规范](../guides/coding-style.md)。
 
 ## 正式契约
 

@@ -1,0 +1,89 @@
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Copyright (c) 2026 Gneiss contributors -->
+
+# Scene 与 Prefab 实例化
+
+[对象图](../../engine/include/gneiss/resource/scene/graph.h)用 `scene_asset` 表达多根场景，用
+`prefab_asset` 表达单根模板。原来的 `scene_record` 仍只为版本和网格引用提供读写，
+原 `assetc --init` 的场景输入格式保持不变。新对象图使用独立的稳定类型 ID。
+
+1. 每个对象以实例路径和对象 GUID 定位。组件记录包含对象内唯一的实例 GUID、组件类型和
+   由描述计划采集的 `caors::value`。在同一对象上不能重复安装同类型组件。应用启动时由 Caors
+   注册数学记录，宿主为 `caors::transform` 增加持久化组件能力。其他类型由项目注册。
+2. 向[合成入口](../../engine/include/gneiss/resource/scene/resolver.h)提供同一快照下的 `prefab_library`。
+   `resolve_scene(document, library)` 与 `resolve_prefab(ref, library)` 先展开 Base 和嵌套实例，
+   再按顺序重放当前文档的覆盖。Variant 保留来源身份，实例增加外层路径。对象的 `links` 以
+   槽 GUID 定位，目标组件 GUID 为空表示引用对象。内部地址随实例加前缀，外层绑定使用外层文档地址。
+   展开环、缺失源、失效覆盖、悬空引用都会拒绝合成。普通引用允许互指。
+   支持 Caors 属性值替换、重挂、绑定和删除当前子树。路径禁止位置下标。失败返回首个诊断，原文档保留。
+   诊断时传入可选的第三参数 `&report`（`scene::replay_report`）。每次调用清空旧报告。
+   `dependencies` 只能引用同一文档内在前的操作 ID。重复 ID 的操作全部拒绝。
+   按模板来源、嵌套实例路径和操作 ID 定位 applied、already_satisfied、conflict 或 dependency_failed。
+   同一文档内独立操作继续，存在冲突时整图拒绝交付。基础模板失败或预算耗尽时终止展开。
+   对已展开的 Prefab 调用 `append_prefab`，提供独立实例 GUID、可选父地址及兄弟顺序。
+   连接失败会保留原图。同一模板可重复使用，子对象的路径随实例加前缀。相同顺序的兄弟按记录顺序排列。
+3. `scene::encode` 生成结构化值，使用 Caors 自描述 JSON 或 MessagePack 编码后可通过
+   AssetManager 的 `set_source` 登记。文档加载在固定对象开销之外按解压后的输入大小预留驻留额度，
+   这项计量不覆盖解码临时分配、所有容器开销或 World 内的组件内存。
+4. 在所属项目 Game 域使用 [实例化入口](../../engine/include/gneiss/function/scene/scene_instance.h)。
+   直接传入对象图时调用 `scene::prepared::prepare(project, world, graph)`。成功后用
+   `view()` 取得查询入口，再选择同步 `commit(world.entities())` 或 `submit()` 入队。
+   队列满时可重试。错误 World 不能消费准备结果。接纳后不可复用。
+5. 已登记的资产可用 `scene::prepared::instantiate_async(project, world, ref, profile)` 加载，默认目标编号为零。
+   领域组件可在 `component_traits<T>` 中定义 `prepare_async(description, asset::manager&, std::uint32_t profile)`，
+   并在组件类型注册时追加 `.capability<scene::preparation>({scene::preparation::describe<T>()})`。
+   该能力由 [Scene](../../engine/include/gneiss/function/scene/preparation.h) 查询，ECS 只接收安装操作。
+   `prepare_async` 返回 `caors::task<std::optional<P>>`。候选 P 必须持有安装所需资源，T 可从 P 移入构造。
+   组件适配器仅允许原注册代的同类型候选移交一次。移交后即使事务取消也不能复用。
+   域准备按记录顺序执行，空结果使整批失败。同步准备和同步替换拒绝需要异步准备的组件。
+   检查任务接纳和任务结果，再用 `instance::status()` 观察结构提交。单独轮询执行器不会提交结构。
+   结合 `application::tick` 的返回值核对变换传播及帧发布。失败或取消的候选不提供实体 ID。
+6. 提交后用 `find` 查询对象或组件，`resolve` 按声明对象所在路径或文档根解析地址。
+   `bound(data, from, slot)` 查询自动绑定的目标实体和可选组件戳。绑定处于实例索引中，不写入业务组件字段。
+   同型组件删除重装后旧组件地址失效。`authored_roots` 返回仍属于实例的原始根。
+   Game 域任务在提交前调用 `instance::admit(data)`，失败时放弃任务。按值持有返回的
+   `activity` 至访问结束，响应 `token()` 的停止请求。该机制只追踪显式接纳的任务。
+   Scene 以实例 ID 作为 ECS 分组键，`data.group(entity)` 查询当前归属。只有 Scene 解释实例身份和任务接纳。
+   在结构安全点调用 `try_unload(data)` 停止接纳，通知该实例的访问者退出。返回 `draining` 时
+   驱动 World 任务，随后重试。返回 `released` 表示当前成员已移除，已迁出的对象保留。
+   `invalid` 表示 World、成员或结构窗口不可用。`unload` 仅在本次释放成功时返回真。
+   所有副本共享接纳状态，回放替换时旧实例仍有访问者或已开始卸载都会拒绝替换。
+
+7. 用 `prepare_replacement(project, world, graph, old)` 准备整实例替换，提交方式与新增相同。
+   回放时检查旧成员仍在，验证候选矩阵和激活结果后才移除旧成员。取消、失败或重复替换不会移除其他实例。
+   已提交的实例身份保留在回执中，存活性通过对象查询判断。
+
+首版运行入口只接纳非空展开图，最多 65,536 个对象、262,144 个组件和 64 层实例路径。
+宿主为层级变换登记 Caors 的 `vec3`、`quat` 和 `transform`，项目扩展应避免重复登记。
+组件描述需要能默认构造、由冻结计划恢复并移入候选。对象的名称与启用标记存入 `object_info`，
+系统按需读取。外部模板和 Variant 在合成阶段处理，作者文档的迁移应在合成前显式完成。
+[集成测试](../../tests/engine/scene/scene_instance.cpp)展示构造记录、两种编码和两条提交路径。
+
+## 作者文档与 Schema 迁移
+
+[作者文档接口](../../engine/include/gneiss/resource/scene/document.h)由编辑器或工具调用。作者格式 v1
+使用独立的 Scene 和 Prefab 类型标识，保存本地对象、Base 引用、实例及其挂接、按顺序重放的覆盖。
+文档版本独立于 Caors 自描述编码版本和每个记录的 Schema 版本。
+
+1. 保存前调用 `capture_document(kind, contents, generation, base)`，仅 Prefab 可提供 Base。
+   属性覆盖要填写目标组件的逻辑类型 `property_override::type`，以便在展开前迁移继承的属性。
+   每种本地组件和属性覆盖涉及的类型对应一份完整描述 Schema，内含嵌套类型及其版本。
+2. 用 `scene::encode(doc)` 生成结构化值，交给 Caors 自描述 JSON 或 MessagePack 编码器。
+   读取时用对应解码器还原值，再调用 `read_document`。读取依靠随文档保存的历史 Schema，
+   无需旧注册代。读取与保存仅检查本地记录，父边可以指向外部实例，完整层级在合成时验证。
+3. 将场景交给 `migrate_document`，把相关 Prefab 的资产 GUID 与作者文档组成映射交给
+   `migrate_library`。两者使用同一目标注册代。以逻辑组件类型为键提供 `migration_routes`，
+   每条路线按顺序列出中间快照及相邻版本的 Caors 修订。单次升级只需一条修订。
+   例如把版本 1 的 `old_amount` 改为版本 2 的 `amount` 时，修订使用描述记录的 GUID，
+   同时迁移组件值、覆盖路径和替换值。代码回调与捕获资源由调用方保活至调用结束及路线销毁。
+4. 成功后把场景的 `contents` 和模板库交给 `resolve_scene` 或构建库的 `scene_source`。
+   单独模板可交给 `resolve_prefab` 或 `prefab_source`。失效路径、未知类型和缺失修订都会阻止升级，
+   批量升级失败时不返回部分模板库。诊断中的 `source` 定位模板，`entry` 定位相关组件或覆盖。
+   调用方应保留原始字节，尤其是格式版本未知或 Schema 无法解码时。迁移接口不执行磁盘写回。
+
+原生工具可用[文档存储接口](../../tools/asset/src/document_store.h)保存单个 JSON 作者文件。
+在单写者约束下调用 `stage_document(path, previous, doc)`，传入打开时的完整字节，新建时传空串。
+每个版本上限 64 MiB。成功后调用 `recover_document(path)` 发布，进程中断后发现同名
+`.pending` 时也调用该函数。恢复会验证 SHA-256、文档种类与结构，核对原文件后通过同目录
+重命名替换。文件已经发布时仅清理日志。外部改写或日志损坏时保留现场，交给调用方处理。
+调用方需处理文件系统异常。此流程依赖文件系统的原子替换语义，不保证断电持久性或多写者互斥。

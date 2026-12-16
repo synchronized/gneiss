@@ -3,7 +3,7 @@
 
 # Gneiss 目标设计
 
-这些页面从 Gneiss 开发准备包 v0.278 提取，按领域组织。版本号标识设计输入，软件版本见[版本归档](../versions/README.md)。
+这些页面从 Gneiss 开发准备包 v0.278 提取，按领域组织。版本号标识设计输入，软件版本见[变更日志](../../CHANGELOG.md)。
 文中“已确认”沿用准备包对目标的标记。示例签名、目录和构建组合不保证可以直接使用，也不能据此认定仓库已实施、已验收或已发布。
 查现有行为请看[接口参考](../reference/README.md)和当前源码。
 
@@ -33,14 +33,14 @@
 
 | 目标 | 仓库现状与核对入口 |
 | --- | --- |
-| GRL06、MG01 | [ADR-136](../decisions/ADR-136-native-cpp.md) 采用 C++20 原生 .h 接口与 Caors 公共类型。公开、安装细节与私有实现边界见[代码规范](../guides/coding-style.md)。 |
-| GRL11 消费 Caors | [基础目标](../../engine/CMakeLists.txt)消费固定安装包。[旧版边界检查](../../legacy/cmake/testing/check_core_boundary.cmake)仅适用于隔离前的源码。 |
-| GRL29 的 Headless 不依赖图形设备 | [根工程](../../CMakeLists.txt)只验证基础能力。完整宿主仍需验证无设备启动、运行与关闭。 |
-| 目标身份、所有权与模块职责 | 对照[历史决策](../decisions/README.md)和实际消费者。涉及核心契约变动时先确认取舍与替代关系。 |
+| GRL06、MG01 | [ADR-136](../engineering/decisions/ADR-136-native-cpp.md) 采用 C++20 原生 .h 接口与 Caors 公共类型。公开、安装细节与私有实现边界见[代码规范](../guides/coding-style.md)。 |
+| GRL11 消费 Caors | [基础目标](../../engine/CMakeLists.txt)支持源码和安装包，依赖边界见[检查脚本](../../cmake/testing/check_isolation.cmake)。 |
+| GRL29 的 Headless 不依赖图形设备 | [根工程](../../CMakeLists.txt)提供[无窗口宿主](../guides/building.md#运行无窗口宿主)，独立验证启动、推进与关闭。 |
+| 目标身份、所有权与模块职责 | 对照[有效决策](../engineering/decisions/README.md)和实际消费者。涉及核心契约变动时先确认取舍与替代关系。 |
 
 ## 阅读和维护约定
 
 契约编号在所属领域内解释。例如引用接入 CI04 时写明 [Caors 接入](caors-integration.md)，避免与构建检查混用。
 目标冲突以原领域契约为复核起点。后续调整直接更新相应页面，保留稳定编号与取舍依据。
-复核方法见[验收清单](../checklists/README.md)。重建矩阵、候选签名和交付顺序都不授予实施权限。
-任务依赖与证据范围见[重建验收](../checklists/reconstruction.md)。讨论历史和临时审计留在准备包中。
+复核方法见[验收清单](../engineering/checklists/README.md)。重建矩阵、候选签名和交付顺序都不授予实施权限。
+任务依赖与证据范围见[重建验收](../engineering/checklists/reconstruction.md)。讨论历史和临时审计留在准备包中。

@@ -5,7 +5,7 @@
 
 ## 适用范围
 
-重建引擎采用原生 C++20 接口。第三方源码沿用上游规范，旧工程的接口只在历史记录中查阅。
+重建引擎采用原生 C++20 接口。第三方源码沿用上游规范。
 
 - `engine/include/gneiss/<层>/<领域>` 提供公开对象和值类型。用 `<gneiss/...>` 包含，头文件使用 `.h`。
 - `detail/` 存放公共模板需要的安装细节，使用者通过领域头进入。`engine/src` 仅存放实现和私有头。
@@ -92,7 +92,7 @@ clang-format -i <files...>
 
 ## 原生 C++ 接口
 
-按 [ADR-136](../decisions/ADR-136-native-cpp.md) 维护构建树和安装树的一致性。
+按 [ADR-136](../engineering/decisions/ADR-136-native-cpp.md) 维护构建树和安装树的一致性。
 公开头使用 `#pragma once` 或唯一包含保护，直接包含必要声明。每个头应可作为唯一入口独立编译。
 跨目标编译能力由 `<gneiss/config.h>` 描述，不能由调用方重定义。
 可直接使用 Caors 的公开类型。EnTT 只用于 ECS 实现，原生实体值、注册表写入口和设备句柄不得作为业务契约。
@@ -130,7 +130,7 @@ C++ 二进制接口随工具链、选项和依赖变化，升级时重新编译�
 - `noexcept` 仅用于真正不抛出的查询、移动和清理；有分配或用户回调的完整调用链不承诺它。
   局部 catch 只用于必要清理后重抛，或转换已知可恢复的具体第三方异常。
 - 进程堆耗尽与显式容量/预算拒绝、GPU 内存不足分开处理；致命日志不调用普通日志队列。
-  详细契约见 [ADR-114](../decisions/ADR-114-exception-boundaries.md)。
+  详细契约见 [ADR-114](../engineering/decisions/ADR-114-exception-boundaries.md)。
 - 不使用异常完成普通流程控制。
 
 ### 返回值、契约与终止的选择
@@ -189,7 +189,7 @@ C++ 二进制接口随工具链、选项和依赖变化，升级时重新编译�
 
 1. 对应的项目头文件；
 2. 其他 Gneiss 公共或内部头文件；
-3. Granit 和其他第三方头文件；
+3. Caors 和其他第三方头文件；
 4. C++ 标准库头文件；
 5. C 标准库或平台头文件。
 
@@ -209,9 +209,9 @@ C++ 二进制接口随工具链、选项和依赖变化，升级时重新编译�
 ```text
 engine/include/         原生 C++ 头与必要的安装细节
 engine/src/             引擎实现与私有头
-runtime/ editor/ tooling/ 宿主及工具模块
+runtime/                无窗口宿主
+tools/                  资产构建库与命令行工具
 tests/                  C++20 独立包含、消费与行为测试
-examples/               可独立运行的最小示例
 docs/                   项目文档
 3rd/                    锁定版本的第三方依赖
 ```
@@ -243,18 +243,17 @@ docs/                   项目文档
 
 ## 模块命名空间
 
-引擎基础值与业务对象位于 `gneiss`；独立功能域使用 `gneiss::meta`、`gneiss::math`、
-`gneiss::serialization`、`gneiss::events`、`gneiss::logging`、`gneiss::files`、`gneiss::tasks` 等。
-宿主与工具保留 `gneiss::runtime`、`gneiss::editor`、`gneiss::tooling`、`gneiss::host`。
-目录不逐级映射命名空间；不再使用 `gneiss::engine`，也不提供旧命名空间兼容别名。
+引擎基础值与业务对象位于 `gneiss`。独立领域使用 `gneiss::io`、`gneiss::vfs`、`gneiss::asset`、
+`gneiss::ecs`、`gneiss::scene` 等。资产工具使用 `gneiss::asset::tools`。
+目录不逐级映射命名空间。`gneiss::engine` 是 CMake 消费目标。
 单文件辅助实现使用匿名命名空间，头文件实现细节使用所属领域的 `detail`。
 目录、头文件可见性与 CMake 依赖继续约束分层。
 显式类型 GUID 不随命名空间更改；C++ 消费方需要重新编译。
-决策见 [ADR-120](../decisions/ADR-120-domain-namespaces.md)。
+决策见 [ADR-120](../engineering/decisions/README.md#adr-120-命名空间)。
 
 ## UTF-8 校验复用
 
-路径编码规则见 [VFS 实现](../../engine/src/infrastructure/vfs/vfs.cpp)。通用编码合法性和路径、名称的业务限制分别核验，避免复用旧版 Core 的私有头。
+路径编码规则见 [VFS 实现](../../engine/src/infrastructure/vfs/vfs.cpp)。通用编码合法性和路径、名称的业务限制分别核验。
 
 ## 实现隐藏与状态封装
 
