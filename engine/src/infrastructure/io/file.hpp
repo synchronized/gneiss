@@ -6,23 +6,10 @@
 #include <caors/async/runtime.h>
 #include <caors/core/byte_buffer.h>
 #include <cstdint>
+#include <gneiss/infrastructure/io/file.hpp>
 #include <optional>
 
 namespace gneiss::io {
-enum class error {
-  invalid,
-  not_found,
-  closed,
-  cancelled,
-  range,
-  truncated,
-  limit,
-  budget,
-  failed,
-  unsupported,
-  version,
-  busy
-};
 template <class T> using result = caors::result<T, error>;
 using bytes = caors::shared_byte_buffer;
 using read_task = caors::task<result<bytes>>;
@@ -51,11 +38,6 @@ private:
   std::shared_ptr<limits> state_;
 };
 
-// 仅提示排队顺序，不影响接纳、在途操作和完成顺序。
-enum class priority { background, normal, urgent };
-struct file_capabilities {
-  bool known_size{}, random_access{}, read_all{};
-};
 // 返回至多 count 字节，空区间表示 EOF。后端必须自行保活在途写入。
 struct source {
   virtual bool random_access() const noexcept { return true; }

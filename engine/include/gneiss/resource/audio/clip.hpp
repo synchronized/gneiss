@@ -4,7 +4,7 @@
 #pragma once
 #include <cstdint>
 namespace gneiss {
-// 交错小端 PCM16。每个块包含完整帧，末块可以较短。
+/// 交错小端 PCM16。每个块包含完整帧，末块可以较短。
 struct audio_clip {
   std::uint32_t rate{}, channels{}, frames{};
   [[nodiscard]] std::uint32_t block_frames() const noexcept {

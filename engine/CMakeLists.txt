@@ -1,11 +1,17 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Gneiss contributors
 
-# 仅为同源码宿主提供内部接口，不安装或导出。
+# 共享值头可由同源码消费者单独编译，不传播实现、编译定义或后端依赖。
+add_library(gneiss_headers INTERFACE)
+add_library(gneiss::headers ALIAS gneiss_headers)
+target_include_directories(gneiss_headers INTERFACE "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>")
+target_compile_features(gneiss_headers INTERFACE cxx_std_20)
+
+# 原生实现接口只供仓内目标使用。
 add_library(gneiss_foundation INTERFACE)
 target_include_directories(gneiss_foundation INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_compile_features(gneiss_foundation INTERFACE cxx_std_20)
-target_link_libraries(gneiss_foundation INTERFACE caors::caors)
+target_link_libraries(gneiss_foundation INTERFACE gneiss_headers caors::caors)
 
 add_library(gneiss_scene_data STATIC
   src/resource/scene/scene_record.cpp
@@ -107,4 +113,4 @@ endif()
 # 默认宿主组合。领域测试与工具继续只链接实际使用的目标。
 add_library(gneiss_engine INTERFACE)
 add_library(gneiss::engine ALIAS gneiss_engine)
-target_link_libraries(gneiss_engine INTERFACE gneiss_application)
+target_link_libraries(gneiss_engine INTERFACE gneiss_headers "$<LINK_ONLY:gneiss_application>")

@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Gneiss contributors
 
 add_executable(gneiss_simulation_clock "${CMAKE_CURRENT_LIST_DIR}/simulation_clock.cpp")
-target_compile_features(gneiss_simulation_clock PRIVATE cxx_std_20)
+target_link_libraries(gneiss_simulation_clock PRIVATE gneiss::headers)
 gneiss_compile_options(gneiss_simulation_clock NO_CAORS)
 target_include_directories(gneiss_simulation_clock PRIVATE "${root}/engine/src")
 set_target_properties(gneiss_simulation_clock PROPERTIES FOLDER "Tests")

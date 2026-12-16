@@ -3,6 +3,7 @@
 
 #pragma once
 #include "infrastructure/io/file.hpp"
+#include <gneiss/infrastructure/vfs/mount.hpp>
 #include <map>
 #include <mutex>
 #include <string>
@@ -59,10 +60,6 @@ result<std::string> relative_path(std::string_view path);
 
 // 索引可以是独立文件或父文件的子区间，读取及验证成功后才交给挂载表。
 caors::task<result<mount_source>> package_async(file_handle parent, file_handle index);
-struct mount_id {
-  std::uint64_t value{};
-  bool operator==(const mount_id&) const = default;
-};
 class mounts {
 public:
   mounts() = default;

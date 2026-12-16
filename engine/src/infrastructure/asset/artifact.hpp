@@ -5,34 +5,12 @@
 #include "infrastructure/reflection/asset_loaders.hpp"
 #include "infrastructure/vfs/vfs.hpp"
 #include <caors/base/sha256.h>
+#include <gneiss/infrastructure/asset/policy.hpp>
 #include <map>
 
 namespace gneiss::asset {
-enum class error {
-  invalid,
-  missing,
-  removed,
-  closed,
-  type_mismatch,
-  unsupported,
-  stale,
-  busy,
-  read,
-  decode,
-  budget,
-  cancelled,
-  corrupt,
-  wrong_target,
-  bounds,
-  wait_cycle,
-  retention_cycle
-};
 template <class T> using result = caors::result<T, error>;
-using variant = std::uint32_t;
 using key = std::pair<caors::guid, variant>;
-enum class requirement : std::uint32_t { reference, required, optional_skip };
-enum class binding : std::uint32_t { identity, live, pinned };
-enum class stage : std::uint32_t { deferred, before_decode, before_publish };
 struct dependency {
   key target;
   caors::stable_type_id type;

@@ -3,8 +3,8 @@
 
 #pragma once
 #include "infrastructure/asset/manager.hpp"
-#include "resource/audio/clip.hpp"
 #include <algorithm>
+#include <gneiss/resource/audio/clip.hpp>
 namespace gneiss::asset {
 // 仅在项目控制域的 World 任务中执行，项目须活到任务排空。返回值独立保活已验证的块。
 // 从任意帧开始借用至多一个块内的完整帧。返回切片拥有预算，调用者按实际帧数推进独立游标。

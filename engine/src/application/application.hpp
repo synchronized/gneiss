@@ -15,14 +15,12 @@
 #endif
 #include "function/world/world_runtime.hpp"
 #include <caors/execution/manual_executor.h>
+#include <gneiss/application/status.hpp>
 #include <list>
 #include <stop_token>
 #include <string>
 
 namespace gneiss {
-enum class application_phase { idle, starting, ready, stopping, stopped };
-enum class start_result { ready, invalid_state, invalid_config, registration_failed, cancelled };
-
 struct scene_load {
   enum class status { loaded, invalid_data, rejected, read_failed };
   status outcome;

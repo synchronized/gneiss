@@ -41,10 +41,22 @@ ctest --test-dir build/foundation -C Release --output-on-failure --no-tests=erro
 
 ## 源码组织和默认装配
 
-父工程通过 `add_subdirectory` 引入本仓库后，可用
-`target_link_libraries(my_host PRIVATE gneiss::engine)` 链接默认组合。
-[无窗口宿主](../../runtime/headless.cpp)使用这一组合。链接不会启动项目或自动注册业务类型。
-以下路径均相对 [engine/src](../../engine/src/)。
+父工程通过 `add_subdirectory` 引入本仓库后，按消费范围选择目标。
+
+- 只用[共享值头](../../engine/include/gneiss/)时链接 `gneiss::headers`。目标只要求 C++20 并提供
+  `engine/include`。按层和领域包含，例如 `#include <gneiss/function/world/simulation.hpp>`。
+- 链接默认组合时使用 `target_link_libraries(my_host PRIVATE gneiss::engine)`。传递给消费者的
+  编译接口与 `gneiss::headers` 相同。链接不会启动项目或自动注册业务类型。
+- 直接使用 `application/application.hpp` 等私有入口的同源码宿主需显式链接内部目标
+  `gneiss_application`，参见[无窗口宿主](../../runtime/headless.cpp)。原先通过默认目标获得
+  `engine/src` 的调用方也要做此调整。
+
+共享头只放跨目标使用的值类型和无状态辅助。运行对象、驱动、注册与读写实现位于
+[engine/src](../../engine/src/)。当前没有安装或导出这些 C++ 接口。
+[头文件验收](../../tests/engine/headers/tests.cmake)逐头独立编译，再构建
+[默认组合消费者](../../tests/engine/headers/consumer.cpp)检查私有路径与宏隔离。
+
+以下路径均相对 `engine/src`。
 
 | 目录 | 现行职责 | 构建目标 |
 | --- | --- | --- |
@@ -164,6 +176,7 @@ ctest --test-dir build/foundation -C Release -R gneiss_ecs_test --output-on-fail
    并在组件类型注册时追加 `.capability<scene::preparation>({scene::preparation::describe<T>()})`。
    该能力由 [Scene](../../engine/src/function/scene/preparation.hpp) 查询，ECS 只接收安装操作。
    `prepare_async` 返回 `caors::task<std::optional<P>>`。候选 P 必须持有安装所需资源，T 可从 P 移入构造。
+   组件适配器仅允许原注册代的同类型候选移交一次。移交后即使事务取消也不能复用。
    域准备按记录顺序执行，空结果使整批失败。同步准备和同步替换拒绝需要异步准备的组件。
    检查任务接纳和任务结果，再用 `instance::status()` 观察结构提交。单独轮询执行器不会提交结构。
    结合 `application::tick` 的返回值核对变换传播及帧发布。失败或取消的候选不提供实体 ID。

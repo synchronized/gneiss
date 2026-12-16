@@ -7,6 +7,7 @@
 #include <caors/identity/guid.h>
 #include <entt/entity/registry.hpp>
 #include <functional>
+#include <gneiss/function/ecs/entity.hpp>
 #include <map>
 #include <optional>
 #include <span>
@@ -14,24 +15,6 @@
 #include <vector>
 
 namespace gneiss::ecs {
-// 运行时编码。空值不表示任何实体，非空仍须交给所属 World 验证。
-class entity_id {
-  friend class storage;
-  std::uint64_t value_{};
-  explicit entity_id(std::uint64_t value) : value_(value) {}
-
-public:
-  entity_id() = default;
-  explicit operator bool() const noexcept { return value_ != 0; }
-  auto operator<=>(const entity_id&) const = default;
-};
-static_assert(sizeof(entity_id) == 8);
-enum class preservation { local, world };
-struct stamp {
-  entity_id entity;
-  std::uint64_t instance, revision;
-  bool operator==(const stamp&) const = default;
-};
 // 特化须在首次使用该组件前可见。仅带激活钩子的组件需要额外状态。
 template <class T> struct component_traits {
   using description = T;

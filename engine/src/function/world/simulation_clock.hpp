@@ -8,30 +8,11 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <gneiss/function/world/simulation.hpp>
 #include <limits>
 #include <optional>
 
 namespace gneiss {
-struct simulation_config {
-  using seconds = std::chrono::duration<double>;
-  seconds fixed_delta{1.0 / 60.0};
-  seconds max_frame_delta{0.25};
-  std::uint32_t max_fixed_steps{4};
-  bool retain_backlog{false};
-  [[nodiscard]] bool valid() const noexcept {
-    return std::isfinite(fixed_delta.count()) && fixed_delta.count() > 0 &&
-           std::isfinite(max_frame_delta.count()) && max_frame_delta.count() > 0 &&
-           max_fixed_steps > 0;
-  }
-};
-
-struct simulation_frame {
-  std::uint64_t previous_tick{};
-  std::uint32_t steps{};
-  std::uint64_t dropped_steps{};
-  double alpha{};
-};
-
 // 由单个 World 在宿主更新开始时推进。只接受已测得的帧间隔，不读取真实时钟。
 class simulation_clock {
 public:

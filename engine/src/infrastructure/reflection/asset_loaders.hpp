@@ -5,6 +5,7 @@
 #include <caors/base/sha256.h>
 #include <caors/meta/cap/facade_base.h>
 #include <caors/serialization/plan_set.h>
+#include <gneiss/infrastructure/asset/format.hpp>
 #include <memory>
 #include <optional>
 #include <span>
@@ -13,8 +14,6 @@
 namespace gneiss {
 struct reflection_generation;
 namespace asset {
-enum class encoding { json, messagepack };
-enum class semantic : std::uint32_t { record = 1, positions, indices, rgba8, pcm_s16 };
 struct stream_part {
   std::uint32_t id;
   semantic usage;
