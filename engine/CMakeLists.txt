@@ -76,4 +76,7 @@ endif()
 
 if(gneiss_target_SYSTEM STREQUAL "Emscripten")
   target_sources(gneiss_io PRIVATE src/infrastructure/io/browser.cpp)
+  # Emscripten 默认允许 throw 却移除捕获路径。协程生产者与系统回调需要交付失败并排空。
+  target_compile_options(gneiss_foundation INTERFACE "$<$<COMPILE_LANGUAGE:CXX>:-fexceptions>")
+  target_link_options(gneiss_foundation INTERFACE -fexceptions)
 endif()

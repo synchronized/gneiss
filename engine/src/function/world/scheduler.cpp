@@ -190,10 +190,29 @@ bool scheduler::execute(frame_time time) {
           slot = std::move(batch);
       }
   }
+  guard playback(playing_);
+  endpoint::queues external;
+  requests_.drain(external, false);
   for (auto& result : outputs)
-    result->commands.flush(*this);
+    result->commands.flush(*this, stop_);
+  for (auto& buffer : external.commands)
+    buffer.flush(*this, stop_);
+  if (stop_.stop_requested())
+    return fail(failure::stopped);
   if (!propagate())
     return fail(failure::transform);
+  if (time.stage == phase::update) {
+    endpoint::queues delivery;
+    requests_.drain(delivery, true);
+    for (auto& batch : delivery.events)
+      for (auto& [key, events] : batch) {
+        auto& slot = next[key];
+        if (slot)
+          slot->append(*events);
+        else
+          slot = std::move(events);
+      }
+  }
   previous.swap(next);
   return true;
 }
@@ -218,7 +237,8 @@ bool scheduler::run(std::uint64_t tick, std::uint32_t steps, double fixed, doubl
 #endif
 }
 void scheduler::close() noexcept {
-  if (closed_ || running_ || editing_)
+  endpoint::shutdown{requests_.state_}();
+  if (closed_ || running_ || editing_ || playing_)
     return;
   close_storage();
   for (auto it = systems_.rbegin(); it != systems_.rend(); ++it)

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #pragma once
-#include "function/world/access.hpp"
+#include "function/world/endpoint.hpp"
 #include <stop_token>
 
 namespace gneiss {
@@ -31,6 +31,9 @@ class scheduler final : public storage {
     std::function<void()> shutdown;
   };
   std::stop_token stop_;
+  endpoint requests_{std::make_shared<endpoint::inbox>()};
+  std::stop_callback<endpoint::shutdown> cancel_{stop_, endpoint::shutdown{requests_.state_}};
+  bool playing_{};
   detail::bindings objects_;
   std::shared_ptr<workers> workers_;
   std::map<phase, detail::mailbox> messages_;
@@ -44,9 +47,12 @@ class scheduler final : public storage {
   bool changed_{true};
   failure error_{};
   explicit scheduler(std::stop_token stop) : stop_(stop) {}
-  bool ready() const { return idle() && !stop_.stop_requested(); }
+  bool ready() const {
+    return idle() && !playing_ && error_ == failure::none && !stop_.stop_requested();
+  }
   bool fail(failure reason) {
     error_ = reason;
+    endpoint::shutdown{requests_.state_}();
     return false;
   }
   bool compile();
@@ -133,12 +139,14 @@ class scheduler final : public storage {
   }
 
 public:
+  [[nodiscard]] endpoint requests() const { return requests_; }
   ~scheduler() { close(); }
   [[nodiscard]] failure last_failure() const { return error_; }
   bool commit(command_buffer& buffer) {
     if (!ready())
       return false;
-    buffer.flush(*this);
+    guard playback(playing_);
+    buffer.flush(*this, stop_);
     return propagate();
   }
   bool use_workers(std::shared_ptr<workers> pool) {

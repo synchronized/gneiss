@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "application/application.hpp"
+#include "function/world/component.hpp"
 #include "function/world/scheduler.hpp"
 #include <caors/platform/detection.h>
 #include <iostream>
@@ -37,6 +38,58 @@ struct pinned {
   pinned& operator=(const pinned&) = delete;
   ~pinned() { --count; }
 };
+constexpr auto number_id = caors::stable_type_id::literal("ba3e544e-9e7b-4f97-9fe9-1ef521d704b7");
+bool register_number(caors::meta::registry_builder& builder) {
+  namespace ser = caors::serialization;
+  return !builder.type<number>(number_id)
+              .property<&number::value>("value")(ser::field{})
+              .capability<component>(
+                  {component_adapter::describe<number>(component_role::authoring, true)})
+              .metadata(ser::record{})
+              .commit()
+              .failed();
+}
+void reflected() {
+  fixture f;
+  check(f.app.start(register_number) == start_result::ready);
+  auto current = f.app.project()->reflection();
+  auto other = build_generation(register_number);
+  auto* entry = current->components.find(number_id);
+  check(other && entry && entry->ops.persistent() && current->plan<number>());
+  auto& s = f.app.project()->create_world()->entities();
+  command_buffer batch;
+  transaction create;
+  const number initial{7};
+  check(component_adapter::install(*entry, create, create.create(),
+                                   caors::meta::make_any_ref(entry->type, initial)));
+  auto result = batch.submit(std::move(create));
+  check(s.commit(batch));
+  auto id = result.created();
+  auto invalid = *entry;
+  invalid.ops = {};
+  check(!component_adapter::version(invalid, s, id));
+  auto expected = component_adapter::version(*entry, s, id);
+  check(bool(expected));
+  transaction bad;
+  check(!component_adapter::update(
+      *entry, bad, *expected,
+      caors::meta::make_any_ref(other->registry.resolve<number>(), initial)));
+  auto rejected = batch.submit(std::move(bad));
+  transaction update;
+  const number next{10};
+  check(component_adapter::update(*entry, update, *expected,
+                                  caors::meta::make_any_ref(entry->type, next)));
+  auto changed = batch.submit(std::move(update));
+  check(s.commit(batch) && rejected.status() == outcome::rejected &&
+        changed.status() == outcome::committed);
+  check(component_adapter::inspect(*entry, s, id, [](caors::meta::const_any_ref ref) {
+    check(ref.try_cast<number>()->value == 10);
+  }));
+  transaction remove;
+  check(component_adapter::remove(*entry, remove, *component_adapter::version(*entry, s, id)));
+  auto gone = batch.submit(std::move(remove));
+  check(s.commit(batch) && gone.status() == outcome::committed && !s.version<number>(id));
+}
 void lifetime() {
   int live = 0;
   fixture f;
@@ -266,6 +319,134 @@ struct reject {
   }
 };
 
+struct produce {
+  entity_id id;
+  ticket& local;
+  std::vector<int>& seen;
+  void update(command_buffer& buffer, reader<int> events) {
+    if (local.status() == outcome::cancelled)
+      local = buffer.install(id, number{41});
+    events.each([&](int i) { seen.push_back(i); });
+  }
+};
+struct cancel_install {
+  std::shared_ptr<int> held;
+  cancel_install(std::shared_ptr<ticket> request, std::shared_ptr<int> ref) : held(std::move(ref)) {
+    check(request->cancel());
+  }
+  cancel_install(const cancel_install&) = delete;
+  cancel_install& operator=(const cancel_install&) = delete;
+};
+void extracted_stop() {
+  fixture f;
+  check(f.app.start() == start_result::ready);
+  auto& world = *f.app.project()->create_world();
+  auto& state = world.entities();
+  auto inbox = state.requests();
+  command_buffer batch;
+  auto stop = std::shared_ptr<int>(new int, [&](int* p) {
+    delete p;
+    world.request_stop();
+  });
+  auto first = batch.install(entity_id{}, std::move(stop));
+  auto pending = batch.destroy({});
+  check(inbox.submit(std::move(batch)) == admission::accepted);
+  check(!f.app.tick(0ms) && world.stopping() && !world.faulted());
+  check(first.status() == outcome::rejected && pending.status() == outcome::cancelled);
+}
+void mailbox() {
+  endpoint old;
+  ticket left;
+  std::vector<int> seen;
+  ticket local;
+  {
+    fixture f;
+    auto& s = f.open();
+    auto id = s.create();
+    old = s.requests();
+    check(s.add<produce>({}, id, local, seen));
+    command_buffer batch;
+    auto collision = batch.install(id, number{42});
+    auto independent = batch.install(id, 7);
+    check(old.submit(std::move(batch)) == admission::accepted &&
+          old.emit(9) == admission::accepted);
+    f.app.poll();
+    check(collision.status() == outcome::pending && f.app.tick(0ms) && seen.empty());
+    check(collision.status() == outcome::rejected && independent.status() == outcome::committed &&
+          local.status() == outcome::committed);
+    check(f.app.tick(0ms) && seen == std::vector{9});
+    auto v = *s.version<number>(id);
+    auto control = std::make_shared<ticket>();
+    auto held = std::make_shared<int>(0);
+    transaction cancel;
+    check(cancel.emplace<cancel_install>(cancel.create(), control, held) &&
+          cancel.replace(v, number{3}));
+    *control = batch.submit(std::move(cancel));
+    check(s.commit(batch) && control->status() == outcome::cancelled &&
+          s.version<number>(id) == v && held.use_count() == 1);
+    auto i = *s.version<int>(id);
+    transaction tx;
+    auto created = tx.create();
+    check(tx.install(created, number{8}) && tx.replace(v, number{90}) && tx.remove<int>(i));
+    auto rejected = batch.submit(std::move(tx));
+    check(old.submit(std::move(batch)) == admission::accepted && s.replace(i, 4) &&
+          f.app.tick(0ms));
+    check(rejected.status() == outcome::rejected && !rejected.created() &&
+          s.version<number>(id) == v);
+    transaction success;
+    auto child = success.create();
+    check(success.install(child, number{1}) && success.replace(v, number{90}) &&
+          success.remove<int>(*s.version<int>(id)));
+    auto done = batch.submit(std::move(success));
+    check(old.submit(std::move(batch)) == admission::accepted && f.app.tick(0ms) &&
+          s.alive(done.created()));
+    check(s.inspect<number>(id, [](auto& n) { check(n.value == 90); }) && !s.version<int>(id));
+    // 负载在播放期间释放，重入不得落到当前批次。
+    ticket deferred;
+    auto ptr = std::shared_ptr<int>(new int, [&](int* p) {
+      delete p;
+      command_buffer inner;
+      deferred = inner.install(id, 11);
+      check(old.submit(std::move(inner)) == admission::accepted);
+    });
+    batch.install(entity_id{}, std::move(ptr));
+    check(old.submit(std::move(batch)) == admission::accepted && f.app.tick(0ms) &&
+          deferred.status() == outcome::pending);
+    check(f.app.tick(0ms) && deferred.status() == outcome::committed);
+    for (std::size_t j = 0; j < endpoint::capacity; ++j) {
+      left = batch.destroy(id);
+      check(old.submit(std::move(batch)) == admission::accepted);
+    }
+    auto retry = batch.destroy(id);
+    check(old.submit(std::move(batch)) == admission::full && retry.status() == outcome::pending);
+  }
+  command_buffer after;
+  after.destroy({});
+  check(left.status() == outcome::cancelled && old.submit(std::move(after)) == admission::closed &&
+        old.emit(1) == admission::closed);
+}
+void close_race() {
+  fixture f;
+  auto& s = f.open();
+  auto inbox = s.requests();
+  ticket result;
+  admission accepted{};
+  auto send = [&] {
+    command_buffer request;
+    result = request.destroy({});
+    accepted = inbox.submit(std::move(request));
+  };
+#if !CAORS_PLATFORM_WEB
+  std::thread thread(send);
+  f.app.request_stop();
+  thread.join();
+#else
+  send();
+  f.app.request_stop();
+#endif
+  check((accepted == admission::accepted || accepted == admission::closed) &&
+        result.status() == outcome::cancelled);
+}
 void failures() {
   int calls = 0;
   ticket result;
@@ -287,10 +468,14 @@ void failures() {
 }
 }
 int main() {
+  reflected();
   lifetime();
   hierarchy();
   check(schedule(false) == schedule(true));
   authorization();
   drain();
+  mailbox();
+  extracted_stop();
+  close_race();
   failures();
 }

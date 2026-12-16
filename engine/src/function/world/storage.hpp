@@ -37,6 +37,7 @@ class scheduler;
 template <class...> class query;
 template <class...> class system_context;
 class storage {
+  friend class transaction;
   friend class command_buffer;
   friend class scheduler;
   template <class...> friend class query;

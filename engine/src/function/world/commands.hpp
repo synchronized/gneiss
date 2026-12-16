@@ -5,6 +5,8 @@
 #include "function/world/storage.hpp"
 #include <caors/core/unique_function.h>
 #include <memory>
+#include <stop_token>
+#include <tuple>
 
 namespace gneiss::ecs {
 enum class outcome { pending, applying, committed, rejected, cancelled };
@@ -24,7 +26,7 @@ public:
   [[nodiscard]] outcome status() const {
     return result_ ? result_->status.load() : outcome::cancelled;
   }
-  // 只有在独占窗口领取命令前才能取消。
+  // 普通命令在领取前可取消，事务在候选最终校验完成前仍可取消。
   bool cancel() const noexcept {
     auto expected = outcome::pending;
     return result_ && result_->status.compare_exchange_strong(expected, outcome::cancelled);
@@ -35,8 +37,9 @@ public:
                : entity_id{};
   }
 };
-// 原子批次只允许建立新实体、安装组件和连接批内父子关系。已有实体单项修改走普通命令。
+// 拟建实体与已有组件共用最终校验。已有实例每批只允许一次无失败修改。
 class transaction {
+  friend class component_adapter;
   friend class command_buffer;
   struct step {
     std::size_t target;
@@ -46,9 +49,27 @@ class transaction {
   std::vector<caors::guid> scenes_;
   std::vector<step> steps_;
   std::vector<std::pair<std::size_t, std::size_t>> links_;
+  struct change {
+    stamp expected;
+    bool (*valid)(const storage&, stamp);
+    caors::unique_function<void(storage&) noexcept> commit;
+  };
+  std::vector<change> changes_;
+  template <class T, class F> bool stage(stamp expected, F&& fn) {
+    static_assert(std::is_same_v<T, std::remove_cvref_t<T>>);
+    if (!state_ || !expected.entity || !expected.instance)
+      return valid_ = false;
+    for (auto& item : changes_)
+      if (item.expected.entity == expected.entity && item.expected.instance == expected.instance)
+        return valid_ = false;
+    changes_.push_back({expected,
+                        [](const storage& data, stamp s) { return data.version<T>(s.entity) == s; },
+                        caors::unique_function<void(storage&) noexcept>{std::forward<F>(fn)}});
+    return true;
+  }
   bool valid_{true};
   bool run(storage& data) {
-    if (!valid_ || scenes_.empty())
+    if (!valid_ || (scenes_.empty() && changes_.empty()))
       return false;
     auto& ids = state_->created;
     ids.reserve(scenes_.size());
@@ -57,10 +78,12 @@ class transaction {
       std::vector<entity_id>& ids;
       bool committed{};
       ~cleanup() {
-        if (!committed)
-          for (auto i = ids.rbegin(); i != ids.rend(); ++i)
-            if (data.alive(*i))
-              data.destroy(*i, true);
+        if (committed)
+          return;
+        // 所有边均在候选集合内部，逐一回收无需再分配遍历队列。
+        storage::guard lock(data.editing_);
+        for (auto it = ids.rbegin(); it != ids.rend(); ++it)
+          data.erase(*it);
       }
     } rollback{data, ids};
     for (auto scene : scenes_) {
@@ -75,6 +98,15 @@ class transaction {
     for (auto [child, parent] : links_)
       if (!data.reparent(ids[child], ids[parent]))
         return false;
+    for (auto& item : changes_)
+      if (!item.valid(data, item.expected))
+        return false;
+    auto expected = outcome::pending;
+    if (!state_->status.compare_exchange_strong(expected, outcome::applying))
+      return false;
+    storage::guard lock(data.editing_);
+    for (auto& item : changes_)
+      item.commit(data);
     rollback.committed = true;
     return true;
   }
@@ -91,6 +123,19 @@ public:
     scenes_.push_back(scene);
     return {state_, scenes_.size() - 1};
   }
+  template <class T, class... A> bool emplace(pending id, A... args) {
+    if (id.owner_.lock() != state_ || !state_)
+      return valid_ = false;
+    steps_.push_back(
+        {id.index_, caors::unique_function<bool(storage&, entity_id)>{
+                        [values = std::make_tuple(std::move(args)...)](storage& data,
+                                                                       entity_id target) mutable {
+                          return std::apply(
+                              [&](auto&&... v) { return data.emplace<T>(target, std::move(v)...); },
+                              std::move(values));
+                        }}});
+    return true;
+  }
   template <class T> bool install(pending id, T value) {
     if (id.owner_.lock() != state_ || !state_)
       return valid_ = false;
@@ -101,6 +146,24 @@ public:
                         }}});
     return true;
   }
+  template <class T> bool replace(stamp expected, T value) {
+    static_assert(std::is_nothrow_move_assignable_v<T>);
+    if (!storage::acceptable(value))
+      return valid_ = false;
+    return stage<T>(expected,
+                    [id = expected.entity, v = std::move(value)](storage& data) mutable noexcept {
+                      auto& c = data.registry_.get<storage::cell<T>>(storage::raw(id));
+                      c.value = std::move(v);
+                      data.touch(id, c);
+                    });
+  }
+  template <class T> bool remove(stamp expected) {
+    return stage<T>(expected, [id = expected.entity](storage& data) noexcept {
+      data.registry_.remove<storage::cell<T>>(storage::raw(id));
+      if constexpr (std::is_same_v<T, caors::transform>)
+        data.info(id).dirty = true;
+    });
+  }
   bool parent(pending child, pending parent) {
     if (!state_ || child.owner_.lock() != state_ || parent.owner_.lock() != state_)
       return valid_ = false;
@@ -109,10 +172,12 @@ public:
   }
 };
 class command_buffer {
+  friend class endpoint;
   friend class scheduler;
   struct command {
     std::shared_ptr<ticket::state> result;
     caors::unique_function<bool(storage&)> apply;
+    bool transactional{};
   };
   std::vector<command> queue_;
   template <class F> ticket add(F&& fn) {
@@ -120,17 +185,29 @@ class command_buffer {
     queue_.push_back({result, caors::unique_function<bool(storage&)>{std::forward<F>(fn)}});
     return ticket{result};
   }
-  void flush(storage& data) {
+  void flush(storage& data, std::stop_token stop) {
     command_buffer batch;
     batch.queue_.swap(queue_);
     for (auto& op : batch.queue_) {
+      if (stop.stop_requested())
+        break;
       auto expected = outcome::pending;
-      if (!op.result->status.compare_exchange_strong(expected, outcome::applying))
+      std::stop_callback cancel(stop, [t = ticket{op.result}]() noexcept { (void)t.cancel(); });
+      if (op.transactional) {
+        if (op.result->status.load() != outcome::pending)
+          continue;
+      } else if (!op.result->status.compare_exchange_strong(expected, outcome::applying))
         continue;
       struct finish {
         ticket::state& result;
         outcome final_status = outcome::rejected;
-        ~finish() { result.status.store(final_status); }
+        ~finish() {
+          auto before = outcome::applying;
+          if (!result.status.compare_exchange_strong(before, final_status)) {
+            before = outcome::pending;
+            result.status.compare_exchange_strong(before, final_status);
+          }
+        }
       } completion{*op.result};
       if (op.apply(data))
         completion.final_status = outcome::committed;
@@ -150,8 +227,10 @@ public:
       return {};
     auto result = tx.state_;
     queue_.push_back(
-        {result, caors::unique_function<bool(storage&)>{
-                     [batch = std::move(tx)](storage& data) mutable { return batch.run(data); }}});
+        {result,
+         caors::unique_function<bool(storage&)>{
+             [batch = std::move(tx)](storage& data) mutable { return batch.run(data); }},
+         true});
     return ticket{result};
   }
   template <class T> ticket install(entity_id id, T value) {

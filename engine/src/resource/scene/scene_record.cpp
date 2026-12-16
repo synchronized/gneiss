@@ -132,6 +132,9 @@ generation_ptr build_generation(register_project extend) {
   if (builder.add_root<audio_clip>(operations).failed() ||
       builder.add_root<mesh>(operations).failed() || builder.add_root<texture>(operations).failed())
     return {};
+  auto components = ecs::component_catalog::derive(*registry, builder);
+  if (!components)
+    return {};
   auto plans = builder.build();
   if (!plans)
     return {};
@@ -149,7 +152,8 @@ generation_ptr build_generation(register_project extend) {
   if (!loaders)
     return {};
   return std::make_shared<const reflection_generation>(std::move(*registry), std::move(*plans),
-                                                       std::move(*schema), std::move(*loaders));
+                                                       std::move(*schema), std::move(*loaders),
+                                                       std::move(*components));
 }
 
 } // namespace gneiss

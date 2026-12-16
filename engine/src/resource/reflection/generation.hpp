@@ -3,6 +3,7 @@
 
 #pragma once
 #include "resource/asset/catalog.hpp"
+#include "resource/reflection/components.hpp"
 namespace gneiss {
 // 跨异步边界保留整个注册代，计划和属性只在代内借用。
 struct reflection_generation {
@@ -10,6 +11,7 @@ struct reflection_generation {
   caors::serialization::plan_set_ref plans;
   caors::serialization::data_schema schema;
   asset::catalog loaders;
+  ecs::component_catalog components;
   template <class T> [[nodiscard]] auto plan() const& { return plans.find(registry.resolve<T>()); }
 };
 using generation_ptr = std::shared_ptr<const reflection_generation>;

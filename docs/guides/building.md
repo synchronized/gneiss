@@ -39,11 +39,36 @@ ctest --test-dir build/foundation -C Release -R gneiss_ecs_test --output-on-fail
    不支持线程的目标按相同逻辑分片顺序执行。
 4. `application::tick` 执行各固定步及一次更新。每步和更新各有独立的结构窗口。
    `command_buffer&` 延迟修改结构，按系统拓扑序、分片和记录顺序执行。逐条检查 Ticket。
-   `transaction` 只支持批内新建、安装和父子连接。事件在同类阶段的下一轮可见。
+   `transaction` 支持批内新建、原位安装、批内父子连接和按版本替换或移除已有组件。
+   同一个已有实例在一笔事务中只能修改一次。任一目标版本过期会撤销所有候选。
+   事件在同类阶段的下一轮可见。
    `propagate` 成功后读取世界矩阵，脏节点及其后代在传播前读不到旧缓存。
 5. 系统失败时检查 `world.faulted()` 和 `world.entities().last_failure()`。
    已执行的普通组件写入保留，未提交命令取消，故障 World 不自动重试。其他 World 继续运行。
    关闭时调度器按注册逆序调用系统的 `shutdown() noexcept`，随后释放组件和资源。
+
+### 跨线程提交与资产写回
+
+在 Game 域取得 `auto inbox = world.entities().requests()` 后，可以跨线程保存这个
+[请求入口](../../engine/src/function/world/endpoint.hpp)。它不保活 World，不能查询组件。
+先向局部 `ecs::command_buffer` 记录操作并保存 Ticket，再调用 `inbox.submit(std::move(buffer))`。
+返回 `accepted` 仅表示已经入队。返回 `full` 时缓冲仍归调用者，可以稍后重试。关闭后拒绝接纳，
+未开始的请求取消。不要在当前 System 内等待自己的 Ticket。
+
+结构队列最多容纳 256 批。每个结构窗口先取出外部批次，依次执行系统输出和已取出的请求；
+播放期间新提交的请求进入下个窗口。独立的 `emit` 队列容纳 256 条事件，在 Update 结束时合并到系统事件之后。
+延迟参数必须拥有引用的数据，负载析构函数应允许在取消线程执行。
+
+通过 [组件能力](../../engine/src/function/world/component.hpp) 为 Caors 类型登记
+`component_adapter::describe<T>()`，在项目的 `reflection()->components` 中按稳定类型 ID 查找。
+持久化需显式开启，生成注册代时一起编译描述计划。描述必须来自同一注册代。读取只提供回调内有效的
+`const_any_ref`。默认动态安装和更新要求描述与组件同型、可复制且支持无异常移动。
+
+在所属项目的 Game 域安装 `asset_slot<T>` 后调用
+[`load_slot(world, assets, id, source)`](../../engine/src/application/asset_binding.hpp)。
+先检查 World 任务是否接纳，再从任务结果检查 `admitted`，最后核对 `completion.status()`。
+每个成功启动的新选择都会清空旧快照并更换槽修订。提交时校验 World、实体、实例和修订。
+已提交的加载失败会写入槽的 `failure`。邮箱拒绝时调用者可重新发起选择。
 
 ## 离线构建资产
 
@@ -452,11 +477,15 @@ ctest --test-dir build/io-uv -C Release --output-on-failure --no-tests=error
 
 ```powershell
 emcmake cmake -G Ninja -S . -B build/io-web/app "-Dcaors_DIR=$env:CAORS_WEB_PREFIX/lib/cmake/caors" -DCMAKE_BUILD_TYPE=Release
-cmake --build build/io-web/app --target gneiss_browser_io
+cmake --build build/io-web/app --target gneiss_browser_io gneiss_ecs_test gneiss_assets_test
+node build/io-web/app/tests/integration/caors/gneiss_ecs_test.js
+node build/io-web/app/tests/integration/caors/gneiss_assets_test.js
 python tests/integration/caors/check_browser.py build/io-web/app --chrome "$env:CHROME"
 ```
 
 [测试服务](../../tests/integration/caors/check_browser.py)仅绑定本机回环地址。浏览器按轮推进 Caors 执行器，使用同源响应检查 URL 编码、区间、强 ETag、超限拒绝和取消。
+Web 内部目标通过 `gneiss_foundation` 在 C++ 编译和链接时启用 `-fexceptions`。
+Node 运行 ECS 和资产测试，覆盖单线程播放、双 World 写回及文件提供器抛出异常的失败路径。
 [浏览器传输](../../engine/src/infrastructure/io/browser.cpp)仅供单线程主循环使用。清单必须指定文件大小和强 ETag。
 跨源 HTTPS 部署须允许 Range 和 If-Match 请求并暴露 Content-Range、ETag、Content-Encoding，禁止重定向和压缩变换。
 只接受与请求匹配的 206 响应。上限针对应用实际接收的正文，浏览器内部网络缓冲不在 Wasm 预算中。

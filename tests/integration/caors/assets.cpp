@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "application/application.hpp"
+#include "application/asset_binding.hpp"
 #include <caors/platform/detection.h>
 #include <caors/serialization/messagepack.h>
 #include <cstdlib>
@@ -87,6 +88,47 @@ buffer unhex(std::string_view s) {
   for (std::size_t j = 0; j < s.size(); j += 2)
     out.push_back(std::byte((nibble(s[j]) << 4) | nibble(s[j + 1])));
   return out;
+}
+void world_binding() {
+  fixture f;
+  auto& a = *f.app.project()->create_world();
+  auto& b = *f.app.project()->create_world();
+  auto id = a.entities().create(), target = b.entities().create();
+  using slot = asset_slot<scene_record>;
+  check(a.entities().emplace<slot>(id) && b.entities().emplace<slot>(target));
+  f.input->gate = *b.next_frame();
+  f.set(1, "delayed");
+  auto first = load_slot(a, f.manager(), id, scene);
+  auto old = load_slot(b, f.manager(), target, scene);
+  auto current = load_slot(b, f.manager(), target, scene);
+  check(first && old && current);
+  f.drain();
+  check(f.input->opened == 1 && !current->ready());
+  a.request_stop();
+  f.drain();
+  check(first->ready() && !current->ready());
+  check(f.app.tick(simulation_clock::seconds{0}));
+  f.drain();
+  check(old->ready() && current->ready() && f.input->opened == 1);
+  auto stale = std::move(*old).get();
+  auto fresh = std::move(*current).get();
+  check(stale.admitted == ecs::admission::accepted &&
+        fresh.completion.status() == ecs::outcome::pending);
+  check(f.app.tick(simulation_clock::seconds{0}));
+  check(stale.completion.status() == ecs::outcome::rejected &&
+        fresh.completion.status() == ecs::outcome::committed);
+  check(b.entities().inspect<slot>(target, [](auto& entry) {
+    check(entry.value && (*entry.value)->revision == 1 && !entry.failure);
+  }));
+  auto replaced = load_slot(b, f.manager(), target, scene);
+  f.drain();
+  check(replaced && replaced->ready());
+  auto late = std::move(*replaced).get();
+  check(b.entities().remove<slot>(target) && b.entities().emplace<slot>(target));
+  check(f.app.tick(simulation_clock::seconds{0}) &&
+        late.completion.status() == ecs::outcome::rejected);
+  check(b.entities().inspect<slot>(target,
+                                   [](auto& entry) { check(!entry.value && !entry.failure); }));
 }
 void shared_chunk(const buffer& blob, const buffer& manifest) {
   fixture f;
@@ -893,6 +935,7 @@ void shutdown() {
 }
 }
 int main() {
+  world_binding();
   waits();
   retention();
   changed_session();

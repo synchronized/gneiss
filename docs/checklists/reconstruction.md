@@ -82,7 +82,10 @@ ctest --test-dir build/check-foundation -C Release --output-on-failure
 [ECS 集成测试](../../tests/integration/caors/ecs.cpp)覆盖 190–201、230 的运行时路径。
 核对跨 World 和代次回绕、组件移除后重装、授权借用过期、固定步与更新、串并行事件顺序、
 空查询和失败分片排空。层级用例核对循环、跨场景迁移、奇异矩阵和剪切拒绝。
-结构事务限于批内新建。外部 Endpoint、反射组件目录、领域激活和异步请求换代仍按 231–240 单独验收。
+231–239 复核[跨线程提交](../guides/building.md#跨线程提交与资产写回)、满队列、提交与关闭竞争、
+播放时重入、取出后关闭、候选取消、混合事务过期回滚、跨注册代描述拒绝。
+[双 World 资产用例](../../tests/integration/caors/assets.cpp)复核 237、240 的共享生产者、
+单方退出、重试和组件重建。独立描述与运行态映射、领域激活补偿及事务事件仍需单独验收。
 
 [音频资产测试](../../tests/integration/caors/cook.cpp)覆盖 16/24 位 PCM、无效 WAV、跨块短读、
 共享缓存、换包后旧版本读取及关闭后切片保活。启用 [离线混音](../guides/building.md#离线播放与混音)
