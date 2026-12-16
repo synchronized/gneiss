@@ -9,7 +9,7 @@
 下例使用 PowerShell，CAORS_PREFIX 指向安装前缀。安装包和消费者的工具链、运行库、配置须匹配。
 
 ```powershell
-git submodule update --init 3rd/miniaudio
+git submodule update --init 3rd/entt 3rd/miniaudio
 cmake -S . -B build/foundation "-Dcaors_DIR=$env:CAORS_PREFIX/lib/cmake/caors" -DCMAKE_BUILD_TYPE=Release -DGNEISS_BUILD_TESTS=ON
 cmake --build build/foundation --config Release
 ctest --test-dir build/foundation -C Release --output-on-failure --no-tests=error
@@ -17,6 +17,33 @@ ctest --test-dir build/foundation -C Release --output-on-failure --no-tests=erro
 
 首次验证请使用空构建目录。旧缓存可能引用已隔离的源码和 Granit。顶层默认启用测试，父工程嵌入时默认关闭。
 [内部目标](../../engine/CMakeLists.txt)只用于同源码构建，当前不提供安装 SDK、编辑器或图形示例。
+
+## World 与 ECS
+
+[World](../../engine/src/function/world/world_runtime.hpp) 使用固定的 EnTT 3.15.0 子模块。
+包含 [scheduler.hpp](../../engine/src/function/world/scheduler.hpp) 后，通过 `world.entities()` 在 Game 域配置。
+[集成用例](../../tests/integration/caors/ecs.cpp) 可用以下命令单独复核。
+
+```powershell
+cmake --build build/foundation --config Release --target gneiss_ecs_test
+ctest --test-dir build/foundation -C Release -R gneiss_ecs_test --output-on-failure --no-tests=error
+```
+
+1. 创建实体后用 `install` 安装值组件。保存身份用 `entity_id`，延迟替换还须保存 `version<T>` 返回的实例及修订。
+   按值安装要求无异常移动构造和移动赋值。不可移动组件使用 `emplace<T>` 原位构造。借用只在当前同步回调有效，禁止保留裸引用。
+2. 用 `provide<T>` 构造 World 资源，`attach` 借用活过 World 的服务，再用 `add<S>` 注册系统。
+   `update` 参数通过 `query<T, const U>` 或显式 `system_context<T, const U>` 区分读写。
+   未声明访问的系统独占执行。缺少绑定或依赖成环会在首轮执行前失败。
+3. 默认顺序执行。原生宿主可通过 `use_workers` 共享 Caors 工作池，Worker 系统可指定分片大小。
+   分片要求 const 更新函数、单个 Query、无服务或可写资源。系统自行保证捕获状态的并发安全。
+   不支持线程的目标按相同逻辑分片顺序执行。
+4. `application::tick` 执行各固定步及一次更新。每步和更新各有独立的结构窗口。
+   `command_buffer&` 延迟修改结构，按系统拓扑序、分片和记录顺序执行。逐条检查 Ticket。
+   `transaction` 只支持批内新建、安装和父子连接。事件在同类阶段的下一轮可见。
+   `propagate` 成功后读取世界矩阵，脏节点及其后代在传播前读不到旧缓存。
+5. 系统失败时检查 `world.faulted()` 和 `world.entities().last_failure()`。
+   已执行的普通组件写入保留，未提交命令取消，故障 World 不自动重试。其他 World 继续运行。
+   关闭时调度器按注册逆序调用系统的 `shutdown() noexcept`，随后释放组件和资源。
 
 ## 离线构建资产
 

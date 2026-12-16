@@ -7,6 +7,8 @@
 
 从系统参数推导访问集合，再检查并行分片和结构窗口。故障发生后，已接纳的子任务仍需完成清理。
 
+当前实现范围和测试入口见[World 与 ECS](../guides/building.md#world-与-ecs)及[重构检查](../checklists/reconstruction.md)。以下按完整目标列出验收条件。
+
 ## 已确认契约
 
 | ID | 契约 |
@@ -294,7 +296,7 @@ Read/Read、Emit/Emit、Read/Emit 兼容；Publish 等待目标批次 Writer 完
 
 首版不支持持久日志、消费游标、可靠重传、全局 Event Bus、自动序列化、Replay、事件动态启动 System 或同步 ECS 回调。批次保留窗口、重复执行语义、空批次、回收及失败阶段的事件处置尚待细化，不隐式承诺 exactly-once。
 
-验收：并行 Writer 确定性合并；多个 Reader 读取同一批次；发布前不可见、发布后可见；普通依赖不触发发布；旧借用不失效；事务失败无成功事件；外部接纳及关闭；无 Meta 依赖。尚未源码或编译验证。Execution Plan 算法见本页「System Execution Plan」。
+验收：并行 Writer 确定性合并；多个 Reader 读取同一批次；发布前不可见、发布后可见；普通依赖不触发发布；旧借用不失效；事务失败无成功事件；外部接纳及关闭；无 Meta 依赖。Execution Plan 算法见本页「System Execution Plan」。
 
 ## System Execution Plan
 
@@ -343,7 +345,7 @@ Phase 为真实边界，Group 不产生隐式 Barrier。按稳定拓扑序划分
 
 System 增删、访问声明、显式依赖、Phase、Affinity、发布配置及影响访问身份的服务绑定变化触发安全点重建；Resource 存在性变化重新验证绑定。候选失败不发布；旧计划只有在其绑定仍有效时才可继续使用。实体数量、数据值、帧时间和分片变化不触发逻辑 Plan 重建。
 
-验收：显式环拒绝；反向显式依赖不因冲突边形成环；读读可并行、读写及写写有序；无关 Group 不增加屏障；Exclusive 不获得结构权限；Event 发布边界正确；Game 分段无 Worker 阻塞等待；配置变更候选失败不发布；实体数量变化不重建逻辑 Plan。尚未进行源码、编译、性能验证。Frame Execution Data、Graph 复用与分片遵循下节 FE01–20；具体实现及性能待验证。
+验收：显式环拒绝；反向显式依赖不因冲突边形成环；读读可并行、读写及写写有序；无关 Group 不增加屏障；Exclusive 不获得结构权限；Event 发布边界正确；Game 分段无 Worker 阻塞等待；配置变更候选失败不发布；实体数量变化不重建逻辑 Plan。Frame Execution Data、Graph 复用与分片遵循下节 FE01–20；具体实现及性能待验证。
 
 ## Frame Execution Data 与 Job Graph
 
@@ -390,7 +392,7 @@ System Begin/End 为逻辑边界，简单 Update 可合并为单节点。End 通
 
 ### 11.4 验收与未决项
 
-验收：跨 Run 不引用旧数据；空查询完成；分片覆盖无重叠；分片输出确定性归并；结构提交后查询包含新实体；内部 DAG 完成后才运行后继；Run Data 保活至清理结束；拓扑变化不误复用 Graph。Caors Binding、EnTT 并发及内存布局、分片 API、Graph Cache 尚未源码、编译或性能验证。Scheduler Failure Handling 见本页「Scheduler Failure Handling」。
+验收：跨 Run 不引用旧数据；空查询完成；分片覆盖无重叠；分片输出确定性归并；结构提交后查询包含新实体；内部 DAG 完成后才运行后继；Run Data 保活至清理结束；拓扑变化不误复用 Graph。Graph Cache 和性能需单独验收。Scheduler Failure Handling 见本页「Scheduler Failure Handling」。
 
 ## Scheduler Failure Handling
 
@@ -435,7 +437,7 @@ World 默认进入 Faulted，拒绝正常 Run 和普通结构请求；Drain 后�
 
 正常暂停优先在 Run Boundary；Shutdown 可协作取消，但不可逆 Commit 必须完成。等待所有借用、任务、完成交付和必要清理，禁止 Coordinator 阻塞等待自身回调。诊断包含 System、Phase、可选 Partition、错误及附加错误；实际类型及接口待验证。
 
-验收：分片失败后不启动后续正常阶段；在途任务及清理安全结束；未播放输出丢弃且 Ticket 终结；已提交事务不回滚；Faulted World 拒绝新 Run；局部故障隔离；主动取消与失败可区分。尚未进行 Caors/EnTT 源码、编译、性能及完整历史冲突审计。
+验收：分片失败后不启动后续正常阶段；在途任务及清理安全结束；未播放输出丢弃且 Ticket 终结；已提交事务不回滚；Faulted World 拒绝新 Run；局部故障隔离；主动取消与失败可区分。性能及完整历史冲突审计仍待验证。
 
 ## Faulted World Events（已确认）
 

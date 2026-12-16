@@ -93,11 +93,13 @@ void project_host::stop() noexcept {
   project_.request_cancel();
 }
 
-void project_host::advance(simulation_clock::seconds delta) {
+bool project_host::advance(simulation_clock::seconds delta) {
+  bool ok = true;
   for (auto& world : worlds_) {
-    if (!world.stopping())
-      (void)world.advance(delta);
+    if (!world.stopping() && !world.advance(delta))
+      ok = false;
   }
+  return ok;
 }
 
 application::application(std::size_t capacity, std::size_t data_capacity)
@@ -144,9 +146,11 @@ bool application::tick(simulation_clock::seconds delta) {
   if (phase_ != application_phase::ready || polling_ || !std::isfinite(delta.count()) ||
       delta.count() < 0)
     return false;
-  project_->advance(delta);
+  polling_ = true;
+  bool ok = project_->advance(delta);
+  polling_ = false;
   poll();
-  return true;
+  return ok;
 }
 
 #ifdef GNEISS_NATIVE_IO

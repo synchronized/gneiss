@@ -7,27 +7,45 @@
 #include "function/world/simulation_clock.hpp"
 #include <caors/async/completion.h>
 #include <list>
+#include <memory>
 #include <stop_token>
 #include <utility>
 
 namespace gneiss {
+namespace ecs {
+class scheduler;
+}
 
 // 每个 World 独占模拟时钟和任务域。父域与 Game 执行器由宿主持有，须活过本对象。
 // 在 Game 域推进、停止和提交结果。关闭后由宿主继续驱动执行器，排空后才能销毁。
 class world_runtime final {
 public:
-  world_runtime(caors::scope& project, caors::executor_ref game, simulation_config config = {})
-      : clock_(config), game_(game), tasks_(project.make_child()) {}
+  world_runtime(caors::scope& project, caors::executor_ref game, simulation_config config = {});
+  ~world_runtime();
+  world_runtime(const world_runtime&) = delete;
+  world_runtime& operator=(const world_runtime&) = delete;
+  ecs::scheduler& entities() noexcept { return *ecs_; }
 
   void set_paused(bool paused) noexcept { clock_.set_paused(paused); }
 
   [[nodiscard]] std::optional<simulation_frame> advance(simulation_clock::seconds delta,
                                                         double scale = 1.0) noexcept {
-    if (stopping())
+    if (stopping() || advancing_ || faulted_)
       return std::nullopt;
+    advancing_ = true;
+    struct reset {
+      bool& flag;
+      ~reset() { flag = false; }
+    } done{advancing_};
     auto frame = clock_.advance(delta, scale);
     if (!frame)
       return std::nullopt;
+    if (!update(*frame, delta.count())) {
+      faulted_ = !stopping();
+      // 故障后不再有新帧。先摘下等待者，避免完成回调重入修改同一链表。
+      auto cancelled = std::move(waits_);
+      return std::nullopt;
+    }
     waits_.remove_if([&](const pending_wait& wait) {
       if (wait.kind == trigger::fixed && !frame->steps)
         return false;
@@ -57,7 +75,7 @@ public:
   // 队列满或停止接纳时，调用者仍保有未启动的任务。
   template <typename T> [[nodiscard]] auto spawn(caors::task<T>&& task) {
     // 父域可只传播取消，此时 Caors 仍允许注册新任务。
-    if (stopping())
+    if (stopping() || faulted_)
       tasks_.close();
     return tasks_.spawn(std::move(task), game_);
   }
@@ -66,8 +84,10 @@ public:
     tasks_.close();
     tasks_.request_cancel();
     waits_.clear();
+    close_ecs();
   }
 
+  [[nodiscard]] bool faulted() const noexcept { return faulted_; }
   [[nodiscard]] bool stopping() const noexcept { return tasks_.get_stop_token().stop_requested(); }
 
   [[nodiscard]] bool stopped() const noexcept { return stopping() && tasks_.empty(); }
@@ -93,7 +113,7 @@ private:
   };
 
   wait_result schedule(trigger kind, simulation_clock::seconds deadline) {
-    if (stopping())
+    if (stopping() || faulted_)
       return caors::unexpected{caors::submit_error::closed};
     auto pair = caors::make_completion<void>(tasks_);
     if (!pair)
@@ -102,10 +122,15 @@ private:
     return std::move(pair->second);
   }
 
+  bool update(const simulation_frame&, double) noexcept;
+  void close_ecs() noexcept;
   simulation_clock clock_;
   caors::executor_ref game_;
   caors::scope tasks_;
   std::list<pending_wait> waits_;
+  double fixed_;
+  bool advancing_{}, faulted_{};
+  std::unique_ptr<ecs::scheduler> ecs_;
 };
 } // namespace gneiss
 

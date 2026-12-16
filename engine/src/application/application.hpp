@@ -58,7 +58,7 @@ public:
 private:
   friend class application;
   void stop() noexcept;
-  void advance(simulation_clock::seconds delta);
+  bool advance(simulation_clock::seconds delta);
   bool stopping_{};
   generation_ptr generation_;
   caors::executor_ref game_;

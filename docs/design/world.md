@@ -79,6 +79,6 @@ World scope 管理跨帧任务，挂起后在合法安全点重新解析 World/E
 
 world 本身为独占 Owner，不可复制或移动，地址稳定；外部可用 std::unique_ptr&lt;world&gt; 转移所有权。取消公共 world_owner，world_state 仅可作为内部实现。每 World 独占 EnTT Registry，不共享、不借用外部 Registry；不公开无约束写访问。同步借用用 world& / const world&，不默认新增 world_ref/world_view；借用不授予并发访问权限。System/Structural Context 继续负责授权，异步通过安全身份、Request Endpoint、Scope 与安全点重新验证提交，不通过 shared_ptr&lt;world&gt; 任意延长生命周期。关闭排空契约不变。
 PImpl 不是强制契约；首版优先评估 Registry 私有直接成员 + 非模板状态 PImpl 的混合封装，完整 PImpl 或直接成员亦可经核验采用。不承诺隐藏 EnTT 模板依赖或稳定 ABI。
-World Core 不硬编码 Scene/Rendering/Physics 等领域状态或专用操作。Scene Runtime Integration 拥有 Scene Instance、Prefab 来源及身份映射的领域契约；按 World 生命周期管理，优先复用 Registry Context Resource，具体存储、授权及销毁顺序待核验。外部设备和服务仍由领域 Owner 管理。World Core 不依赖具体资产领域。验收：独占 Registry、非移动 World、授权访问、异步关闭排空、无 Scene/GPU 反向依赖；未实施。
+World Core 不硬编码 Scene/Rendering/Physics 等领域状态或专用操作。Scene Runtime Integration 拥有 Scene Instance、Prefab 来源及身份映射的领域契约；按 World 生命周期管理，优先复用 Registry Context Resource，具体存储、授权及销毁顺序待核验。外部设备和服务仍由领域 Owner 管理。World Core 不依赖具体资产领域。验收：独占 Registry、非移动 World、授权访问、异步关闭排空、无 Scene/GPU 反向依赖。阶段证据见[重构检查](../checklists/reconstruction.md)。
 
 GC-A05 的姿态预检和非法写入处理见[物理接入](physics.md)。
