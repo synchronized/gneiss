@@ -8,7 +8,7 @@
 
 ## 读取与所有权
 
-对照 [file.hpp](../../engine/src/infrastructure/io/file.hpp)、[file.cpp](../../engine/src/infrastructure/io/file.cpp) 和 [IO 测试](../../tests/engine/io/io.cpp)。运行 `gneiss_io_test`。
+对照 [file.hpp](../../engine/include/gneiss/infrastructure/io/file.h)、[file.cpp](../../engine/src/infrastructure/io/file.cpp) 和 [IO 测试](../../tests/engine/io/io.cpp)。运行 `gneiss_io_test`。
 
 | 契约 | 检查方式与判定条件 |
 | --- | --- |

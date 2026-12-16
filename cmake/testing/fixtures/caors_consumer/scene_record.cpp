@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "resource/scene/scene_record.hpp"
 #include <caors/serialization/json.h>
 #include <caors/serialization/messagepack.h>
+#include <gneiss/resource/scene/scene_record.h>
 #include <iostream>
 #include <type_traits>
 

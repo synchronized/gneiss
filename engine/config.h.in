@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Gneiss contributors
+#pragma once
+
+// 编译期能力影响对象布局，宿主与插件必须使用同一构建的配置头。
+#cmakedefine01 GNEISS_HAS_NATIVE_IO
+#cmakedefine01 GNEISS_HAS_OFFLINE_AUDIO
+#cmakedefine01 GNEISS_HAS_AUDIO_DEVICE

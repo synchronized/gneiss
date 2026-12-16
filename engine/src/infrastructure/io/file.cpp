@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "infrastructure/io/file.hpp"
 #include <algorithm>
+#include <gneiss/infrastructure/io/file.h>
 #include <limits>
 #include <utility>
 

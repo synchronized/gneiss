@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "infrastructure/asset/manager.hpp"
-#include "infrastructure/reflection/generation.hpp"
+#include <gneiss/infrastructure/asset/manager.h>
+#include <gneiss/infrastructure/reflection/generation.h>
 #include <unordered_set>
 #include <utility>
 

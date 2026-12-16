@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "cook.hpp"
+#include "cook.h"
 int main() {
   using namespace gneiss::asset::tools;
   cooker compiler{gneiss::build_generation()};

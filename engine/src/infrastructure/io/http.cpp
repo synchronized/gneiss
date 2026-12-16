@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "infrastructure/io/http.hpp"
+#include <gneiss/infrastructure/io/http.h>
 namespace gneiss::io {
 namespace {
 struct remote final : io::source {

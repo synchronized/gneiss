@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "resource/scene/scene_record.hpp"
 #include <caors/memory/default_resource.h>
 #include <caors/version.h>
+#include <gneiss/resource/scene/scene_record.h>
 
 #ifdef PROBE_PLUGIN
 extern "C" const void* plugin_resource() noexcept;

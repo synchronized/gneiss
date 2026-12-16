@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "infrastructure/vfs/vfs.hpp"
 #include <algorithm>
+#include <gneiss/infrastructure/vfs/vfs.h>
 namespace gneiss {
 namespace {
 bool utf8(std::string_view s) {

@@ -2,7 +2,7 @@
   "agent_spec": {
     "bundle_sha256": "b488d9c497a6e17dac4d49d8c5cd13669ca0c8dd9ab46e35be425e997dfb0dd1",
     "commit": "223514d17285659b021597d3d7ddab8ad07f0a9a",
-    "files_sha256": "48de0f5e8f1e3917d101a03d578a8ba9075754b5bb52e2ccdd228010d03bac98",
+    "files_sha256": "716cdc7b466654458de3cd64b01e4a249e61d52b9810e6b91403ecb03b21707e",
     "release": "1.0.0-rc.10",
     "source": "synchronized/engineering-agent-spec"
   },
@@ -24,7 +24,7 @@
     ".agents/skills/source-investigation/SKILL.md": "1e42cddad67f489943c8af6479affd410e04c038f5c74531a2eb2688e0836103",
     ".agents/skills/source-investigation/references/project-adaptation.md": "8314cd367d16e25213490a5997ff16a84da08174ada8baf0bf7adbbcfb6cbd75",
     ".agents/skills/technical-investigation/SKILL.md": "5b45fc2cc40c07a06dc8c3a63bc467ee8002cf49cac7347204ae25ab3b00cf33",
-    "AGENTS.md": "82917dcb61ff1df7dad939ed2ccdf8d36df02be08670561686cfdf61cd786370"
+    "AGENTS.md": "54e07a9aa91431f18b23aa9dc5a0db2fed2c2bce04a77747a345357c40a752bf"
   },
   "inputs": {
     ".agent-spec/adapters/delivery-verification/project-adaptation.md": "5889299bbf4d8885a7ebef7a894c8d6bbc4877470543b885c8fd5118a5c951bc",
@@ -34,8 +34,8 @@
     ".agent-spec/adapters/experimental-validation/project-adaptation.md": "dc093dfa83a5d5dfef891979f09e4f7efe58b81cceba053b2047711448f8006a",
     ".agent-spec/adapters/source-investigation/project-adaptation.md": "8314cd367d16e25213490a5997ff16a84da08174ada8baf0bf7adbbcfb6cbd75",
     ".agent-spec/manifest.json": "ce008f4b9a46071388c3f0a74a3325c31c782d43e907ee7f64051868525372f0",
-    ".agent-spec/project-profile.md": "45cdf5223ef91e895d8e4d337d8af95de97074875833a0e625b784ee2b681a7c",
-    ".agent-spec/project-workflow.md": "5a47465d620d60958fb31b2fc0f7baa6c78baccad991679285cda34abf1e6253"
+    ".agent-spec/project-profile.md": "67dbfb20b8822736673e77c912aaab5a5ed30c1ca1aabed6808f0adc67680dbd",
+    ".agent-spec/project-workflow.md": "888ced97fe303339931e66b0069147d23a8b3495f40195f022928d3e4d8b624f"
   },
   "project": {
     "adapters": [

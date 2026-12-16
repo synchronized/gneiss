@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "infrastructure/asset/chunks.hpp"
 #include <algorithm>
+#include <gneiss/infrastructure/asset/chunks.h>
 
 namespace gneiss::asset {
 namespace {

@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "resource/scene/graph.hpp"
-#include "infrastructure/math/pose.hpp"
-#include "resource/scene/graph_codec.hpp"
+#include "graph_codec.h"
 #include <algorithm>
 #include <caors/integration/math_type_declaration.h>
 #include <caors/serialization/json.h>
 #include <caors/serialization/messagepack.h>
+#include <gneiss/infrastructure/math/detail/pose.h>
+#include <gneiss/resource/scene/graph.h>
 #include <set>
 
 namespace gneiss::scene {

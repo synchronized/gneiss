@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "resource/scene/scene_record.hpp"
-#include "resource/physics/material.hpp"
-#include "resource/scene/graph.hpp"
 #include <caors/integration/math_type_declaration.h>
 #include <caors/meta/cap/identity_reference/model.h>
 #include <caors/serialization/json.h>
 #include <caors/serialization/messagepack.h>
+#include <gneiss/resource/physics/material_io.h>
+#include <gneiss/resource/scene/graph.h>
+#include <gneiss/resource/scene/scene_record.h>
 #include <utility>
 
 namespace gneiss {

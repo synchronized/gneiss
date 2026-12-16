@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "resource/scene/graph_codec.hpp"
+#include "graph_codec.h"
 #include <algorithm>
 #include <caors/integration/math_type_declaration.h>
 

@@ -7,7 +7,7 @@ if(NOT EXISTS "${miniaudio_dir}/miniaudio.h")
 endif()
 add_library(gneiss_miniaudio STATIC "${miniaudio_dir}/miniaudio.c")
 set_source_files_properties("${miniaudio_dir}/miniaudio.c" PROPERTIES LANGUAGE CXX)
-target_include_directories(gneiss_miniaudio SYSTEM PUBLIC "${miniaudio_dir}")
+target_include_directories(gneiss_miniaudio SYSTEM PUBLIC "$<BUILD_INTERFACE:${miniaudio_dir}>")
 target_compile_definitions(gneiss_miniaudio PUBLIC MA_NO_ENGINE MA_NO_NODE_GRAPH
     MA_NO_RESOURCE_MANAGER MA_NO_GENERATION MA_NO_ENCODING MA_NO_FLAC MA_NO_MP3)
 if(GNEISS_AUDIO_DEVICE)

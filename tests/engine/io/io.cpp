@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "infrastructure/vfs/http.hpp"
 #include <caors/execution/manual_executor.h>
 #include <cstdlib>
+#include <gneiss/infrastructure/vfs/http.h>
 #include <iostream>
 #include <source_location>
 

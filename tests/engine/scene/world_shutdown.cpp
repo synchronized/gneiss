@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "function/world/world_runtime.hpp"
 #include <caors/async/completion.h>
 #include <caors/execution/manual_executor.h>
 #include <caors/platform/detection.h>
+#include <gneiss/function/world/world_runtime.h>
 #if !CAORS_PLATFORM_WEB
 #include <barrier>
 #include <thread>

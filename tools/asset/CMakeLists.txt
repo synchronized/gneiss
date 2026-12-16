@@ -7,31 +7,31 @@ target_link_libraries(gneiss_asset_tools PUBLIC gneiss_scene_data gneiss_artifac
 gneiss_compile_options(gneiss_asset_tools)
 # 工具实现变化自动使旧构建键失效。只记录内容摘要，不记录宿主路径。
 set(implementation "${gneiss_core_identity}")
-foreach(input IN ITEMS src/journal.cpp src/journal.hpp src/document_store.cpp src/document_store.hpp src/identity.cpp src/identity.hpp
+foreach(input IN ITEMS src/journal.cpp src/journal.h src/document_store.cpp src/document_store.h src/identity.cpp src/identity.h
                        src/audio_import.cpp ../../3rd/miniaudio/miniaudio.h ../../3rd/miniaudio/miniaudio.c
-                       src/media_import.cpp src/media_import.hpp src/cook.cpp src/cook.hpp
-                       src/writer.cpp src/writer.hpp src/pipeline.hpp
-                       ../../engine/include/gneiss/resource/audio/clip.hpp
-                       ../../engine/include/gneiss/resource/media/layout.hpp
-                       ../../engine/include/gneiss/resource/physics/material.hpp
-                       ../../engine/include/gneiss/infrastructure/asset/format.hpp
-                       ../../engine/include/gneiss/infrastructure/asset/policy.hpp
+                       src/media_import.cpp src/media_import.h src/cook.cpp src/cook.h
+                       src/writer.cpp src/writer.h src/pipeline.h
+                       ../../engine/include/gneiss/resource/audio/clip.h
+                       ../../engine/include/gneiss/resource/media/layout.h
+                       ../../engine/include/gneiss/resource/physics/material.h
+                       ../../engine/include/gneiss/infrastructure/asset/format.h
+                       ../../engine/include/gneiss/infrastructure/asset/policy.h
                        ../../engine/src/resource/media/media.cpp
-                       ../../engine/src/resource/media/media.hpp
+                       ../../engine/include/gneiss/resource/media/media.h
                        ../../engine/src/resource/physics/material.cpp
-                       ../../engine/src/resource/physics/material.hpp
+                       ../../engine/include/gneiss/resource/physics/material_io.h
                        ../../engine/src/resource/scene/document.cpp
-                       ../../engine/src/resource/scene/document.hpp
-                       ../../engine/src/resource/scene/graph_codec.hpp
+                       ../../engine/include/gneiss/resource/scene/document.h
+                       ../../engine/src/resource/scene/graph_codec.h
                        ../../engine/src/resource/scene/migration.cpp
                        ../../engine/src/resource/scene/resolver.cpp
-                       ../../engine/src/resource/scene/resolver.hpp
-                       ../../engine/src/infrastructure/math/pose.hpp
+                       ../../engine/include/gneiss/resource/scene/resolver.h
+                       ../../engine/include/gneiss/infrastructure/math/detail/pose.h
                        ../../engine/src/resource/scene/transforms.cpp
-                       ../../engine/src/resource/scene/graph.hpp
+                       ../../engine/include/gneiss/resource/scene/graph.h
                        ../../engine/src/resource/scene/graph.cpp
                        ../../engine/src/resource/scene/scene_record.cpp
-                       ../../engine/src/resource/scene/scene_record.hpp)
+                       ../../engine/include/gneiss/resource/scene/scene_record.h)
   set(path "${CMAKE_CURRENT_SOURCE_DIR}/${input}")
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${path}")
   file(SHA256 "${path}" digest)

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "infrastructure/io/http.hpp"
 #include <array>
 #include <caors/async/completion.h>
 #include <emscripten.h>
+#include <gneiss/infrastructure/io/http.h>
 
 // 仅在浏览器主线程使用。先复制参数，再异步读取。响应头、Wasm 临时区和累计正文分别限长。
 // clang-format off

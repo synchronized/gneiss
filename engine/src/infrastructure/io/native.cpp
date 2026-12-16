@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "infrastructure/io/native.hpp"
 #include <algorithm>
 #include <array>
 #include <caors/async/completion.h>
+#include <gneiss/infrastructure/io/native.h>
 #include <list>
 #include <mutex>
 #include <sys/stat.h>

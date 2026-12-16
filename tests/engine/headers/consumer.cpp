@@ -1,19 +1,22 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include <gneiss/application/status.hpp>
-#include <gneiss/function/audio/voice.hpp>
-#include <gneiss/function/ecs/entity.hpp>
-#include <gneiss/function/world/simulation.hpp>
-#include <gneiss/infrastructure/asset/format.hpp>
-#include <gneiss/infrastructure/asset/policy.hpp>
-#include <gneiss/infrastructure/io/file.hpp>
-#include <gneiss/infrastructure/vfs/mount.hpp>
-#include <gneiss/resource/audio/clip.hpp>
-#include <gneiss/resource/media/layout.hpp>
-#include <gneiss/resource/physics/material.hpp>
+#include <gneiss/application/application.h>
+#include <gneiss/application/status.h>
+#include <gneiss/function/audio/voice.h>
+#include <gneiss/function/ecs/entity.h>
+#include <gneiss/function/ecs/scheduler.h>
+#include <gneiss/function/scene/scene_instance.h>
+#include <gneiss/function/world/simulation.h>
+#include <gneiss/infrastructure/asset/format.h>
+#include <gneiss/infrastructure/asset/policy.h>
+#include <gneiss/infrastructure/io/types.h>
+#include <gneiss/infrastructure/vfs/mount.h>
+#include <gneiss/resource/audio/clip.h>
+#include <gneiss/resource/media/layout.h>
+#include <gneiss/resource/physics/material.h>
 
-#if __has_include("application/application.hpp") || __has_include("function/ecs/storage.hpp")
+#if __has_include("resource/scene/graph_codec.h") || __has_include("application/application.hpp")
 #error "默认装配目标泄漏了私有源码目录"
 #endif
 #if defined(GNEISS_NATIVE_IO) || defined(GNEISS_AUDIO_DEVICE) || defined(GNEISS_OFFLINE_AUDIO)
@@ -28,5 +31,17 @@ int main() {
       gneiss::ecs::entity_id{} || gneiss::voice_id{})
     return 1;
   config.max_fixed_steps = 0;
-  return config.valid() ? 2 : 0;
+  if (config.valid())
+    return 2;
+  gneiss::application app;
+  if (app.start() != gneiss::start_result::ready)
+    return 3;
+  auto* project = app.project();
+  auto* world = project ? project->create_world() : nullptr;
+  const bool ok = world && project->owns(*world) && project->reflection() &&
+                  world->entities().create() && app.tick(std::chrono::milliseconds(16));
+  app.request_stop();
+  while (app.phase() != gneiss::application_phase::stopped)
+    app.poll();
+  return ok ? 0 : 4;
 }

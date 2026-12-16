@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "resource/physics/material.hpp"
 #include <caors/serialization/json.h>
 #include <caors/serialization/messagepack.h>
 #include <cmath>
+#include <gneiss/resource/physics/material_io.h>
 
 namespace gneiss {
 namespace ser = caors::serialization;

@@ -4,7 +4,6 @@
 add_executable(gneiss_simulation_clock "${CMAKE_CURRENT_LIST_DIR}/simulation_clock.cpp")
 target_link_libraries(gneiss_simulation_clock PRIVATE gneiss::headers)
 gneiss_compile_options(gneiss_simulation_clock NO_CAORS)
-target_include_directories(gneiss_simulation_clock PRIVATE "${root}/engine/src")
 set_target_properties(gneiss_simulation_clock PROPERTIES FOLDER "Tests")
 add_test(NAME gneiss_simulation_clock COMMAND gneiss_simulation_clock)
 set_tests_properties(gneiss_simulation_clock PROPERTIES TIMEOUT 10 LABELS "world;unit")

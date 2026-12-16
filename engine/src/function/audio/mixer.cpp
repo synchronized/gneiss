@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "function/audio/audio_context.hpp"
 #include <algorithm>
 #include <cmath>
+#include <gneiss/function/audio/audio_context.h>
 #include <miniaudio.h>
 
 namespace gneiss {

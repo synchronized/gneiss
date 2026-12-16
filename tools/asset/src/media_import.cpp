@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "media_import.hpp"
+#include "media_import.h"
 #include <algorithm>
 #include <bit>
 #include <charconv>

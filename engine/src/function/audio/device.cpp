@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "function/audio/audio_context.hpp"
-#ifdef GNEISS_AUDIO_DEVICE
+#include <gneiss/function/audio/audio_context.h>
+#if GNEISS_HAS_AUDIO_DEVICE
 #include <miniaudio.h>
 #endif
 namespace gneiss {
-#ifdef GNEISS_AUDIO_DEVICE
+#if GNEISS_HAS_AUDIO_DEVICE
 struct audio_context::device {
   ma_context context{};
   ma_device output{};

@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Gneiss contributors
+
+@PACKAGE_INIT@
+include(CMakeFindDependencyMacro)
+find_dependency(Threads)
+find_dependency(caors @gneiss_core_version@ EXACT CONFIG)
+get_target_property(_gneiss_runtime caors::caors TYPE)
+if(NOT _gneiss_runtime STREQUAL "@gneiss_caors_linkage@")
+  set(Gneiss_FOUND FALSE)
+  set(Gneiss_NOT_FOUND_MESSAGE "Gneiss 需要 @gneiss_caors_linkage@ 模式的 Caors，当前为 ${_gneiss_runtime}")
+  unset(_gneiss_runtime)
+  return()
+endif()
+unset(_gneiss_runtime)
+if(NOT TARGET gneiss::engine)
+  include("${CMAKE_CURRENT_LIST_DIR}/GneissTargets.cmake")
+  # CAORS 的完整包和分组件包分别导出同一个运行库，消费端复用已解析的唯一目标。
+  set_property(TARGET gneiss::foundation APPEND PROPERTY INTERFACE_LINK_LIBRARIES caors::caors)
+endif()
+check_required_components(Gneiss)

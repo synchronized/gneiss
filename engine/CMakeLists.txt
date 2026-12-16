@@ -1,17 +1,22 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Gneiss contributors
 
-# 共享值头可由同源码消费者单独编译，不传播实现、编译定义或后端依赖。
+include(GNUInstallDirs)
+option(GNEISS_NATIVE_IO "启用 libuv 可信目录异步区间读取" OFF)
+foreach(feature IN ITEMS NATIVE_IO OFFLINE_AUDIO AUDIO_DEVICE)
+  set(GNEISS_HAS_${feature} "${GNEISS_${feature}}")
+endforeach()
+configure_file(config.h.in include/gneiss/config.h @ONLY)
+
 add_library(gneiss_headers INTERFACE)
 add_library(gneiss::headers ALIAS gneiss_headers)
-target_include_directories(gneiss_headers INTERFACE "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>")
+target_include_directories(gneiss_headers INTERFACE
+  "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
+  "$<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/include>"
+  "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
 target_compile_features(gneiss_headers INTERFACE cxx_std_20)
-
-# 原生实现接口只供仓内目标使用。
 add_library(gneiss_foundation INTERFACE)
-target_include_directories(gneiss_foundation INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_compile_features(gneiss_foundation INTERFACE cxx_std_20)
-target_link_libraries(gneiss_foundation INTERFACE gneiss_headers caors::caors)
+target_link_libraries(gneiss_foundation INTERFACE gneiss_headers "$<BUILD_INTERFACE:caors::caors>")
 
 add_library(gneiss_scene_data STATIC
   src/resource/scene/scene_record.cpp
@@ -47,7 +52,7 @@ if(GNEISS_DEFLATE)
   if(GNEISS_BUILD_ASSET_TOOLS AND NOT CMAKE_CROSSCOMPILING)
     target_sources(gneiss_miniz PRIVATE "${miniz_root}/miniz_tdef.c")
   endif()
-  target_include_directories(gneiss_miniz SYSTEM PUBLIC "${miniz_root}" "${CMAKE_CURRENT_BINARY_DIR}")
+  target_include_directories(gneiss_miniz SYSTEM PUBLIC "$<BUILD_INTERFACE:${miniz_root}>" "$<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}>")
   target_compile_definitions(gneiss_miniz PUBLIC MINIZ_NO_ZLIB_APIS MINIZ_NO_ZLIB_COMPATIBLE_NAMES
     MINIZ_NO_STDIO MINIZ_NO_TIME MINIZ_NO_ARCHIVE_APIS)
   target_compile_definitions(gneiss_miniz INTERFACE GNEISS_DEFLATE)
@@ -70,7 +75,9 @@ add_library(gneiss_world STATIC
   src/function/ecs/storage.cpp
   src/function/ecs/scheduler.cpp
   src/function/transform/hierarchy.cpp)
-target_include_directories(gneiss_world SYSTEM PUBLIC "${entt_root}")
+target_include_directories(gneiss_world SYSTEM PUBLIC
+  "$<BUILD_INTERFACE:${entt_root}>"
+  "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/gneiss-deps>")
 target_link_libraries(gneiss_world PUBLIC gneiss_foundation caors::math)
 gneiss_compile_options(gneiss_world)
 add_library(gneiss_scene_runtime STATIC
@@ -90,13 +97,8 @@ if(GNEISS_OFFLINE_AUDIO)
   target_link_libraries(gneiss_audio PUBLIC gneiss_assets gneiss_scene_data gneiss_world PRIVATE gneiss_miniaudio)
   gneiss_compile_options(gneiss_audio)
   target_link_libraries(gneiss_application PUBLIC gneiss_audio)
-  target_compile_definitions(gneiss_application PUBLIC GNEISS_OFFLINE_AUDIO)
-  if(GNEISS_AUDIO_DEVICE)
-    target_compile_definitions(gneiss_audio PUBLIC GNEISS_AUDIO_DEVICE)
-  endif()
 endif()
 
-option(GNEISS_NATIVE_IO "启用 libuv 可信目录异步区间读取" OFF)
 if(GNEISS_NATIVE_IO)
   include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/dependencies/libuv.cmake")
   gneiss_native_io()
@@ -113,4 +115,19 @@ endif()
 # 默认宿主组合。领域测试与工具继续只链接实际使用的目标。
 add_library(gneiss_engine INTERFACE)
 add_library(gneiss::engine ALIAS gneiss_engine)
-target_link_libraries(gneiss_engine INTERFACE gneiss_headers "$<LINK_ONLY:gneiss_application>")
+target_link_libraries(gneiss_engine INTERFACE gneiss_application)
+
+set(gneiss_domains headers foundation io vfs artifact assets scene_data world scene_runtime application engine)
+if(TARGET gneiss_audio)
+  list(APPEND gneiss_domains audio)
+endif()
+foreach(domain IN LISTS gneiss_domains)
+  set_target_properties(gneiss_${domain} PROPERTIES EXPORT_NAME "${domain}")
+  if(NOT TARGET gneiss::${domain})
+    add_library(gneiss::${domain} ALIAS gneiss_${domain})
+  endif()
+endforeach()
+option(GNEISS_INSTALL "安装原生 C++ 头、库与 CMake 包" ${PROJECT_IS_TOP_LEVEL})
+if(GNEISS_INSTALL)
+  include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/install.cmake")
+endif()

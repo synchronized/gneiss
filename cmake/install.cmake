@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Gneiss contributors
+
+include(CMakePackageConfigHelpers)
+set(package_dir "${CMAKE_INSTALL_LIBDIR}/cmake/Gneiss")
+set(libraries)
+foreach(domain IN LISTS gneiss_domains)
+  list(APPEND libraries gneiss_${domain})
+endforeach()
+if(GNEISS_DEFLATE)
+  list(APPEND libraries gneiss_miniz)
+endif()
+if(GNEISS_OFFLINE_AUDIO)
+  list(APPEND libraries gneiss_miniaudio)
+endif()
+if(GNEISS_NATIVE_IO)
+  list(APPEND libraries uv_a)
+endif()
+install(TARGETS ${libraries} EXPORT GneissTargets
+        ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+        LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+        RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+install(EXPORT GneissTargets NAMESPACE gneiss:: DESTINATION "${package_dir}")
+install(DIRECTORY include/gneiss DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}" FILES_MATCHING PATTERN "*.h")
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/include/gneiss/config.h" DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/gneiss")
+install(DIRECTORY "${entt_root}/entt" DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/gneiss-deps")
+set(notices "${CMAKE_INSTALL_DATADIR}/licenses/gneiss")
+install(FILES ../LICENSE ../THIRD_PARTY_NOTICES.md DESTINATION "${notices}")
+install(FILES "${entt_root}/../LICENSE" DESTINATION "${notices}/entt")
+if(GNEISS_DEFLATE)
+  install(FILES "${miniz_root}/LICENSE" DESTINATION "${notices}/miniz")
+endif()
+if(GNEISS_OFFLINE_AUDIO)
+  install(FILES "${miniaudio_dir}/LICENSE" DESTINATION "${notices}/miniaudio")
+endif()
+if(GNEISS_NATIVE_IO)
+  get_target_property(uv_root uv_a SOURCE_DIR)
+  install(FILES "${uv_root}/LICENSE" DESTINATION "${notices}/libuv")
+endif()
+get_target_property(gneiss_caors_linkage caors::caors TYPE)
+configure_package_config_file("${CMAKE_CURRENT_LIST_DIR}/GneissConfig.cmake.in"
+  "${CMAKE_CURRENT_BINARY_DIR}/GneissConfig.cmake" INSTALL_DESTINATION "${package_dir}")
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/GneissConfig.cmake" DESTINATION "${package_dir}")

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "infrastructure/io/native.hpp"
 #include <caors/execution/manual_executor.h>
 #include <cstdlib>
 #include <fstream>
+#include <gneiss/infrastructure/io/native.h>
 #include <latch>
 #include <thread>
 #include <uv.h>

@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "application/application.hpp"
-#include "function/asset/asset_binding.hpp"
-#include "function/ecs/component.hpp"
 #include <caors/platform/detection.h>
 #include <caors/serialization/messagepack.h>
 #include <cstdlib>
 #include <cstring>
+#include <gneiss/application/application.h>
+#include <gneiss/function/asset/asset_binding.h>
+#include <gneiss/function/ecs/component.h>
 #include <iostream>
 #include <source_location>
 #include <vector>

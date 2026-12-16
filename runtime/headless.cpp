@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "application/application.hpp"
+#include <gneiss/application/application.h>
 
 #include <chrono>
 #include <filesystem>
@@ -21,7 +21,7 @@ int run(gneiss::application& app, const char* filename) {
   auto& project = *app.project();
   std::string path = "res://scene.json";
   vfs::mount_source provider;
-#ifdef GNEISS_NATIVE_IO
+#if GNEISS_HAS_NATIVE_IO
   if (filename) {
     std::error_code ec;
     auto absolute = std::filesystem::absolute(filename, ec);
@@ -111,7 +111,7 @@ int main(int argc, char** argv) {
     app.poll();
     std::this_thread::yield();
   }
-#ifdef GNEISS_NATIVE_IO
+#if GNEISS_HAS_NATIVE_IO
   if (app.native_close_failed()) {
     std::cerr << "原生文件关闭失败\n";
     return 2;

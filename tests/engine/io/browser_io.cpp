@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "application/application.hpp"
-#include "infrastructure/vfs/http.hpp"
 #include <algorithm>
 #include <emscripten.h>
+#include <gneiss/application/application.h>
+#include <gneiss/infrastructure/vfs/http.h>
 #include <optional>
 
 namespace {

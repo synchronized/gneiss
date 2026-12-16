@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "application/application.hpp"
 #include <caors/serialization/messagepack.h>
 #include <chrono>
 #include <cstdlib>
+#include <gneiss/application/application.h>
 #include <iostream>
 #include <source_location>
 

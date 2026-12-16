@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "application/application.hpp"
 #include <barrier>
 #include <caors/platform/detection.h>
 #include <cstdlib>
 #include <fstream>
+#include <gneiss/application/application.h>
 #include <iostream>
 #include <source_location>
 #include <thread>

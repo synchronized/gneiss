@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "application/application.hpp"
-#include "document_store.hpp"
-#include "function/scene/scene_instance.hpp"
-#include "identity.hpp"
-#include "resource/audio/pcm.hpp"
-#include "resource/media/residency.hpp"
-#include "writer.hpp"
+#include "document_store.h"
+#include "identity.h"
+#include "writer.h"
 #include <algorithm>
 #include <caors/integration/math_type_declaration.h>
 #include <caors/serialization/json.h>
 #include <chrono>
 #include <cstdlib>
 #include <fstream>
+#include <gneiss/application/application.h>
+#include <gneiss/function/scene/scene_instance.h>
+#include <gneiss/resource/audio/pcm.h>
+#include <gneiss/resource/media/residency.h>
 #include <iostream>
 #include <source_location>
 #include <thread>
@@ -226,7 +226,7 @@ void audio_assets() {
   auto mono = read(*sound.try_snapshot(), 0, 100);
   check(tail && tail->view().size() == 4 && mono && mono->view().size() == 2 &&
         mono->view()[1] == std::byte{0x12});
-#ifdef GNEISS_OFFLINE_AUDIO
+#if GNEISS_HAS_OFFLINE_AUDIO
   auto* audio = app.audio(48000);
   check(audio && !app.audio(44100));
   auto& local = *app.project()->create_world();
@@ -361,7 +361,7 @@ void audio_assets() {
   for (unsigned i = 0; i < 16; ++i)
     check(audio->volume(full, 0.25f));
   check(!audio->pause(full, true) && !audio->status(full)->paused && audio->stop(full));
-#ifdef GNEISS_AUDIO_DEVICE
+#if GNEISS_HAS_AUDIO_DEVICE
   auto timed = [&](auto ready) {
     auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{2};
     while (!ready() && std::chrono::steady_clock::now() < deadline) {
@@ -400,14 +400,14 @@ void audio_assets() {
   app.poll();
 #endif
   m.close();
-#ifdef GNEISS_OFFLINE_AUDIO
+#if GNEISS_HAS_OFFLINE_AUDIO
   auto rejected = audio->play(old);
   check(!rejected);
   drain();
   auto failed = audio->play(old);
   drain();
   check(failed && audio->status(failed)->failure == asset::error::closed);
-#ifdef GNEISS_AUDIO_DEVICE
+#if GNEISS_HAS_AUDIO_DEVICE
   check(audio->start_device(true));
 #endif
 #endif
@@ -945,7 +945,7 @@ int main(int argc, char** argv) {
     scene_packages(true);
     return 0;
   }
-#ifdef GNEISS_AUDIO_DEVICE
+#if GNEISS_HAS_AUDIO_DEVICE
   // 手动探测默认播放设备，只提交静音，常规测试使用显式空设备。
   if (argc == 2 && std::string_view(argv[1]) == "--probe-output") {
     application host;

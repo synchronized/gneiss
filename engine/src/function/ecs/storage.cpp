@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "function/ecs/storage.hpp"
 #include <algorithm>
+#include <gneiss/function/ecs/detail/storage.h>
 namespace gneiss::ecs {
 namespace {
 std::atomic_uint64_t domains{1};

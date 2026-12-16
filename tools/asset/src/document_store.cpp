@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "document_store.hpp"
-#include "journal.hpp"
+#include "document_store.h"
+#include "journal.h"
 #include <caors/serialization/json.h>
 namespace gneiss::asset::tools {
 namespace {

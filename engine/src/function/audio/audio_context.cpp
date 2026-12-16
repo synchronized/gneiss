@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "function/audio/audio_context.hpp"
-#include "function/world/world_runtime.hpp"
 #include <algorithm>
 #include <atomic>
 #include <bit>
 #include <cmath>
+#include <gneiss/function/audio/audio_context.h>
+#include <gneiss/function/world/world_runtime.h>
 #include <miniaudio.h>
 namespace gneiss {
 namespace {
@@ -285,7 +285,7 @@ bool audio_context::seek(voice_id id, std::uint32_t frame) noexcept {
 }
 void audio_context::close() noexcept {
   closed_ = true;
-#ifdef GNEISS_AUDIO_DEVICE
+#if GNEISS_HAS_AUDIO_DEVICE
   stop_device();
 #endif
   listeners_.clear();

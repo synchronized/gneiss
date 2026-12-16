@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "function/scene/scene_instance.hpp"
-#include "application/application.hpp"
-#include "resource/scene/document.hpp"
 #include <caors/integration/math_type_declaration.h>
 #include <caors/serialization/json.h>
 #include <caors/serialization/messagepack.h>
+#include <gneiss/application/application.h>
+#include <gneiss/function/scene/scene_instance.h>
+#include <gneiss/resource/scene/document.h>
 #include <iostream>
 #include <source_location>
 

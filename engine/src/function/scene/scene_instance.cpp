@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "function/scene/scene_instance.hpp"
+#include <gneiss/function/scene/scene_instance.h>
 
 namespace gneiss::scene {
 ecs::entity_id instance::find(const ecs::scheduler& data, const object_address& address) const {

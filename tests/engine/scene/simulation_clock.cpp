@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "function/world/simulation_clock.hpp"
+#include <gneiss/function/world/simulation_clock.h>
 #include <limits>
 
 int main() {

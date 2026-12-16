@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "infrastructure/vfs/http.hpp"
 #include <caors/platform/detection.h>
+#include <gneiss/infrastructure/vfs/http.h>
 namespace gneiss::vfs {
 namespace {
 std::string encode(std::string_view path) {

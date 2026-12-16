@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "resource/scene/graph_codec.hpp"
+#include "graph_codec.h"
 
 namespace gneiss::scene {
 namespace {

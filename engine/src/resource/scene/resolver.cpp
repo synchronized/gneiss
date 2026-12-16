@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "resource/scene/resolver.hpp"
 #include <algorithm>
+#include <gneiss/resource/scene/resolver.h>
 #include <set>
 
 namespace gneiss::scene {

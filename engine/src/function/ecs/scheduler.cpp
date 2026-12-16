@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "function/ecs/scheduler.hpp"
 #include <caors/execution/current.h>
 #include <caors/execution/thread_pool.h>
 #include <caors/jobs/scheduler.h>
 #include <caors/platform/detection.h>
+#include <gneiss/function/ecs/scheduler.h>
 
 namespace gneiss::ecs {
 struct workers::impl {

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "application/application.hpp"
-#include "function/ecs/component.hpp"
-#include "function/ecs/scheduler.hpp"
 #include <caors/platform/detection.h>
+#include <gneiss/application/application.h>
+#include <gneiss/function/ecs/component.h>
+#include <gneiss/function/ecs/scheduler.h>
 #include <iostream>
 #include <limits>
 #include <source_location>

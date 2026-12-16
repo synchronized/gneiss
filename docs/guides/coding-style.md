@@ -5,15 +5,12 @@
 
 ## 适用范围
 
-本规范适用于 Gneiss 自有的 C11 公共接口、C++20 公共包装、内部实现、示例和测试。第三方代码遵循其上游规范，不进行无关格式化。
+重建引擎采用原生 C++20 接口。第三方源码沿用上游规范，旧工程的接口只在历史记录中查阅。
 
-项目采用以下语言分层：
-
-- 当前不提供公共 C ABI；以后如新增公共 `.h`，必须能被 C11 编译器独立包含。
-- 不安装公共 `.hpp`，不提供对象 SDK；模块 `include/` 是仓内跨目标使用的原生契约。
-- 模块 `src/` 保存实现与私有头；原生 C++ 调用不要求经过 C ABI。
-- `.c` 使用 C11；`.cpp`、`.cc` 和 `.cxx` 使用 C++20。
-- C++ 包装层不得建立与 C API 平行的第二套运行时状态。
+- `engine/include/gneiss/<层>/<领域>` 提供公开对象和值类型。用 `<gneiss/...>` 包含，头文件使用 `.h`。
+- `detail/` 存放公共模板需要的安装细节，使用者通过领域头进入。`engine/src` 仅存放实现和私有头。
+- C++ 实现使用 `.cpp`。单独声明的 C 接口遵守 C11 和明确的 ABI 契约。
+- 内外调用使用同一套对象、注册代和所有权。禁止平行的包装层状态。
 
 ## 文本换行
 
@@ -69,7 +66,7 @@ clang-format -i <files...>
 | 模板参数 | 描述性 PascalCase | `ResourceType` |
 
 内部原生类型与共享值类型保持小写下划线，通过模块命名空间区分职责。
-公共对象 SDK 已删除，见 ADR-070；不以类型名大小写区分内外接口。
+原生接口见 ADR-136，不以类型名大小写区分内外接口。
 
 缩写视为普通单词，例如使用 `entity_id`、`resource_id`，不使用 `entityID` 或 `resourceID`。RID 作为项目术语可以出现在文档中，代码标识符使用 `rid`。
 
@@ -93,58 +90,14 @@ clang-format -i <files...>
 - 创建与销毁使用 `create` / `destroy`，获取借用对象使用 `get`，所有权转移需要在名称或文档中明确。
 - 避免 `manager`、`helper`、`data` 等无法表达职责的宽泛名称。
 
-## C11 公共 ABI
+## 原生 C++ 接口
 
-### 可用类型
-
-C ABI 只使用 C11 可表达、布局明确的类型：
-
-- 使用 `<stdint.h>` 中的定宽整数。
-- ABI 布尔值使用 `uint8_t` 或明确宽度的项目类型，不使用 C++ `bool`。
-- 不使用裸 `long`、`size_t` 作为需要跨平台固定宽度的持久字段。
-- 字符串和数组使用“指针 + 长度”，并说明编码、所有权和有效期。
-- 不暴露 STL、C++ 类、模板、异常、虚函数或后端原生类型。
-
-### 符号与头文件
-
-- 公共 C 符号统一使用 `gneiss_` 前缀。
-- 公共宏统一使用 `GNEISS_` 前缀。
-- 公共头文件使用 `#pragma once`，并通过 `extern "C"` 兼容 C++ 包含。
-- 每个公共 `.h` 必须能够被 C11 编译器独立编译。
-- 聚合头只负责包含功能头，不直接堆放功能声明。
-
-```c
-#pragma once
-
-#include <stdint.h>
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-typedef uint64_t gneiss_world_t;
-
-typedef enum gneiss_result_t {
-  GNEISS_RESULT_OK = 0,
-  GNEISS_RESULT_INVALID_ARGUMENT = 1
-} gneiss_result_t;
-
-GNEISS_ENGINE_API gneiss_result_t gneiss_world_create(gneiss_world_t* out_world);
-
-#ifdef __cplusplus
-}
-#endif
-```
-
-### ABI、错误与所有权
-
-- 错误通过结果码返回，不允许异常跨越 C ABI。
-- 资源使用 64 位整数句柄；零值表示无效句柄。
-- 句柄不得暴露指针或后端原生句柄，也不能被视为可持久化 ID。
-- 跨动态库边界的资源由创建方销毁，或提供明确成对的创建/销毁函数。
-- 可扩展描述结构包含 `struct_size`；已发布字段只在末尾追加，不重排。
-- 回调必须说明调用线程、可重入性、用户数据所有权和有效期。
-- 公共接口必须记录参数有效性、失败行为、线程安全和父资源失效规则。
+按 [ADR-136](../decisions/ADR-136-native-cpp.md) 维护构建树和安装树的一致性。
+公开头使用 `#pragma once` 或唯一包含保护，直接包含必要声明。每个头应可作为唯一入口独立编译。
+跨目标编译能力由 `<gneiss/config.h>` 描述，不能由调用方重定义。
+可直接使用 Caors 的公开类型。EnTT 只用于 ECS 实现，原生实体值、注册表写入口和设备句柄不得作为业务契约。
+公开接口用中文说明调用域、所有权、借用有效期、失败语义和释放顺序。
+C++ 二进制接口随工具链、选项和依赖变化，升级时重新编译消费者。独立 C 边界仍需定宽布局与异常隔离。
 
 ## C++20 规范
 
@@ -153,7 +106,7 @@ GNEISS_ENGINE_API gneiss_result_t gneiss_world_create(gneiss_world_t* out_world)
 - 优先使用自动存储期、标准容器和 RAII。
 - 独占所有权使用 `std::unique_ptr`；只有确实共享所有权时才使用 `std::shared_ptr`。
 - 不使用裸 `new` / `delete`；非拥有指针和引用必须能从上下文看出生命周期。
-- C++ 包装对象默认不可复制，可移动类型显式声明移动操作。
+- 按对象所有权明确复制与移动语义。
 - 析构函数不得抛出异常。
 
 ### 类型与语言特性
@@ -194,7 +147,7 @@ GNEISS_ENGINE_API gneiss_result_t gneiss_world_create(gneiss_world_t* out_world)
 | 所有合法调用都能产生值；没有可预期失败 | 直接返回值或借用引用；无结果则返回 void |
 | 正常查询可能没有结果，且无需区分缺失原因 | 空句柄、指针或 optional，按现有对象语义选择 |
 | 调用方需要区分并处理失败原因 | result/error，保留路径等必要诊断 |
-| 明确的调用契约违例或内部不变量损坏 | GNEISS_ASSERT，发现时终止，不逐层返回 internal |
+| 明确的调用契约违例或内部不变量损坏 | 全配置有效的契约检查，发现时终止，不逐层返回 internal |
 | 由内部状态机保证不可能到达的分支 | GNEISS_PANIC，不返回伪造成功值或默认值 |
 | 进程堆耗尽或意外异常 | 既有执行边界与 fatal 路径，见上述异常规则 |
 
@@ -209,7 +162,7 @@ GNEISS_ENGINE_API gneiss_result_t gneiss_world_create(gneiss_world_t* out_world)
 调用 valid() 或断言提供保护。跨线程调用约束也不等同于所有 invalid_state 都应断言：服务关闭期间
 拒绝新请求可能是合法生命周期行为。
 
-**断言级别：** 新迁移的契约检查默认使用全配置有效的 GNEISS_ASSERT。DEBUG_ASSERT 仅用于
+**断言级别：** 新迁移的契约检查默认在所有配置下有效。调试断言仅用于
 冗余、昂贵的开发期验证，必须说明 Release 下为何仍满足前置条件；不能把它当作生产错误处理，
 也不能仅为省一次判断让正常输入触发未定义行为。没有必要副作用的规则同样适用于诊断参数。
 外部未知枚举值、无法识别的序列化标签与第三方返回值不属于天然不可达分支。
@@ -254,34 +207,34 @@ GNEISS_ENGINE_API gneiss_result_t gneiss_world_create(gneiss_world_t* out_world)
 ## 目录与边界
 
 ```text
-engine/include/         仓内原生契约，不安装公共 SDK 头
+engine/include/         原生 C++ 头与必要的安装细节
 engine/src/             引擎实现与私有头
 runtime/ editor/ tooling/ 宿主及工具模块
-tests/                  C11、C++20 与行为测试
+tests/                  C++20 独立包含、消费与行为测试
 examples/               可独立运行的最小示例
 docs/                   项目文档
 3rd/                    锁定版本的第三方依赖
 ```
 
-- 第三方原生类型和头文件不得通过公共 API 泄漏。
+- 私有后端的头、句柄和编译选项不传给消费者。
 - 仅在单个 `.cpp` 使用的辅助函数、变量和类型放入匿名命名空间。
 - 平台差异隔离在具体后端文件，不在业务逻辑中散布平台宏。
 - 底层模块不得反向依赖场景、编辑器等高层模块。
 
 ## 测试要求
 
-- 公共 `.h` 需要由 C11 编译器独立包含和构建。
+- 原生 `.h` 需要由 C++20 编译器独立包含和构建。
 - 内部共享值头需要由 C++20 编译器独立包含和构建。
 - 新增 API 或修复缺陷时覆盖成功、失败、生命周期和线程边界。
 - RID 测试至少覆盖零值、类型错误、generation 失效、跨服务混用和重复销毁。
-- 修改 ABI 时同时验证共享库、静态库、C consumer 和 C++ consumer。
+- 按支持的静态和共享组合验证 C++ 消费者。修改独立 C ABI 时另验 C 消费者。
 - 不通过关闭警告、跳过测试或降低检查等级掩盖问题。
 
 ## 提交前检查
 
 1. 对改动的自有源码运行 `clang-format`。
 2. 对相关目标运行 `clang-tidy` 或项目提供的静态检查目标。
-3. 使用 C11 编译器验证受影响的 `.h`。
+3. 逐头验证受影响的 C++20 接口，独立 C 接口另验 C11。
 4. 使用 C++20 编译器构建并运行相关测试。
 5. 检查公共接口的 ABI、所有权、线程安全和错误语义。
 6. 运行 `git diff --check`，确认没有无关格式化或尾随空白。
@@ -301,11 +254,7 @@ docs/                   项目文档
 
 ## UTF-8 校验复用
 
-通用 UTF-8 编码校验使用 `engine/core/utf8.hpp` 中的
-`gneiss::utf8::is_valid(std::string_view)`，不分配内存，不依赖平台。
-空串和嵌入 NUL 均是合法编码；路径禁用控制字符、名称或 Prefab 字符串禁用 NUL 等规则
-由对应调用层另行校验。不要在各模块重复实现字节序列解析。
-原生文件路径转换及平台字符转换仍属于路径/平台适配，不加入 Core 编码校验工具。
+路径编码规则见 [VFS 实现](../../engine/src/infrastructure/vfs/vfs.cpp)。通用编码合法性和路径、名称的业务限制分别核验，避免复用旧版 Core 的私有头。
 
 ## 实现隐藏与状态封装
 
@@ -328,22 +277,7 @@ docs/                   项目文档
 
 ## 运行时断言
 
-内部实现通过 `engine/core/assert.hpp` 使用 libassert；CMake 目标私有链接 `gneiss_libassert`。
-不要在普通接口中暴露 libassert 类型，也不要向公共值头批量引入该依赖。
-
-```cpp
-GNEISS_ASSERT(index < entries.size(), "内部索引越界", index, entries.size());
-GNEISS_DEBUG_ASSERT(object.is_valid(), "借用句柄失效");
-GNEISS_PANIC("到达不可执行的状态分支");
-```
-
-- `GNEISS_ASSERT` 与 `GNEISS_PANIC` 在 Debug/Release 均有效。
-- `GNEISS_DEBUG_ASSERT` 在定义 `NDEBUG` 时不求值；断言和诊断参数不要包含业务必需的副作用。
-- 断言用于编程错误与内部不变量；文件损坏、用户输入、队满、取消等仍通过 `result/error` 表达。
-- 沿用 libassert 默认失败处理：输出诊断并 abort，不抛异常、不调用业务日志队列。
-  诊断可能分配内存；OOM 继续走现有无分配 fatal 路径。
-- 不提供具有 Release 未定义行为假设的 ASSUME 包装，不替换标准 assert 宏。
-- 子进程断言测试覆盖 Debug/Release 求值与诊断；测试专用 handler 退出，避免系统崩溃弹窗。
-  生产默认 abort 是否产生系统报告由运行环境决定。
+断言仅检查编程错误与内部不变量。文件损坏、用户输入、队满和取消等可恢复情况通过结果类型表达。
+不要依赖断言参数的副作用，公开头不得要求调用方引入私有断言库。
 
 依赖版本、平台差异和安装影响见[第三方声明](../../THIRD_PARTY_NOTICES.md)。

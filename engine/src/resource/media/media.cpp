@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "resource/media/media.hpp"
 #include <algorithm>
 #include <bit>
 #include <caors/serialization/json.h>
 #include <caors/serialization/messagepack.h>
 #include <cmath>
+#include <gneiss/resource/media/media.h>
 namespace gneiss {
 namespace {
 namespace ser = caors::serialization;

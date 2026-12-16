@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "writer.hpp"
+#include "writer.h"
 #ifdef GNEISS_DEFLATE
 #include <miniz.h>
 #endif

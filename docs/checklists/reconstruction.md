@@ -60,7 +60,8 @@ ctest --test-dir build/host-source -C Release --output-on-failure --no-tests=err
 
 源码宿主使用离线策略和无效下载地址，缓存必须预填。追加 `-DDEFER_CORE=ON` 可验证父工程只声明来源、
 子工程首次引入的情况。动态宿主检查插件与宿主的默认内存资源地址相同；静态配置只检查单体运行。
-独立构建保留上游 CAORS 安装规则，Gneiss 内部组件不作为 SDK 发布。
+独立构建保留上游 CAORS 安装规则。[安装验收](../guides/building.md#安装与独立消费)另查 Gneiss 原生头、领域目标与默认装配。
+验证静态和共享 Caors 安装前缀各自可以重定位，互换 `caors_DIR` 时配置拒绝不匹配的运行库。
 正式交接还要比对 [Granit 固定提交](../../legacy/cmake/dependencies/granit_version.cmake) 的依赖与最终链接，验证同进程只有一份运行时。仅通过独立测试不能关闭 002。
 
 ## Granit 交付前可独立验证的范围
@@ -79,12 +80,12 @@ ctest --test-dir build/check-foundation -C Release --output-on-failure
 | 020、028 | 父子工程复用同一份独立 CaorsBuild 和同一份 core。检查兼容版本、离线缺包和宿主插件运行库身份 | 实际产品配置、安装传播及平台矩阵 |
 | 040、041、050 | 从根工程运行[宿主](../../runtime/headless.cpp)和[生命周期测试](../../tests/engine/application/application.cpp)，核对启动中止、注册失败和异常回滚、来源析构时重入停止、Game 队列与数据域续体席位耗尽、停帧排空 | 多线程调度、其他平台、真实服务集成 |
 | 042、043、049 | [双 World 关闭用例](../../tests/engine/scene/world_shutdown.cpp)验证非 Web 平台的父域关闭与提交竞争、父域取消后拒绝接纳、排队任务撤销、满队列重试、共享等待者独立取消及无新帧排空 | 真实加载器、外部服务退休及跨线程 World 请求入口 |
-| 044、045 | [固定步时钟](../../engine/src/function/world/simulation_clock.hpp)按 World 分开计数，验证不同步长和非法配置拒绝、帧间隔裁剪、缩放、暂停、余量和积压。帧、固定步及模拟时间等待分别唤醒，单独 poll 不推进时间 | World 更新、输入消费与关闭时序 |
+| 044、045 | [固定步时钟](../../engine/include/gneiss/function/world/simulation_clock.h)按 World 分开计数，验证不同步长和非法配置拒绝、帧间隔裁剪、缩放、暂停、余量和积压。帧、固定步及模拟时间等待分别唤醒，单独 poll 不推进时间 | World 更新、输入消费与关闭时序 |
 | 046 | [场景记录用例](../../cmake/testing/fixtures/caors_consumer/scene_record.cpp)核对候选失败、跨代拒绝和旧操作保活 | 组件和资产目录、可卸载模块代码寿命 |
 | 047、048 | [场景根](../../engine/src/resource/scene/scene_record.cpp)的 JSON 和 MessagePack 往返、必填字段拒绝、缺失与空引用区分、未解析引用定位、扫描预算 | 真实作者文档、未知字段保留、容器失效和资产解析 |
-| 100 | [类型化资产引用](../../engine/src/infrastructure/asset/ref.hpp)由场景计划绑定，核对 GUID、引用域与目标类型。通过 VFS 加载 MessagePack，核对缺失文件、超限和格式错误 | 网格仍仅为身份声明 |
+| 100 | [类型化资产引用](../../engine/include/gneiss/infrastructure/asset/ref.h)由场景计划绑定，核对 GUID、引用域与目标类型。通过 VFS 加载 MessagePack，核对缺失文件、超限和格式错误 | 网格仍仅为身份声明 |
 | 101、102 | [资产测试](../../tests/engine/asset/assets.cpp)核对独立需求和副本、跨线程释放、驱逐后预算、失败保留旧版本、删除重建与关闭后快照寿命 | 动态内存计费、实际依赖版本和有销毁线程要求的载荷 |
-| 103 | [Loader 目录](../../engine/src/infrastructure/reflection/asset_loaders.hpp)从冻结后的类型能力和同代计划派生，拒绝缺失、重复、跨代及错误类型 | 其他类型和自定义加载器 |
+| 103 | [Loader 目录](../../engine/include/gneiss/infrastructure/reflection/asset_loaders.h)从冻结后的类型能力和同代计划派生，拒绝缺失、重复、跨代及错误类型 | 其他类型和自定义加载器 |
 | 104 | [Loose 读取](../../engine/src/infrastructure/asset/artifact.cpp)使用独立编码的样本，覆盖截断、重叠、长度溢出、未知版本、目标不符、填充变化及三种摘要损坏 | 第 3 版另测前缀、块偏移和按块校验 |
 | 105 | [索引安装](../../engine/src/infrastructure/asset/manager.cpp)验证整表摘要、重复键、末项版本冲突、缺项删除、坏产物保留旧快照及后续恢复 | 可信摘要由上层提供，尚无打包注册表切换 |
 | 106 | 不同变体独立加载，同一版本三个等待者共享同一对象且只打开一次，取消一个不影响其他等待者。延迟旧结果至新版发布之后，再核对固定版本交付与当前版本 | 依赖内容影响派生结果时的共享判定 |
@@ -155,7 +156,7 @@ Deflate 属于容器压缩，未验收每路独立音频解码器、硬件延迟
 | 073、074、078 | [浏览器测试](../../tests/engine/io/browser_io.cpp)验证真实 Fetch 的接收上限、状态码、版本、取消及释放 | 通过 Application 加载场景并在途中停止，覆盖 051 无窗口推进，同源夹具不覆盖发布部署 |
 | 075、076、080 | [挂载实现](../../engine/src/infrastructure/vfs/vfs.cpp)按段匹配，打开时捕获快照。验证重复键、回退、旧句柄和子区间 | 支持异步内部索引及未压缩区间，压缩与资产语义另行处理 |
 
-[World 运行时](../../engine/src/function/world/world_runtime.hpp)由宿主在 Game 域驱动。暂停只停止模拟时间。停止后禁止新工作，宿主继续推进执行器直到任务域排空。完成结果仍需在实际写回时校验所属 World、实体和请求版本。实际服务接入和版本交付按原任务复核。
+[World 运行时](../../engine/include/gneiss/function/world/world_runtime.h)由宿主在 Game 域驱动。暂停只停止模拟时间。停止后禁止新工作，宿主继续推进执行器直到任务域排空。完成结果仍需在实际写回时校验所属 World、实体和请求版本。实际服务接入和版本交付按原任务复核。
 
 ## 怎样判断任务可以验收
 

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "infrastructure/asset/artifact.hpp"
 #include <cstring>
+#include <gneiss/infrastructure/asset/artifact.h>
 #include <set>
 #ifdef GNEISS_DEFLATE
 #include <miniz.h>

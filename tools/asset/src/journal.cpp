@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "journal.hpp"
+#include "journal.h"
 #include <caors/base/sha256.h>
 #include <caors/identity/guid.h>
 #include <fstream>

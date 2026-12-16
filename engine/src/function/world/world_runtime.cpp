@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "function/world/world_runtime.hpp"
-#include "function/ecs/scheduler.hpp"
+#include <gneiss/function/ecs/scheduler.h>
+#include <gneiss/function/world/world_runtime.h>
 namespace gneiss {
 world_runtime::world_runtime(caors::scope& project, caors::executor_ref game,
                              simulation_config config)

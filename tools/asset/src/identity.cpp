@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "identity.hpp"
-#include "journal.hpp"
+#include "identity.h"
+#include "journal.h"
 #include <charconv>
 #include <set>
 

@@ -33,8 +33,7 @@
 
 | 目标 | 仓库现状与核对入口 |
 | --- | --- |
-| GRL06 的新 C++ 头使用 .h | [现行代码规范](../guides/coding-style.md)和根 Agent 规则仍将公共 .h 留给 C11。确定接口边界后再统一修改。 |
-| MG01 允许直接使用 Caors 公共类型 | [现行规则](../../AGENTS.md)限制第三方类型通过普通公共接口暴露。先确认 Caors 对外边界，再变更公共头或导出策略。 |
+| GRL06、MG01 | [ADR-136](../decisions/ADR-136-native-cpp.md) 采用 C++20 原生 .h 接口与 Caors 公共类型。公开、安装细节与私有实现边界见[代码规范](../guides/coding-style.md)。 |
 | GRL11 消费 Caors | [基础目标](../../engine/CMakeLists.txt)消费固定安装包。[旧版边界检查](../../legacy/cmake/testing/check_core_boundary.cmake)仅适用于隔离前的源码。 |
 | GRL29 的 Headless 不依赖图形设备 | [根工程](../../CMakeLists.txt)只验证基础能力。完整宿主仍需验证无设备启动、运行与关闭。 |
 | 目标身份、所有权与模块职责 | 对照[历史决策](../decisions/README.md)和实际消费者。涉及核心契约变动时先确认取舍与替代关系。 |

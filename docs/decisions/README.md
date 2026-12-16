@@ -142,3 +142,4 @@
 - [ADR-133 新资产系统的所有权与替换策略](ADR-133-asset-system-replacement.md)
 - [ADR-134：由宿主构建并发布显式 Meta 注册表](ADR-134-meta-registry-publication.md)
 - [ADR-135：按所有者组织引擎模块](ADR-135-engine-module-layout.md)
+- [ADR-136：重建引擎采用原生 C++20 接口](ADR-136-native-cpp.md)

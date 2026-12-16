@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Gneiss contributors
+
+#pragma once
+#include <caors/data/patch.h>
+#include <gneiss/infrastructure/asset/ref.h>
+#include <gneiss/resource/scene/graph.h>
+
+namespace gneiss::scene {
+struct attachment {
+  std::optional<object_address> parent;
+  std::uint32_t order{};
+};
+struct nested_prefab {
+  guid instance_id;
+  asset::ref<prefab_asset> source;
+  attachment placement;
+};
+struct property_override {
+  guid component;
+  caors::value_path path;
+  caors::value replacement;
+  // 持久化时必填。用于在尚未展开 Base 时迁移覆盖路径。
+  caors::stable_type_id type{};
+};
+struct bind_reference {
+  guid slot;
+  component_address target;
+};
+struct remove_subtree {};
+struct override_entry {
+  guid id;
+  object_address target;
+  std::variant<property_override, attachment, bind_reference, remove_subtree> action;
+  std::vector<guid> dependencies{};
+};
+struct document {
+  graph objects;
+  std::vector<nested_prefab> instances{};
+  std::vector<override_entry> overrides{};
+};
+struct prefab_document {
+  asset::ref<prefab_asset> base;
+  document contents;
+};
+using prefab_library = std::map<guid, prefab_document>;
+enum class conflict { missing, cycle, limit, identity, hierarchy, reference, property, dependency };
+struct diagnostic {
+  conflict reason;
+  guid source{}, entry{};
+};
+enum class replay_state { applied, already_satisfied, conflict, dependency_failed };
+struct replay_item {
+  guid source, entry;
+  replay_state state;
+  std::optional<conflict> reason{};
+  guid dependency{};
+  std::vector<guid> instance_path{};
+};
+using replay_report = std::vector<replay_item>;
+// report 每次重置。依赖仅指同一文档内在前的操作。
+// 调用方提供同一快照内的源文档。失败不修改输入，entry 定位首个冲突操作。
+[[nodiscard]] caors::result<scene_asset, diagnostic>
+resolve_scene(const document&, const prefab_library&, replay_report* report = nullptr);
+[[nodiscard]] caors::result<prefab_asset, diagnostic>
+resolve_prefab(asset::ref<prefab_asset>, const prefab_library&, replay_report* report = nullptr);
+}

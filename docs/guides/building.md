@@ -17,7 +17,7 @@ ctest --test-dir build/foundation -C Release --output-on-failure --no-tests=erro
 ```
 
 首次验证请使用空构建目录。旧缓存可能引用已隔离的源码和 Granit。顶层默认启用测试，父工程嵌入时默认关闭。
-[内部目标](../../engine/CMakeLists.txt)只用于同源码构建，当前不提供安装 SDK、编辑器或图形示例。
+[引擎目标](../../engine/CMakeLists.txt)可通过源码或安装包消费。当前无编辑器或图形示例。
 
 ## 依赖与运行库
 
@@ -41,22 +41,52 @@ ctest --test-dir build/foundation -C Release --output-on-failure --no-tests=erro
 
 ## 源码组织和默认装配
 
-父工程通过 `add_subdirectory` 引入本仓库后，按消费范围选择目标。
+源码工程用 `add_subdirectory`，安装后用 `find_package(Gneiss CONFIG REQUIRED)`。
+两种方式均可链接 `gneiss::engine` 使用原生 C++20 对象，公开入口位于
+[engine/include/gneiss](../../engine/include/gneiss/)。旧的 `.hpp` 路径已移除。
+例如把 `"application/application.hpp"` 改为 `<gneiss/application/application.h>`，
+删除手工添加的 `engine/src` 和后端包含目录。
 
-- 只用[共享值头](../../engine/include/gneiss/)时链接 `gneiss::headers`。目标只要求 C++20 并提供
-  `engine/include`。按层和领域包含，例如 `#include <gneiss/function/world/simulation.hpp>`。
-- 链接默认组合时使用 `target_link_libraries(my_host PRIVATE gneiss::engine)`。传递给消费者的
-  编译接口与 `gneiss::headers` 相同。链接不会启动项目或自动注册业务类型。
-- 直接使用 `application/application.hpp` 等私有入口的同源码宿主需显式链接内部目标
-  `gneiss_application`，参见[无窗口宿主](../../runtime/headless.cpp)。原先通过默认目标获得
-  `engine/src` 的调用方也要做此调整。
+```cmake
+find_package(Gneiss CONFIG REQUIRED)
+add_executable(my_host main.cpp)
+target_link_libraries(my_host PRIVATE gneiss::engine)
+```
 
-共享头只放跨目标使用的值类型和无状态辅助。运行对象、驱动、注册与读写实现位于
-[engine/src](../../engine/src/)。当前没有安装或导出这些 C++ 接口。
-[头文件验收](../../tests/engine/headers/tests.cmake)逐头独立编译，再构建
-[默认组合消费者](../../tests/engine/headers/consumer.cpp)检查私有路径与宏隔离。
+[消费者用例](../../tests/engine/headers/consumer.cpp)展示启动、创建 World、更新和停机。
+只使用无依赖值类型时可链接 `gneiss::headers`。调用领域接口时选择对应的
+`gneiss::io`、`gneiss::vfs`、`gneiss::assets`、`gneiss::world`、
+`gneiss::scene_data`、`gneiss::scene_runtime` 或 `gneiss::application`。
+`gneiss::audio` 仅在启用音频时提供。`<gneiss/config.h>` 的
+`GNEISS_HAS_NATIVE_IO`、`GNEISS_HAS_OFFLINE_AUDIO` 和 `GNEISS_HAS_AUDIO_DEVICE`
+控制可用接口。宿主与插件应使用同一配置头和匹配的工具链，不能自行修改宏。
 
-以下路径均相对 `engine/src`。
+[头文件验收](../../tests/engine/headers/tests.cmake)逐头独立编译。
+公开头可以使用 Caors 类型。EnTT 由 ECS 模板的安装细节使用。
+不要直接包含 `detail/`、引用 `engine/src` 或将私有原生句柄当作业务身份。
+链接不会启动项目或自动注册业务类型。
+
+### 安装与独立消费
+
+顶层默认打开 `GNEISS_INSTALL`，作为子工程时默认关闭。以下命令在完成根工程 Release 构建后运行。
+先选择尚不存在的安装目录，再移动整个前缀，以验证消费工程不依赖原位置。
+
+```powershell
+cmake --install build/foundation --config Release --prefix build/sdk-stage
+Move-Item -LiteralPath build/sdk-stage -Destination build/sdk-relocated
+cmake -S tests/engine/headers -B build/sdk-consumer "-DCMAKE_PREFIX_PATH=$PWD/build/sdk-relocated"
+cmake --build build/sdk-consumer --config Release
+ctest --test-dir build/sdk-consumer -C Release --output-on-failure --no-tests=error
+```
+
+Gneiss 领域库采用静态归档。安装包按构建时的版本和静态或共享链接方式核对 Caors。原生对象接口不承诺跨版本二进制兼容。
+从源码引入的 Caors 随独立构建安装。使用外部 Caors 时需同时提供相同版本、相同链接配置的包前缀。
+Windows 共享模式参见[消费工程](../../tests/engine/headers/CMakeLists.txt)中的 DLL 部署。
+同进程的宿主和插件须复用同一个 Caors 共享库。
+
+### 源码归属
+
+下表列出 [engine/src](../../engine/src/) 的实现和对应的原生接口领域。目标列使用构建时内部名称。
 
 | 目录 | 现行职责 | 构建目标 |
 | --- | --- | --- |
@@ -75,8 +105,8 @@ ctest --test-dir build/foundation -C Release --output-on-failure --no-tests=erro
 
 ## World 与 ECS
 
-[World](../../engine/src/function/world/world_runtime.hpp) 使用固定的 EnTT 3.15.0 子模块。
-包含 [scheduler.hpp](../../engine/src/function/ecs/scheduler.hpp) 后，通过 `world.entities()` 在 Game 域配置。
+[World](../../engine/include/gneiss/function/world/world_runtime.h) 使用固定的 EnTT 3.15.0 子模块。
+包含 [scheduler.h](../../engine/include/gneiss/function/ecs/scheduler.h) 后，通过 `world.entities()` 在 Game 域配置。
 [集成用例](../../tests/engine/scene/ecs.cpp) 可用以下命令单独复核。
 
 ```powershell
@@ -105,7 +135,7 @@ ctest --test-dir build/foundation -C Release -R gneiss_ecs_test --output-on-fail
 ### 跨线程提交与资产写回
 
 在 Game 域取得 `auto inbox = world.entities().requests()` 后，可以跨线程保存这个
-[请求入口](../../engine/src/function/ecs/endpoint.hpp)。它不保活 World，不能查询组件。
+[请求入口](../../engine/include/gneiss/function/ecs/endpoint.h)。它不保活 World，不能查询组件。
 先向局部 `ecs::command_buffer` 记录操作并保存 Ticket，再调用 `inbox.submit(std::move(buffer))`。
 返回 `accepted` 仅表示已经入队。返回 `full` 时缓冲仍归调用者，可以稍后重试。关闭后拒绝接纳，
 未开始的请求取消。不要在当前 System 内等待自己的 Ticket。
@@ -114,7 +144,7 @@ ctest --test-dir build/foundation -C Release -R gneiss_ecs_test --output-on-fail
 播放期间新提交的请求进入下个窗口。独立的 `emit` 队列容纳 256 条事件，在 Update 结束时合并到系统事件之后。
 延迟参数必须拥有引用的数据，负载析构函数应允许在取消线程执行。
 
-通过 [组件能力](../../engine/src/function/ecs/component.hpp) 为 Caors 类型登记
+通过 [组件能力](../../engine/include/gneiss/function/ecs/component.h) 为 Caors 类型登记
 `component_adapter::describe<T>()`，在项目的 `reflection()->components` 中按稳定类型 ID 或本代原生类型 ID 查找。
 持久化需显式开启，生成注册代时按描述类型编译计划。描述必须来自同一注册代。
 `inspect` 读取运行组件，`capture` 读取作者描述。两种回调提供的 `const_any_ref` 都只在调用期间有效。
@@ -123,7 +153,7 @@ ctest --test-dir build/foundation -C Release -R gneiss_ecs_test --output-on-fail
 
 默认描述与组件同型。需要分离作者字段和运行状态时，在首次使用组件前特化
 `ecs::component_traits<T>`，并在 Caors 同一注册代登记组件和 `description` 指定的描述类型。
-参考 [ECS 用例](../../tests/engine/scene/ecs.cpp)及[资产槽](../../engine/src/function/asset/asset_binding.hpp)。
+参考 [ECS 用例](../../tests/engine/scene/ecs.cpp)及[资产槽](../../engine/include/gneiss/function/asset/asset_binding.h)。
 
 - 动态安装复制描述，播放时原位构造组件。`validate` 可拒绝无效输入，禁止发起 IO 或修改领域状态。
   `capture` 从当前组件生成描述。资产槽只采集逻辑引用。同一引用保留已有快照，变更引用时清空旧快照和错误，保留运行时变体。
@@ -138,21 +168,21 @@ ctest --test-dir build/foundation -C Release -R gneiss_ecs_test --output-on-fail
   资源清理不能依赖事件消费者。
 
 在所属项目的 Game 域安装 `asset_slot<T>` 后调用
-[`load_slot(world, assets, id, source)`](../../engine/src/function/asset/asset_binding.hpp)。
+[`load_slot(world, assets, id, source)`](../../engine/include/gneiss/function/asset/asset_binding.h)。
 先检查 World 任务是否接纳，再从任务结果检查 `admitted`，最后核对 `completion.status()`。
 每个成功启动的新选择都会清空旧快照并更换槽修订。提交时校验 World、实体、实例和修订。
 已提交的加载失败会写入槽的 `failure`。邮箱拒绝时调用者可重新发起选择。
 
 ## Scene 与 Prefab 实例化
 
-[对象图](../../engine/src/resource/scene/graph.hpp)用 `scene_asset` 表达多根场景，用
+[对象图](../../engine/include/gneiss/resource/scene/graph.h)用 `scene_asset` 表达多根场景，用
 `prefab_asset` 表达单根模板。原来的 `scene_record` 仍只为版本和网格引用提供读写，
 原 `assetc --init` 的场景输入格式保持不变。新对象图使用独立的稳定类型 ID。
 
 1. 每个对象以实例路径和对象 GUID 定位。组件记录包含对象内唯一的实例 GUID、组件类型和
    由描述计划采集的 `caors::value`。在同一对象上不能重复安装同类型组件。应用启动时由 Caors
    注册数学记录，宿主为 `caors::transform` 增加持久化组件能力。其他类型由项目注册。
-2. 向[合成入口](../../engine/src/resource/scene/resolver.hpp)提供同一快照下的 `prefab_library`。
+2. 向[合成入口](../../engine/include/gneiss/resource/scene/resolver.h)提供同一快照下的 `prefab_library`。
    `resolve_scene(document, library)` 与 `resolve_prefab(ref, library)` 先展开 Base 和嵌套实例，
    再按顺序重放当前文档的覆盖。Variant 保留来源身份，实例增加外层路径。对象的 `links` 以
    槽 GUID 定位，目标组件 GUID 为空表示引用对象。内部地址随实例加前缀，外层绑定使用外层文档地址。
@@ -167,14 +197,14 @@ ctest --test-dir build/foundation -C Release -R gneiss_ecs_test --output-on-fail
 3. `scene::encode` 生成结构化值，使用 Caors 自描述 JSON 或 MessagePack 编码后可通过
    AssetManager 的 `set_source` 登记。文档加载在固定对象开销之外按解压后的输入大小预留驻留额度，
    这项计量不覆盖解码临时分配、所有容器开销或 World 内的组件内存。
-4. 在所属项目 Game 域使用 [实例化入口](../../engine/src/function/scene/scene_instance.hpp)。
+4. 在所属项目 Game 域使用 [实例化入口](../../engine/include/gneiss/function/scene/scene_instance.h)。
    直接传入对象图时调用 `scene::prepared::prepare(project, world, graph)`。成功后用
    `view()` 取得查询入口，再选择同步 `commit(world.entities())` 或 `submit()` 入队。
    队列满时可重试。错误 World 不能消费准备结果。接纳后不可复用。
 5. 已登记的资产可用 `scene::prepared::instantiate_async(project, world, ref, profile)` 加载，默认目标编号为零。
    领域组件可在 `component_traits<T>` 中定义 `prepare_async(description, asset::manager&, std::uint32_t profile)`，
    并在组件类型注册时追加 `.capability<scene::preparation>({scene::preparation::describe<T>()})`。
-   该能力由 [Scene](../../engine/src/function/scene/preparation.hpp) 查询，ECS 只接收安装操作。
+   该能力由 [Scene](../../engine/include/gneiss/function/scene/preparation.h) 查询，ECS 只接收安装操作。
    `prepare_async` 返回 `caors::task<std::optional<P>>`。候选 P 必须持有安装所需资源，T 可从 P 移入构造。
    组件适配器仅允许原注册代的同类型候选移交一次。移交后即使事务取消也不能复用。
    域准备按记录顺序执行，空结果使整批失败。同步准备和同步替换拒绝需要异步准备的组件。
@@ -203,7 +233,7 @@ ctest --test-dir build/foundation -C Release -R gneiss_ecs_test --output-on-fail
 
 ### 作者文档与 Schema 迁移
 
-[作者文档接口](../../engine/src/resource/scene/document.hpp)由编辑器或工具调用。作者格式 v1
+[作者文档接口](../../engine/include/gneiss/resource/scene/document.h)由编辑器或工具调用。作者格式 v1
 使用独立的 Scene 和 Prefab 类型标识，保存本地对象、Base 引用、实例及其挂接、按顺序重放的覆盖。
 文档版本独立于 Caors 自描述编码版本和每个记录的 Schema 版本。
 
@@ -223,7 +253,7 @@ ctest --test-dir build/foundation -C Release -R gneiss_ecs_test --output-on-fail
    批量升级失败时不返回部分模板库。诊断中的 `source` 定位模板，`entry` 定位相关组件或覆盖。
    调用方应保留原始字节，尤其是格式版本未知或 Schema 无法解码时。迁移接口不执行磁盘写回。
 
-原生工具可用[文档存储接口](../../tools/asset/src/document_store.hpp)保存单个 JSON 作者文件。
+原生工具可用[文档存储接口](../../tools/asset/src/document_store.h)保存单个 JSON 作者文件。
 在单写者约束下调用 `stage_document(path, previous, doc)`，传入打开时的完整字节，新建时传空串。
 每个版本上限 64 MiB。成功后调用 `recover_document(path)` 发布，进程中断后发现同名
 `.pending` 时也调用该函数。恢复会验证 SHA-256、文档种类与结构，核对原文件后通过同目录
@@ -232,7 +262,7 @@ ctest --test-dir build/foundation -C Release -R gneiss_ecs_test --output-on-fail
 
 ## 离线构建资产
 
-原生顶层构建默认包含 [资产构建库](../../tools/asset/src/cook.hpp) 和 [命令行工具](../../tools/assetc/main.cpp)。
+原生顶层构建默认包含 [资产构建库](../../tools/asset/src/cook.h) 和 [命令行工具](../../tools/assetc/main.cpp)。
 用 `-DGNEISS_BUILD_ASSET_TOOLS=OFF` 排除两者。父工程嵌入时默认关闭，交叉编译不构建宿主工具。
 [独立消费者](../../cmake/testing/fixtures/asset_tools_consumer/CMakeLists.txt) 演示通过仓内目标复用构建库。
 
@@ -271,7 +301,7 @@ $scene = Join-Path $work.FullName "scene.json"
 
 ### 在场景包中加入物理材质
 
-[物理材质](../../engine/src/resource/physics/material.hpp) 是 CPU 数据值。以下命令复用上面的工作目录。
+[物理材质](../../engine/include/gneiss/resource/physics/material_io.h) 是 CPU 数据值。以下命令复用上面的工作目录。
 `--init-physics` 写入类型对应的身份键。后续构建通过身份文件选择类型，不根据扩展名猜测。
 
 ```powershell
@@ -314,7 +344,7 @@ $material = Join-Path $work.FullName "rubber.json"
 编号越界返回 `bounds`，管理器关闭后拒绝新请求，已取得的块可独立保留。
 块读取失败不会撤销描述快照，调用者应检查每次读取结果。此路径只交付 CPU 字节。
 
-[CPU 驻留](../../engine/src/resource/media/residency.hpp)支持在项目控制域用 World 提交一次性请求。项目应保留至任务排空。
+[CPU 驻留](../../engine/include/gneiss/resource/media/residency.h)支持在项目控制域用 World 提交一次性请求。项目应保留至任务排空。
 `world.spawn(asset::load_mips(assets, snapshot, first))` 从最小图开始逐级读取，返回的 `first` 是实际可用范围起点。
 `world.spawn(asset::load_lods(assets, snapshot, mask))` 先读共享位置和最粗级，再读位集合指定的其他级。
 例如掩码 1 请求第 0 级，`select(i)` 优先选第 i 级，缺失时寻找最近的更粗级。
@@ -338,7 +368,7 @@ $material = Join-Path $work.FullName "rubber.json"
 ### 离线播放与混音
 
 配置时加 `-DGNEISS_OFFLINE_AUDIO=ON` 并初始化 miniaudio。选项默认关闭。开启后也不打开设备。
-[音频上下文](../../engine/src/function/audio/audio_context.hpp)由 Application 在启动成功后按需创建。
+[音频上下文](../../engine/include/gneiss/function/audio/audio_context.h)由 Application 在启动成功后按需创建。
 控制操作和手动混音在宿主线程串行执行，不从设备回调调用。以下用例中的 `clip` 是当前项目的音频快照。
 
 ```cpp
@@ -448,7 +478,7 @@ Set-Content -LiteralPath build/foundation/scene.json -Encoding utf8 -Value '{"re
 输入包含必填整数 `revision` 和可选网格引用 `geometry`，本轮运行时拒绝未知字段。
 无效记录或任务失败返回 1，参数错误或文件不可读返回 2。此入口验证最小记录，未承诺完整场景格式或作者文档回写。
 
-[Application](../../engine/src/application/application.hpp) 启动后才提供项目借用。两个 World 共享同一次解码。
+[Application](../../engine/include/gneiss/application/application.h) 启动后才提供项目借用。两个 World 共享同一次解码。
 A 暂停并取消等待后，B 仍可读取结果。Game 和解码在同一宿主线程分轮执行。
 只有 `tick` 推进帧，`poll` 只处理任务。停止后重复调用 `poll` 直到 `stopped`，再销毁宿主。
 外部操作必须保活所属注册代。项目及 World 指针不可跨关闭完成点使用。
@@ -457,12 +487,12 @@ A 暂停并取消等待后，B 仍可读取结果。Game 和解码在同一宿�
 
 仓内调用 `project.load_scene_file(path, limit)` 默认按 JSON 解码。二进制记录显式传入第三个参数
 `scene_format::messagepack`，不会按扩展名猜测。读取失败时检查 `scene_load::read_error` 获取 IO 错误。
-场景中的 `geometry` 是 [`asset::ref<mesh>`](../../engine/src/infrastructure/asset/ref.hpp)，只保存 GUID。
+场景中的 `geometry` 是 [`asset::ref<mesh>`](../../engine/include/gneiss/infrastructure/asset/ref.h)，只保存 GUID。
 扫描会校验引用域和声明类型，不会触发加载。缺少字段、显式空 GUID 和未解析引用由 `decoded_scene::geometry` 区分。
 
 ## 项目资产与版本读取
 
-[无窗口宿主](../../runtime/headless.cpp)将单份场景输入登记到项目的 [Asset Manager](../../engine/src/infrastructure/asset/manager.hpp)。
+[无窗口宿主](../../runtime/headless.cpp)将单份场景输入登记到项目的 [Asset Manager](../../engine/include/gneiss/infrastructure/asset/manager.h)。
 示例 GUID 仅用于当前进程，文件内容不携带该 GUID。实际调用由上层提供稳定身份、不可变来源和单调递增的非零版本号。
 登记前先挂载 VFS 来源。在控制域中使用下列顺序，`id` 是资产 GUID，`world` 是项目创建的 World。
 

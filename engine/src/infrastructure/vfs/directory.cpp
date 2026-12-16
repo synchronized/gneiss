@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "infrastructure/vfs/directory.hpp"
+#include <gneiss/infrastructure/vfs/directory.h>
 namespace gneiss::vfs {
 namespace {
 bool safe_component(std::string name) {

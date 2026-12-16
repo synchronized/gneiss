@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "application/application.hpp"
 #include <algorithm>
 #include <cmath>
+#include <gneiss/application/application.h>
 #include <utility>
 
 namespace gneiss {
-#ifdef GNEISS_OFFLINE_AUDIO
+#if GNEISS_HAS_OFFLINE_AUDIO
 audio_context* application::audio(std::uint32_t rate) {
   if (!project() || rate < 8000 || rate > 192000)
     return nullptr;
@@ -171,7 +171,7 @@ bool application::tick(simulation_clock::seconds delta) {
   return ok;
 }
 
-#ifdef GNEISS_NATIVE_IO
+#if GNEISS_HAS_NATIVE_IO
 vfs::mount_source application::directory(std::filesystem::path root, std::size_t max_bytes) {
   if (phase_ != application_phase::ready)
     return {};
@@ -187,14 +187,14 @@ void application::request_stop() noexcept {
   phase_ = application_phase::stopping;
   // 停止期间的重入 poll 不能提前销毁正在执行 stop 的项目。
   const bool previous = std::exchange(polling_, true);
-#ifdef GNEISS_OFFLINE_AUDIO
+#if GNEISS_HAS_OFFLINE_AUDIO
   if (audio_)
     audio_->close();
 #endif
   storage_.close();
   if (project_)
     project_->stop();
-#ifdef GNEISS_NATIVE_IO
+#if GNEISS_HAS_NATIVE_IO
   if (native_)
     native_->close();
 #endif
@@ -210,17 +210,17 @@ void application::poll() {
   // 两个逻辑域由同一线程分轮驱动，不阻塞等待下一次宿主帧。
   data_.poll_n(capacity_);
   game_.poll_n(capacity_);
-#ifdef GNEISS_OFFLINE_AUDIO
+#if GNEISS_HAS_OFFLINE_AUDIO
   if (audio_ && phase_ == application_phase::ready)
     audio_->poll();
 #endif
   bool drained = runtime_.drained();
-#ifdef GNEISS_NATIVE_IO
+#if GNEISS_HAS_NATIVE_IO
   if (native_ && !native_->stopped())
     drained = false;
 #endif
   if (phase_ == application_phase::stopping && drained) {
-#ifdef GNEISS_OFFLINE_AUDIO
+#if GNEISS_HAS_OFFLINE_AUDIO
     audio_.reset();
 #endif
     project_.reset();
