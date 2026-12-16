@@ -112,9 +112,16 @@ void project_host::stop() noexcept {
 }
 
 bool project_host::advance(simulation_clock::seconds delta) {
+  // 系统可创建 World 或向兄弟 World 登记等待。本轮只推进帧开始时已有的工作。
+  auto remaining = worlds_.size();
+  for (auto& world : worlds_)
+    world.prepare_host_frame();
   bool ok = true;
   for (auto& world : worlds_) {
-    if (!world.stopping() && !world.advance(delta))
+    if (!remaining)
+      break;
+    --remaining;
+    if (!world.stopping() && !world.advance_host_frame(delta))
       ok = false;
   }
   return ok;

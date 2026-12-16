@@ -5,8 +5,10 @@
 #include <chrono>
 #include <cstdlib>
 #include <gneiss/application/application.h>
+#include <gneiss/function/ecs/scheduler.h>
 #include <iostream>
 #include <source_location>
+#include <vector>
 
 namespace {
 using namespace std::chrono_literals;
@@ -126,6 +128,47 @@ void binary_scene() {
   host.poll();
   check(host.phase() == application_phase::stopped);
 }
+struct frame_probe {
+  project_host& project;
+  world_runtime& current;
+  world_runtime& sibling;
+  std::vector<caors::shared_operation<void>>& waits;
+  void update() {
+    if (!waits.empty())
+      return;
+    auto* created = project.create_world();
+    check(created != nullptr);
+    for (auto* world : {&current, &sibling, created}) {
+      waits.push_back(*world->next_frame());
+      waits.push_back(*world->next_fixed_step());
+    }
+  }
+};
+
+void frame_boundary() {
+  std::vector<caors::shared_operation<void>> waits;
+  application host;
+  check(host.start() == start_result::ready);
+  auto& project = *host.project();
+  auto& first = *project.create_world();
+  auto& second = *project.create_world();
+  check(first.entities().add<frame_probe>({}, project, first, second, waits));
+  auto before = second.next_frame();
+  check(host.tick(20ms) && before->ready() && waits.size() == 6);
+  host.poll();
+  for (auto& wait : waits)
+    check(!wait.ready());
+  check(host.tick(0ms));
+  for (std::size_t i = 0; i < waits.size(); i += 2)
+    check(waits[i].ready() && !waits[i + 1].ready());
+  second.request_stop();
+  check(waits[3].ready() && !waits[3].try_get());
+  check(host.tick(20ms) && waits[1].try_get() && waits[5].try_get());
+  host.request_stop();
+  host.poll();
+  check(host.phase() == application_phase::stopped);
+}
+
 void queue_pressure() {
   application host{2, 1};
   check(host.start() == start_result::ready);
@@ -186,6 +229,7 @@ int main() {
   bootstrap();
   shutdown_reentry();
   world_progress();
+  frame_boundary();
   binary_scene();
   queue_pressure();
   shutdown_without_frames(false);

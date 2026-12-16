@@ -3,6 +3,22 @@
 
 # World 与 ECS
 
+## 宿主帧与等待
+
+由项目管理的 World 通过 `application::tick(delta)` 统一推进。宿主在运行第一个系统前确定参与本帧的
+World 和已登记的等待。更新中创建的 World 从下一帧开始推进。系统向自身或兄弟 World
+登记的等待都不会在本帧成功，调用 `poll()` 也不会推进时钟。
+
+- `next_frame()` 在下一次有效帧完成，暂停模拟仍可收到帧通知。
+- `next_fixed_step()` 等待后续包含固定步的更新。固定步按帧批量执行，系统之间不交付等待。
+- `after_simulation(delay)` 按目标 World 的模拟时钟计算截止时间。暂停和丢弃的积压不计入。
+- 停止 World 会取消未满足的等待，无需再产生一帧。其他 World 继续推进。
+
+跨 World 示例见[宿主测试](../../tests/engine/application/application.cpp)。独立使用
+`world_runtime::advance` 时，等待范围以该次调用入口为准。
+
+## 实体与系统
+
 [World](../../engine/include/gneiss/function/world/world_runtime.h) 使用固定的 EnTT 3.15.0 子模块。
 包含 [scheduler.h](../../engine/include/gneiss/function/ecs/scheduler.h) 后，通过 `world.entities()` 在 Game 域配置。
 [集成用例](../../tests/engine/scene/ecs.cpp) 可用以下命令单独复核。

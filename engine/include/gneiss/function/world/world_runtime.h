@@ -5,6 +5,7 @@
 #define GNEISS_FUNCTION_WORLD_WORLD_RUNTIME_HPP_
 
 #include <caors/async/completion.h>
+#include <cstddef>
 #include <gneiss/function/world/simulation_clock.h>
 #include <list>
 #include <memory>
@@ -30,36 +31,12 @@ public:
 
   [[nodiscard]] std::optional<simulation_frame> advance(simulation_clock::seconds delta,
                                                         double scale = 1.0) noexcept {
-    if (stopping() || advancing_ || faulted_)
-      return std::nullopt;
-    advancing_ = true;
-    struct reset {
-      bool& flag;
-      ~reset() { flag = false; }
-    } done{advancing_};
-    auto frame = clock_.advance(delta, scale);
-    if (!frame)
-      return std::nullopt;
-    if (!update(*frame, delta.count())) {
-      faulted_ = !stopping();
-      // 故障后不再有新帧。先摘下等待者，避免完成回调重入修改同一链表。
-      auto cancelled = std::move(waits_);
-      return std::nullopt;
-    }
-    waits_.remove_if([&](const pending_wait& wait) {
-      if (wait.kind == trigger::fixed && !frame->steps)
-        return false;
-      if (wait.kind == trigger::time && clock_.elapsed() < wait.deadline)
-        return false;
-      (void)wait.source.try_set_value();
-      return true;
-    });
-    return frame;
+    return advance_frame(delta, scale, waits_.size());
   }
 
   using wait_result = caors::result<caors::shared_operation<void>, caors::submit_error>;
 
-  // 在 Game 域注册。一次有效的宿主更新可满足帧等待，单独轮询执行器不会触发。
+  // 在 Game 域注册。更新期间新登记的等待最早在下一帧完成，单独轮询不会推进时间。
   [[nodiscard]] wait_result next_frame() { return schedule(trigger::frame, {}); }
   [[nodiscard]] wait_result next_fixed_step() { return schedule(trigger::fixed, {}); }
 
@@ -93,6 +70,45 @@ public:
   [[nodiscard]] bool stopped() const noexcept { return stopping() && tasks_.empty(); }
 
 private:
+  friend class project_host;
+  // 宿主在首个系统运行前统一截取等待范围，独立 World 在 advance 入口截取。
+  void prepare_host_frame() noexcept { frame_wait_count_ = waits_.size(); }
+  [[nodiscard]] bool advance_host_frame(simulation_clock::seconds delta) noexcept {
+    return advance_frame(delta, 1.0, frame_wait_count_).has_value();
+  }
+
+  std::optional<simulation_frame> advance_frame(simulation_clock::seconds delta, double scale,
+                                                std::size_t eligible) noexcept {
+    if (stopping() || advancing_ || faulted_)
+      return std::nullopt;
+    advancing_ = true;
+    struct reset {
+      bool& flag;
+      ~reset() { flag = false; }
+    } done{advancing_};
+    auto frame = clock_.advance(delta, scale);
+    if (!frame)
+      return std::nullopt;
+    if (!update(*frame, delta.count())) {
+      faulted_ = !stopping();
+      // 故障后不再有新帧。先摘下等待者，避免完成回调重入修改同一链表。
+      auto cancelled = std::move(waits_);
+      return std::nullopt;
+    }
+    waits_.remove_if([&](const pending_wait& wait) {
+      if (!eligible)
+        return false;
+      --eligible;
+      if (wait.kind == trigger::fixed && !frame->steps)
+        return false;
+      if (wait.kind == trigger::time && clock_.elapsed() < wait.deadline)
+        return false;
+      (void)wait.source.try_set_value();
+      return true;
+    });
+    return frame;
+  }
+
   enum class trigger { frame, fixed, time };
 
   struct pending_wait {
@@ -128,6 +144,7 @@ private:
   caors::executor_ref game_;
   caors::scope tasks_;
   std::list<pending_wait> waits_;
+  std::size_t frame_wait_count_{};
   double fixed_;
   bool advancing_{}, faulted_{};
   std::unique_ptr<ecs::scheduler> ecs_;
