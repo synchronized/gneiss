@@ -65,6 +65,19 @@ bool geometry(const mesh& m, std::span<stream_part> parts) {
   }
   return true;
 }
+bool samples(const audio_clip& clip, std::span<stream_part> parts) {
+  if (!clip.frames || clip.frames > (8u << 20) || clip.channels < 1 || clip.channels > 2 ||
+      clip.rate < 8000 || clip.rate > 192000)
+    return false;
+  auto left = clip.frames;
+  for (auto& part : parts) {
+    auto n = std::min(left, clip.block_frames());
+    if (!n || part.usage != semantic::pcm_s16 || part.decoded != n * clip.channels * 2)
+      return false;
+    left -= n;
+  }
+  return !left;
+}
 bool pixels(const texture& t, std::span<stream_part> parts) {
   auto w = t.width, h = t.height;
   if (!w || !h || w > 4096 || h > 4096 || t.levels != parts.size() ||
@@ -80,7 +93,18 @@ bool pixels(const texture& t, std::span<stream_part> parts) {
 }
 }
 bool register_media(caors::meta::registry_builder& types) {
-  return !types.type<mesh>(caors::stable_type_id::literal("7b416a89-f3b9-4d00-a3db-4640082d6de3"))
+  return !types
+              .type<audio_clip>(
+                  caors::stable_type_id::literal("63d49856-7485-4d9e-a6a7-8eb37bd89b2d"))
+              .property<&audio_clip::rate>("rate")(ser::field{.required = true})
+              .property<&audio_clip::channels>("channels")(ser::field{.required = true})
+              .property<&audio_clip::frames>("frames")(ser::field{.required = true})
+              .capability<asset::loader>(
+                  {asset::loader_ops::streamed<audio_clip, restore<audio_clip>, samples>()})
+              .metadata(ser::record{})
+              .commit()
+              .failed() &&
+         !types.type<mesh>(caors::stable_type_id::literal("7b416a89-f3b9-4d00-a3db-4640082d6de3"))
               .property<&mesh::vertices>("vertices")(ser::field{.required = true})
               .property<&mesh::indices>("indices")(ser::field{.required = true})
               .capability<asset::loader>(

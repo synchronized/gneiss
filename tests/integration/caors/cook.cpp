@@ -92,6 +92,109 @@ void sidecars() {
   check(recover_identity(meta) && !fs::exists(log));
   check(fs::remove(meta) && fs::remove(base));
 }
+std::string wav(unsigned length, unsigned channels, unsigned bits) {
+  std::string s = "RIFF";
+  auto word = [&](unsigned n, unsigned width = 2) {
+    for (unsigned i = 0; i < width; i++)
+      s.push_back(static_cast<char>((n >> (i * 8)) & 255));
+  };
+  auto stride = channels * bits / 8;
+  auto size = length * stride;
+  word(36 + size + size % 2, 4);
+  s += "WAVEfmt ";
+  word(16, 4);
+  word(1);
+  word(channels);
+  word(48000, 4);
+  word(48000 * stride, 4);
+  word(stride);
+  word(bits);
+  s += "data";
+  word(size, 4);
+  for (unsigned i = 0; i < length; ++i)
+    for (unsigned j = 0; j < channels; ++j)
+      word((j ? 0x8000u : 0x1234u) << (bits - 16), bits / 8);
+  if (size % 2)
+    s.push_back(0);
+  return s;
+}
+void audio_assets() {
+  application app;
+  check(app.start() == start_result::ready);
+  auto& w = *app.project()->create_world();
+  auto& m = app.project()->assets();
+  cooker tool{app.project()->reflection()};
+  std::vector<source_input> inputs{
+      {caors::guid::v5(a, "wav"), a, wav(16385, 2, 24), {}, kind::audio}};
+  auto broken = inputs;
+  auto oversized = wav(1, 1, 16);
+  oversized[40] = 4; // data 声明超过剩余字节数。
+  auto truncated = wav(1, 1, 24);
+  truncated.pop_back();
+  auto unsupported = wav(1, 1, 16);
+  unsupported[20] = 3; // IEEE 浮点格式。
+  for (auto& data : {wav(0, 1, 16), wav(3, 3, 16), oversized, truncated, unsupported}) {
+    broken[0].json = data;
+    check(tool.cook(broken, recipe{{4}}, 1).error() == problem::invalid_input);
+  }
+  auto drain = [&] {
+    for (int i = 0; i < 50; ++i)
+      app.poll();
+  };
+  auto mount = [&](std::uint64_t revision) {
+    recipe settings{{4}};
+    if (revision == 2)
+      settings.compiler.format = asset::encoding::json;
+#ifdef GNEISS_TEST_DEFLATE
+    settings.compiler.deflate = true;
+#endif
+    auto built = tool.cook(inputs, settings, revision);
+    check(bool(built));
+    auto job = w.spawn(
+        asset::package::open_async(io::file_handle::memory(app.storage().state(), built->packed),
+                                   built->descriptor, built->packed_index));
+    drain();
+    check(job && job->ready());
+    auto package = std::move(*job).get();
+    check(package && m.install_package(*package));
+    drain();
+  };
+  mount(1);
+  auto sound = *m.acquire(asset::ref<audio_clip>{a}, 4);
+  drain();
+  check(sound.ready() && !m.chunk_bytes());
+  auto old = *sound.try_snapshot();
+  check(old->frames == 16385 && old->rate == 48000 && old->channels == 2 && old.chunk_count() == 2);
+  auto read = [&](auto clip, unsigned first, unsigned limit) {
+    auto task = w.spawn(asset::read_pcm(m, clip, first, limit));
+    drain();
+    check(task && task->ready());
+    return std::move(*task).get();
+  };
+  check(read(old, 0, 0).error() == asset::error::bounds &&
+        read(old, 16385, 1).error() == asset::error::bounds);
+  {
+    auto last = read(old, 16383, 10);
+    check(last && last->view().size() == 4 && last->view()[0] == std::byte{0x34} &&
+          last->view()[1] == std::byte{0x12} && last->view()[3] == std::byte{0x80});
+    auto again = read(old, 16383, 1);
+    check(again && again->view().data() == last->view().data());
+  }
+  m.trim_chunks();
+  check(!m.chunk_bytes());
+  inputs[0].json = wav(1, 1, 16);
+  mount(2);
+  check(sound.ready() && sound.status().current_revision == 2);
+  auto tail = read(old, 16384, 100);
+  auto mono = read(*sound.try_snapshot(), 0, 100);
+  check(tail && tail->view().size() == 4 && mono && mono->view().size() == 2 &&
+        mono->view()[1] == std::byte{0x12});
+  m.close();
+  check(read(old, 0, 1).error() == asset::error::closed);
+  app.request_stop();
+  drain();
+  check(app.phase() == application_phase::stopped && tail->view()[0] == std::byte{0x34});
+}
 void streaming() {
   application app;
   check(app.start() == start_result::ready);
@@ -552,6 +655,7 @@ void builds() {
 }
 }
 int main() {
+  audio_assets();
   streaming();
   mixed_bundle();
   sidecars();

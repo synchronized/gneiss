@@ -79,6 +79,9 @@ ctest --test-dir build/check-foundation -C Release --output-on-failure
 | 114 | [包读取与切换用例](../../tests/integration/caors/assets.cpp)核对并发开包取消、可信摘要、注册表关联、身份、截断、越界、重叠与损坏载荷 | [多包测试](../../tests/integration/caors/cook.cpp)覆盖缺包、混代、重复键、跨包依赖、切换与回收 |
 | 115 | 切换前固定包区间，验证旧等待者交付、新版损坏不回退、删除遮蔽及未解析依赖跨代失败后重试 | 全量表切换，不支持跨包叠加或历史清单重开 |
 
+[音频资产测试](../../tests/integration/caors/cook.cpp)覆盖 16/24 位 PCM、无效 WAV、跨块短读、
+共享缓存、换包后旧版本读取及关闭后切片保活。设备、播放和混音尚未验收。
+
 ### 离线资产构建
 
 | 任务 | 已覆盖的仓内路径 | 尚未覆盖 |

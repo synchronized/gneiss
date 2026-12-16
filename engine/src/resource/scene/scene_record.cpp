@@ -129,7 +129,8 @@ generation_ptr build_generation(register_project extend) {
           .failed())
     return {};
   const auto operations = ser::plan_operation::capture | ser::plan_operation::restore_into;
-  if (builder.add_root<mesh>(operations).failed() || builder.add_root<texture>(operations).failed())
+  if (builder.add_root<audio_clip>(operations).failed() ||
+      builder.add_root<mesh>(operations).failed() || builder.add_root<texture>(operations).failed())
     return {};
   auto plans = builder.build();
   if (!plans)
@@ -142,7 +143,8 @@ generation_ptr build_generation(register_project extend) {
     return {};
   const caors::stable_type_id roots[]{
       root->root_type().stable_id(), registry->resolve<physics_material>().stable_id(),
-      registry->resolve<mesh>().stable_id(), registry->resolve<texture>().stable_id()};
+      registry->resolve<audio_clip>().stable_id(), registry->resolve<mesh>().stable_id(),
+      registry->resolve<texture>().stable_id()};
   auto loaders = asset::catalog::build(*registry, *plans, roots);
   if (!loaders)
     return {};

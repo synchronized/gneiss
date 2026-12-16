@@ -43,3 +43,11 @@ yyjson 固定构建为内部静态库，不安装、不传播其头文件，也�
 旧版 PNG 解码使用 libspng 和 miniz。新构建默认不链接二者。[可选资产块压缩](../docs/guides/building.md#可选的独立块压缩)
 复用已锁定的 miniz 3.1.2，避免再引入系统 zlib。仅在启用时构建内部静态库，单独构建播放器时不编译压缩器。
 第三方头文件和编译定义均不进入普通公共接口，不新增公共 ABI。
+
+## miniaudio
+
+[上游 0.11.26](https://github.com/mackron/miniaudio/tree/877ea4a7c2601c7b0f2a44e83dfac42e6470fea6)
+由 Git 子模块固定，采用上游 LICENSE 的第二项 MIT No Attribution（MIT-0）。
+[宿主工具](../tools/asset/CMakeLists.txt)私有链接 WAV 解码静态库，关闭设备、引擎、资源管理、线程、编码与 MP3/FLAC。
+沿用音频目标设计选定的库，复用 PCM 转换。单独引入 dr_wav 也能解码 WAV，但会额外维护一份依赖。
+播放器只读取构建后的块，公共 ABI 不暴露第三方类型、头文件或宏。

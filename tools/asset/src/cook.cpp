@@ -55,6 +55,7 @@ outcome<product_ref> emit(const request& ctx, logical_artifact&& value) {
   return write_loose(value, ctx.signature);
 }
 auto import_geometry(const request& ctx) { return import_obj(ctx.input.json); }
+auto import_audio(const request& ctx) { return import_wav(ctx.input.json); }
 auto import_image(const request& ctx) { return import_ppm(ctx.input.json); }
 template <class T> outcome<logical_artifact> compile_input(const request& ctx, const T& value) {
   if constexpr (requires { value.chunks; }) {
@@ -75,6 +76,8 @@ caors::stable_type_id resolve(const reflection_generation& generation, kind doma
   switch (domain) {
   case kind::geometry:
     return generation.registry.resolve<mesh>().stable_id();
+  case kind::audio:
+    return generation.registry.resolve<audio_clip>().stable_id();
   case kind::image:
     return generation.registry.resolve<texture>().stable_id();
   case kind::scene:
@@ -142,7 +145,8 @@ outcome<bundle> cooker::cook(std::span<const source_input> inputs, recipe settin
   auto materials = build_plan(import_material);
   auto meshes = build_plan(import_geometry);
   auto textures = build_plan(import_image);
-  if (!scenes || !materials || !meshes || !textures)
+  auto sounds = build_plan(import_audio);
+  if (!scenes || !materials || !meshes || !textures || !sounds)
     return caors::unexpected{problem::invalid_input};
   std::map<key, product_ref> candidates;
   for (auto index : *valid) {
@@ -166,6 +170,7 @@ outcome<bundle> cooker::cook(std::span<const source_input> inputs, recipe settin
       auto& plan = in.domain == kind::scene      ? scenes
                    : in.domain == kind::material ? materials
                    : in.domain == kind::geometry ? meshes
+                   : in.domain == kind::audio    ? sounds
                                                  : textures;
       auto result = plan->run({*generation_, in, settings, type, deps, signature});
       if (!result)

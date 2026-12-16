@@ -9,6 +9,7 @@
 下例使用 PowerShell，CAORS_PREFIX 指向安装前缀。安装包和消费者的工具链、运行库、配置须匹配。
 
 ```powershell
+git submodule update --init 3rd/miniaudio
 cmake -S . -B build/foundation "-Dcaors_DIR=$env:CAORS_PREFIX/lib/cmake/caors" -DCMAKE_BUILD_TYPE=Release -DGNEISS_BUILD_TESTS=ON
 cmake --build build/foundation --config Release
 ctest --test-dir build/foundation -C Release --output-on-failure --no-tests=error
@@ -17,7 +18,7 @@ ctest --test-dir build/foundation -C Release --output-on-failure --no-tests=erro
 首次验证请使用空构建目录。旧缓存可能引用已隔离的源码和 Granit。顶层默认启用测试，父工程嵌入时默认关闭。
 [内部目标](../../engine/CMakeLists.txt)只用于同源码构建，当前不提供安装 SDK、编辑器或图形示例。
 
-## 离线构建场景与物理材质
+## 离线构建资产
 
 原生顶层构建默认包含 [资产构建库](../../tools/asset/src/cook.hpp) 和 [命令行工具](../../tools/assetc/main.cpp)。
 用 `-DGNEISS_BUILD_ASSET_TOOLS=OFF` 排除两者。父工程嵌入时默认关闭，交叉编译不构建宿主工具。
@@ -36,10 +37,10 @@ $scene = Join-Path $work.FullName "scene.json"
 
 - 首次显式初始化产生 `scene.json.meta`，随源文件提交和移动。日常构建只读已有身份，拒绝缺失、重复、未完成提交或未知映射。
   [身份处理](../../tools/asset/src/identity.cpp) 通过稳定局部键保留资产 GUID，删除的键保留墓碑，不按路径、顺序或内容自动分配旧身份。
-  每份输入只有一个活动键，支持 `scene`、`physics_material`、`mesh` 和 `texture`。子资产映射在库中验证。
+  每份输入只有一个活动键，支持 `scene`、`physics_material`、`mesh`、`texture` 和 `audio`。子资产映射在库中验证。
 - 在本地单写者窗口初始化或更新身份。若中断留下 `.meta.pending`，使用 `& $assetc --recover $scene`。
   仅当旧内容匹配时继续替换，若新内容已就位则清理日志。遇到其他内容保留现场。仅覆盖进程中断，不保证断电持久性或跨进程互斥。
-- 支持 `json` 和 `msgpack`，可以连续给出多个场景、物理材质、网格和纹理路径。单源上限 16 MiB，输入合计 128 MiB，包上限 256 MiB。
+- 支持 `json` 和 `msgpack`，可以连续给出多个场景、物理材质、网格、纹理和音频路径。单源上限 16 MiB，输入合计 128 MiB，包上限 256 MiB。
   保存到新目录，输出每项 GNLA、`loose.gnix`、`packed.gnix`、`assets.gnpk` 与 `manifest.txt`。
   先写入同级临时目录并回读校验，复核输入和身份文件后再改名。已有输出目录不覆盖，失败可能留下 `.cook-*` 临时目录。
 - 清单首行为 `GNBUILD1`，第二行为 Loose 索引摘要，第三行依次为包长度、前部索引长度、前部索引摘要和整包摘要。
@@ -101,6 +102,20 @@ $material = Join-Path $work.FullName "rubber.json"
 例如掩码 1 请求第 0 级，`select(i)` 优先选第 i 级，缺失时寻找最近的更粗级。
 基础数据失败、关闭或取消会使请求失败。部分成功时检查 `failure` 或 `failures`。
 结果持有块，释放后缓存可驱逐。此流程尚未聚合逐帧需求。
+
+### WAV 导入和按帧读取
+
+原生资产工具需要初始化 [miniaudio 子模块](../../3rd/README.md)，关闭工具的播放器无需此依赖。
+首次运行 `& $assetc --init-audio music.wav`，随后用 `& $assetc 7 1 msgpack audio-1 music.wav` 构建。
+[导入器](../../tools/asset/src/audio_import.cpp)接受 RIFF/WAVE 整数 PCM（格式码 1），单声道或双声道、
+16 或 24 位、8000 至 192000 Hz。保持采样率与声道顺序，24 位量化到 16 位会损失精度。
+产物为小端交错有符号 PCM16。每块最多容纳 `max(16384, ceil(总帧数 / 16))` 帧，末块按实际长度写入。
+
+安装索引后用 `assets.acquire(asset::ref<audio_clip>{id}, 7)` 建立需求。取得快照后，在项目控制域提交
+`world.spawn(asset::read_pcm(assets, snapshot, first, limit))`。帧号从零开始，零长度或起点越界返回 `bounds`。
+读取在当前块末尾或音频末尾停止。每个调用方按 `chunk.view().size() / (2 * snapshot->channels)` 推进各自的帧号。
+到达 `snapshot->frames` 时停止。切片固定对应块，处理完及时释放。管理器关闭后拒绝新读取。
+该路径用于 CPU 数据准备，未接入音频设备、混音回调或 Opus。
 
 ### 可选的独立块压缩
 

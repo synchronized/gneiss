@@ -14,7 +14,7 @@ namespace gneiss {
 struct reflection_generation;
 namespace asset {
 enum class encoding { json, messagepack };
-enum class semantic : std::uint32_t { record = 1, positions, indices, rgba8 };
+enum class semantic : std::uint32_t { record = 1, positions, indices, rgba8, pcm_s16 };
 struct stream_part {
   std::uint32_t id;
   semantic usage;

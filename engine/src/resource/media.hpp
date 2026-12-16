@@ -10,6 +10,14 @@ namespace gneiss {
 struct mesh {
   std::uint32_t vertices{}, indices{};
 };
+// 交错小端 PCM16。每个块包含完整帧，末块可以较短。
+struct audio_clip {
+  std::uint32_t rate{}, channels{}, frames{};
+  [[nodiscard]] std::uint32_t block_frames() const noexcept {
+    auto n = frames / 16 + (frames % 16 != 0);
+    return n < 16384 ? 16384 : n;
+  }
+};
 struct texture {
   std::uint32_t width{}, height{}, levels{};
 };
