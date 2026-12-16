@@ -94,7 +94,7 @@ void sidecars() {
   check(recover_identity(meta) && !fs::exists(log));
   check(fs::remove(meta) && fs::remove(base));
 }
-std::string wav(unsigned length, unsigned channels, unsigned bits) {
+std::string wav(unsigned length, unsigned channels, unsigned bits, unsigned rate = 48000) {
   std::string s = "RIFF";
   auto word = [&](unsigned n, unsigned width = 2) {
     for (unsigned i = 0; i < width; i++)
@@ -107,8 +107,8 @@ std::string wav(unsigned length, unsigned channels, unsigned bits) {
   word(16, 4);
   word(1);
   word(channels);
-  word(48000, 4);
-  word(48000 * stride, 4);
+  word(rate, 4);
+  word(rate * stride, 4);
   word(stride);
   word(bits);
   s += "data";
@@ -187,6 +187,14 @@ void audio_assets() {
   m.trim_chunks();
   check(!m.chunk_bytes());
   inputs[0].json = wav(1, 1, 16);
+  auto ramp = wav(2, 1, 16, 24000);
+  ramp[44] = ramp[45] = ramp[46] = 0;
+  ramp[47] = 0x40;
+  inputs.push_back({caors::guid::v5(b, "wav"), b, ramp, {}, kind::audio});
+  auto high_id = caors::guid::v5(c, "96k");
+  inputs.push_back(
+      {caors::guid::v5(high_id, "wav"), high_id, wav(7, 1, 16, 96000), {}, kind::audio});
+  inputs.push_back({caors::guid::v5(c, "cd"), c, wav(441, 1, 16, 44100), {}, kind::audio});
   mount(2);
   check(sound.ready() && sound.status().current_revision == 2);
   auto tail = read(old, 16384, 100);
@@ -197,6 +205,82 @@ void audio_assets() {
   auto* audio = app.audio(48000);
   check(audio && !app.audio(44100));
   auto& local = *app.project()->create_world();
+  auto cd = *m.acquire(asset::ref<audio_clip>{c}, 4);
+  drain();
+  check(cd.ready());
+  auto converted = audio->play(*cd.try_snapshot());
+  drain();
+  std::array<float, 320> portion{};
+  for (unsigned i = 1; i <= 3; ++i) {
+    check(audio->mix(portion));
+    auto status = audio->status(converted);
+    check(status && status->cursor == 147 * i && status->ended == (i == 3) && status->missing == 0);
+  }
+  auto low = *m.acquire(asset::ref<audio_clip>{b}, 4);
+  drain();
+  check(low.ready());
+  auto slow = audio->play(*low.try_snapshot());
+  drain();
+  std::array<float, 8> block{};
+  check(audio->mix(block) && block[0] == 0 && block[2] == 0.25f && block[4] == 0.5f &&
+        block[6] == 0.5f);
+  check(audio->status(slow)->ended && audio->status(slow)->cursor == 2 &&
+        !audio->status(slow)->missing);
+  auto high = *m.acquire(asset::ref<audio_clip>{high_id}, 4);
+  drain();
+  check(high.ready());
+  auto down = audio->play(*high.try_snapshot());
+  drain();
+  check(audio->mix(block) && block[6] > 0 && audio->status(down)->cursor == 7 &&
+        audio->status(down)->ended && !audio->status(down)->missing);
+  auto mono_loop = audio->play(*sound.try_snapshot(), &local, true);
+  using bus = audio_bus;
+  check(audio->route(mono_loop, bus::music) && audio->connect(bus::music, bus::ui));
+  check(!audio->connect(bus::ui, bus::music) && !audio->connect(bus::master, bus::sfx));
+  check(audio->bus_volume(bus::music, 0, 4) && audio->bus_volume(bus::ui, 0.5f));
+  drain();
+  constexpr float level = 0x1234 / 32768.f;
+  check(audio->mix(block) && block[0] == level * 0.375f && block[2] == level * 0.25f &&
+        block[6] == 0);
+  check(audio->bus_volume(bus::music, 1) && audio->mute(bus::ui, true) && audio->mix(block) &&
+        block[0] == 0);
+  check(audio->mute(bus::ui, false) && audio->mix(block) && block[0] == level * 0.5f);
+  for (int i = 0; i < 32; ++i)
+    check(audio->mute(bus::master, false));
+  check(!audio->connect(bus::music, bus::master) && !audio->mute(bus::master, true));
+  check(audio->mix(block) && block[0] == level * 0.5f && !audio->connect(bus::ui, bus::music));
+  check(audio->route(mono_loop, bus::sfx));
+  emitter_pose emitter;
+  emitter.transform.position = {1, 0, 0};
+  check(!audio->emitter(mono_loop, emitter));
+  check(audio->listener(local, {}) && audio->emitter(mono_loop, emitter) && audio->mix(block));
+  check(block[1] > block[0] && block[1] > 0);
+  auto near = block[1];
+  emitter.transform.position = {4, 0, 0};
+  check(audio->emitter(mono_loop, emitter) && audio->mix(block) && block[1] < near && block[1] > 0);
+  emitter.inner = 0.2f;
+  emitter.outer = 0.5f;
+  emitter.outer_gain = 0;
+  emitter.transform.forward = {1, 0, 0};
+  check(audio->emitter(mono_loop, emitter) && audio->mix(block) && block[0] == 0 && block[1] == 0);
+  emitter.transform.forward = {-1, 0, 0};
+  check(audio->emitter(mono_loop, emitter) && audio->mix(block) && block[1] > 0);
+  audio_pose turned;
+  turned.forward = {0, 0, 1};
+  check(audio->listener(w, turned) && audio->mix(block) && block[1] > block[0]);
+  check(audio->listener(local, turned) && audio->mix(block) && block[0] > block[1]);
+  turned.up = turned.forward;
+  check(!audio->listener(local, turned) && audio->stop(mono_loop));
+  auto fast = audio->play(old, &local);
+  check(!audio->pitch(fast, 0) && audio->pitch(fast, 2));
+  drain();
+  check(audio->mix(block) && audio->status(fast)->cursor == 8);
+  check(audio->pitch(fast, 1));
+  emitter.transform.velocity = {-70, 0, 0};
+  check(audio->emitter(fast, emitter));
+  std::array<float, 200> shifted{};
+  check(audio->mix(shifted) && audio->status(fast)->cursor > 108);
+  check(audio->stop(fast));
   auto left = audio->play(old, &local);
   auto right = audio->play(old);
   check(left && right && audio->pause(right, true));
@@ -254,6 +338,7 @@ void audio_assets() {
     check(ready());
   };
   auto background = audio->play(old, nullptr, true);
+  check(audio->route(background, bus::voice) && audio->bus_volume(bus::voice, 0.3f, 512));
   auto once = audio->play(*sound.try_snapshot());
   drain();
   check(audio->start_device(true) && !audio->mix(output) && !audio->start_device(true));
