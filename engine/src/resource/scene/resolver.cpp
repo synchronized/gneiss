@@ -81,7 +81,7 @@ struct resolver {
       if (auto* patch = std::get_if<property_override>(&op.action)) {
         auto part =
             std::ranges::find(obj.components, patch->component, &component_record::instance_id);
-        if (part == obj.components.end())
+        if (part == obj.components.end() || (patch->type && patch->type != part->type))
           return fail(conflict::missing);
         if (patch->path.empty() || std::ranges::any_of(patch->path, [](auto& step) {
               return std::holds_alternative<caors::index_step>(step);

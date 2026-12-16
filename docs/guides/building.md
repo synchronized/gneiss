@@ -127,8 +127,30 @@ ctest --test-dir build/foundation -C Release -R gneiss_ecs_test --output-on-fail
 首版运行入口只接纳非空展开图，最多 65,536 个对象、262,144 个组件和 64 层实例路径。
 宿主为层级变换登记 Caors 的 `vec3`、`quat` 和 `transform`，项目扩展应避免重复登记。
 组件描述需要能默认构造、由冻结计划恢复并移入候选。对象的名称与启用标记存入 `object_info`，
-系统按需读取。外部模板和 Variant 在合成阶段处理。当前未执行 Schema 迁移。
+系统按需读取。外部模板和 Variant 在合成阶段处理，作者文档的迁移应在合成前显式完成。
 [集成测试](../../tests/integration/caors/scene_instance.cpp)展示构造记录、两种编码和两条提交路径。
+
+### 作者文档与 Schema 迁移
+
+[作者文档接口](../../engine/src/resource/scene/document.hpp)由编辑器或工具调用。作者格式 v1
+使用独立的 Scene 和 Prefab 类型标识，保存本地对象、Base 引用、实例及其挂接、按顺序重放的覆盖。
+文档版本独立于 Caors 自描述编码版本和每个记录的 Schema 版本。
+
+1. 保存前调用 `capture_document(kind, contents, generation, base)`，仅 Prefab 可提供 Base。
+   属性覆盖要填写目标组件的逻辑类型 `property_override::type`，以便在展开前迁移继承的属性。
+   每种本地组件和属性覆盖涉及的类型对应一份完整描述 Schema，内含嵌套类型及其版本。
+2. 用 `scene::encode(doc)` 生成结构化值，交给 Caors 自描述 JSON 或 MessagePack 编码器。
+   读取时用对应解码器还原值，再调用 `read_document`。读取依靠随文档保存的历史 Schema，
+   无需旧注册代。读取与保存仅检查本地记录，父边可以指向外部实例，完整层级在合成时验证。
+3. 将场景交给 `migrate_document`，把相关 Prefab 的资产 GUID 与作者文档组成映射交给
+   `migrate_library`。两者使用同一目标注册代。以逻辑组件类型为键提供 `migration_routes`，
+   每条路线按顺序列出中间快照及相邻版本的 Caors 修订。单次升级只需一条修订。
+   例如把版本 1 的 `old_amount` 改为版本 2 的 `amount` 时，修订使用描述记录的 GUID，
+   同时迁移组件值、覆盖路径和替换值。代码回调与捕获资源由调用方保活至调用结束及路线销毁。
+4. 成功后把场景的 `contents` 和模板库交给 `resolve_scene` 或构建库的 `scene_source`。
+   单独模板可交给 `resolve_prefab` 或 `prefab_source`。失效路径、未知类型和缺失修订都会阻止升级，
+   批量升级失败时不返回部分模板库。诊断中的 `source` 定位模板，`entry` 定位相关组件或覆盖。
+   调用方应保留原始字节，尤其是格式版本未知或 Schema 无法解码时。接口不执行磁盘写回。
 
 ## 离线构建资产
 

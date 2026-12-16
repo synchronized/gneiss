@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "application/scene_instance.hpp"
-#include "resource/scene/resolver.hpp"
+#include "resource/scene/document.hpp"
 #include <caors/integration/math_type_declaration.h>
 #include <caors/serialization/json.h>
 #include <caors/serialization/messagepack.h>
@@ -34,7 +34,7 @@ bool register_types(caors::meta::registry_builder& builder) {
               .property<&weight::amount>("amount")(ser::field{.required = true})
               .capability<ecs::component>(
                   {ecs::component_adapter::describe<weight>(ecs::component_role::authoring, true)})
-              .metadata(ser::record{})
+              .metadata(ser::record{ser::record_policy::explicit_only, 2})
               .commit()
               .failed();
 }
@@ -77,6 +77,96 @@ void roundtrip(project_host& host, const prefab_asset& prefab, const scene_asset
   auto result = gen->plan<prefab_asset>()->construct(*value);
   check(result && result->try_cast<prefab_asset>() &&
         result->try_cast<prefab_asset>()->objects == prefab.objects);
+}
+author_document persisted(const author_document& doc) {
+  auto encoded = encode(doc);
+  check(bool(encoded));
+  auto json = ser::json::encode(*encoded);
+  auto binary = ser::messagepack::encode(*encoded);
+  check(json && binary);
+  auto text = ser::json::decode(std::string_view{json->data(), json->size()});
+  auto data = ser::messagepack::decode(binary->view());
+  check(text && data);
+  auto first = read_document(*text), second = read_document(*data);
+  check(first && second && *encode(*first) == *encoded && *encode(*second) == *encoded);
+  return std::move(*second);
+}
+void history(application& app, world_runtime& world, const prefab_asset& prefab) {
+  auto& host = *app.project();
+  auto& generation = *host.reflection();
+  auto source = capture_document(document_kind::prefab, document{prefab.objects}, generation);
+  check(bool(source));
+  auto original = persisted(*source);
+  auto current = original.schemas.at(weight_type);
+  auto nodes = current.nodes();
+  std::vector<ser::schema_node> historical(nodes.begin(), nodes.end());
+  auto& record = std::get<ser::schema_record>(historical[current.root()]);
+  check(record.version == 2 && record.fields.size() == 1);
+  record.version = 1;
+  record.fields.front().name = "old_amount";
+  record.fields.push_back({"gone", record.fields.front().child, false});
+  auto old = ser::data_schema::build(historical, current.root());
+  check(bool(old));
+  auto& part = original.contents.objects.front().components.front();
+  caors::record_field fields[] = {{"old_amount", part.data.find_field("amount")->content}};
+  part.data = *caors::value::record(record.type, fields);
+  original.schemas.at(weight_type) = *old;
+  auto base = persisted(original);
+  check(!migrate_document(base, generation));
+  migration_routes routes;
+  routes[weight_type].revisions.push_back(
+      {record.type, 1, 2, {{"old_amount", "amount"}}, {"gone"}});
+  auto upgraded = migrate_document(base, generation, routes);
+  check(upgraded && upgraded->contents.objects == prefab.objects &&
+        *encode(*upgraded) == *encode(*source));
+  check(base.contents.objects.front().components.front().data.find_field("old_amount") != nullptr);
+  author_document variant{
+      document_kind::prefab, asset::ref<prefab_asset>{left}, {}, {{weight_type, *old}}};
+  auto& operations = variant.contents.overrides;
+  operations.push_back({root,
+                        {{}, child},
+                        property_override{component,
+                                          {caors::property_step{"old_amount"}},
+                                          caors::value{std::int64_t{13}},
+                                          weight_type}});
+  auto updated = migrate_document(persisted(variant), generation, routes);
+  check(updated && updated->contents.overrides.front().id == root);
+  auto library = migrate_library({{left, base}, {right, variant}}, generation, routes);
+  check(bool(library));
+  auto resolved = resolve_prefab(asset::ref<prefab_asset>{right}, *library);
+  check(bool(resolved));
+  auto pending = prepared::prepare(host, world, *resolved);
+  auto& data = world.entities();
+  check(pending && pending->commit(data));
+  auto view = pending->view();
+  auto entity = view.find(data, object_address{{}, child});
+  check(data.inspect<weight>(entity, [](auto& v) { check(v.amount == 13); }) && view.unload(data));
+  std::get<property_override>(operations.front().action).path = {caors::property_step{"gone"}};
+  auto removed = migrate_document(persisted(variant), generation, routes);
+  check(!removed && removed.error().reason == document_error::removed &&
+        removed.error().entry == root);
+  auto failed = migrate_library({{left, base}, {right, variant}}, generation, routes);
+  check(!failed && failed.error().source == right && failed.error().entry == root);
+  operations.push_back(operations.front());
+  check(!encode(variant));
+  variant.schemas.clear();
+  check(!encode(variant));
+  auto encoded = encode(original);
+  auto future = caors::replace_path(*encoded, caors::value_path{caors::property_step{"version"}},
+                                    caors::value{2u});
+  check(future && read_document(*future).error().reason == document_error::version);
+  document level;
+  level.instances.push_back({left, asset::ref<prefab_asset>{right}, {}});
+  level.objects.push_back(object(root));
+  level.objects.front().parent = object_address{{left}, root};
+  level.overrides = {{root, {{}, root}, attachment{{}, 5}},
+                     {child, {{}, root}, bind_reference{component, {{{left}, child}, component}}},
+                     {component, {{left}, root}, remove_subtree{}}};
+  auto scene_doc = capture_document(document_kind::scene, level, generation);
+  check(bool(scene_doc));
+  auto loaded = persisted(*scene_doc);
+  check(loaded.contents.instances.front().instance_id == left &&
+        loaded.contents.overrides.size() == 3);
 }
 void composition(application& app, world_runtime& world, const prefab_asset& prefab) {
   using ref = asset::ref<prefab_asset>;
@@ -253,6 +343,7 @@ int main() {
   prefab.objects.back().links[component] = {{{}, child}, component};
   prefab.objects.front().links[component] = {{{}, root}, {}};
   structural(prefab);
+  history(app, world, prefab);
   composition(app, world, prefab);
   scene_asset source{{object(root), object(child)}};
   source.objects.front().components = prefab.objects.back().components;

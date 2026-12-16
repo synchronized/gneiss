@@ -20,6 +20,8 @@ struct property_override {
   guid component;
   caors::value_path path;
   caors::value replacement;
+  // 持久化时必填。用于在尚未展开 Base 时迁移覆盖路径。
+  caors::stable_type_id type{};
 };
 struct bind_reference {
   guid slot;

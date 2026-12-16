@@ -3,6 +3,7 @@
 
 #include "resource/scene/graph.hpp"
 #include "infrastructure/pose.hpp"
+#include "resource/scene/graph_codec.hpp"
 #include <algorithm>
 #include <caors/integration/math_type_declaration.h>
 #include <caors/serialization/json.h>
@@ -22,7 +23,7 @@ bool valid_address(const object_address& address) {
          std::ranges::none_of(address.instance_path, &guid::is_nil);
 }
 }
-std::optional<layout> validate(const graph& objects, bool single_root) {
+static std::optional<layout> check_graph(const graph& objects, bool single_root, bool author) {
   if (objects.size() > max_objects)
     return {};
   layout result;
@@ -34,6 +35,9 @@ std::optional<layout> validate(const graph& objects, bool single_root) {
         object.components.size() > remaining)
       return {};
     remaining -= object.components.size();
+    if (author && (!object.address.instance_path.empty() ||
+                   (object.parent && !valid_address(*object.parent))))
+      return {};
     if (!object.parent)
       result.roots.push_back(i);
     std::set<guid> identities;
@@ -48,6 +52,8 @@ std::optional<layout> validate(const graph& objects, bool single_root) {
         return {};
     result.ordered.push_back(i);
   }
+  if (author)
+    return result;
   if (single_root && result.roots.size() != 1)
     return {};
   // 每个对象只有一条父边，沿未访问的链检查环，避免递归深度依赖输入。
@@ -82,6 +88,9 @@ std::optional<layout> validate(const graph& objects, bool single_root) {
   std::stable_sort(result.ordered.begin(), result.ordered.end(), earlier);
   std::stable_sort(result.roots.begin(), result.roots.end(), earlier);
   return result;
+}
+std::optional<layout> validate(const graph& objects, bool single_root) {
+  return check_graph(objects, single_root, false);
 }
 bool resolved_links(const graph& objects) {
   std::set<component_address> targets;
@@ -140,8 +149,8 @@ value address_value(const object_address& address) {
   path.push_back({{}, value{address.object_id}});
   return *value::sequence(positional, path);
 }
-template <class T> std::optional<value> pack(const T& asset) {
-  if (!validate(asset.objects, std::is_same_v<T, prefab_asset>))
+template <class T> std::optional<value> pack(const T& asset, bool author = false) {
+  if (!check_graph(asset.objects, std::is_same_v<T, prefab_asset>, author))
     return {};
   std::vector<caors::sequence_element> records;
   for (auto& obj : asset.objects) {
@@ -192,7 +201,7 @@ std::optional<object_address> parse_address(const value& v) {
   out.instance_path.pop_back();
   return out;
 }
-template <class T> std::optional<T> unpack(const value& root) {
+template <class T> std::optional<T> unpack(const value& root, bool author = false) {
   auto* header = root.as_record();
   auto* records = field(root, "objects").as_sequence();
   if (!header || header->type != T::type.value() || header->fields.size() != 1 || !records ||
@@ -252,7 +261,7 @@ template <class T> std::optional<T> unpack(const value& root) {
     }
     result.objects.push_back(std::move(obj));
   }
-  if (!validate(result.objects, std::is_same_v<T, prefab_asset>))
+  if (!check_graph(result.objects, std::is_same_v<T, prefab_asset>, author))
     return {};
   return result;
 }
@@ -313,6 +322,21 @@ template <class T> bool register_type(caors::meta::registry_builder& builder) {
               .commit()
               .failed();
 }
+}
+namespace detail {
+std::optional<value> pack_local(const graph& objects) { return pack(scene_asset{objects}, true); }
+std::optional<graph> unpack_local(const value& source) {
+  auto data = unpack<scene_asset>(source, true);
+  if (!data)
+    return {};
+  return std::move(data->objects);
+}
+std::optional<value> write_address(const object_address& address) {
+  if (!valid_address(address))
+    return {};
+  return address_value(address);
+}
+std::optional<object_address> read_address(const value& source) { return parse_address(source); }
 }
 std::optional<value> encode(const scene_asset& asset) { return pack(asset); }
 std::optional<value> encode(const prefab_asset& asset) { return pack(asset); }
