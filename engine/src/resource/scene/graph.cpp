@@ -2,7 +2,9 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "resource/scene/graph.hpp"
+#include "infrastructure/pose.hpp"
 #include <algorithm>
+#include <caors/integration/math_type_declaration.h>
 #include <caors/serialization/json.h>
 #include <caors/serialization/messagepack.h>
 #include <set>
@@ -41,6 +43,9 @@ std::optional<layout> validate(const graph& objects, bool single_root) {
           !identities.insert(c.instance_id).second)
         return {};
     }
+    for (auto& [slot, link] : object.links)
+      if (!slot || !valid_address(link.object))
+        return {};
     result.ordered.push_back(i);
   }
   if (single_root && result.roots.size() != 1)
@@ -78,6 +83,34 @@ std::optional<layout> validate(const graph& objects, bool single_root) {
   std::stable_sort(result.roots.begin(), result.roots.end(), earlier);
   return result;
 }
+bool resolved_links(const graph& objects) {
+  std::set<component_address> targets;
+  for (auto& obj : objects) {
+    targets.insert(component_address{obj.address, {}});
+    for (auto& part : obj.components)
+      targets.insert(component_address{obj.address, part.instance_id});
+  }
+  for (auto& obj : objects)
+    for (auto& link : obj.links)
+      if (!targets.contains(link.second))
+        return false;
+  return true;
+}
+void qualify(object_record& obj, guid instance, const std::optional<object_address>& parent,
+             std::uint32_t order) {
+  auto prefix = [&](object_address& address) {
+    address.instance_path.insert(address.instance_path.begin(), instance);
+  };
+  prefix(obj.address);
+  for (auto& link : obj.links)
+    prefix(link.second.object);
+  if (obj.parent)
+    prefix(*obj.parent);
+  else {
+    obj.parent = parent;
+    obj.order = order;
+  }
+}
 bool append_prefab(graph& target, const prefab_asset& prefab, guid instance,
                    std::optional<object_address> parent, std::uint32_t order) {
   if (!instance || !validate(prefab.objects, true) ||
@@ -91,16 +124,7 @@ bool append_prefab(graph& target, const prefab_asset& prefab, guid instance,
       return false;
   graph next = target;
   for (auto obj : prefab.objects) {
-    auto prefix = [&](object_address& address) {
-      address.instance_path.insert(address.instance_path.begin(), instance);
-    };
-    prefix(obj.address);
-    if (obj.parent)
-      prefix(*obj.parent);
-    else {
-      obj.parent = parent;
-      obj.order = order;
-    }
+    qualify(obj, instance, parent, order);
     next.push_back(std::move(obj));
   }
   if (!validate(next, false))
@@ -129,7 +153,14 @@ template <class T> std::optional<value> pack(const T& asset) {
     auto name = value::text(obj.name);
     if (!name)
       return {};
-    caors::record_field fields[] = {{"address", address_value(obj.address)},
+    std::vector<caors::sequence_element> links;
+    for (auto& [slot, target] : obj.links) {
+      caors::record_field entry[] = {{"object", address_value(target.object)},
+                                     {"component", value{target.component_id}}};
+      links.push_back({slot, *value::record({}, entry)});
+    }
+    caors::record_field fields[] = {{"links", *value::sequence(identified, links)},
+                                    {"address", address_value(obj.address)},
                                     {"parent", obj.parent ? address_value(*obj.parent) : value{}},
                                     {"order", value{obj.order}},
                                     {"name", *name},
@@ -171,7 +202,8 @@ template <class T> std::optional<T> unpack(const value& root) {
   std::size_t remaining = max_components;
   for (auto& item : records->elements) {
     auto& v = item.content;
-    if (!v.as_record() || v.as_record()->type || v.as_record()->fields.size() != 6 ||
+    if (!v.as_record() || v.as_record()->type ||
+        (v.as_record()->fields.size() != (v.find_field("links") ? 7u : 6u)) ||
         !v.find_field("parent"))
       return {};
     auto address = parse_address(field(v, "address"));
@@ -189,6 +221,20 @@ template <class T> std::optional<T> unpack(const value& root) {
                       std::string(name->data(), name->size()),
                       *enabled,
                       {}};
+    if (v.find_field("links")) {
+      auto* links = field(v, "links").as_sequence();
+      if (!links || links->mode != identified)
+        return {};
+      for (auto& link : links->elements) {
+        auto* record = link.content.as_record();
+        auto target = parse_address(field(link.content, "object"));
+        auto* component = field(link.content, "component").get_if<guid>();
+        if (!record || record->type || record->fields.size() != 2 || !target || !component ||
+            !obj.links.emplace(link.identity, component_address{std::move(*target), *component})
+                 .second)
+          return {};
+      }
+    }
     auto& parent = field(v, "parent");
     if (parent != value{}) {
       obj.parent = parse_address(parent);
@@ -237,10 +283,20 @@ std::optional<T> load(const reflection_generation& generation, std::span<const s
   if (!built)
     return {};
   auto* asset = built->template try_cast<T>();
-  if (!asset)
+  if (!asset || asset->objects.empty() || !resolved_links(asset->objects))
     return {};
   for (auto& object : asset->objects)
     for (auto& c : object.components) {
+      if (c.type == caors::declared_stable_type_id<caors::transform>()) {
+        auto pose_plan = generation.plan<caors::transform>();
+        caors::transform pose;
+        if (!pose_plan ||
+            !pose_plan->restore_into(caors::meta::make_any_ref(pose_plan->root_type(), pose),
+                                     c.data) ||
+            !valid_pose(pose))
+          return {};
+        continue;
+      }
       auto* entry = generation.components.find(c.type);
       if (!entry || !entry->ops.persistent())
         return {};

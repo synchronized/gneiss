@@ -14,6 +14,11 @@ struct object_address {
   guid object_id;
   auto operator<=>(const object_address&) const = default;
 };
+struct component_address {
+  object_address object;
+  guid component_id;
+  auto operator<=>(const component_address&) const = default;
+};
 struct component_record {
   guid instance_id;
   caors::stable_type_id type;
@@ -27,6 +32,8 @@ struct object_record {
   std::string name;
   bool enabled{true};
   std::vector<component_record> components;
+  // 组件身份为空时指向对象。展开图中的目标均为文档规范地址。
+  std::map<guid, component_address> links{};
   bool operator==(const object_record&) const = default;
 };
 using graph = std::vector<object_record>;
@@ -47,10 +54,14 @@ struct layout {
   std::vector<std::size_t> roots;
 };
 [[nodiscard]] std::optional<layout> validate(const graph& objects, bool single_root);
+void qualify(object_record&, guid instance, const std::optional<object_address>& parent,
+             std::uint32_t order);
 [[nodiscard]] bool append_prefab(graph& target, const prefab_asset& prefab, guid instance,
                                  std::optional<object_address> parent = {},
                                  std::uint32_t order = 0);
 [[nodiscard]] std::optional<caors::value> encode(const scene_asset&);
 [[nodiscard]] std::optional<caors::value> encode(const prefab_asset&);
+[[nodiscard]] bool resolved_links(const graph&);
+bool register_transforms(caors::meta::registry_builder&, ecs::component_ops ops = {});
 bool register_graphs(caors::meta::registry_builder&);
 }

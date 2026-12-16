@@ -126,19 +126,27 @@ std::string_view explain(tools::problem p) {
   return "未知错误";
 }
 int run(int argc, char** argv) {
+  const bool graph = argc == 3 && std::string_view(argv[1]) == "--init-scene";
+  const bool prefab = argc == 3 && std::string_view(argv[1]) == "--init-prefab";
   const bool wav = argc == 3 && std::string_view(argv[1]) == "--init-audio";
   const bool obj = argc == 3 && std::string_view(argv[1]) == "--init-mesh";
   const bool ppm = argc == 3 && std::string_view(argv[1]) == "--init-texture";
   const bool material = argc == 3 && std::string_view(argv[1]) == "--init-physics";
-  if (argc == 3 && (obj || ppm || wav || material || std::string_view(argv[1]) == "--init" ||
-                    std::string_view(argv[1]) == "--recover")) {
+  if (argc == 3 &&
+      (graph || prefab || obj || ppm || wav || material || std::string_view(argv[1]) == "--init" ||
+       std::string_view(argv[1]) == "--recover")) {
     auto path = fs::path(argv[2]);
     path += ".meta";
-    if (obj || ppm || wav || material || std::string_view(argv[1]) == "--init") {
+    if (graph || prefab || obj || ppm || wav || material || std::string_view(argv[1]) == "--init") {
       auto json = read(argv[2], 16u << 20);
       auto generation = build_generation();
       if (!json || !generation ||
-          !(obj        ? bool(tools::import_obj(*json))
+          !((graph || prefab)
+                ? bool(generation->loaders
+                           .find(graph ? scene::scene_asset::type : scene::prefab_asset::type)
+                           ->ops.build()(*generation, std::as_bytes(std::span{*json}),
+                                         asset::encoding::json))
+            : obj      ? bool(tools::import_obj(*json))
             : wav      ? bool(tools::import_wav(*json))
             : ppm      ? bool(tools::import_ppm(*json))
             : material ? bool(read_material(*generation, std::as_bytes(std::span{*json}),
@@ -147,7 +155,9 @@ int run(int argc, char** argv) {
         std::cerr << "初始化需要与类型匹配的有效输入\n";
         return 1;
       }
-      const std::array<std::string, 1> keys{obj        ? "mesh"
+      const std::array<std::string, 1> keys{graph      ? "scene_graph"
+                                            : prefab   ? "prefab"
+                                            : obj      ? "mesh"
                                             : wav      ? "audio"
                                             : ppm      ? "texture"
                                             : material ? "physics_material"
@@ -199,7 +209,9 @@ int run(int argc, char** argv) {
     auto active = [&](const char* name) {
       return identity && identity->entries.contains(name) && !identity->entries.at(name).removed;
     };
-    const auto role = active("mesh")               ? "mesh"
+    const auto role = active("scene_graph")        ? "scene_graph"
+                      : active("prefab")           ? "prefab"
+                      : active("mesh")             ? "mesh"
                       : active("audio")            ? "audio"
                       : active("texture")          ? "texture"
                       : active("physics_material") ? "physics_material"
@@ -217,7 +229,9 @@ int run(int argc, char** argv) {
                        identity->entries.at(role).asset,
                        std::move(*json),
                        {},
-                       active("mesh")               ? tools::kind::geometry
+                       active("scene_graph")        ? tools::kind::scene_graph
+                       : active("prefab")           ? tools::kind::prefab
+                       : active("mesh")             ? tools::kind::geometry
                        : active("audio")            ? tools::kind::audio
                        : active("texture")          ? tools::kind::image
                        : active("physics_material") ? tools::kind::material

@@ -5,17 +5,24 @@
 #include "pipeline.hpp"
 #include "resource/asset/artifact.hpp"
 #include "resource/physics/material.hpp"
+#include "resource/scene/resolver.hpp"
 #include "resource/scene/scene_record.hpp"
 #include <stop_token>
 
 namespace gneiss::asset::tools {
-enum class kind { scene, material, geometry, image, audio };
+enum class kind { scene, material, geometry, image, audio, scene_graph, prefab };
 struct source_input {
   caors::guid source_id, asset_id;
   std::string json; // 原始源文件字节，图像可含零字节。
   std::vector<dependency> dependencies{};
   kind domain{kind::scene};
 };
+// 作者文档展开成规范输入，构建指纹随实际合成内容变化。模板源不进入运行依赖表。
+[[nodiscard]] caors::result<source_input, scene::diagnostic>
+scene_source(caors::guid source, caors::guid asset, const scene::document&,
+             const scene::prefab_library&);
+[[nodiscard]] caors::result<source_input, scene::diagnostic>
+prefab_source(caors::guid source, asset::ref<scene::prefab_asset>, const scene::prefab_library&);
 struct import_settings {
   bool require_geometry{};
 };

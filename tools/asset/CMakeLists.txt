@@ -14,6 +14,10 @@ foreach(input IN ITEMS src/audio_import.cpp ../../3rd/miniaudio/miniaudio.h ../.
                        ../../engine/src/resource/media.hpp
                        ../../engine/src/resource/physics/material.cpp
                        ../../engine/src/resource/physics/material.hpp
+                       ../../engine/src/resource/scene/resolver.cpp
+                       ../../engine/src/resource/scene/resolver.hpp
+                       ../../engine/src/infrastructure/pose.hpp
+                       ../../engine/src/resource/scene/transforms.cpp
                        ../../engine/src/resource/scene/graph.hpp
                        ../../engine/src/resource/scene/graph.cpp
                        ../../engine/src/resource/scene/scene_record.cpp

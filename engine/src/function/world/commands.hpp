@@ -103,10 +103,20 @@ class transaction {
         }};
     return true;
   }
+  caors::guid retiring_{};
   bool valid_{true};
   bool run(storage& data) {
     if (!valid_ || (scenes_.empty() && changes_.empty()))
       return false;
+    std::vector<entity_id> retired;
+    if (retiring_) {
+      if (scenes_.empty() || !changes_.empty() ||
+          std::ranges::find(scenes_, retiring_) != scenes_.end())
+        return false;
+      retired = data.members(retiring_);
+      if (retired.empty())
+        return false;
+    }
     auto& ids = state_->created;
     ids.reserve(scenes_.size());
     struct cleanup {
@@ -157,6 +167,9 @@ class transaction {
       if (!item.valid(data, item.expected) || (item.prepare && !item.prepare(data, item)))
         return false;
     }
+    // 替换时必须先验证整棵候选树的矩阵，避免乘积溢出时旧实例已销毁。
+    if (retiring_ && !data.propagate(false))
+      return false;
     // 先完成所有可失败的准备，再按安装顺序激活。失败的当前项也必须补偿。
     {
       storage::guard lock(data.editing_);
@@ -177,11 +190,19 @@ class transaction {
     storage::guard lock(data.editing_);
     for (auto& item : changes_)
       item.commit(data);
+    for (auto it = retired.rbegin(); it != retired.rend(); ++it)
+      data.erase(*it);
     rollback.committed = true;
     return true;
   }
 
 public:
+  // 限新建事务，旧成员在激活成功且取消窗口关闭后统一移除。
+  void replace_members(caors::guid previous) {
+    if (!previous || retiring_)
+      valid_ = false;
+    retiring_ = previous;
+  }
   class pending {
     friend class transaction;
     std::weak_ptr<ticket::state> owner_;

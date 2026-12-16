@@ -84,6 +84,12 @@ bool storage::destroy_members(caors::guid scene) {
   if (!idle() || !scene)
     return false;
   guard lock(editing_);
+  auto nodes = members(scene);
+  for (auto i = nodes.rbegin(); i != nodes.rend(); ++i)
+    erase(*i);
+  return !nodes.empty();
+}
+std::vector<entity_id> storage::members(caors::guid scene) {
   std::vector<entity_id> nodes;
   for (auto e : registry_.view<node>()) {
     auto& n = registry_.get<node>(e);
@@ -94,9 +100,7 @@ bool storage::destroy_members(caors::guid scene) {
     auto& children = info(nodes[i]).children;
     nodes.insert(nodes.end(), children.begin(), children.end());
   }
-  for (auto i = nodes.rbegin(); i != nodes.rend(); ++i)
-    erase(*i);
-  return !nodes.empty();
+  return nodes;
 }
 std::optional<caors::mat4> storage::compute(entity_id id) const {
   caors::mat4 result{1};
@@ -176,7 +180,8 @@ std::optional<caors::mat4> storage::matrix(entity_id id) const {
       return {};
   return info(id).matrix;
 }
-bool storage::propagate() {
+bool storage::propagate() { return propagate(true); }
+bool storage::propagate(bool publish) {
   if (!idle())
     return false;
   guard lock(editing_);
@@ -210,6 +215,8 @@ bool storage::propagate() {
     for (auto child : info(id).children)
       pending.push_back({child, value});
   }
+  if (!publish)
+    return true;
   for (auto& change : pending) {
     auto& n = info(change.id);
     n.matrix = change.matrix;

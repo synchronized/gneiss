@@ -2,10 +2,12 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "application/application.hpp"
+#include "application/scene_instance.hpp"
 #include "identity.hpp"
 #include "resource/residency.hpp"
 #include "writer.hpp"
 #include <algorithm>
+#include <caors/integration/math_type_declaration.h>
 #include <caors/serialization/json.h>
 #include <chrono>
 #include <cstdlib>
@@ -382,6 +384,71 @@ void audio_assets() {
   app.request_stop();
   drain();
   check(app.phase() == application_phase::stopped && tail->view()[0] == std::byte{0x34});
+}
+void scene_packages(bool fixtures = false) {
+  auto generation = build_generation();
+  check(bool(generation));
+  auto plan = generation->plan<caors::transform>();
+  check(bool(plan));
+  caors::transform pose;
+  pose.translation.x = 5.f;
+  auto value = plan->capture(caors::meta::make_any_ref(plan->root_type(), pose));
+  check(bool(value));
+  scene::prefab_library library;
+  scene::object_record obj{{{}, a}, {},   0,
+                           "unit",  true, {{b, plan->root_type().stable_id(), *value}}};
+  library[a].contents.objects.push_back(obj);
+  asset::ref<scene::prefab_asset> ref{a};
+  scene::document doc;
+  doc.instances.push_back({c, ref, {}});
+  auto level = scene_source(caors::guid::v5(b, "graph"), b, doc, library);
+  auto unit = prefab_source(caors::guid::v5(a, "unit"), ref, library);
+  check(level && unit && level->dependencies.empty());
+  if (fixtures) {
+    check(bool(std::ofstream("level.json", std::ios::binary) << level->json));
+    check(bool(std::ofstream("unit.json", std::ios::binary) << unit->json));
+    return;
+  }
+  cooker tool{generation};
+  std::vector<source_input> inputs{*level, *unit};
+  for (auto format : {asset::encoding::json, asset::encoding::messagepack}) {
+    recipe settings{{4}, {}, {format}};
+    auto built = tool.cook(inputs, settings, 1);
+    check(built && built->products.size() == 2);
+    auto wrong = inputs.front();
+    wrong.json = "{}";
+    check(!tool.cook(std::span{&wrong, 1}, settings, 2));
+    auto alone = tool.cook(std::span{&inputs.front(), 1}, settings, 2);
+    check(alone && alone->products.begin()->second == built->products.at({b, 4}));
+    application app;
+    check(app.start() == start_result::ready);
+    auto& host = *app.project();
+    auto& world = *host.create_world();
+    auto drain = [&] {
+      for (int i = 0; i < 32; ++i)
+        app.poll();
+    };
+    auto opening = world.spawn(
+        asset::package::open_async(io::file_handle::memory(app.storage().state(), built->packed),
+                                   built->descriptor, built->packed_index));
+    drain();
+    check(opening && opening->ready());
+    auto package = std::move(*opening).get();
+    check(package && host.assets().install_package(*package));
+    auto first =
+        scene::prepared::instantiate_async(host, world, asset::ref<scene::scene_asset>{b}, 4);
+    auto second = scene::prepared::instantiate_async(host, world, ref, 4);
+    drain();
+    check(first && second && first->ready() && second->ready());
+    auto x = std::move(*first).get(), y = std::move(*second).get();
+    check(x && y && app.tick(std::chrono::milliseconds{0}));
+    auto& data = world.entities();
+    auto entity = x->find(data, scene::object_address{{c}, a});
+    check(entity && data.matrix(entity) && (*data.matrix(entity))[3].x == 5.f);
+    check(y->find(data, scene::object_address{{}, a}) && x->unload(data) && y->unload(data));
+    app.request_stop();
+    drain();
+  }
 }
 void streaming() {
   application app;
@@ -842,8 +909,12 @@ void builds() {
   check(app.phase() == application_phase::stopped);
 }
 }
-#ifdef GNEISS_AUDIO_DEVICE
 int main(int argc, char** argv) {
+  if (argc == 2 && std::string_view(argv[1]) == "--write-graphs") {
+    scene_packages(true);
+    return 0;
+  }
+#ifdef GNEISS_AUDIO_DEVICE
   // 手动探测默认播放设备，只提交静音，常规测试使用显式空设备。
   if (argc == 2 && std::string_view(argv[1]) == "--probe-output") {
     application host;
@@ -860,9 +931,8 @@ int main(int argc, char** argv) {
     std::cout << (opened ? "播放设备启动和关闭成功" : "默认播放设备不可用") << std::endl;
     return opened ? 0 : 1;
   }
-#else
-int main() {
 #endif
+  scene_packages();
   audio_assets();
   streaming();
   mixed_bundle();

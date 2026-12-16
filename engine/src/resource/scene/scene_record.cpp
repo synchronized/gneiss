@@ -4,6 +4,7 @@
 #include "resource/scene/scene_record.hpp"
 #include "resource/physics/material.hpp"
 #include "resource/scene/graph.hpp"
+#include <caors/integration/math_type_declaration.h>
 #include <caors/meta/cap/identity_reference/model.h>
 #include <caors/serialization/json.h>
 #include <caors/serialization/messagepack.h>
@@ -114,7 +115,7 @@ generation_ptr build_generation(register_project extend, register_project runtim
   }
   if (!scene::register_graphs(types) || !register_material(types) || !register_media(types))
     return {};
-  if (runtime && !runtime(types))
+  if (!(runtime ? runtime(types) : scene::register_transforms(types)))
     return {};
   if (extend && !extend(types))
     return {};
@@ -140,6 +141,8 @@ generation_ptr build_generation(register_project extend, register_project runtim
     return {};
   auto components = ecs::component_catalog::derive(*registry, builder);
   if (!components)
+    return {};
+  if (!runtime && builder.add_root<caors::transform>(operations).failed())
     return {};
   auto plans = builder.build();
   if (!plans)

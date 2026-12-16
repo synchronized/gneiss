@@ -30,11 +30,15 @@ std::optional<ecs::stamp> instance::find(const ecs::scheduler& data,
   auto it = index_->components.find(address);
   if (it == index_->components.end())
     return {};
-  auto installed = result_.installed(it->second.ordinal);
+  return current(data, entity, it->second);
+}
+std::optional<ecs::stamp> instance::current(const ecs::scheduler& data, ecs::entity_id entity,
+                                            index::binding part) const {
+  auto installed = result_.installed(part.ordinal);
   auto generation = index_->generation.lock();
   if (!installed || !generation)
     return {};
-  auto* entry = generation->components.find(it->second.type);
+  auto* entry = generation->components.find(part.type);
   if (!entry)
     return {};
   auto now = ecs::component_adapter::version(*entry, data, entity);
@@ -52,13 +56,32 @@ std::vector<ecs::entity_id> instance::authored_roots(const ecs::scheduler& data)
     }
   return roots;
 }
+std::optional<instance::bound_target> instance::bound(const ecs::scheduler& data,
+                                                      const object_address& from, guid slot) const {
+  if (!find(data, from))
+    return {};
+  auto it = index_->links.find({from, slot});
+  if (it == index_->links.end())
+    return {};
+  auto target = result_.created(it->second.object);
+  if (data.scene(target) != id())
+    return {};
+  auto binding = it->second.component;
+  if (!binding)
+    return bound_target{target, {}};
+  auto part = current(data, target, *binding);
+  if (!part)
+    return {};
+  return bound_target{target, part};
+}
 bool instance::unload(ecs::scheduler& data) const {
   return id() && owner_ == data.requests() && data.destroy_members(id());
 }
 caors::result<prepared, failure> prepared::build(generation_ptr generation, ecs::endpoint endpoint,
-                                                 const graph& objects, bool single_root) {
+                                                 const graph& objects, bool single_root,
+                                                 guid previous) {
   auto layout = validate(objects, single_root);
-  if (!layout || objects.empty())
+  if (!layout || objects.empty() || !resolved_links(objects))
     return caors::unexpected{failure::invalid_graph};
   auto identity = guid::v4();
   if (!identity)
@@ -69,6 +92,8 @@ caors::result<prepared, failure> prepared::build(generation_ptr generation, ecs:
   positions->objects = std::move(layout->index);
   positions->roots = std::move(layout->roots);
   ecs::transaction tx;
+  if (previous)
+    tx.replace_members(previous);
   std::vector<ecs::transaction::pending> targets;
   targets.reserve(objects.size());
   for (std::size_t i = 0; i < objects.size(); ++i)
@@ -89,6 +114,13 @@ caors::result<prepared, failure> prepared::build(generation_ptr generation, ecs:
           instance::index::binding{component.type, positions->components.size()});
     }
   }
+  for (auto& obj : objects)
+    for (auto& [slot, target] : obj.links) {
+      instance::index::link link{positions->objects.at(target.object), {}};
+      if (target.component_id)
+        link.component = positions->components.at(target);
+      positions->links.emplace(std::pair{obj.address, slot}, link);
+    }
   for (auto i : layout->ordered)
     if (auto& parent = objects[i].parent)
       if (!tx.parent(targets[i], targets[positions->objects.at(*parent)]))

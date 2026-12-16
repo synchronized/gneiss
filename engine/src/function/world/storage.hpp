@@ -2,9 +2,9 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #pragma once
+#include "infrastructure/pose.hpp"
 #include <atomic>
 #include <caors/identity/guid.h>
-#include <caors/math/transform.h>
 #include <entt/entity/registry.hpp>
 #include <functional>
 #include <map>
@@ -107,17 +107,14 @@ class storage {
   node& info(entity_id id) { return registry_.get<node>(raw(id)); }
   const node& info(entity_id id) const { return registry_.get<node>(raw(id)); }
   void erase(entity_id id);
+  std::vector<entity_id> members(caors::guid scene);
+  bool propagate(bool publish);
   bool move(entity_id id, entity_id parent, caors::guid scene, preservation mode, bool transfer);
   std::optional<caors::mat4> compute(entity_id id) const;
   std::vector<entity_id> subtree(entity_id root) const;
   template <class T> static bool acceptable(const T& v) {
     if constexpr (std::is_same_v<T, caors::transform>) {
-      auto norm = glm::dot(v.rotation, v.rotation);
-      if (!std::isfinite(norm) || std::abs(norm - 1.f) > 1e-4f)
-        return false;
-      for (int i = 0; i < 3; ++i)
-        if (!std::isfinite(v.translation[i]) || !std::isfinite(v.scale[i]))
-          return false;
+      return valid_pose(v);
     }
     return true;
   }

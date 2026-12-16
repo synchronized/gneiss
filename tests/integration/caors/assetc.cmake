@@ -12,6 +12,13 @@ function(invoke expected)
   endif()
 endfunction()
 
+execute_process(COMMAND "${fixtures}" --write-graphs WORKING_DIRECTORY "${work}" COMMAND_ERROR_IS_FATAL ANY)
+invoke(1 --init-scene unit.json)
+invoke(1 --init-prefab level.json)
+invoke(0 --init-scene level.json)
+invoke(0 --init-prefab unit.json)
+invoke(0 4 1 msgpack graphs level.json unit.json)
+
 file(WRITE "${work}/old.json" [=[{"revision":18}]=])
 invoke(1 7 1 msgpack missing old.json)
 invoke(0 --init old.json)

@@ -9,6 +9,20 @@
 
 namespace gneiss::asset::tools {
 namespace {
+template <class T>
+caors::result<source_input, scene::diagnostic>
+make_source(caors::guid source, caors::guid id, kind domain,
+            caors::result<T, scene::diagnostic> expanded) {
+  if (!expanded)
+    return caors::unexpected{expanded.error()};
+  auto value = scene::encode(*expanded);
+  if (value) {
+    auto json = caors::serialization::json::encode(*value);
+    if (json)
+      return source_input{source, id, std::string(json->data(), json->size()), {}, domain};
+  }
+  return caors::unexpected{scene::diagnostic{scene::conflict::property, id}};
+}
 struct request {
   const reflection_generation& generation;
   const source_input& input;
@@ -17,6 +31,16 @@ struct request {
   const std::vector<dependency>& ordered;
   caors::sha256_digest signature;
 };
+outcome<caors::value> import_graph(const request& ctx) {
+  auto* descriptor = ctx.generation.loaders.find(ctx.type);
+  if (!descriptor || !descriptor->ops.build()(
+                         ctx.generation, std::as_bytes(std::span{ctx.input.json}), encoding::json))
+    return caors::unexpected{problem::invalid_input};
+  auto decoded = caors::serialization::json::decode(ctx.input.json);
+  if (!decoded)
+    return caors::unexpected{problem::invalid_input};
+  return std::move(*decoded);
+}
 outcome<scene_record> import_scene(const request& ctx) {
   auto decoded = read_scene(ctx.generation, ctx.input.json);
   if (!decoded || (ctx.settings.importer.require_geometry && decoded->record.geometry.empty()))
@@ -31,18 +55,28 @@ outcome<physics_material> import_material(const request& ctx) {
   return *value;
 }
 template <class T> outcome<logical_artifact> compile_record(const request& ctx, const T& record) {
-  auto plan = ctx.generation.plan<T>();
+  auto plan = ctx.generation.plans.find(ctx.generation.registry.resolve(ctx.type));
   if (!plan)
     return caors::unexpected{problem::invalid_input};
   io::bytes data;
   const auto format = ctx.settings.compiler.format;
   if (format == encoding::json) {
-    auto text = caors::serialization::json::encode(*plan, record);
+    auto text = [&] {
+      if constexpr (std::is_same_v<T, caors::value>)
+        return caors::serialization::json::encode(record);
+      else
+        return caors::serialization::json::encode(*plan, record);
+    }();
     if (!text)
       return caors::unexpected{problem::invalid_output};
     data = io::bytes::copy(std::as_bytes(std::span{*text}));
   } else {
-    auto binary = caors::serialization::messagepack::encode(*plan, record);
+    auto binary = [&] {
+      if constexpr (std::is_same_v<T, caors::value>)
+        return caors::serialization::messagepack::encode(record);
+      else
+        return caors::serialization::messagepack::encode(*plan, record);
+    }();
     if (!binary)
       return caors::unexpected{problem::invalid_output};
     data = io::bytes::copy(binary->view());
@@ -74,6 +108,10 @@ template <class T> auto build_plan(outcome<T> (*importer)(const request&)) {
 }
 caors::stable_type_id resolve(const reflection_generation& generation, kind domain) {
   switch (domain) {
+  case kind::scene_graph:
+    return scene::scene_asset::type;
+  case kind::prefab:
+    return scene::prefab_asset::type;
   case kind::geometry:
     return generation.registry.resolve<mesh>().stable_id();
   case kind::audio:
@@ -130,6 +168,16 @@ outcome<std::vector<std::size_t>> validate(std::span<const source_input> inputs,
   return ready;
 }
 }
+caors::result<source_input, scene::diagnostic> scene_source(caors::guid source, caors::guid id,
+                                                            const scene::document& doc,
+                                                            const scene::prefab_library& library) {
+  return make_source(source, id, kind::scene_graph, scene::resolve_scene(doc, library));
+}
+caors::result<source_input, scene::diagnostic> prefab_source(caors::guid source,
+                                                             asset::ref<scene::prefab_asset> ref,
+                                                             const scene::prefab_library& library) {
+  return make_source(source, ref.id(), kind::prefab, scene::resolve_prefab(ref, library));
+}
 outcome<bundle> cooker::cook(std::span<const source_input> inputs, recipe settings,
                              std::uint64_t revision, std::stop_token stop) {
   if (stop.stop_requested())
@@ -141,12 +189,13 @@ outcome<bundle> cooker::cook(std::span<const source_input> inputs, recipe settin
   auto valid = validate(inputs, settings.target.id, *generation_);
   if (!valid)
     return caors::unexpected{valid.error()};
+  auto graphs = build_plan(import_graph);
   auto scenes = build_plan(import_scene);
   auto materials = build_plan(import_material);
   auto meshes = build_plan(import_geometry);
   auto textures = build_plan(import_image);
   auto sounds = build_plan(import_audio);
-  if (!scenes || !materials || !meshes || !textures || !sounds)
+  if (!graphs || !scenes || !materials || !meshes || !textures || !sounds)
     return caors::unexpected{problem::invalid_input};
   std::map<key, product_ref> candidates;
   for (auto index : *valid) {
@@ -167,11 +216,12 @@ outcome<bundle> cooker::cook(std::span<const source_input> inputs, recipe settin
     if (found != cache_.end())
       value = found->second;
     else {
-      auto& plan = in.domain == kind::scene      ? scenes
-                   : in.domain == kind::material ? materials
-                   : in.domain == kind::geometry ? meshes
-                   : in.domain == kind::audio    ? sounds
-                                                 : textures;
+      auto& plan = (in.domain == kind::prefab || in.domain == kind::scene_graph) ? graphs
+                   : in.domain == kind::scene                                    ? scenes
+                   : in.domain == kind::material                                 ? materials
+                   : in.domain == kind::geometry                                 ? meshes
+                   : in.domain == kind::audio                                    ? sounds
+                                                                                 : textures;
       auto result = plan->run({*generation_, in, settings, type, deps, signature});
       if (!result)
         return caors::unexpected{result.error()};

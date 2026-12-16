@@ -16,11 +16,6 @@ struct object_info {
 struct instantiated {
   guid instance_id;
 };
-struct component_address {
-  object_address object;
-  guid component_id;
-  auto operator<=>(const component_address&) const = default;
-};
 enum class origin { local, document };
 enum class failure { wrong_world, load, invalid_graph, identity, component, full, closed };
 class prepared;
@@ -37,7 +32,13 @@ class instance {
       std::size_t ordinal;
     };
     std::map<component_address, binding> components;
+    struct link {
+      std::size_t object;
+      std::optional<binding> component;
+    };
+    std::map<std::pair<object_address, guid>, link> links;
   };
+  std::optional<ecs::stamp> current(const ecs::scheduler&, ecs::entity_id, index::binding) const;
   std::shared_ptr<const index> index_;
   ecs::endpoint owner_;
   ecs::ticket result_;
@@ -56,6 +57,12 @@ public:
   [[nodiscard]] std::optional<ecs::stamp> find(const ecs::scheduler&,
                                                const component_address&) const;
   [[nodiscard]] std::vector<ecs::entity_id> authored_roots(const ecs::scheduler&) const;
+  struct bound_target {
+    ecs::entity_id entity;
+    std::optional<ecs::stamp> component;
+  };
+  [[nodiscard]] std::optional<bound_target> bound(const ecs::scheduler&, const object_address&,
+                                                  guid slot) const;
   bool unload(ecs::scheduler&) const;
 };
 // 单次使用。队列满时保留整批，成功移交后不可再投递。
@@ -66,7 +73,8 @@ class prepared {
   prepared(generation_ptr generation, instance view, std::unique_ptr<ecs::command_buffer> commands)
       : generation_(std::move(generation)), view_(std::move(view)), commands_(std::move(commands)) {
   }
-  static caors::result<prepared, failure> build(generation_ptr, ecs::endpoint, const graph&, bool);
+  static caors::result<prepared, failure> build(generation_ptr, ecs::endpoint, const graph&, bool,
+                                                guid previous = {});
   template <class T>
   static caors::task<caors::result<instance, failure>>
   load(generation_ptr generation, ecs::endpoint endpoint,
@@ -100,12 +108,24 @@ public:
   }
   template <class T>
     requires(std::is_same_v<T, scene_asset> || std::is_same_v<T, prefab_asset>)
-  static auto instantiate_async(project_host& project, world_runtime& world, asset::ref<T> source)
+  static caors::result<prepared, failure> prepare_replacement(project_host& project,
+                                                              world_runtime& world, const T& source,
+                                                              const instance& old) {
+    if (!project.owns(world) || world.stopping() || world.faulted() || !old.id() ||
+        world.entities().requests() != old.owner_)
+      return caors::unexpected{failure::wrong_world};
+    return build(project.reflection(), world.entities().requests(), source.objects,
+                 std::is_same_v<T, prefab_asset>, old.id());
+  }
+  template <class T>
+    requires(std::is_same_v<T, scene_asset> || std::is_same_v<T, prefab_asset>)
+  static auto instantiate_async(project_host& project, world_runtime& world, asset::ref<T> source,
+                                asset::variant profile = 0)
       -> caors::result<caors::join_handle<caors::result<instance, failure>>, caors::submit_error> {
     if (!project.owns(world) || world.stopping() || world.faulted() || source.empty())
       return caors::unexpected{caors::submit_error::invalid};
     return world.spawn(load<T>(project.reflection(), world.entities().requests(),
-                               project.assets().load_async(source)));
+                               project.assets().load_async(source, profile)));
   }
 };
 }

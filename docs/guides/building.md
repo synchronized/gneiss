@@ -92,12 +92,18 @@ ctest --test-dir build/foundation -C Release -R gneiss_ecs_test --output-on-fail
 
 [对象图](../../engine/src/resource/scene/graph.hpp)用 `scene_asset` 表达多根场景，用
 `prefab_asset` 表达单根模板。原来的 `scene_record` 仍只为版本和网格引用提供读写，
-现有 `assetc` 的场景输入格式保持不变。新对象图使用独立的稳定类型 ID。
+原 `assetc --init` 的场景输入格式保持不变。新对象图使用独立的稳定类型 ID。
 
 1. 每个对象以实例路径和对象 GUID 定位。组件记录包含对象内唯一的实例 GUID、组件类型和
    由描述计划采集的 `caors::value`。在同一对象上不能重复安装同类型组件。应用启动时由 Caors
    注册数学记录，宿主为 `caors::transform` 增加持久化组件能力。其他类型由项目注册。
-2. 对已展开的 Prefab 调用 `append_prefab`，提供独立实例 GUID、可选父地址及兄弟顺序。
+2. 向[合成入口](../../engine/src/resource/scene/resolver.hpp)提供同一快照下的 `prefab_library`。
+   `resolve_scene(document, library)` 与 `resolve_prefab(ref, library)` 先展开 Base 和嵌套实例，
+   再按顺序重放当前文档的覆盖。Variant 保留来源身份，实例增加外层路径。对象的 `links` 以
+   槽 GUID 定位，目标组件 GUID 为空表示引用对象。内部地址随实例加前缀，外层绑定使用外层文档地址。
+   展开环、缺失源、失效覆盖、悬空引用都会拒绝合成。普通引用允许互指。
+   支持 Caors 属性值替换、重挂、绑定和删除当前子树。路径禁止位置下标。失败返回首个诊断，原文档保留。
+   对已展开的 Prefab 调用 `append_prefab`，提供独立实例 GUID、可选父地址及兄弟顺序。
    连接失败会保留原图。同一模板可重复使用，子对象的路径随实例加前缀。相同顺序的兄弟按记录顺序排列。
 3. `scene::encode` 生成结构化值，使用 Caors 自描述 JSON 或 MessagePack 编码后可通过
    AssetManager 的 `set_source` 登记。文档加载在固定对象开销之外按解压后的输入大小预留驻留额度，
@@ -106,17 +112,22 @@ ctest --test-dir build/foundation -C Release -R gneiss_ecs_test --output-on-fail
    直接传入对象图时调用 `scene::prepared::prepare(project, world, graph)`。成功后用
    `view()` 取得查询入口，再选择同步 `commit(world.entities())` 或 `submit()` 入队。
    队列满时可重试。错误 World 不能消费准备结果。接纳后不可复用。
-5. 已登记的资产可用 `scene::prepared::instantiate_async(project, world, ref)` 加载。
+5. 已登记的资产可用 `scene::prepared::instantiate_async(project, world, ref, profile)` 加载，默认目标编号为零。
    检查任务接纳和任务结果，再用 `instance::status()` 观察结构提交。单独轮询执行器不会提交结构。
    结合 `application::tick` 的返回值核对变换传播及帧发布。失败或取消的候选不提供实体 ID。
 6. 提交后用 `find` 查询对象或组件，`resolve` 按声明对象所在路径或文档根解析地址。
+   `bound(data, from, slot)` 查询自动绑定的目标实体和可选组件戳。绑定处于实例索引中，不写入业务组件字段。
    同型组件删除重装后旧组件地址失效。`authored_roots` 返回仍属于实例的原始根。
    在结构安全点用 `unload` 按当前场景归属移除成员，已迁出的对象保留。
+
+7. 用 `prepare_replacement(project, world, graph, old)` 准备整实例替换，提交方式与新增相同。
+   回放时检查旧成员仍在，验证候选矩阵和激活结果后才移除旧成员。取消、失败或重复替换不会移除其他实例。
+   已提交的实例身份保留在回执中，存活性通过对象查询判断。
 
 首版运行入口只接纳非空展开图，最多 65,536 个对象、262,144 个组件和 64 层实例路径。
 宿主为层级变换登记 Caors 的 `vec3`、`quat` 和 `transform`，项目扩展应避免重复登记。
 组件描述需要能默认构造、由冻结计划恢复并移入候选。对象的名称与启用标记存入 `object_info`，
-系统按需读取。此入口不自动展开外部模板、不执行 Variant 覆盖或 Schema 迁移。
+系统按需读取。外部模板和 Variant 在合成阶段处理。当前未执行 Schema 迁移。
 [集成测试](../../tests/integration/caors/scene_instance.cpp)展示构造记录、两种编码和两条提交路径。
 
 ## 离线构建资产
@@ -124,6 +135,12 @@ ctest --test-dir build/foundation -C Release -R gneiss_ecs_test --output-on-fail
 原生顶层构建默认包含 [资产构建库](../../tools/asset/src/cook.hpp) 和 [命令行工具](../../tools/assetc/main.cpp)。
 用 `-DGNEISS_BUILD_ASSET_TOOLS=OFF` 排除两者。父工程嵌入时默认关闭，交叉编译不构建宿主工具。
 [独立消费者](../../cmake/testing/fixtures/asset_tools_consumer/CMakeLists.txt) 演示通过仓内目标复用构建库。
+
+构建库的 `scene_source` 和 `prefab_source` 将上述作者文档合成为独立构建输入。
+缓存指纹包含展开后的内容，已展开模板无需作为运行时依赖随包发布。
+命令行用 `--init-scene level.json` 和 `--init-prefab unit.json` 初始化已展开的自描述 JSON，
+两者均由 `scene::encode` 和 Caors JSON 编码器生成。随后可混合输入普通打包命令。
+独立工具识别内置 Transform，项目组件需使用带相应注册代的构建库。命令行不直接读取未展开的作者文档。
 
 以下 PowerShell 命令在新的工作目录中运行。输入为 UTF-8 无 BOM 的场景 JSON，目标编号与正版本号由调用者指定。
 

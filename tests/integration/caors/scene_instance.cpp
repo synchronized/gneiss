@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "application/scene_instance.hpp"
+#include "resource/scene/resolver.hpp"
 #include <caors/integration/math_type_declaration.h>
 #include <caors/serialization/json.h>
 #include <caors/serialization/messagepack.h>
@@ -77,6 +78,67 @@ void roundtrip(project_host& host, const prefab_asset& prefab, const scene_asset
   check(result && result->try_cast<prefab_asset>() &&
         result->try_cast<prefab_asset>()->objects == prefab.objects);
 }
+void composition(application& app, world_runtime& world, const prefab_asset& prefab) {
+  using ref = asset::ref<prefab_asset>;
+  auto& host = *app.project();
+  auto& data = world.entities();
+  prefab_library library;
+  library[left].contents.objects = prefab.objects;
+  library[right].base = ref{left};
+  auto& changes = library[right].contents.overrides;
+  auto plan = host.reflection()->plan<weight>();
+  const weight new_weight{8};
+  auto replacement = plan->capture(caors::meta::make_any_ref(plan->root_type(), new_weight));
+  check(bool(replacement));
+  changes.push_back({component,
+                     {{}, child},
+                     property_override{component,
+                                       {caors::property_step{"amount"}},
+                                       replacement->find_field("amount")->content}});
+  document doc;
+  doc.instances = {{left, ref{left}, {}}, {right, ref{right}, {}}};
+  auto resolved = resolve_scene(doc, library);
+  check(resolved && resolved->objects.size() == 4);
+  auto staged = prepared::prepare(host, world, *resolved);
+  check(staged && staged->commit(data));
+  auto live = staged->view();
+  auto old = live.find(data, object_address{{right}, child});
+  check(data.inspect<weight>(old, [](auto& v) { check(v.amount == 8); }));
+  auto other = live.find(data, object_address{{left}, child});
+  check(data.inspect<weight>(other, [](auto& v) { check(v.amount == 3); }));
+  auto link = live.bound(data, {{right}, root}, component);
+  check(link && link->entity == old && link->component);
+  auto back = live.bound(data, {{right}, child}, component);
+  check(back && !back->component && back->entity == data.parent(old));
+  check(data.remove<weight>(old) && data.install(old, weight{9}) &&
+        !live.bound(data, {{right}, root}, component));
+  doc.overrides.push_back(
+      {root, {{right}, root}, bind_reference{component, {{{left}, child}, component}}});
+  auto rebound = resolve_scene(doc, library);
+  check(bool(rebound));
+  auto update = prepared::prepare_replacement(host, world, *rebound, live);
+  auto stale = prepared::prepare_replacement(host, world, *resolved, live);
+  check(update && stale && update->commit(data) && !data.alive(old) && !stale->commit(data));
+  auto next = update->view();
+  auto outer = next.bound(data, {{right}, root}, component);
+  check(outer && outer->entity == next.find(data, object_address{{left}, child}) &&
+        next.unload(data));
+  doc.overrides.push_back({child, {{left}, root}, remove_subtree{}});
+  auto dangling = resolve_scene(doc, library);
+  check(!dangling && dangling.error().reason == conflict::reference);
+  doc.overrides.erase(doc.overrides.begin());
+  auto removed = resolve_scene(doc, library);
+  check(removed && removed->objects.size() == 2);
+  changes.front().target.object_id = component;
+  auto missing = resolve_prefab(ref{right}, library);
+  check(!missing && missing.error().entry == component &&
+        library[left].contents.objects == prefab.objects);
+  library[left].contents.instances.push_back({root, ref{right}, {}});
+  auto cycle = resolve_prefab(ref{right}, library);
+  check(!cycle && cycle.error().reason == conflict::cycle);
+  library.erase(left);
+  check(!resolve_scene(doc, library));
+}
 void additive(application& app, world_runtime& world, const scene_asset& source) {
   auto& host = *app.project();
   auto& data = world.entities();
@@ -110,7 +172,7 @@ void additive(application& app, world_runtime& world, const scene_asset& source)
   auto invalid = source;
   invalid.objects.back().components.push_back({left, caors::stable_type_id{right}, {}});
   check(!prepared::prepare(host, world, invalid) && data.alive(survivor));
-  auto cancelled = prepared::prepare(host, world, source);
+  auto cancelled = prepared::prepare_replacement(host, world, source, second);
   check(cancelled && cancelled->submit() == ecs::admission::accepted &&
         cancelled->submit() == ecs::admission::empty);
   check(cancelled->view().cancel() && app.tick(0ms) && !cancelled->view().id());
@@ -121,9 +183,18 @@ void additive(application& app, world_runtime& world, const scene_asset& source)
   auto bad = plan->capture(caors::meta::make_any_ref(plan->root_type(), pose));
   check(bool(bad));
   broken.objects.back().components.front().data = *bad;
-  auto rollback = prepared::prepare(host, world, broken);
+  auto rollback = prepared::prepare_replacement(host, world, broken, second);
   check(rollback && !rollback->commit(data) &&
         rollback->view().status() == ecs::outcome::rejected && data.alive(survivor));
+  pose = caors::transform{};
+  pose.scale.x = 1e30f;
+  auto huge = plan->capture(caors::meta::make_any_ref(plan->root_type(), pose));
+  check(bool(huge));
+  broken.objects.front().components.front().data = *huge;
+  broken.objects.back().components.front().data = *huge;
+  auto overflow = prepared::prepare_replacement(host, world, broken, second);
+  check(overflow && !overflow->commit(data) &&
+        overflow->view().status() == ecs::outcome::rejected && data.alive(survivor));
   check(data.transfer(survivor, left) && !second.find(data, x));
   check(second.unload(data) && data.alive(survivor) && data.destroy_members(left));
 }
@@ -179,7 +250,10 @@ int main() {
   check(bool(transform_value));
   prefab.objects.back().components.push_back(
       {right, transform_plan->root_type().stable_id(), *transform_value});
+  prefab.objects.back().links[component] = {{{}, child}, component};
+  prefab.objects.front().links[component] = {{{}, root}, {}};
   structural(prefab);
+  composition(app, world, prefab);
   scene_asset source{{object(root), object(child)}};
   source.objects.front().components = prefab.objects.back().components;
   check(append_prefab(source.objects, prefab, left, object_address{{}, root}, 4));
