@@ -1,0 +1,78 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Gneiss contributors
+
+include_guard(DIRECTORY)
+
+# 构建工具先于依赖管理器加载。父工程已选择来源时，不再次查包或下载。
+function(gneiss_load_build_tools)
+  get_property(origin GLOBAL PROPERTY CAORS_BUILD_MODULE_ORIGIN)
+  if(NOT origin)
+    if(NOT CaorsBuild_DIR AND NOT DEFINED CAORS_TOOLS_ARCHIVE AND caors_DIR AND
+       EXISTS "${caors_DIR}/../CaorsBuild/CaorsBuildConfig.cmake")
+      set(CaorsBuild_DIR "${caors_DIR}/../CaorsBuild")
+    endif()
+    if(CaorsBuild_DIR)
+      find_package(CaorsBuild 0.1...<0.2 CONFIG REQUIRED
+                   PATHS "${CaorsBuild_DIR}" NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
+    else()
+      set(hash "60c5376c070d294b1ff7f78a1ed4b9619aa0915967b2957b7d4c0064896f7218")
+      set(archive "${gneiss_cache}/archives/caors-build-${hash}.tar.gz")
+      if(DEFINED CAORS_TOOLS_ARCHIVE)
+        set(archive "${CAORS_TOOLS_ARCHIVE}")
+        if(NOT IS_ABSOLUTE "${archive}" OR NOT EXISTS "${archive}")
+          message(FATAL_ERROR "CAORS_TOOLS_ARCHIVE 需要本地归档绝对路径")
+        endif()
+      else()
+        file(MAKE_DIRECTORY "${gneiss_cache}/archives" "${gneiss_cache}/locks")
+        file(LOCK "${gneiss_cache}/locks/caors-build-${hash}.lock"
+             GUARD FUNCTION TIMEOUT "${gneiss_timeout}")
+        if(NOT EXISTS "${archive}")
+          if(CAORS_BUILD_OFFLINE OR FETCHCONTENT_FULLY_DISCONNECTED)
+            message(FATAL_ERROR "离线缺少 CaorsBuild，预填 ${archive} 或指定 CaorsBuild_DIR")
+          endif()
+          file(DOWNLOAD "https://codeload.github.com/synchronized/caors-build/tar.gz/refs/tags/v0.1.0"
+               "${archive}.part" EXPECTED_HASH "SHA256=${hash}" TLS_VERIFY ON
+               TIMEOUT 300 INACTIVITY_TIMEOUT 30)
+          file(RENAME "${archive}.part" "${archive}")
+        endif()
+      endif()
+      file(SHA256 "${archive}" actual)
+      if(NOT actual STREQUAL hash)
+        message(FATAL_ERROR "CaorsBuild v0.1.0 归档摘要不匹配")
+      endif()
+      # 只解包已校验的本地源码，独立离线构建也不依赖 FetchContent 的旧构建树。
+      set(dir "${CMAKE_CURRENT_BINARY_DIR}/_deps/caors-tools")
+      if(NOT EXISTS "${dir}/caors-build-0.1.0/cmake/CaorsBuild.cmake")
+        file(ARCHIVE_EXTRACT INPUT "${archive}" DESTINATION "${dir}")
+      endif()
+      include("${dir}/caors-build-0.1.0/cmake/CaorsBuild.cmake")
+    endif()
+  endif()
+  get_property(version GLOBAL PROPERTY CAORS_BUILD_VERSION)
+  if(NOT COMMAND caors_add_dependency OR NOT COMMAND caors_resolve_dependency
+     OR NOT version VERSION_GREATER_EQUAL 0.1 OR NOT version VERSION_LESS 0.2)
+    message(FATAL_ERROR "Gneiss 需要 CaorsBuild 0.1.x，当前版本 ${version}")
+  endif()
+endfunction()
+
+get_filename_component(gneiss_cache "${CMAKE_CURRENT_LIST_DIR}/../../vendor/cache" ABSOLUTE)
+set(gneiss_timeout 300)
+if(DEFINED CAORS_BUILD_CACHE_DIR)
+  set(gneiss_cache "${CAORS_BUILD_CACHE_DIR}")
+endif()
+if(DEFINED CAORS_BUILD_LOCK_TIMEOUT)
+  set(gneiss_timeout "${CAORS_BUILD_LOCK_TIMEOUT}")
+endif()
+if(NOT IS_ABSOLUTE "${gneiss_cache}" OR NOT gneiss_timeout MATCHES "^[0-9]+$")
+  message(FATAL_ERROR "缓存根目录应为绝对路径，锁超时应为非负整数秒")
+endif()
+gneiss_load_build_tools()
+if(FETCHCONTENT_FULLY_DISCONNECTED)
+  set(CAORS_BUILD_OFFLINE ON)
+endif()
+set(gneiss_offline OFF)
+if(DEFINED CAORS_BUILD_OFFLINE)
+  set(gneiss_offline "${CAORS_BUILD_OFFLINE}")
+endif()
+caors_configure_dependencies(DEFAULTS ROOT "${gneiss_cache}" OFFLINE "${gneiss_offline}"
+                             TIMEOUT "${gneiss_timeout}")

@@ -36,12 +36,31 @@
 ```powershell
 $fixture = "cmake/testing/fixtures/caors_consumer"
 cmake "-Darchive=$env:CAORS_ARCHIVE" -P "cmake/dependencies/caors_pin.cmake"
-cmake -S $fixture -B build/check-caors "-Dcaors_DIR=$env:CAORS_PREFIX/lib/cmake/caors" -DCMAKE_BUILD_TYPE=Release
+cmake -S $fixture -B build/check-caors "-Dcaors_DIR=$env:CAORS_PREFIX/lib/cmake/caors" "-DCaorsBuild_DIR=$env:CAORS_PREFIX/lib/cmake/CaorsBuild" -DCMAKE_BUILD_TYPE=Release
 cmake --build build/check-caors --config Release
 ctest --test-dir build/check-caors -C Release --output-on-failure
 ```
 
 逐步检查退出码。核对实际解析的 caors_DIR 与安装来源。检查头库版本一致、同代计划查找成功和跨代拒绝。
+
+也可从[独立源码构建](../guides/building.md#依赖与运行库)安装上游包，再由独立宿主验证。
+以下示例假设 `build/foundation` 已用 `CAORS_LIBRARY_TYPE=SHARED` 构建 Release，使用默认安装子目录。
+
+```powershell
+$prefix = "$PWD/build/caors-sdk"
+cmake --install build/foundation --config Release --prefix $prefix
+$hostFixture = "cmake/testing/fixtures/caors_host"
+cmake -S $hostFixture -B build/host-package "-DCaorsBuild_DIR=$prefix/lib/cmake/CaorsBuild" "-Dcaors_DIR=$prefix/lib/cmake/caors" -DCAORS_BUILD_OFFLINE=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build build/host-package --config Release
+ctest --test-dir build/host-package -C Release --output-on-failure --no-tests=error
+cmake -S $hostFixture -B build/host-source "-DCaorsBuild_DIR=$prefix/lib/cmake/CaorsBuild" "-DCACHE_ROOT=$PWD/vendor/cache" -DCAORS_LIBRARY_TYPE=SHARED -DCMAKE_BUILD_TYPE=Release
+cmake --build build/host-source --config Release
+ctest --test-dir build/host-source -C Release --output-on-failure --no-tests=error
+```
+
+源码宿主使用离线策略和无效下载地址，缓存必须预填。追加 `-DDEFER_CORE=ON` 可验证父工程只声明来源、
+子工程首次引入的情况。动态宿主检查插件与宿主的默认内存资源地址相同；静态配置只检查单体运行。
+独立构建保留上游 CAORS 安装规则，Gneiss 内部组件不作为 SDK 发布。
 正式交接还要比对 [Granit 固定提交](../../legacy/cmake/dependencies/granit_version.cmake) 的依赖与最终链接，验证同进程只有一份运行时。仅通过独立测试不能关闭 002。
 
 ## Granit 交付前可独立验证的范围
@@ -50,14 +69,14 @@ ctest --test-dir build/check-caors -C Release --output-on-failure
 在上一节同一安装环境下运行[无图形依赖的父工程](../../tests/integration/caors/CMakeLists.txt)。
 
 ```powershell
-cmake -S tests/integration/caors -B build/check-foundation "-Dcaors_DIR=$env:CAORS_PREFIX/lib/cmake/caors" -DCMAKE_BUILD_TYPE=Release
+cmake -S tests/integration/caors -B build/check-foundation "-Dcaors_DIR=$env:CAORS_PREFIX/lib/cmake/caors" "-DCaorsBuild_DIR=$env:CAORS_PREFIX/lib/cmake/CaorsBuild" -DCMAKE_BUILD_TYPE=Release
 cmake --build build/check-foundation --config Release
 ctest --test-dir build/check-foundation -C Release --output-on-failure
 ```
 
 | 任务 | 本入口可验证 | 完整验收仍需 |
 | --- | --- | --- |
-| 020、028 | 独立与父工程使用同版本运行库和同安装树的 CaorsBuild。另指定其他安装树的 CaorsBuild_DIR 应配置失败 | 实际产品配置、安装传播及平台矩阵 |
+| 020、028 | 父子工程复用同一份独立 CaorsBuild 和同一份 core。检查兼容版本、离线缺包和宿主插件运行库身份 | 实际产品配置、安装传播及平台矩阵 |
 | 040、041、050 | 从根工程运行[宿主](../../runtime/headless.cpp)和[生命周期测试](../../tests/integration/caors/application.cpp)，核对启动中止、注册失败和异常回滚、来源析构时重入停止、Game 队列与数据域续体席位耗尽、停帧排空 | 多线程调度、其他平台、真实服务集成 |
 | 042、043、049 | [双 World 关闭用例](../../tests/integration/caors/world_shutdown.cpp)验证非 Web 平台的父域关闭与提交竞争、父域取消后拒绝接纳、排队任务撤销、满队列重试、共享等待者独立取消及无新帧排空 | 真实加载器、外部服务退休及跨线程 World 请求入口 |
 | 044、045 | [固定步时钟](../../engine/src/function/world/simulation_clock.hpp)按 World 分开计数，验证不同步长和非法配置拒绝、帧间隔裁剪、缩放、暂停、余量和积压。帧、固定步及模拟时间等待分别唤醒，单独 poll 不推进时间 | World 更新、输入消费与关闭时序 |

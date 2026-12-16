@@ -2,28 +2,72 @@
 # Copyright (c) 2026 Gneiss contributors
 
 include_guard(DIRECTORY)
+include("${CMAKE_CURRENT_LIST_DIR}/bootstrap.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/caors_pin.cmake")
-find_package(caors ${gneiss_caors_version} EXACT CONFIG REQUIRED)
-# 仅使用同一安装树内的构建工具，避免混用父工程缓存中的另一份包。
-file(REAL_PATH "${caors_DIR}/../CaorsBuild" gneiss_build_package)
-if(CaorsBuild_DIR)
-  file(REAL_PATH "${CaorsBuild_DIR}" gneiss_cached_build_package)
-  if(NOT gneiss_cached_build_package STREQUAL gneiss_build_package)
-    message(FATAL_ERROR "父工程指定的 CaorsBuild 与 caors 安装来源不一致")
+
+caors_declare_dependency(caors DEFAULTS VERSION "${gneiss_caors_version}"
+  VERSION_RANGE "0.15...<0.16"
+  URL "https://github.com/synchronized/caors-core/releases/download/v${gneiss_caors_version}/caors-${gneiss_caors_version}.tar.gz"
+  SHA256 "${gneiss_caors_sha256}")
+
+# 父工程的目标优先。仅显式传入 caors_DIR 时消费安装包。
+if(NOT TARGET caors::caors AND caors_DIR)
+  find_package(caors 0.15.0 CONFIG REQUIRED PATHS "${caors_DIR}" NO_DEFAULT_PATH)
+endif()
+if(NOT TARGET caors::caors)
+  if(TARGET caors OR TARGET caors_runtime::caors OR TARGET caors::base)
+    message(FATAL_ERROR "父工程已有部分 CAORS 目标，请先提供完整的 caors::caors")
+  endif()
+  caors_add_dependency(caors OPTIONS CAORS_BUILD_TESTING OFF
+    CAORS_BUILD_EXAMPLES OFF CAORS_BUILD_BENCHMARKS OFF)
+  # caors_add_dependency 默认排除安装。独立构建保留上游 SDK 的安装规则。
+  if(PROJECT_IS_TOP_LEVEL)
+    get_target_property(src caors::caors SOURCE_DIR)
+    get_filename_component(core_root "${src}" DIRECTORY)
+    set_property(DIRECTORY "${core_root}" PROPERTY EXCLUDE_FROM_ALL FALSE)
   endif()
 endif()
-find_package(CaorsBuild ${gneiss_caors_version} EXACT CONFIG REQUIRED
-             PATHS "${gneiss_build_package}" NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
-file(REAL_PATH "${CaorsBuild_DIR}" gneiss_resolved_build_package)
-if(NOT gneiss_resolved_build_package STREQUAL gneiss_build_package)
-  message(FATAL_ERROR "CaorsBuild 与 caors 安装来源不一致")
-endif()
 
+get_target_property(imported caors::caors IMPORTED)
+if(imported)
+  set(gneiss_core_version "${caors_VERSION}")
+  set(gneiss_core_identity "package-${caors_VERSION}")
+else()
+  get_target_property(src caors::caors SOURCE_DIR)
+  get_directory_property(gneiss_core_version DIRECTORY "${src}" DEFINITION PROJECT_VERSION)
+  caors_resolve_dependency(caors PREFIX selected VERSION_RANGE "0.15...<0.16")
+  if(NOT selected_VERSION VERSION_EQUAL gneiss_core_version)
+    message(FATAL_ERROR "CAORS 目标版本与依赖声明不一致")
+  endif()
+  set(gneiss_core_identity "${selected_VERSION}-${selected_SHA256}")
+endif()
+if(NOT gneiss_core_version VERSION_GREATER_EQUAL 0.15 OR NOT gneiss_core_version VERSION_LESS 0.16
+   OR NOT TARGET caors::math OR NOT TARGET caors::math_serialization)
+  message(FATAL_ERROR "需要完整的 caors-core 0.15.x，当前版本 ${gneiss_core_version}")
+endif()
 caors_detect_platform(PREFIX gneiss_target)
 caors_detect_compiler(PREFIX gneiss_compiler LANGUAGE CXX)
+
+# Windows 的应用程序目录优先于 PATH，显式部署本次链接的同一个 DLL。
+function(gneiss_deploy_caors name)
+  get_target_property(runtime caors::caors TYPE)
+  if(WIN32 AND runtime STREQUAL "SHARED_LIBRARY")
+    add_custom_command(TARGET ${name} POST_BUILD COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+      "$<TARGET_FILE:caors::caors>" "$<TARGET_FILE_DIR:${name}>" VERBATIM)
+  endif()
+endfunction()
 
 function(gneiss_compile_options name)
   if(gneiss_compiler_ID STREQUAL "MSVC")
     target_compile_options(${name} PRIVATE /utf-8 /W4 /WX)
+  endif()
+  if(NOT ARGV1 STREQUAL "NO_CAORS")
+    # 源码和安装包使用一致的第三方头文件边界，不改父工程的目标属性。
+    target_include_directories(${name} SYSTEM PRIVATE
+      "$<TARGET_PROPERTY:caors::caors,INTERFACE_INCLUDE_DIRECTORIES>")
+    get_target_property(kind ${name} TYPE)
+    if(kind STREQUAL "EXECUTABLE")
+      gneiss_deploy_caors(${name})
+    endif()
   endif()
 endfunction()

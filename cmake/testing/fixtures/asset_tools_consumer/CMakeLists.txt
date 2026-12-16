@@ -3,11 +3,15 @@
 
 cmake_minimum_required(VERSION 3.23)
 project(gneiss_tool_consumer LANGUAGES CXX)
+if(caors_DIR)
+  find_package(caors 0.15 CONFIG REQUIRED)
+endif()
 set(GNEISS_BUILD_TESTS OFF)
 set(GNEISS_BUILD_ASSET_TOOLS ON)
 add_subdirectory(../../../.. gneiss EXCLUDE_FROM_ALL)
 add_executable(consumer main.cpp)
 target_link_libraries(consumer PRIVATE gneiss_asset_tools)
+gneiss_deploy_caors(consumer)
 
 function(check_graph root forbidden)
   set(queue "${root}")

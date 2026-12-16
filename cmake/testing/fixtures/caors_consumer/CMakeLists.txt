@@ -9,7 +9,9 @@ if(PROJECT_IS_TOP_LEVEL)
 endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/../../../dependencies/caors.cmake")
-include("${CaorsBuild_DIR}/caors_testing.cmake")
+
+get_property(build_modules GLOBAL PROPERTY CAORS_BUILD_MODULE_DIR)
+include("${build_modules}/caors_testing.cmake")
 
 function(gneiss_caors_test name source)
   add_executable(${name} ${source})

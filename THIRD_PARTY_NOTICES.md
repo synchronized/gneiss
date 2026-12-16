@@ -3,7 +3,7 @@
 
 # 第三方软件声明
 
-新根工程使用 [Caors 0.14.0](cmake/dependencies/caors_pin.cmake)（MIT）。可选的 [libuv 1.52.1](cmake/dependencies/libuv.cmake)（MIT）私有静态链接到原生文件后端，分发时保留上游许可证。默认只依赖 Caors，宿主可使用标准库有界导入文件。
+新根工程使用 [CaorsBuild 0.1.0](https://github.com/synchronized/caors-build/tree/v0.1.0)（MIT，构建工具）和 [caors-core 0.15.0](cmake/dependencies/caors_pin.cmake)（MIT）。可选的 [libuv 1.52.1](cmake/dependencies/libuv.cmake)（MIT）私有静态链接到原生文件后端，分发时保留上游许可证。默认只依赖 Caors，宿主可使用标准库有界导入文件。
 采用 libuv 是为了在独立循环上完成异步文件操作和关闭回调，避免在 Game 域阻塞读取。浏览器不依赖 libuv。
 
 ## 旧版第三方声明

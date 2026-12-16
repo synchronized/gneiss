@@ -17,7 +17,7 @@ add_subdirectory("${root}/cmake/testing/fixtures/caors_consumer" consumer)
 
 add_executable(gneiss_simulation_clock simulation_clock.cpp)
 target_compile_features(gneiss_simulation_clock PRIVATE cxx_std_20)
-gneiss_compile_options(gneiss_simulation_clock)
+gneiss_compile_options(gneiss_simulation_clock NO_CAORS)
 target_include_directories(gneiss_simulation_clock PRIVATE "${root}/engine/src")
 set_target_properties(gneiss_simulation_clock PROPERTIES FOLDER "Tests")
 add_test(NAME gneiss_simulation_clock COMMAND gneiss_simulation_clock)

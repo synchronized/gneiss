@@ -3,20 +3,41 @@
 
 # 构建与测试 Gneiss
 
-从仓库根目录运行。准备 CMake 3.23 以上、C++20 编译器和 [Caors 固定版本](../../cmake/dependencies/caors_pin.cmake)。
-按[独立核验](../checklists/reconstruction.md#独立核验-caors)校验源码并安装，确保同一安装树含 caors 和 CaorsBuild。
-[构建入口](../../cmake/dependencies/caors.cmake)通过 CaorsBuild 探测目标系统和 C++ 编译器。交叉编译按目标系统选择浏览器后端。
-下例使用 PowerShell，CAORS_PREFIX 指向安装前缀。安装包和消费者的工具链、运行库、配置须匹配。
+从仓库根目录运行。准备 CMake 3.23 以上、C 和 C++20 编译器。首次联网配置会引入
+[CaorsBuild v0.1.0](../../cmake/dependencies/bootstrap.cmake) 和
+[caors-core v0.15.0](../../cmake/dependencies/caors_pin.cmake)。两者独立版本化。
+[构建入口](../../cmake/dependencies/caors.cmake)通过 CaorsBuild 探测目标系统和 C++ 编译器。
+下例使用 PowerShell。
 
 ```powershell
 git submodule update --init 3rd/entt 3rd/miniaudio
-cmake -S . -B build/foundation "-Dcaors_DIR=$env:CAORS_PREFIX/lib/cmake/caors" -DCMAKE_BUILD_TYPE=Release -DGNEISS_BUILD_TESTS=ON
+cmake -S . -B build/foundation -DCMAKE_BUILD_TYPE=Release -DGNEISS_BUILD_TESTS=ON
 cmake --build build/foundation --config Release
 ctest --test-dir build/foundation -C Release --output-on-failure --no-tests=error
 ```
 
 首次验证请使用空构建目录。旧缓存可能引用已隔离的源码和 Granit。顶层默认启用测试，父工程嵌入时默认关闭。
 [内部目标](../../engine/CMakeLists.txt)只用于同源码构建，当前不提供安装 SDK、编辑器或图形示例。
+
+## 依赖与运行库
+
+- 源码构建默认使用仓库 `vendor/cache`，锁等待 300 秒。可指定绝对路径 `CAORS_BUILD_CACHE_DIR`、
+  非负秒数 `CAORS_BUILD_LOCK_TIMEOUT` 和 `CAORS_BUILD_OFFLINE=ON`。
+  联网配置一次后，将 `archives` 中以名称和 SHA-256 命名的 caors-build、caors、glm 归档
+  复制到离线缓存的同名子目录。启用原生 IO 时还需 libuv。保留完整文件名。
+  core 使用 [Release 附件](https://github.com/synchronized/caors-core/releases/tag/v0.15.0)，
+  自动生成的源码归档不能通过该摘要。EnTT、miniaudio 和 miniz 仍按 Git 子模块固定，离线前按需初始化。
+- 已有安装包可分别指定 `CaorsBuild_DIR` 和 `caors_DIR`，两者均指向相应 Config 文件的目录。
+  也可用 `CAORS_TOOLS_ARCHIVE` 指定固定工具归档的绝对路径。切换源码和安装包时使用新构建目录。
+- 父工程先加载兼容的 CaorsBuild 0.1.x，调用 `caors_configure_dependencies` 设置全局策略，
+  再用 `caors_declare_dependency` 精确锁定 `caors` 和可选的 `libuv`。Gneiss 仅提供目录默认值，
+  接受 0.15.x 的 core 和 1.52.1 至 2.0 之前的 libuv。相同版本须匹配摘要。
+  多个子工程共享时建议由父工程先 `caors_add_dependency(caors ...)`，再 `add_subdirectory`。
+  引入预装包时在共同父目录调用 `find_package(caors ...)`，确保所有子目录可见。
+- `CAORS_LIBRARY_TYPE` 接受 `AUTO`、`STATIC` 或 `SHARED`。本地单体可用静态库，Web 使用静态库。
+  跨模块共享 CAORS 对象时，父工程选择 `SHARED`，宿主与插件使用同一套目标和同一份运行库文件，
+  工具链、配置及 CRT 必须匹配。Windows 下仓内可执行目标构建后会复制所选 DLL 到运行目录。
+  安装包和宿主验证见[独立核验](../checklists/reconstruction.md#独立核验-caors)。
 
 ## World 与 ECS
 
@@ -532,7 +553,7 @@ if (!candidate || !assets.install_package(*candidate))
 如需异步原生文件读取，使用独立构建目录并显式启用 libuv。首次配置需要访问固定源码归档，或在 `vendor/cache/archives` 提供[匹配摘要的缓存](../../cmake/dependencies/libuv.cmake)。
 
 ```powershell
-cmake -S . -B build/io-uv "-Dcaors_DIR=$env:CAORS_PREFIX/lib/cmake/caors" -DGNEISS_NATIVE_IO=ON -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B build/io-uv -DGNEISS_NATIVE_IO=ON -DCMAKE_BUILD_TYPE=Release
 cmake --build build/io-uv --config Release
 ctest --test-dir build/io-uv -C Release --output-on-failure --no-tests=error
 ```
@@ -560,11 +581,10 @@ ctest --test-dir build/io-uv -C Release --output-on-failure --no-tests=error
 
 ## 浏览器区间读取
 
-使用已激活的 Emscripten、Ninja、Python 3.10 以上和 Chrome。先为相同工具链构建并安装单线程静态 Caors。
-将 CAORS_WEB_PREFIX 设为该安装前缀，CHROME 设为浏览器可执行文件。此专项不需要窗口或 Granit。
+使用已激活的 Emscripten、Ninja、Python 3.10 以上和 Chrome。将 CHROME 设为浏览器可执行文件。此专项不需要窗口或 Granit。
 
 ```powershell
-emcmake cmake -G Ninja -S . -B build/io-web/app "-Dcaors_DIR=$env:CAORS_WEB_PREFIX/lib/cmake/caors" -DCMAKE_BUILD_TYPE=Release
+emcmake cmake -G Ninja -S . -B build/io-web/app -DCAORS_LIBRARY_TYPE=STATIC -DCMAKE_BUILD_TYPE=Release
 cmake --build build/io-web/app --target gneiss_browser_io gneiss_ecs_test gneiss_assets_test gneiss_scene_instance_test
 node build/io-web/app/tests/integration/caors/gneiss_ecs_test.js
 node build/io-web/app/tests/integration/caors/gneiss_assets_test.js
