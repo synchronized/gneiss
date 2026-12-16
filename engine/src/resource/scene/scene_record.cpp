@@ -9,6 +9,7 @@
 #include <gneiss/resource/scene/graph.h>
 #include <gneiss/resource/scene/scene_record.h>
 #include <utility>
+#include <vector>
 
 namespace gneiss {
 namespace ser = caors::serialization;
@@ -123,22 +124,19 @@ generation_ptr build_generation(register_project extend, register_project runtim
   if (!registry)
     return {};
   ser::plan_set_builder builder{*registry};
-  if (builder
-          .add_root<scene_record>(ser::plan_operation::capture | ser::plan_operation::restore_into)
-          .failed())
-    return {};
-  if (builder
-          .add_root<physics_material>(ser::plan_operation::capture |
-                                      ser::plan_operation::restore_into)
-          .failed())
-    return {};
+  // 从冻结注册表收集引擎与项目的加载器，同一份根列表用于生成计划和校验目录。
   const auto operations = ser::plan_operation::capture | ser::plan_operation::restore_into;
-  if (builder.add_root<audio_clip>(operations).failed() ||
-      builder.add_root<mesh>(operations).failed() || builder.add_root<texture>(operations).failed())
-    return {};
-  if (builder.add_root<scene::scene_asset>(ser::plan_operation::construct).failed() ||
-      builder.add_root<scene::prefab_asset>(ser::plan_operation::construct).failed())
-    return {};
+  std::vector<caors::stable_type_id> roots;
+  for (auto type : registry->types()) {
+    auto loader = type.capability<asset::loader>();
+    if (!loader.valid())
+      continue;
+    auto requested =
+        loader.operations().is_document() ? ser::plan_operation::construct : operations;
+    if (builder.add_root(type, requested).failed())
+      return {};
+    roots.push_back(type.stable_id());
+  }
   auto components = ecs::component_catalog::derive(*registry, builder);
   if (!components)
     return {};
@@ -153,19 +151,29 @@ generation_ptr build_generation(register_project extend, register_project runtim
   auto schema = root->export_schema();
   if (!schema)
     return {};
-  const caors::stable_type_id roots[]{scene::scene_asset::type,
-                                      scene::prefab_asset::type,
-                                      root->root_type().stable_id(),
-                                      registry->resolve<physics_material>().stable_id(),
-                                      registry->resolve<audio_clip>().stable_id(),
-                                      registry->resolve<mesh>().stable_id(),
-                                      registry->resolve<texture>().stable_id()};
+  decltype(reflection_generation::description_schemas) descriptions;
+  auto collect = [&](meta::type description) {
+    auto id = description.stable_id();
+    if (descriptions.contains(id))
+      return true;
+    auto plan = plans->find(description);
+    if (!plan)
+      return false;
+    auto snapshot = plan->export_schema();
+    return snapshot && descriptions.emplace(id, *snapshot).second;
+  };
+  for (const auto& entry : components->entries())
+    if (entry.ops.persistent() && !collect(entry.description))
+      return {};
+  // 离线工具不装配 ECS 适配器，仍须能保存和迁移变换。
+  if (!runtime && !collect(registry->resolve<caors::transform>()))
+    return {};
   auto loaders = asset::catalog::build(*registry, *plans, roots);
   if (!loaders)
     return {};
   return std::make_shared<const reflection_generation>(std::move(*registry), std::move(*plans),
-                                                       std::move(*schema), std::move(*loaders),
-                                                       std::move(*components));
+                                                       std::move(*schema), std::move(descriptions),
+                                                       std::move(*loaders), std::move(*components));
 }
 
 } // namespace gneiss

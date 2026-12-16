@@ -16,13 +16,10 @@ std::optional<schema> current(const reflection_generation& generation, type_id i
     return {};
   if (entry && !entry->ops.persistent())
     return {};
-  auto plan = generation.plans.find(entry ? entry->description : generation.registry.resolve(id));
-  if (!plan)
+  auto it = generation.description_schemas.find(entry ? entry->description.stable_id() : id);
+  if (it == generation.description_schemas.end())
     return {};
-  auto result = plan->export_schema();
-  if (!result)
-    return {};
-  return *result;
+  return it->second;
 }
 // 按描述契约定位覆盖值的子图。目标对象可来自未展开的 Base，不能要求本地有实例。
 std::optional<schema> leaf(const schema& root, const caors::value_path& path) {

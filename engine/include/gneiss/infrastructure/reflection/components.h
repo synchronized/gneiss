@@ -5,6 +5,7 @@
 #include <caors/meta/cap/facade_base.h>
 #include <caors/serialization/plan_set.h>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace gneiss::ecs {
@@ -49,6 +50,8 @@ public:
     component_ops ops;
     caors::meta::type description;
   };
+  /// 借用本代组件描述，目录销毁后失效。
+  [[nodiscard]] std::span<const descriptor> entries() const& { return entries_; }
   [[nodiscard]] const descriptor* find(caors::type_id id) const& {
     for (auto& entry : entries_)
       if (entry.type.id() == id)
@@ -73,13 +76,9 @@ public:
       auto description = registry.resolve(ops.description());
       if (!description || !description.stable_id() || out.find(type.id()))
         return {};
-      bool planned = false;
-      for (auto& prior : out.entries_)
-        if (prior.ops.persistent() && prior.description.same_context_type(description))
-          planned = true;
+      // Caors 会合并共享描述类型的根操作，包括加载器已请求的操作。
       using op = caors::serialization::plan_operation;
-      if (ops.persistent() && !planned &&
-          plans.add_root(description, op::capture | op::restore_into).failed())
+      if (ops.persistent() && plans.add_root(description, op::capture | op::restore_into).failed())
         return {};
       out.entries_.push_back({type, ops, description});
     }

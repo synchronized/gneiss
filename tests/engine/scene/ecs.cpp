@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include <caors/platform/detection.h>
+#include <caors/serialization/data_schema.h>
 #include <gneiss/application/application.h>
 #include <gneiss/function/ecs/component.h>
 #include <gneiss/function/ecs/scheduler.h>
@@ -93,6 +94,25 @@ bool register_number(caors::meta::registry_builder& builder) {
               .metadata(ser::record{})
               .commit()
               .failed();
+}
+void detached_schema() {
+  namespace ser = caors::serialization;
+  auto generation = build_generation(register_number);
+  check(bool(generation));
+  auto* voice_entry = generation->components.find(caors::type_id_of<voice>());
+  // voice 与 number 共用描述。离线文档只需保留描述图，无需保活原生注册代。
+  check(voice_entry && voice_entry->description.stable_id() == number_id &&
+        !generation->description_schemas.contains(voice_entry->type.stable_id()));
+  auto snapshot = generation->description_schemas.at(number_id);
+  std::weak_ptr<const reflection_generation> owner = generation;
+  generation.reset();
+  check(owner.expired());
+  auto encoded = ser::encode_schema(snapshot);
+  check(bool(encoded));
+  auto restored = ser::decode_schema(*encoded);
+  check(bool(restored));
+  auto again = ser::encode_schema(*restored);
+  check(again && *again == *encoded);
 }
 void reflected() {
   fixture f;
@@ -644,6 +664,7 @@ void failures() {
 }
 }
 int main() {
+  detached_schema();
   reflected();
   lifecycle();
   publication_failure();

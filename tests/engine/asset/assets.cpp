@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include <caors/platform/detection.h>
+#include <caors/serialization/json.h>
 #include <caors/serialization/messagepack.h>
 #include <cstdlib>
 #include <cstring>
@@ -534,6 +535,69 @@ void loose_assets() {
   check(active.try_snapshot()->revision() == 3 && first->revision() == 1 &&
         !active.status().last_error && f.input->opened == 4);
 }
+struct project_record {
+  int revision{};
+};
+constexpr auto project_type =
+    caors::stable_type_id::literal("8729e6db-68fe-4284-b46c-fa0973b87749");
+std::optional<project_record> decode_project(const reflection_generation& generation,
+                                             std::span<const std::byte> bytes,
+                                             asset::encoding format) {
+  auto plan = generation.plan<project_record>();
+  if (!plan || format != asset::encoding::json || bytes.empty())
+    return {};
+  auto reader = caors::serialization::json::open_reader(
+      *plan, std::string_view{reinterpret_cast<const char*>(bytes.data()), bytes.size()});
+  project_record value;
+  if (!reader ||
+      !plan->restore_into(caors::meta::make_any_ref(plan->root_type(), value), (*reader)->root()))
+    return {};
+  return value;
+}
+void project_loader() {
+  namespace ser = caors::serialization;
+  fixture f([](caors::meta::registry_builder& builder) {
+    return !builder.type<project_record>(project_type)
+                .property<&project_record::revision>("revision")(ser::field{.required = true})
+                .capability<asset::loader>(
+                    {asset::loader_ops::reflected<project_record, decode_project>()})
+                .metadata(ser::record{})
+                .commit()
+                .failed();
+  });
+  auto active = f.app.project()->reflection();
+  check(active->plan<project_record>() && active->loaders.find(project_type));
+  check(!active->description_schemas.contains(project_type));
+  auto unrelated = build_generation();
+  check(unrelated && !unrelated->loaders.find(project_type) &&
+        !unrelated->plans.find(active->registry.resolve<project_record>()));
+  auto& manager = f.manager();
+  check(bool(manager.set_source(scene_id, {project_type, 1, "res://second", 1024})));
+  auto handle = manager.acquire(asset::ref<project_record>{scene_id});
+  check(bool(handle));
+  f.drain();
+  auto first = handle->try_snapshot();
+  check(first && (*first)->revision == 2);
+  // 操作表的原生类型与登记类型不符，整代拒绝发布，原项目仍能继续加载。
+  struct mismatch {
+    int revision{};
+  };
+  auto failed = build_generation([](caors::meta::registry_builder& builder) {
+    return !builder.type<mismatch>(project_type)
+                .property<&mismatch::revision>("revision")(ser::field{})
+                .capability<asset::loader>(
+                    {asset::loader_ops::reflected<project_record, decode_project>()})
+                .metadata(ser::record{})
+                .commit()
+                .failed();
+  });
+  check(!failed && active == f.app.project()->reflection());
+  check(bool(manager.set_source(scene_id, {project_type, 2, "res://first", 1024})));
+  f.drain();
+  auto second = handle->try_snapshot();
+  check(second && (*second)->revision == 1 && (*first)->revision == 2);
+}
+
 void catalog_checks() {
   fixture f;
   auto generation = f.app.project()->reflection();
@@ -977,6 +1041,7 @@ int main() {
   dependency_shutdown();
   loose_assets();
   catalog_checks();
+  project_loader();
   binary_reload();
   residency();
   out_of_order(false);

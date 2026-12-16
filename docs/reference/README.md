@@ -5,6 +5,7 @@
 
 [公开头文件](../../engine/include/gneiss/)定义单个接口。以下页面说明组合用法、前置条件、失败与关闭语义。示例沿用[构建指南](../guides/building.md)的构建目录。
 
+- [项目注册与反射](reflection.md)
 - [World 与 ECS](world.md)
 - [Scene 与 Prefab 实例化](scene.md)
 - [离线构建资产](cooking.md)

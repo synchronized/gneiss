@@ -5,6 +5,8 @@
 
 ## 未发布
 
+- 项目显式登记的资产 Loader 进入[注册代](docs/reference/reflection.md)，操作表与登记类型不符时拒绝启动。
+  组件描述 Schema 在发布前导出。注册代布局有变，原生消费者需重新编译。
 - Application 支持[原生后台解码与 ECS 作业共享线程池](docs/guides/building.md#运行无窗口宿主)。
   `tick` 在更新 World 前轮询已排队的工作。帧内新增的 World 与等待从下一帧起参与推进。
 

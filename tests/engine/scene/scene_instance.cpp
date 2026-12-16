@@ -128,6 +128,8 @@ void history(application& app, world_runtime& world, const prefab_asset& prefab)
   auto& generation = *host.reflection();
   auto source = capture_document(document_kind::prefab, document{prefab.objects}, generation);
   check(bool(source));
+  check(source->schemas.at(weight_type).nodes().data() ==
+        generation.description_schemas.at(weight_type).nodes().data());
   auto original = persisted(*source);
   auto current = original.schemas.at(weight_type);
   auto nodes = current.nodes();
