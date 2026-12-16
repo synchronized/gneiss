@@ -60,6 +60,9 @@ endfunction()
 function(gneiss_compile_options name)
   if(gneiss_compiler_ID STREQUAL "MSVC")
     target_compile_options(${name} PRIVATE /utf-8 /W4 /WX)
+  elseif(gneiss_target_SYSTEM STREQUAL "Windows" AND gneiss_compiler_ID STREQUAL "Clang"
+         AND gneiss_compiler_FRONTEND_VARIANT STREQUAL "GNU")
+    target_compile_options(${name} PRIVATE -Wall -Wextra -Werror)
   endif()
   if(NOT ARGV1 STREQUAL "NO_CAORS")
     # 源码和安装包使用一致的第三方头文件边界，不改父工程的目标属性。

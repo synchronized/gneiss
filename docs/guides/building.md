@@ -7,7 +7,18 @@
 [CaorsBuild v0.1.0](../../cmake/dependencies/bootstrap.cmake) 和
 [caors-core v0.15.0](../../cmake/dependencies/caors_pin.cmake)。两者独立版本化。
 [构建入口](../../cmake/dependencies/caors.cmake)通过 CaorsBuild 探测目标系统和 C++ 编译器。
-下例使用 PowerShell。
+下例使用 PowerShell。Windows 安装 LLVM、Ninja、Visual Studio C++ 构建工具和 Windows SDK 后，
+可用[根工程预设](../../CMakePresets.json)构建 Debug 版本。确保 `clang`、`clang++` 和 `ninja` 在 PATH 中。
+
+```powershell
+git submodule update --init 3rd/entt 3rd/miniaudio
+cmake --preset windows-clang-debug
+cmake --build --preset windows-clang-debug
+ctest --preset windows-clang-debug
+```
+
+该预设使用动态 Caors，生成目录为 `build/windows-clang-debug`。第一条 CMake 命令只配置工程，
+第二条才编译。若目录仍有旧引擎缓存，先将其移走。也可手动配置 Release 构建。
 
 ```powershell
 git submodule update --init 3rd/entt 3rd/miniaudio
