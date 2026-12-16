@@ -233,6 +233,14 @@ void audio_assets() {
   auto cd = *m.acquire(asset::ref<audio_clip>{c}, 4);
   drain();
   check(cd.ready());
+  {
+    application other;
+    check(other.start() == start_result::ready);
+    auto* foreign = other.project()->create_world();
+    check(foreign && !audio->play(*cd.try_snapshot(), foreign) && !audio->listener(*foreign, {}));
+    other.request_stop();
+    other.poll();
+  }
   auto converted = audio->play(*cd.try_snapshot());
   drain();
   std::array<float, 320> portion{};

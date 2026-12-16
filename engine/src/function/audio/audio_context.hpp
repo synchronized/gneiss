@@ -5,8 +5,9 @@
 #include "resource/audio/pcm.hpp"
 #include <array>
 #include <atomic>
-#include <list>
+#include <caors/core/unique_function.h>
 #include <map>
+#include <utility>
 namespace gneiss {
 class world_runtime;
 class application;
@@ -34,6 +35,8 @@ struct emitter_pose {
 };
 class audio_context final {
   friend class application;
+  using membership = caors::unique_function<bool(const world_runtime&)>;
+  static constexpr std::uint32_t capacity = 1024;
   using clip = asset::snapshot<audio_clip>;
   static constexpr unsigned bus_count = 5, quantum = 128;
   using buses = std::array<std::array<float, quantum * 2>, bus_count>;
@@ -75,7 +78,7 @@ class audio_context final {
     // 单调帧号按无符号回绕。写端发布 PCM，读端归还空间。
     std::atomic_uint written{}, consumed{};
     std::atomic_uint64_t missing{};
-    std::array<float, 2048> samples{};
+    std::array<float, capacity * 2> samples{};
     command current{};
     std::uint64_t fraction{};
     std::uint32_t remaining{};
@@ -107,7 +110,7 @@ class audio_context final {
   asset::manager& assets_;
   caors::scope& tasks_;
   caors::executor_ref game_;
-  const std::list<world_runtime>& worlds_;
+  membership owns_;
   std::uint32_t rate_;
   std::array<voice, 16> pool_{};
   bool closed_{};
@@ -119,8 +122,8 @@ class audio_context final {
   void render(std::span<float> stereo) noexcept;
   void retire(voice& v) noexcept;
   audio_context(asset::manager& assets, caors::scope& tasks, caors::executor_ref game,
-                const std::list<world_runtime>& worlds, std::uint32_t rate)
-      : assets_(assets), tasks_(tasks), game_(game), worlds_(worlds), rate_(rate) {}
+                membership owns, std::uint32_t rate)
+      : assets_(assets), tasks_(tasks), game_(game), owns_(std::move(owns)), rate_(rate) {}
   bool project_sound(const voice& v, channel::command& next, const emitter_pose* emitter,
                      const audio_pose* listener, float pitch) const noexcept;
   voice* find(voice_id id) noexcept;

@@ -12,8 +12,12 @@ audio_context* application::audio(std::uint32_t rate) {
   if (!project() || rate < 8000 || rate > 192000)
     return nullptr;
   if (!audio_)
-    audio_.reset(new audio_context(project_->assets(), project_->project_, project_->game_,
-                                   project_->worlds_, rate));
+    audio_.reset(
+        new audio_context(project_->assets(), project_->project_, project_->game_,
+                          audio_context::membership{[host = project()](const world_runtime& world) {
+                            return host->owns(world);
+                          }},
+                          rate));
   return audio_->rate_ == rate ? audio_.get() : nullptr;
 }
 #endif

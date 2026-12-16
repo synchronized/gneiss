@@ -50,6 +50,7 @@ endif()
 
 add_library(gneiss_assets STATIC
   src/infrastructure/asset/chunks.cpp
+  src/infrastructure/asset/index.cpp
   src/infrastructure/asset/manager.cpp
 )
 target_link_libraries(gneiss_assets PUBLIC gneiss_artifact)
@@ -76,7 +77,10 @@ add_library(gneiss_application STATIC src/application/application.cpp)
 target_link_libraries(gneiss_application PUBLIC gneiss_scene_runtime)
 gneiss_compile_options(gneiss_application)
 if(GNEISS_OFFLINE_AUDIO)
-  add_library(gneiss_audio STATIC src/function/audio/audio_context.cpp)
+  add_library(gneiss_audio STATIC
+    src/function/audio/audio_context.cpp
+    src/function/audio/mixer.cpp
+    src/function/audio/device.cpp)
   target_link_libraries(gneiss_audio PUBLIC gneiss_assets gneiss_scene_data gneiss_world PRIVATE gneiss_miniaudio)
   gneiss_compile_options(gneiss_audio)
   target_link_libraries(gneiss_application PUBLIC gneiss_audio)
