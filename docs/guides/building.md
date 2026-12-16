@@ -105,7 +105,7 @@ $material = Join-Path $work.FullName "rubber.json"
 
 ### WAV 导入和按帧读取
 
-原生资产工具需要初始化 [miniaudio 子模块](../../3rd/README.md)，关闭工具的播放器无需此依赖。
+原生资产工具需要初始化 [miniaudio 子模块](../../3rd/README.md)，同时关闭工具和离线混音的播放器无需此依赖。
 首次运行 `& $assetc --init-audio music.wav`，随后用 `& $assetc 7 1 msgpack audio-1 music.wav` 构建。
 [导入器](../../tools/asset/src/audio_import.cpp)接受 RIFF/WAVE 整数 PCM（格式码 1），单声道或双声道、
 16 或 24 位、8000 至 192000 Hz。保持采样率与声道顺序，24 位量化到 16 位会损失精度。
@@ -116,6 +116,46 @@ $material = Join-Path $work.FullName "rubber.json"
 读取在当前块末尾或音频末尾停止。每个调用方按 `chunk.view().size() / (2 * snapshot->channels)` 推进各自的帧号。
 到达 `snapshot->frames` 时停止。切片固定对应块，处理完及时释放。管理器关闭后拒绝新读取。
 该路径用于 CPU 数据准备，未接入音频设备、混音回调或 Opus。
+
+### 离线播放与混音
+
+配置时加 `-DGNEISS_OFFLINE_AUDIO=ON` 并初始化 miniaudio。选项默认关闭。开启后也不打开设备。
+[离线音频上下文](../../engine/src/application/offline_audio.hpp)由 Application 在启动成功后按需创建。
+所有操作在宿主线程串行执行，不从设备回调调用。以下用例中的 `clip` 是当前项目的音频快照。
+
+```cpp
+auto* audio = app.audio(clip->rate);
+if (!audio)
+  return false;
+auto id = audio->play(clip, &world);
+if (!id)
+  return false;
+std::array<float, 1024> stereo{};
+// 在独立的离线宿主中限次推进，等待第一段数据。
+bool mixed = false;
+for (unsigned round = 0; round < 100; ++round) {
+  app.poll();
+  auto state = audio->status(id);
+  if (!state || state->failure)
+    break;
+  if (state->buffered >= 512 || state->buffered == clip->frames) {
+    mixed = audio->mix(stereo);
+    break;
+  }
+}
+audio->stop(id);
+return mixed;
+```
+
+示例只输出第一段，轮询次数为示例上限。连续播放时由宿主循环调用 `app.poll()` 推进所有 Voice 的预填，按需调用
+`mix` 生成交错浮点立体声，单声道复制到左右两路。首次创建固定采样率，不做重采样或变速。
+最多 16 路，每路预留 1024 帧立体声，PCM 环总计 128 KiB。音量范围 0 到 1，合成后限幅。
+容量满时拒绝新请求。非拥有句柄销毁不停止播放，结束或失败的状态可查到显式停止或槽位复用为止。
+
+`pause`、`volume`、`seek` 和 `stop` 针对单次播放。跳转撤销旧读取并清空该路缓存。
+欠载补静音并累计 `missing`，媒体游标只推进已消费帧。自然结束后的静音不计入欠载。
+不传 World 的播放属于全局。停止 World 后，混音跳过相关播放，宿主下一轮轮询回收对应槽位。
+宿主停止时先关闭音频再排空项目任务，无需再次混音。此阶段不包含实时命令队列和设备回调。
 
 ### 可选的独立块压缩
 

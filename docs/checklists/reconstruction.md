@@ -80,7 +80,10 @@ ctest --test-dir build/check-foundation -C Release --output-on-failure
 | 115 | 切换前固定包区间，验证旧等待者交付、新版损坏不回退、删除遮蔽及未解析依赖跨代失败后重试 | 全量表切换，不支持跨包叠加或历史清单重开 |
 
 [音频资产测试](../../tests/integration/caors/cook.cpp)覆盖 16/24 位 PCM、无效 WAV、跨块短读、
-共享缓存、换包后旧版本读取及关闭后切片保活。设备、播放和混音尚未验收。
+共享缓存、换包后旧版本读取及关闭后切片保活。启用 [离线混音](../guides/building.md#离线播放与混音)
+时追加两路独立播放、跳转、跨环续填、欠载、暂停、循环、停止范围和代次复用检查。
+对照 [GR01](../design/audio.md) 和 [ASR31–34](../design/asset-streaming.md)，这里仅验证共享 PCM 输入和串行离线混音。
+Deflate 属于容器压缩，未验收每路独立音频解码器、实时队列、设备静默或 Web 解锁。
 
 ### 离线资产构建
 

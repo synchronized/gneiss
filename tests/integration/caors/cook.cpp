@@ -126,6 +126,8 @@ void audio_assets() {
   cooker tool{app.project()->reflection()};
   std::vector<source_input> inputs{
       {caors::guid::v5(a, "wav"), a, wav(16385, 2, 24), {}, kind::audio}};
+  // 末尾 320 帧的起点使用不同样本，区分 seek 前后的返回值。
+  inputs[0].json[44 + 16065 * 6 + 2] = 0x20;
   auto broken = inputs;
   auto oversized = wav(1, 1, 16);
   oversized[40] = 4; // data 声明超过剩余字节数。
@@ -189,7 +191,65 @@ void audio_assets() {
   auto mono = read(*sound.try_snapshot(), 0, 100);
   check(tail && tail->view().size() == 4 && mono && mono->view().size() == 2 &&
         mono->view()[1] == std::byte{0x12});
+#ifdef GNEISS_OFFLINE_AUDIO
+  auto* audio = app.audio(48000);
+  check(audio && !app.audio(44100));
+  auto& local = *app.project()->create_world();
+  auto left = audio->play(old, &local);
+  auto right = audio->play(old);
+  check(left && right && audio->pause(right, true));
+  app.poll();
+  check(audio->seek(left, 16065));
+  // 首块只剩 319 帧，下一块的最后一帧一并预填。
+  drain();
+  check(audio->status(left)->buffered == 320);
+  std::array<float, 1024> output{};
+  check(audio->mix(output) && output[0] == 0x2034 / 32768.f && output[1] == -1.f);
+  check(audio->status(left)->ended && audio->status(left)->missing == 0 &&
+        audio->status(right)->cursor == 0);
+  check(std::all_of(output.begin() + 640, output.end(), [](float x) { return x == 0; }));
+  auto next = audio->play(old, &local);
+  check(next && next.slot == left.slot && !audio->stop(left));
+  check(audio->pause(right, false) && audio->volume(next, 0.5f) && audio->volume(right, 0.5f));
+  drain();
+  check(audio->status(next)->buffered == 1024 && audio->status(right)->buffered == 1024);
+  check(audio->mix(output) && output[0] == 0x1234 / 32768.f && output[1] == -1.f);
+  check(audio->mix(std::span{output}.first(384)) && audio->status(next)->buffered == 320);
+  check(audio->mix(output) && audio->status(next)->cursor == 1024 &&
+        audio->status(next)->missing == 192);
+  check(std::all_of(output.begin() + 640, output.end(), [](float x) { return x == 0; }));
+  drain();
+  check(audio->status(next)->buffered == 1024);
+  local.request_stop();
+  drain();
+  check(!audio->status(next) && !audio->play(old, &local) && audio->status(right)->cursor == 1024);
+  // 消费部分环后续填，下一次混音跨越物理末尾。
+  check(audio->mix(std::span{output}.first(2)) && audio->status(right)->cursor == 1025);
+  drain();
+  std::array<float, 2048> wrap{};
+  check(audio->mix(wrap) && wrap.front() == 0x1234 / 65536.f && wrap.back() == -0.5f);
+  check(audio->status(right)->cursor == 2049 && audio->status(right)->missing == 192);
+  app.poll();
+  check(audio->stop(right) && !audio->stop(right));
+  auto loop = audio->play(*sound.try_snapshot(), nullptr, true);
+  drain();
+  check(loop && audio->mix(output) && output[0] == output[1] && output[1023] == 0x1234 / 32768.f);
+  check(!audio->status(loop)->missing && audio->status(loop)->cursor == 0);
+  check(audio->stop(loop));
+  for (int i = 0; i < 16; ++i)
+    check(bool(audio->play(old)));
+  check(!audio->play(old));
+  app.poll();
+#endif
   m.close();
+#ifdef GNEISS_OFFLINE_AUDIO
+  auto rejected = audio->play(old);
+  check(!rejected);
+  drain();
+  auto failed = audio->play(old);
+  drain();
+  check(failed && audio->status(failed)->failure == asset::error::closed);
+#endif
   check(read(old, 0, 1).error() == asset::error::closed);
   app.request_stop();
   drain();

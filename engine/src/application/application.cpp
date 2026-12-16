@@ -165,6 +165,10 @@ void application::request_stop() noexcept {
   phase_ = application_phase::stopping;
   // 停止期间的重入 poll 不能提前销毁正在执行 stop 的项目。
   const bool previous = std::exchange(polling_, true);
+#ifdef GNEISS_OFFLINE_AUDIO
+  if (audio_)
+    audio_->close();
+#endif
   storage_.close();
   if (project_)
     project_->stop();
@@ -184,12 +188,19 @@ void application::poll() {
   // 两个逻辑域由同一线程分轮驱动，不阻塞等待下一次宿主帧。
   data_.poll_n(capacity_);
   game_.poll_n(capacity_);
+#ifdef GNEISS_OFFLINE_AUDIO
+  if (audio_ && phase_ == application_phase::ready)
+    audio_->poll();
+#endif
   bool drained = runtime_.drained();
 #ifdef GNEISS_NATIVE_IO
   if (native_ && !native_->stopped())
     drained = false;
 #endif
   if (phase_ == application_phase::stopping && drained) {
+#ifdef GNEISS_OFFLINE_AUDIO
+    audio_.reset();
+#endif
     project_.reset();
     data_.close();
     game_.close();
