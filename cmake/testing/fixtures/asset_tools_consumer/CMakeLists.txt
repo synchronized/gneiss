@@ -4,7 +4,7 @@
 cmake_minimum_required(VERSION 3.23)
 project(gneiss_tool_consumer LANGUAGES CXX)
 if(caors_DIR)
-  find_package(caors 0.15 CONFIG REQUIRED)
+  find_package(caors 0.16 CONFIG REQUIRED)
 endif()
 set(GNEISS_BUILD_TESTS OFF)
 set(GNEISS_BUILD_ASSET_TOOLS ON)
