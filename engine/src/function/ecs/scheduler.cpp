@@ -235,10 +235,21 @@ bool scheduler::run(std::uint64_t tick, std::uint32_t steps, double fixed, doubl
   }
 #endif
 }
+storage::guard::~guard() {
+  active = nullptr;
+  if (deferred_close)
+    deferred_close->close();
+}
 void scheduler::close() noexcept {
   endpoint::shutdown{requests_.state_}();
-  if (closed_ || running_ || editing_ || playing_)
+  if (closed_ || running_)
+    return; // 正在运行的系统由 World 在 Run 退休后关闭。
+  // 手动播放可能嵌套组件编辑。等整批提交或回滚完毕，再释放组件和服务。
+  if (auto* boundary = playing_ ? playing_ : editing_) {
+    boundary->deferred_close = this;
     return;
+  }
+  guard shutdown(editing_);
   close_storage();
   for (auto it = systems_.rbegin(); it != systems_.rend(); ++it)
     it->shutdown();

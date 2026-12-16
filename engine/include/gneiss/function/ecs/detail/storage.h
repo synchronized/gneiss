@@ -73,15 +73,19 @@ class storage {
   const std::thread::id owner_ = std::this_thread::get_id();
   const std::uint64_t domain_;
   std::uint64_t serial_{};
-  bool running_{}, closed_{}, editing_{};
+  struct guard {
+    guard*& active;
+    scheduler* deferred_close{};
+    explicit guard(guard*& slot) : active(slot) { active = this; }
+    guard(const guard&) = delete;
+    ~guard();
+  };
+  guard* running_{};
+  guard* editing_{};
+  bool closed_{};
   [[nodiscard]] bool idle() const noexcept {
     return std::this_thread::get_id() == owner_ && !running_ && !closed_ && !editing_;
   }
-  struct guard {
-    bool& flag;
-    explicit guard(bool& f) : flag(f) { flag = true; }
-    ~guard() { flag = false; }
-  };
   entity_id wrap(entt::entity e) const { return entity_id{domain_ | entt::to_integral(e)}; }
   static entt::entity raw(entity_id id) {
     return static_cast<entt::entity>(static_cast<std::uint32_t>(id.value_));

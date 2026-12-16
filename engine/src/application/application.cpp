@@ -258,7 +258,9 @@ void application::poll() {
   if (native_ && !native_->stopped())
     drained = false;
 #endif
-  if (phase_ == application_phase::stopping && drained) {
+  // 手动事务和组件访问回调可以重入停止与轮询。任务域排空时仍可能有同步借用。
+  if (phase_ == application_phase::stopping && drained &&
+      (!project_ || std::ranges::all_of(project_->worlds_, &world_runtime::stopped))) {
 #if GNEISS_HAS_OFFLINE_AUDIO
     audio_.reset();
 #endif

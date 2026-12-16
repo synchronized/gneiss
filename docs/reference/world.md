@@ -35,6 +35,8 @@ ctest --test-dir build/foundation -C Release -R gneiss_ecs_test --output-on-fail
    未声明访问的系统独占执行。缺少绑定或依赖成环会在首轮执行前失败。
 3. 默认顺序执行。原生宿主可通过 `use_workers` 共享 Caors 工作池，Worker 系统可指定分片大小。
    分片要求 const 更新函数、单个 Query、无服务或可写资源。系统自行保证捕获状态的并发安全。
+   同一 World 内，使用 `service<T>` 的系统之间串行执行，包括 `service<const T>`。
+   调度器不检查服务的线程归属。仅允许在 Game 域调用的服务须由 Game 系统访问。
    不支持线程的目标按相同逻辑分片顺序执行。
 4. `application::tick` 执行各固定步及一次更新。每步和更新各有独立的结构窗口。
    `command_buffer&` 延迟修改结构，按系统拓扑序、分片和记录顺序执行。逐条检查 Ticket。
@@ -45,6 +47,10 @@ ctest --test-dir build/foundation -C Release -R gneiss_ecs_test --output-on-fail
 5. 系统失败时检查 `world.faulted()` 和 `world.entities().last_failure()`。
    已执行的普通组件写入保留，未提交命令取消，故障 World 不自动重试。其他 World 继续运行。
    关闭时调度器按注册逆序调用系统的 `shutdown() noexcept`，随后释放组件和资源。
+6. 在 Game 域调用 `world.request_stop()` 后，请求入口停止接纳，排队中的请求取消。
+   若在组件访问或手动提交期间请求停止，当前借用退出、命令批完成提交或回滚后才释放组件。
+   在此期间 `world.stopped()` 返回 false。若回调内同时请求关闭应用，回调返回后仍须继续
+   调用 `application::poll()`，直至应用进入 `stopped`。
 
 ## 跨线程提交与资产写回
 

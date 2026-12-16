@@ -26,6 +26,7 @@ public:
 enum class failure { none, dependency, missing_binding, submission, system, transform, stopped };
 class scheduler final : public storage {
   friend class gneiss::world_runtime;
+  friend struct storage::guard;
   struct system {
     std::type_index type;
     options config;
@@ -37,7 +38,8 @@ class scheduler final : public storage {
   std::stop_token stop_;
   endpoint requests_{std::make_shared<endpoint::inbox>()};
   std::stop_callback<endpoint::shutdown> cancel_{stop_, endpoint::shutdown{requests_.state_}};
-  bool playing_{};
+  guard* playing_{};
+  bool busy() const noexcept { return running_ || editing_ || playing_; }
   detail::bindings objects_;
   std::shared_ptr<workers> workers_;
   std::map<phase, detail::mailbox> messages_;

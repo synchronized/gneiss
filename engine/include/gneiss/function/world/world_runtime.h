@@ -58,16 +58,20 @@ public:
   }
 
   void request_stop() noexcept {
+    if (std::exchange(requesting_stop_, true))
+      return;
     tasks_.close();
     tasks_.request_cancel();
     waits_.clear();
     close_ecs();
+    requesting_stop_ = false;
   }
 
   [[nodiscard]] bool faulted() const noexcept { return faulted_; }
   [[nodiscard]] bool stopping() const noexcept { return tasks_.get_stop_token().stop_requested(); }
 
-  [[nodiscard]] bool stopped() const noexcept { return stopping() && tasks_.empty(); }
+  /// 在 Game 域查询。取消回调、系统更新和组件借用退出前不能销毁 World。
+  [[nodiscard]] bool stopped() const noexcept;
 
 private:
   friend class project_host;
@@ -146,7 +150,7 @@ private:
   std::list<pending_wait> waits_;
   std::size_t frame_wait_count_{};
   double fixed_;
-  bool advancing_{}, faulted_{};
+  bool advancing_{}, requesting_stop_{}, faulted_{};
   std::unique_ptr<ecs::scheduler> ecs_;
 };
 } // namespace gneiss

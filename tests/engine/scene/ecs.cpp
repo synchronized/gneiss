@@ -533,6 +533,77 @@ struct cancel_install {
   cancel_install(const cancel_install&) = delete;
   cancel_install& operator=(const cancel_install&) = delete;
 };
+void stop_during_inspect() {
+  int live = 0;
+  fixture f;
+  check(f.app.start() == start_result::ready);
+  auto& world = *f.app.project()->create_world();
+  auto& state = world.entities();
+  auto id = state.create();
+  check(state.emplace<pinned>(id, live));
+  auto inbox = state.requests();
+  command_buffer pending;
+  auto queued = pending.destroy(id);
+  check(inbox.submit(std::move(pending)) == admission::accepted);
+  check(state.inspect<pinned>(id, [&](const pinned& item) {
+    world.request_stop();
+    check(!world.stopped() && item.count == 1 && queued.status() == outcome::cancelled);
+    check(inbox.emit(1) == admission::closed);
+  }));
+  check(world.stopped() && !live && !state.create());
+}
+
+struct stop_candidate {
+  int& live;
+  explicit stop_candidate(world_runtime* world, int* count) : live(*count) {
+    world->request_stop();
+    check(!world->stopped());
+  }
+  stop_candidate(const stop_candidate&) = delete;
+  stop_candidate& operator=(const stop_candidate&) = delete;
+  ~stop_candidate() { check(live == 1); } // 先回滚候选，再释放已有组件。
+};
+
+void stop_during_staging() {
+  int live = 0;
+  fixture f;
+  check(f.app.start() == start_result::ready);
+  auto& world = *f.app.project()->create_world();
+  auto& state = world.entities();
+  check(state.emplace<pinned>(state.create(), live));
+  transaction tx;
+  check(tx.emplace<stop_candidate>(tx.create(), &world, &live));
+  command_buffer batch;
+  auto result = batch.submit(std::move(tx));
+  check(state.commit(batch));
+  check(result.status() == outcome::cancelled && !result.created());
+  check(world.stopped() && !live && !state.create());
+}
+
+void stop_during_commit() {
+  int live = 0, calls = 0;
+  fixture f;
+  check(f.app.start() == start_result::ready);
+  auto& world = *f.app.project()->create_world();
+  auto& state = world.entities();
+  check(state.add<follower>({}, calls) && state.emplace<pinned>(state.create(), live));
+  command_buffer batch;
+  auto stop = std::shared_ptr<int>(new int, [&](int* p) {
+    delete p;
+    f.app.request_stop();
+    f.app.poll();
+    check(f.app.phase() == application_phase::stopping && !world.stopped());
+    check(live == 1 && calls == 0);
+  });
+  auto first = batch.install(entity_id{}, std::move(stop));
+  auto pending = batch.destroy({});
+  check(state.commit(batch));
+  check(first.status() == outcome::rejected && pending.status() == outcome::cancelled);
+  check(world.stopped() && !live && calls == -1 && !state.create());
+  f.app.poll();
+  check(f.app.phase() == application_phase::stopped && calls == -1);
+}
+
 void extracted_stop() {
   fixture f;
   check(f.app.start() == start_result::ready);
@@ -675,6 +746,9 @@ int main() {
   authorization();
   drain();
   mailbox();
+  stop_during_inspect();
+  stop_during_staging();
+  stop_during_commit();
   extracted_stop();
   close_race();
   failures();
