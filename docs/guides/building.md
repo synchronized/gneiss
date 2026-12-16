@@ -124,6 +124,10 @@ ctest --test-dir build/foundation -C Release -R gneiss_ecs_test --output-on-fail
    槽 GUID 定位，目标组件 GUID 为空表示引用对象。内部地址随实例加前缀，外层绑定使用外层文档地址。
    展开环、缺失源、失效覆盖、悬空引用都会拒绝合成。普通引用允许互指。
    支持 Caors 属性值替换、重挂、绑定和删除当前子树。路径禁止位置下标。失败返回首个诊断，原文档保留。
+   诊断时传入可选的第三参数 `&report`（`scene::replay_report`）。每次调用清空旧报告。
+   `dependencies` 只能引用同一文档内在前的操作 ID。重复 ID 的操作全部拒绝。
+   按模板来源、嵌套实例路径和操作 ID 定位 applied、already_satisfied、conflict 或 dependency_failed。
+   同一文档内独立操作继续，存在冲突时整图拒绝交付。基础模板失败或预算耗尽时终止展开。
    对已展开的 Prefab 调用 `append_prefab`，提供独立实例 GUID、可选父地址及兄弟顺序。
    连接失败会保留原图。同一模板可重复使用，子对象的路径随实例加前缀。相同顺序的兄弟按记录顺序排列。
 3. `scene::encode` 生成结构化值，使用 Caors 自描述 JSON 或 MessagePack 编码后可通过
@@ -134,12 +138,20 @@ ctest --test-dir build/foundation -C Release -R gneiss_ecs_test --output-on-fail
    `view()` 取得查询入口，再选择同步 `commit(world.entities())` 或 `submit()` 入队。
    队列满时可重试。错误 World 不能消费准备结果。接纳后不可复用。
 5. 已登记的资产可用 `scene::prepared::instantiate_async(project, world, ref, profile)` 加载，默认目标编号为零。
+   领域组件可在 `component_traits<T>` 中定义 `prepare_async(description, asset::manager&, std::uint32_t profile)`，
+   返回 `caors::task<std::optional<P>>`。候选 P 必须持有安装所需资源，T 可从 P 移入构造。
+   域准备按记录顺序执行，空结果使整批失败。同步准备和同步替换拒绝需要异步准备的组件。
    检查任务接纳和任务结果，再用 `instance::status()` 观察结构提交。单独轮询执行器不会提交结构。
    结合 `application::tick` 的返回值核对变换传播及帧发布。失败或取消的候选不提供实体 ID。
 6. 提交后用 `find` 查询对象或组件，`resolve` 按声明对象所在路径或文档根解析地址。
    `bound(data, from, slot)` 查询自动绑定的目标实体和可选组件戳。绑定处于实例索引中，不写入业务组件字段。
    同型组件删除重装后旧组件地址失效。`authored_roots` 返回仍属于实例的原始根。
-   在结构安全点用 `unload` 按当前场景归属移除成员，已迁出的对象保留。
+   Game 域任务在提交前调用 `instance::admit(data)`，失败时放弃任务。按值持有返回的
+   `activity` 至访问结束，响应 `token()` 的停止请求。该机制只追踪显式接纳的任务。
+   在结构安全点调用 `try_unload(data)` 停止接纳，通知该实例的访问者退出。返回 `draining` 时
+   驱动 World 任务，随后重试。返回 `released` 表示当前成员已移除，已迁出的对象保留。
+   `invalid` 表示 World、成员或结构窗口不可用。`unload` 仅在本次释放成功时返回真。
+   所有副本共享接纳状态，回放替换时旧实例仍有访问者或已开始卸载都会拒绝替换。
 
 7. 用 `prepare_replacement(project, world, graph, old)` 准备整实例替换，提交方式与新增相同。
    回放时检查旧成员仍在，验证候选矩阵和激活结果后才移除旧成员。取消、失败或重复替换不会移除其他实例。
@@ -171,7 +183,14 @@ ctest --test-dir build/foundation -C Release -R gneiss_ecs_test --output-on-fail
 4. 成功后把场景的 `contents` 和模板库交给 `resolve_scene` 或构建库的 `scene_source`。
    单独模板可交给 `resolve_prefab` 或 `prefab_source`。失效路径、未知类型和缺失修订都会阻止升级，
    批量升级失败时不返回部分模板库。诊断中的 `source` 定位模板，`entry` 定位相关组件或覆盖。
-   调用方应保留原始字节，尤其是格式版本未知或 Schema 无法解码时。接口不执行磁盘写回。
+   调用方应保留原始字节，尤其是格式版本未知或 Schema 无法解码时。迁移接口不执行磁盘写回。
+
+原生工具可用[文档存储接口](../../tools/asset/src/document_store.hpp)保存单个 JSON 作者文件。
+在单写者约束下调用 `stage_document(path, previous, doc)`，传入打开时的完整字节，新建时传空串。
+每个版本上限 64 MiB。成功后调用 `recover_document(path)` 发布，进程中断后发现同名
+`.pending` 时也调用该函数。恢复会验证 SHA-256、文档种类与结构，核对原文件后通过同目录
+重命名替换。文件已经发布时仅清理日志。外部改写或日志损坏时保留现场，交给调用方处理。
+调用方需处理文件系统异常。此流程依赖文件系统的原子替换语义，不保证断电持久性或多写者互斥。
 
 ## 离线构建资产
 

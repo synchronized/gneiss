@@ -6,6 +6,7 @@
 #include "function/world/component.hpp"
 #include "function/world/scheduler.hpp"
 #include "resource/scene/graph.hpp"
+#include <stop_token>
 
 namespace gneiss::scene {
 struct object_info {
@@ -18,12 +19,25 @@ struct instantiated {
 };
 enum class origin { local, document };
 enum class failure { wrong_world, load, invalid_graph, identity, component, full, closed };
+enum class unload_status { invalid, draining, released };
+// Game 域任务持有至最后一次访问结束。停止只作用于场景订阅者。
+class activity {
+  friend class instance;
+  std::shared_ptr<std::stop_source> group_;
+  explicit activity(std::shared_ptr<std::stop_source> group) : group_(std::move(group)) {}
+
+public:
+  [[nodiscard]] std::stop_token token() const { return group_->get_token(); }
+};
 class prepared;
 // 可复制的非拥有访问入口。Ticket 只保留本次提交的身份，不保活 World、模板或组件。
 class instance {
   friend class prepared;
   struct index {
     guid id;
+    mutable bool closing{};
+    mutable std::weak_ptr<std::stop_source> active;
+    bool available() const { return !closing && active.expired(); }
     std::weak_ptr<const reflection_generation> generation;
     std::map<object_address, std::size_t> objects;
     std::vector<std::size_t> roots;
@@ -63,7 +77,9 @@ public:
   };
   [[nodiscard]] std::optional<bound_target> bound(const ecs::scheduler&, const object_address&,
                                                   guid slot) const;
-  bool unload(ecs::scheduler&) const;
+  [[nodiscard]] std::optional<activity> admit(const ecs::scheduler&) const;
+  [[nodiscard]] unload_status try_unload(ecs::scheduler&) const;
+  bool unload(ecs::scheduler& data) const { return try_unload(data) == unload_status::released; }
 };
 // 单次使用。队列满时保留整批，成功移交后不可再投递。
 class prepared {
@@ -73,17 +89,37 @@ class prepared {
   prepared(generation_ptr generation, instance view, std::unique_ptr<ecs::command_buffer> commands)
       : generation_(std::move(generation)), view_(std::move(view)), commands_(std::move(commands)) {
   }
-  static caors::result<prepared, failure> build(generation_ptr, ecs::endpoint, const graph&, bool,
-                                                guid previous = {});
+  using candidates = std::map<const component_record*, ecs::component_adapter::installer>;
+  static caors::result<prepared, failure>
+  build(generation_ptr, ecs::endpoint, const graph&, bool,
+        std::shared_ptr<const instance::index> previous = {}, candidates ready = {});
   template <class T>
   static caors::task<caors::result<instance, failure>>
-  load(generation_ptr generation, ecs::endpoint endpoint,
-       caors::task<asset::result<asset::snapshot<T>>> loading) {
+  load(generation_ptr generation, ecs::endpoint endpoint, asset::manager& assets,
+       asset::variant profile, caors::task<asset::result<asset::snapshot<T>>> loading) {
     auto snapshot = co_await std::move(loading);
     if (!snapshot)
       co_return caors::unexpected{failure::load};
-    auto request = build(std::move(generation), std::move(endpoint), (*snapshot)->objects,
-                         std::is_same_v<T, prefab_asset>);
+    // 快照与注册代覆盖全部挂起点。所有领域准备成功后才创建结构事务。
+    auto& objects = (*snapshot)->objects;
+    candidates ready;
+    for (auto& obj : objects)
+      for (auto& part : obj.components) {
+        auto* entry = generation->components.find(part.type);
+        if (!entry || !entry->ops.persistent())
+          co_return caors::unexpected{failure::component};
+        if (auto prepare_part = ecs::component_adapter::preparation_for(*entry)) {
+          auto plan = generation->plans.find(entry->description);
+          if (!plan || !entry->description.same_context_type(plan->root_type()))
+            co_return caors::unexpected{failure::component};
+          auto candidate = co_await prepare_part(*plan, part.data, assets, profile);
+          if (!candidate)
+            co_return caors::unexpected{failure::component};
+          ready.emplace(&part, std::move(*candidate));
+        }
+      }
+    auto request = build(std::move(generation), std::move(endpoint), objects,
+                         std::is_same_v<T, prefab_asset>, {}, std::move(ready));
     if (!request)
       co_return caors::unexpected{request.error()};
     auto admission = request->submit();
@@ -115,7 +151,7 @@ public:
         world.entities().requests() != old.owner_)
       return caors::unexpected{failure::wrong_world};
     return build(project.reflection(), world.entities().requests(), source.objects,
-                 std::is_same_v<T, prefab_asset>, old.id());
+                 std::is_same_v<T, prefab_asset>, old.index_);
   }
   template <class T>
     requires(std::is_same_v<T, scene_asset> || std::is_same_v<T, prefab_asset>)
@@ -124,8 +160,8 @@ public:
       -> caors::result<caors::join_handle<caors::result<instance, failure>>, caors::submit_error> {
     if (!project.owns(world) || world.stopping() || world.faulted() || source.empty())
       return caors::unexpected{caors::submit_error::invalid};
-    return world.spawn(load<T>(project.reflection(), world.entities().requests(),
-                               project.assets().load_async(source, profile)));
+    return world.spawn(load<T>(project.reflection(), world.entities().requests(), project.assets(),
+                               profile, project.assets().load_async(source, profile)));
   }
 };
 }

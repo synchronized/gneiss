@@ -116,7 +116,11 @@ ctest --test-dir build/check-foundation -C Release --output-on-failure
 [构建测试](../../tests/integration/caors/cook.cpp)用独立注册代构建两种编码的包，再从应用实例化。
 [作者文档](../guides/building.md#作者文档与-schema-迁移)检查两种自描述编码往返、历史 Schema、
 字段改名与删除、继承覆盖重放、整批模板失败隔离及迁移后的运行实例。
-原始文件恢复、完整覆盖冲突处理、领域异步准备及卸载排空仍单独验收。
+同一场景实例测试还检查重挂失败回滚、操作依赖往返、重复 ID、独立重放与幂等结果，
+以及组件经项目 AssetManager 异步取得资源、缺失依赖拒绝、World 任务接纳、停止和排空后析构。
+构建测试另检查 JSON 文件暂存后恢复、旧字节不匹配、外部编辑与损坏日志保护。
+仍需分别验收扩展覆盖操作、未接入接纳机制的领域任务、跨文件一致性及
+[替换可见性](../design/scene-prefab.md)中的更新、输入和提取时序。
 
 [音频资产测试](../../tests/integration/caors/cook.cpp)覆盖 16/24 位 PCM、无效 WAV、跨块短读、
 共享缓存、换包后旧版本读取及关闭后切片保活。启用 [离线混音](../guides/building.md#离线播放与混音)

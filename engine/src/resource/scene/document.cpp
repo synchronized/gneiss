@@ -71,7 +71,7 @@ std::optional<value> write_action(const override_entry& op) {
 }
 std::optional<override_entry> read_override(guid id, const value& v) {
   auto target = detail::read_address(field(v, "target"));
-  if (!target || !record(v, 2))
+  if (!target || !record(v, v.find_field("dependencies") ? 3 : 2))
     return {};
   const auto& action = field(v, "action");
   auto* component = field(action, "component").get_if<guid>();
@@ -124,7 +124,20 @@ document_result<value> encode(const author_document& doc) {
     auto action = write_action(op);
     if (!target || !action)
       return error(document_error::structure, op.id);
-    record_field fields[] = {{"target", *target}, {"action", *action}};
+    if (op.dependencies.empty()) {
+      record_field fields[] = {{"target", *target}, {"action", *action}};
+      operations.push_back({op.id, *value::record({}, fields)});
+      continue;
+    }
+    if (op.dependencies.size() > limit)
+      return error(document_error::structure, op.id);
+    decltype(operations) deps;
+    for (auto dep : op.dependencies)
+      deps.push_back({dep, value{}});
+    auto ids = value::sequence(identified, deps);
+    if (!ids)
+      return error(document_error::structure, op.id);
+    record_field fields[] = {{"target", *target}, {"action", *action}, {"dependencies", *ids}};
     operations.push_back({op.id, *value::record({}, fields)});
   }
   auto sources = value::sequence(identified, instances);
@@ -179,6 +192,16 @@ document_result<author_document> read_document(const value& input) {
     auto op = read_override(item.identity, item.content);
     if (!op)
       return error(document_error::structure, item.identity);
+    if (auto* deps = item.content.find_field("dependencies")) {
+      auto* ids = deps->content.as_sequence();
+      if (!ids || ids->mode != identified || ids->elements.size() > limit)
+        return error(document_error::structure, item.identity);
+      for (auto& dep : ids->elements) {
+        if (dep.content != value{})
+          return error(document_error::structure, item.identity);
+        op->dependencies.push_back(dep.identity);
+      }
+    }
     out.contents.overrides.push_back(std::move(*op));
   }
   if (auto issue = detail::validate_document(out))

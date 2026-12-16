@@ -29,7 +29,37 @@ constexpr auto component = guid::literal("badfa71f-a298-41f3-a152-1ba092cc319a")
 struct weight {
   int amount;
 };
+constexpr auto dependent_type =
+    caors::stable_type_id::literal("db018e4c-f5c6-4986-a3eb-5eb012a3ee91");
+struct dependent {
+  asset::snapshot<prefab_asset> resource;
+  static inline int live{};
+  explicit dependent(asset::snapshot<prefab_asset> value) : resource(std::move(value)) { ++live; }
+  dependent(const dependent&) = delete;
+  ~dependent() { --live; }
+};
+}
+namespace gneiss::ecs {
+template <> struct component_traits<dependent> {
+  using description = weight;
+  static caors::task<std::optional<asset::snapshot<scene::prefab_asset>>>
+  prepare_async(weight d, asset::manager& assets, std::uint32_t profile) {
+    auto result = co_await assets.load_async(
+        asset::ref<scene::prefab_asset>{d.amount == 3 ? right : child}, profile);
+    if (!result)
+      co_return std::nullopt;
+    co_return std::move(*result);
+  }
+};
+}
+namespace {
 bool register_types(caors::meta::registry_builder& builder) {
+  if (builder.type<dependent>(dependent_type)
+          .capability<ecs::component>(
+              {ecs::component_adapter::describe<dependent>(ecs::component_role::authoring, true)})
+          .commit()
+          .failed())
+    return false;
   return !builder.type<weight>(weight_type)
               .property<&weight::amount>("amount")(ser::field{.required = true})
               .capability<ecs::component>(
@@ -162,11 +192,13 @@ void history(application& app, world_runtime& world, const prefab_asset& prefab)
   level.overrides = {{root, {{}, root}, attachment{{}, 5}},
                      {child, {{}, root}, bind_reference{component, {{{left}, child}, component}}},
                      {component, {{left}, root}, remove_subtree{}}};
+  level.overrides.back().dependencies = {child};
   auto scene_doc = capture_document(document_kind::scene, level, generation);
   check(bool(scene_doc));
   auto loaded = persisted(*scene_doc);
   check(loaded.contents.instances.front().instance_id == left &&
-        loaded.contents.overrides.size() == 3);
+        loaded.contents.overrides.size() == 3 &&
+        loaded.contents.overrides.back().dependencies == std::vector{child});
 }
 void composition(application& app, world_runtime& world, const prefab_asset& prefab) {
   using ref = asset::ref<prefab_asset>;
@@ -219,6 +251,20 @@ void composition(application& app, world_runtime& world, const prefab_asset& pre
   doc.overrides.erase(doc.overrides.begin());
   auto removed = resolve_scene(doc, library);
   check(removed && removed->objects.size() == 2);
+  document mixed{prefab.objects};
+  mixed.overrides = {{root, {{}, root}, attachment{object_address{{}, child}, 2}},
+                     {child, {{}, root}, remove_subtree{}, {root}},
+                     {left, {{}, root}, attachment{{}, 17}},
+                     {right, {{}, root}, attachment{{}, 17}, {left}}};
+  replay_report report;
+  check(!resolve_scene(mixed, {}, &report) && report.size() == 4 &&
+        report[0].reason == conflict::hierarchy &&
+        report[1].state == replay_state::dependency_failed && report[1].dependency == root &&
+        report[2].state == replay_state::applied &&
+        report[3].state == replay_state::already_satisfied);
+  mixed.overrides[1].id = root;
+  check(!resolve_scene(mixed, {}, &report) && report.size() == 4 &&
+        report[0].reason == conflict::identity && report[1].reason == conflict::identity);
   changes.front().target.object_id = component;
   auto missing = resolve_prefab(ref{right}, library);
   check(!missing && missing.error().entry == component &&
@@ -288,15 +334,30 @@ void additive(application& app, world_runtime& world, const scene_asset& source)
   check(data.transfer(survivor, left) && !second.find(data, x));
   check(second.unload(data) && data.alive(survivor) && data.destroy_members(left));
 }
+caors::task<bool> observe_stop(activity access) { co_return access.token().stop_requested(); }
 void loading(application& app, world_runtime& world, const scene_asset& scene,
              const prefab_asset& prefab) {
   auto& host = *app.project();
-  auto text = ser::json::encode(*encode(scene));
+  auto dynamic = scene;
+  auto part = prefab.objects.front().components.front();
+  part.type = dependent_type;
+  dynamic.objects.front().components.push_back(part);
+  check(!prepared::prepare(host, world, dynamic));
+  auto text = ser::json::encode(*encode(dynamic));
   auto binary = ser::messagepack::encode(*encode(prefab));
   check(text && binary);
   auto json = std::as_bytes(std::span{text->data(), text->size()});
-  auto files = vfs::memory(
-      app.storage(), {{"level", io::bytes::copy(json)}, {"unit", io::bytes::copy(binary->view())}});
+  auto plan = host.reflection()->plan<weight>();
+  const weight missing{4};
+  auto bad = plan->capture(caors::meta::make_any_ref(plan->root_type(), missing));
+  check(bool(bad));
+  dynamic.objects.front().components.back().data = *bad;
+  auto invalid = ser::json::encode(*encode(dynamic));
+  check(bool(invalid));
+  auto broken = std::as_bytes(std::span{invalid->data(), invalid->size()});
+  auto files = vfs::memory(app.storage(), {{"bad", io::bytes::copy(broken)},
+                                           {"level", io::bytes::copy(json)},
+                                           {"unit", io::bytes::copy(binary->view())}});
   check(files && host.files().mount("res://", 0, *files));
   check(bool(host.assets().set_source(left, {scene_asset::type, 1, "res://level", json.size()})));
   check(
@@ -315,7 +376,29 @@ void loading(application& app, world_runtime& world, const scene_asset& scene,
   check(app.tick(0ms) && loaded->id() && unit->id());
   check(loaded->authored_roots(world.entities()).size() == 2 &&
         unit->authored_roots(world.entities()).size() == 1);
-  check(loaded->unload(world.entities()) && unit->unload(world.entities()));
+  auto& data = world.entities();
+  check(dependent::live == 1 && loaded->find(data, component_address{{{}, root}, component}));
+  auto replace = prepared::prepare_replacement(host, world, prefab, *loaded);
+  auto job = loaded->admit(data);
+  check(job && replace && !replace->commit(data) && !job->token().stop_requested());
+  auto observer = world.spawn(observe_stop(*job));
+  check(bool(observer));
+  auto copy = *loaded;
+  check(copy.try_unload(data) == unload_status::draining && job->token().stop_requested() &&
+        !loaded->admit(data) && dependent::live == 1);
+  job.reset();
+  check(copy.try_unload(data) == unload_status::draining);
+  app.poll();
+  check(observer->ready() && std::move(*observer).get());
+  check(loaded->unload(data) && dependent::live == 0 && !copy.admit(data) && unit->unload(data));
+  check(bool(host.assets().set_source(root, {scene_asset::type, 1, "res://bad", broken.size()})));
+  auto denied = prepared::instantiate_async(host, world, asset::ref<scene_asset>{root});
+  check(bool(denied));
+  for (int i = 0; i < 16 && !denied->ready(); ++i)
+    app.poll();
+  check(denied->ready());
+  auto failed = std::move(*denied).get();
+  check(!failed && failed.error() == failure::component && app.tick(0ms) && dependent::live == 0);
 }
 }
 int main() {

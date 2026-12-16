@@ -1,13 +1,14 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Gneiss contributors
 
-add_library(gneiss_asset_tools STATIC src/audio_import.cpp src/media_import.cpp src/cook.cpp src/writer.cpp src/identity.cpp)
+add_library(gneiss_asset_tools STATIC src/audio_import.cpp src/media_import.cpp src/cook.cpp src/writer.cpp src/identity.cpp src/journal.cpp src/document_store.cpp)
 target_include_directories(gneiss_asset_tools PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(gneiss_asset_tools PUBLIC gneiss_scene_data gneiss_artifact PRIVATE gneiss_miniaudio)
 gneiss_compile_options(gneiss_asset_tools)
 # 工具实现变化自动使旧构建键失效。只记录内容摘要，不记录宿主路径。
 set(implementation "${gneiss_core_identity}")
-foreach(input IN ITEMS src/audio_import.cpp ../../3rd/miniaudio/miniaudio.h ../../3rd/miniaudio/miniaudio.c
+foreach(input IN ITEMS src/journal.cpp src/journal.hpp src/document_store.cpp src/document_store.hpp src/identity.cpp src/identity.hpp
+                       src/audio_import.cpp ../../3rd/miniaudio/miniaudio.h ../../3rd/miniaudio/miniaudio.c
                        src/media_import.cpp src/media_import.hpp src/cook.cpp src/cook.hpp
                        src/writer.cpp src/writer.hpp src/pipeline.hpp
                        ../../engine/src/resource/media.cpp

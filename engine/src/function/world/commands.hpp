@@ -104,13 +104,14 @@ class transaction {
     return true;
   }
   caors::guid retiring_{};
+  caors::unique_function<bool()> drained_{};
   bool valid_{true};
   bool run(storage& data) {
     if (!valid_ || (scenes_.empty() && changes_.empty()))
       return false;
     std::vector<entity_id> retired;
     if (retiring_) {
-      if (scenes_.empty() || !changes_.empty() ||
+      if ((drained_ && !drained_()) || scenes_.empty() || !changes_.empty() ||
           std::ranges::find(scenes_, retiring_) != scenes_.end())
         return false;
       retired = data.members(retiring_);
@@ -198,7 +199,8 @@ class transaction {
 
 public:
   // 限新建事务，旧成员在激活成功且取消窗口关闭后统一移除。
-  void replace_members(caors::guid previous) {
+  void replace_members(caors::guid previous, caors::unique_function<bool()> drained = {}) {
+    drained_ = std::move(drained);
     if (!previous || retiring_)
       valid_ = false;
     retiring_ = previous;

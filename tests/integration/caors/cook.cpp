@@ -3,6 +3,7 @@
 
 #include "application/application.hpp"
 #include "application/scene_instance.hpp"
+#include "document_store.hpp"
 #include "identity.hpp"
 #include "resource/residency.hpp"
 #include "writer.hpp"
@@ -73,6 +74,27 @@ void sidecars() {
   check(!reconcile(*after, keys));
   auto base = fs::current_path() / before->source.string();
   check(fs::create_directory(base));
+  auto path = base / "author.json";
+  scene::author_document doc{};
+  doc.contents.objects.push_back({{{}, a}, {}, 0, "初始", true, {}});
+  check(stage_document(path, {}, doc) && !fs::exists(path) && !stage_document(path, {}, doc) &&
+        recover_document(path));
+  auto bytes = [&] {
+    std::ifstream in(path, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), {});
+  };
+  auto previous = bytes();
+  doc.contents.objects.front().name = "修改";
+  check(!stage_document(path, {}, doc) && stage_document(path, previous, doc));
+  std::ofstream(path) << "external";
+  check(!recover_document(path) && bytes() == "external");
+  std::ofstream(path, std::ios::binary) << previous;
+  check(recover_document(path) && bytes() != previous && !stage_document(path, previous, doc));
+  check(stage_document(path, bytes(), doc));
+  std::ofstream(base / "author.json.pending", std::ios::app) << "!";
+  check(!recover_document(path));
+  fs::remove(base / "author.json.pending");
+  fs::remove(path);
   auto meta = base / "scene.meta";
   auto log = base / "scene.meta.pending";
   check(stage_identity(meta, {}, *before) && !fs::exists(meta) && fs::exists(log));

@@ -32,6 +32,7 @@ struct override_entry {
   guid id;
   object_address target;
   std::variant<property_override, attachment, bind_reference, remove_subtree> action;
+  std::vector<guid> dependencies{};
 };
 struct document {
   graph objects;
@@ -43,14 +44,24 @@ struct prefab_document {
   document contents;
 };
 using prefab_library = std::map<guid, prefab_document>;
-enum class conflict { missing, cycle, limit, identity, hierarchy, reference, property };
+enum class conflict { missing, cycle, limit, identity, hierarchy, reference, property, dependency };
 struct diagnostic {
   conflict reason;
   guid source{}, entry{};
 };
+enum class replay_state { applied, already_satisfied, conflict, dependency_failed };
+struct replay_item {
+  guid source, entry;
+  replay_state state;
+  std::optional<conflict> reason{};
+  guid dependency{};
+  std::vector<guid> instance_path{};
+};
+using replay_report = std::vector<replay_item>;
+// report 每次重置。依赖仅指同一文档内在前的操作。
 // 调用方提供同一快照内的源文档。失败不修改输入，entry 定位首个冲突操作。
-[[nodiscard]] caors::result<scene_asset, diagnostic> resolve_scene(const document&,
-                                                                   const prefab_library&);
-[[nodiscard]] caors::result<prefab_asset, diagnostic> resolve_prefab(asset::ref<prefab_asset>,
-                                                                     const prefab_library&);
+[[nodiscard]] caors::result<scene_asset, diagnostic>
+resolve_scene(const document&, const prefab_library&, replay_report* report = nullptr);
+[[nodiscard]] caors::result<prefab_asset, diagnostic>
+resolve_prefab(asset::ref<prefab_asset>, const prefab_library&, replay_report* report = nullptr);
 }
