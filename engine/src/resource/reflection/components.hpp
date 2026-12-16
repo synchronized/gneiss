@@ -13,12 +13,13 @@ enum class component_role { runtime, authoring, derived, internal };
 // 操作表由类型提供，注册代只索引静态表。持久化单独授权。
 class component_ops {
   friend class component_adapter;
-  caors::type_id type_{};
+  caors::type_id type_{}, description_{};
   const component_adapter* adapter_{};
   component_role role_{};
   bool persistent_{};
 
 public:
+  [[nodiscard]] auto description() const { return description_; }
   [[nodiscard]] auto type() const { return type_; }
   [[nodiscard]] auto role() const { return role_; }
   [[nodiscard]] bool persistent() const { return persistent_; }
@@ -46,7 +47,14 @@ public:
   struct descriptor {
     caors::meta::type type;
     component_ops ops;
+    caors::meta::type description;
   };
+  [[nodiscard]] const descriptor* find(caors::type_id id) const& {
+    for (auto& entry : entries_)
+      if (entry.type.id() == id)
+        return &entry;
+    return nullptr;
+  }
   [[nodiscard]] const descriptor* find(caors::stable_type_id id) const& {
     for (auto& entry : entries_)
       if (entry.type.stable_id() == id)
@@ -62,10 +70,18 @@ public:
         continue;
       if (!type.stable_id() || ops.type() != type.id() || out.find(type.stable_id()))
         return {};
-      using op = caors::serialization::plan_operation;
-      if (ops.persistent() && plans.add_root(type, op::capture | op::restore_into).failed())
+      auto description = registry.resolve(ops.description());
+      if (!description || !description.stable_id() || out.find(type.id()))
         return {};
-      out.entries_.push_back({type, ops});
+      bool planned = false;
+      for (auto& prior : out.entries_)
+        if (prior.ops.persistent() && prior.description.same_context_type(description))
+          planned = true;
+      using op = caors::serialization::plan_operation;
+      if (ops.persistent() && !planned &&
+          plans.add_root(description, op::capture | op::restore_into).failed())
+        return {};
+      out.entries_.push_back({type, ops, description});
     }
     return out;
   }

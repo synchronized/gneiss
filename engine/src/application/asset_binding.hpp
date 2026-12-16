@@ -14,6 +14,23 @@ template <class T> struct asset_slot {
   std::optional<asset::snapshot<T>> value;
   std::optional<asset::error> failure;
 };
+// 描述只记录逻辑引用。变更来源会使旧快照和诊断失效，具体加载由宿主显式提交。
+template <class T> struct ecs::component_traits<asset_slot<T>> {
+  using description = asset::ref<T>;
+  static constexpr bool atomic_update = true;
+  static description capture(const asset_slot<T>& slot) noexcept { return slot.source; }
+  static std::optional<description> prepare_update(const asset_slot<T>&,
+                                                   description source) noexcept {
+    return source;
+  }
+  static void commit_update(asset_slot<T>& slot, description source) noexcept {
+    if (slot.source == source)
+      return;
+    slot.source = source;
+    slot.value.reset();
+    slot.failure.reset();
+  }
+};
 struct asset_delivery {
   ecs::admission admitted;
   ecs::ticket completion;

@@ -85,7 +85,10 @@ ctest --test-dir build/check-foundation -C Release --output-on-failure
 231–239 复核[跨线程提交](../guides/building.md#跨线程提交与资产写回)、满队列、提交与关闭竞争、
 播放时重入、取出后关闭、候选取消、混合事务过期回滚、跨注册代描述拒绝。
 [双 World 资产用例](../../tests/integration/caors/assets.cpp)复核 237、240 的共享生产者、
-单方退出、重试和组件重建。独立描述与运行态映射、领域激活补偿及事务事件仍需单独验收。
+单方退出、重试、组件重建和资产槽逻辑引用采集。
+[组件生命周期用例](../../tests/integration/caors/ecs.cpp)覆盖不同描述与运行类型共用计划、
+不可移动组件原位构造、保留运行状态、准备失败、部分激活逆序补偿、关闭释放及故障丢弃未发布事件。
+该用例使用可隔离的模拟注册，实际外部服务仍需逐一证明其隔离和补偿条件。
 
 [音频资产测试](../../tests/integration/caors/cook.cpp)覆盖 16/24 位 PCM、无效 WAV、跨块短读、
 共享缓存、换包后旧版本读取及关闭后切片保活。启用 [离线混音](../guides/building.md#离线播放与混音)

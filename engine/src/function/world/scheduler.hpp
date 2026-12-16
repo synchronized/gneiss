@@ -37,6 +37,16 @@ class scheduler final : public storage {
   detail::bindings objects_;
   std::shared_ptr<workers> workers_;
   std::map<phase, detail::mailbox> messages_;
+  detail::publications fixed_events_, update_events_;
+  std::size_t unpublished_{};
+  void discard_events() noexcept {
+    detail::publications dropped;
+    for (auto* pending : {&fixed_events_, &update_events_}) {
+      for (auto& item : *pending)
+        unpublished_ += item.count;
+      dropped.splice(dropped.end(), *pending);
+    }
+  }
   std::vector<system> systems_;
   std::vector<std::pair<std::type_index, std::type_index>> edges_;
   struct wave {
@@ -53,6 +63,7 @@ class scheduler final : public storage {
   bool fail(failure reason) {
     error_ = reason;
     endpoint::shutdown{requests_.state_}();
+    discard_events();
     return false;
   }
   bool compile();
@@ -142,11 +153,12 @@ public:
   [[nodiscard]] endpoint requests() const { return requests_; }
   ~scheduler() { close(); }
   [[nodiscard]] failure last_failure() const { return error_; }
+  [[nodiscard]] std::size_t unpublished_events() const { return unpublished_; }
   bool commit(command_buffer& buffer) {
     if (!ready())
       return false;
     guard playback(playing_);
-    buffer.flush(*this, stop_);
+    buffer.flush(*this, stop_, update_events_);
     return propagate();
   }
   bool use_workers(std::shared_ptr<workers> pool) {

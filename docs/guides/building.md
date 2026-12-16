@@ -60,9 +60,27 @@ ctest --test-dir build/foundation -C Release -R gneiss_ecs_test --output-on-fail
 延迟参数必须拥有引用的数据，负载析构函数应允许在取消线程执行。
 
 通过 [组件能力](../../engine/src/function/world/component.hpp) 为 Caors 类型登记
-`component_adapter::describe<T>()`，在项目的 `reflection()->components` 中按稳定类型 ID 查找。
-持久化需显式开启，生成注册代时一起编译描述计划。描述必须来自同一注册代。读取只提供回调内有效的
-`const_any_ref`。默认动态安装和更新要求描述与组件同型、可复制且支持无异常移动。
+`component_adapter::describe<T>()`，在项目的 `reflection()->components` 中按稳定类型 ID 或本代原生类型 ID 查找。
+持久化需显式开启，生成注册代时按描述类型编译计划。描述必须来自同一注册代。
+`inspect` 读取运行组件，`capture` 读取作者描述。两种回调提供的 `const_any_ref` 都只在调用期间有效。
+
+### 组件描述、激活与事务事件
+
+默认描述与组件同型。需要分离作者字段和运行状态时，在首次使用组件前特化
+`ecs::component_traits<T>`，并在 Caors 同一注册代登记组件和 `description` 指定的描述类型。
+参考 [ECS 用例](../../tests/integration/caors/ecs.cpp)及[资产槽](../../engine/src/application/asset_binding.hpp)。
+
+- 动态安装复制描述，播放时原位构造组件。`validate` 可拒绝无效输入，禁止发起 IO 或修改领域状态。
+  `capture` 从当前组件生成描述。资产槽只采集逻辑引用。同一引用保留已有快照，变更引用时清空旧快照和错误，保留运行时变体。
+- 自定义原子更新须明确声明 `atomic_update = true`。`prepare_update` 只读当前值，返回可为空的拥有型准备结果。
+  `commit_update` 以无失败的 `noexcept` 操作接收准备值。准备失败时释放候选，已有组件保持原状。
+- 需要激活的组件通过事务安装。只有能隔离副作用的实现才可声明 `isolated_activation = true`。
+  所有更新准备好后依次调用 `activate`。对应的 `deactivate` 必须无失败，并能清理只完成部分激活的实例。
+  失败或取消时按尝试顺序的逆序清理，正常移除、销毁及 World 关闭也会执行清理。
+- `transaction::emit` 随事务记录事件。仅已提交事务的事件进入发布队列，顺序为系统普通事件、事务事件、
+  外部事件。手动 `commit` 的事务在下一次 Update 结束时发布，再下一次 Update 才能读取。
+  发布前 World 故障或关闭时，`unpublished_events()` 只保留丢弃的已提交事件总数，Ticket 维持成功。
+  资源清理不能依赖事件消费者。
 
 在所属项目的 Game 域安装 `asset_slot<T>` 后调用
 [`load_slot(world, assets, id, source)`](../../engine/src/application/asset_binding.hpp)。

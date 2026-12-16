@@ -182,38 +182,32 @@ bool scheduler::execute(frame_time time) {
           return fail(failure::system);
     }
     for (auto& result : outputs)
-      for (auto& [key, batch] : result->sent) {
-        auto& slot = next[key];
-        if (slot)
-          slot->append(*batch);
-        else
-          slot = std::move(batch);
-      }
+      detail::merge(next, result->sent);
   }
+  auto& committed = time.stage == phase::fixed ? fixed_events_ : update_events_;
   guard playback(playing_);
   endpoint::queues external;
   requests_.drain(external, false);
   for (auto& result : outputs)
-    result->commands.flush(*this, stop_);
+    result->commands.flush(*this, stop_, committed);
   for (auto& buffer : external.commands)
-    buffer.flush(*this, stop_);
+    buffer.flush(*this, stop_, committed);
   if (stop_.stop_requested())
     return fail(failure::stopped);
   if (!propagate())
     return fail(failure::transform);
+  for (auto& item : committed)
+    detail::merge(next, item.payload);
   if (time.stage == phase::update) {
     endpoint::queues delivery;
     requests_.drain(delivery, true);
     for (auto& batch : delivery.events)
-      for (auto& [key, events] : batch) {
-        auto& slot = next[key];
-        if (slot)
-          slot->append(*events);
-        else
-          slot = std::move(events);
-      }
+      detail::merge(next, batch);
   }
+  if (stop_.stop_requested())
+    return fail(failure::stopped);
   previous.swap(next);
+  committed.clear();
   return true;
 }
 bool scheduler::run(std::uint64_t tick, std::uint32_t steps, double fixed, double delta) noexcept {
@@ -244,6 +238,7 @@ void scheduler::close() noexcept {
   for (auto it = systems_.rbegin(); it != systems_.rend(); ++it)
     it->shutdown();
   systems_.clear();
+  discard_events();
   messages_.clear();
   registry_.clear();
   objects_.clear();

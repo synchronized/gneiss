@@ -3,6 +3,7 @@
 
 #include "application/application.hpp"
 #include "application/asset_binding.hpp"
+#include "function/world/component.hpp"
 #include <caors/platform/detection.h>
 #include <caors/serialization/messagepack.h>
 #include <cstdlib>
@@ -57,8 +58,8 @@ struct files final : vfs::provider {
 struct fixture {
   application app;
   std::shared_ptr<files> input = std::make_shared<files>();
-  fixture() {
-    check(app.start() == start_result::ready);
+  explicit fixture(register_project extra = nullptr) {
+    check(app.start(extra) == start_result::ready);
     input->storage = app.storage().state();
     check(bool(app.project()->files().mount("res://", 0, input)));
   }
@@ -90,11 +91,26 @@ buffer unhex(std::string_view s) {
   return out;
 }
 void world_binding() {
-  fixture f;
+  using slot = asset_slot<scene_record>;
+  using reference = asset::ref<scene_record>;
+  fixture f([](caors::meta::registry_builder& builder) {
+    return !builder
+                .type<reference>(
+                    caors::stable_type_id::literal("a5c71bd6-17e7-4787-994b-1c176aa3546a"))
+                .commit()
+                .failed() &&
+           !builder
+                .type<slot>(caors::stable_type_id::literal("cd441f04-a356-4f6c-95f3-a790d21a407d"))
+                .capability<ecs::component>({ecs::component_adapter::describe<slot>()})
+                .commit()
+                .failed();
+  });
   auto& a = *f.app.project()->create_world();
   auto& b = *f.app.project()->create_world();
   auto id = a.entities().create(), target = b.entities().create();
-  using slot = asset_slot<scene_record>;
+  auto generation = f.app.project()->reflection();
+  auto* desc = generation->components.find(caors::type_id_of<slot>());
+  check(desc && desc->description.same_context_type(generation->registry.resolve<reference>()));
   check(a.entities().emplace<slot>(id) && b.entities().emplace<slot>(target));
   f.input->gate = *b.next_frame();
   f.set(1, "delayed");
@@ -120,6 +136,23 @@ void world_binding() {
   check(b.entities().inspect<slot>(target, [](auto& entry) {
     check(entry.value && (*entry.value)->revision == 1 && !entry.failure);
   }));
+  check(ecs::component_adapter::capture(
+      *desc, b.entities(), target,
+      [](caors::meta::const_any_ref source) { check(*source.try_cast<reference>() == scene); }));
+  auto change = [&](const reference& ref) {
+    ecs::transaction tx;
+    check(ecs::component_adapter::update(*desc, tx, *b.entities().version<slot>(target),
+                                         caors::meta::make_any_ref(desc->description, ref)));
+    ecs::command_buffer batch;
+    auto result = batch.submit(std::move(tx));
+    check(b.entities().commit(batch) && result.status() == ecs::outcome::committed);
+  };
+  change(scene);
+  check(b.entities().inspect<slot>(target, [](auto& entry) { check(entry.value.has_value()); }));
+  change({});
+  check(b.entities().inspect<slot>(
+      target, [](auto& entry) { check(entry.source.empty() && !entry.value && !entry.failure); }));
+  check(f.input->opened == 1);
   auto replaced = load_slot(b, f.manager(), target, scene);
   f.drain();
   check(replaced && replaced->ready());

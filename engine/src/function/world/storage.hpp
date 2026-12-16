@@ -32,6 +32,12 @@ struct stamp {
   std::uint64_t instance, revision;
   bool operator==(const stamp&) const = default;
 };
+// 特化须在首次使用该组件前可见。仅带激活钩子的组件需要额外状态。
+template <class T> struct component_traits {
+  using description = T;
+};
+template <class T>
+inline constexpr bool managed = requires(T& v) { component_traits<T>::activate(v); };
 class command_buffer;
 class scheduler;
 template <class...> class query;
@@ -53,6 +59,29 @@ class storage {
   template <class T> struct cell {
     std::uint64_t instance, revision;
     T value;
+    static constexpr bool in_place_delete =
+        managed<T> || !std::is_move_constructible_v<T> || !std::is_move_assignable_v<T>;
+    struct empty {};
+#if defined(_MSC_VER)
+    [[msvc::no_unique_address]]
+#else
+    [[no_unique_address]]
+#endif
+    std::conditional_t<managed<T>, bool, empty> active{};
+    cell(cell&&)
+      requires(!managed<T>)
+    = default;
+    cell& operator=(cell&&)
+      requires(!managed<T>)
+    = default;
+    void deactivate() noexcept {
+      if constexpr (managed<T>) {
+        static_assert(noexcept(component_traits<T>::deactivate(value)));
+        if (std::exchange(active, false))
+          component_traits<T>::deactivate(value);
+      }
+    }
+    ~cell() { deactivate(); }
     template <class... A>
     explicit cell(std::uint64_t identity, std::uint64_t revision_in, A&&... args)
         : instance(identity), revision(revision_in), value(std::forward<A>(args)...) {}
@@ -150,6 +179,12 @@ public:
   }
   // 不可移动组件使用 EnTT 原位删除策略，避免搬迁活对象。
   template <class T, class... A> bool emplace(entity_id id, A&&... args) {
+    static_assert(!managed<T>, "带激活钩子的组件必须通过事务创建");
+    return construct<T>(id, std::forward<A>(args)...);
+  }
+
+private:
+  template <class T, class... A> bool construct(entity_id id, A&&... args) {
     static_assert(std::is_same_v<T, std::remove_cvref_t<T>>);
     static_assert(
         !std::is_move_constructible_v<T> || !std::is_move_assignable_v<T> ||
@@ -165,7 +200,10 @@ public:
     touch(id, c);
     return true;
   }
+
+public:
   template <class T> bool replace(stamp expected, T value) {
+    static_assert(!managed<T>, "已激活组件须通过准备更新保留运行态");
     if (version<T>(expected.entity) != expected || !acceptable(value))
       return false;
     static_assert(std::is_nothrow_move_assignable_v<T>);

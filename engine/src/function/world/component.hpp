@@ -7,7 +7,7 @@
 #include <caors/meta/value/any_ref.h>
 
 namespace gneiss::ecs {
-// 默认描述即组件值。只为能安全复制描述、无失败移动的类型生成更新操作。
+// 作者描述用独立类型注册。原生借用只读，强更新在结构窗口内准备和提交。
 class component_adapter {
   using descriptor = component_catalog::descriptor;
   using value = caors::meta::const_any_ref;
@@ -16,24 +16,55 @@ class component_adapter {
   bool (*update_)(transaction&, stamp, value){};
   bool (*remove_)(transaction&, stamp){};
   std::optional<stamp> (*version_)(const storage&, entity_id){};
+  bool (*capture_)(storage&, entity_id, caors::meta::type, visitor&){};
   bool (*inspect_)(storage&, entity_id, caors::meta::type, visitor&){};
   static bool valid(const descriptor& entry) {
-    return entry.type && entry.ops.adapter() && entry.type.id() == entry.ops.type();
+    return entry.type && entry.ops.adapter() && entry.type.id() == entry.ops.type() &&
+           entry.description && entry.description.id() == entry.ops.description();
   }
   static bool matches(const descriptor& entry, value source) {
-    return source && entry.type.same_context_type(source.get_type());
+    return source && entry.description.same_context_type(source.get_type());
+  }
+  template <class T> static bool validate(const typename component_traits<T>::description& d) {
+    if constexpr (requires { component_traits<T>::validate(d); })
+      return component_traits<T>::validate(d);
+    else
+      return true;
   }
   template <class T> static component_adapter make() {
     component_adapter table;
-    if constexpr (std::is_copy_constructible_v<T> && std::is_nothrow_move_constructible_v<T> &&
-                  std::is_nothrow_move_assignable_v<T>) {
+    using traits = component_traits<T>;
+    using D = typename traits::description;
+    if constexpr (std::is_copy_constructible_v<D> && std::is_constructible_v<T, D&&>) {
       table.install_ = [](transaction& tx, transaction::pending id, value source) {
-        auto* v = source.try_cast<T>();
-        return v && tx.install(id, *v);
+        auto* v = source.try_cast<D>();
+        return v && validate<T>(*v) && tx.emplace<T>(id, *v);
       };
+    }
+    if constexpr (requires(const T& current, const D& description) {
+                    traits::prepare_update(current, description);
+                  }) {
+      // 领域须明确承诺隔离准备和无失败提交；不能从可编译性推断强保证。
+      if constexpr (requires { requires traits::atomic_update; } &&
+                    std::is_copy_constructible_v<D>) {
+        table.update_ = [](transaction& tx, stamp expected, value source) {
+          auto* v = source.try_cast<D>();
+          return v && validate<T>(*v) && tx.update<T>(expected, *v);
+        };
+      }
+    } else if constexpr (std::is_same_v<T, D> && !managed<T> && std::is_copy_constructible_v<T> &&
+                         std::is_nothrow_move_assignable_v<T>) {
       table.update_ = [](transaction& tx, stamp expected, value source) {
         auto* v = source.try_cast<T>();
-        return v && tx.replace(expected, *v);
+        return v && validate<T>(*v) && tx.replace(expected, *v);
+      };
+    }
+    if constexpr (requires(const T& current) { traits::capture(current); }) {
+      table.capture_ = [](storage& data, entity_id id, caors::meta::type type, visitor& visit) {
+        return data.inspect<T>(id, [&](const T& current) {
+          const D result = traits::capture(current);
+          visit(caors::meta::make_any_ref(type, result));
+        });
       };
     }
     table.remove_ = [](transaction& tx, stamp expected) { return tx.remove<T>(expected); };
@@ -41,6 +72,9 @@ class component_adapter {
     table.inspect_ = [](storage& data, entity_id id, caors::meta::type type, visitor& visit) {
       return data.inspect<T>(id, [&](const T& v) { visit(caors::meta::make_any_ref(type, v)); });
     };
+    if constexpr (std::is_same_v<T, D>)
+      if (!table.capture_)
+        table.capture_ = table.inspect_;
     return table;
   }
 
@@ -52,6 +86,7 @@ public:
     component_ops ops;
     ops.adapter_ = &table;
     ops.type_ = caors::type_id_of<T>();
+    ops.description_ = caors::type_id_of<typename component_traits<T>::description>();
     ops.role_ = role;
     ops.persistent_ = persistent;
     return ops;
@@ -82,6 +117,13 @@ public:
     if (!valid(entry))
       return std::optional<stamp>{};
     return entry.ops.adapter()->version_(data, id);
+  }
+  template <class F>
+  static bool capture(const descriptor& entry, storage& data, entity_id id, F&& fn) {
+    if (!valid(entry) || !entry.ops.adapter()->capture_)
+      return false;
+    visitor visit{std::forward<F>(fn)};
+    return entry.ops.adapter()->capture_(data, id, entry.description, visit);
   }
   template <class F>
   static bool inspect(const descriptor& entry, storage& data, entity_id id, F&& fn) {

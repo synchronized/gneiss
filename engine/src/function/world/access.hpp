@@ -30,19 +30,6 @@ struct access {
     write = write || !std::is_const_v<T>;
   }
 };
-struct batch {
-  virtual ~batch() = default;
-  virtual void append(batch& other) = 0;
-};
-template <class T> struct events final : batch {
-  std::vector<T> values;
-  void append(batch& other) override {
-    auto& source = static_cast<events&>(other).values;
-    values.insert(values.end(), std::make_move_iterator(source.begin()),
-                  std::make_move_iterator(source.end()));
-  }
-};
-using mailbox = std::map<std::type_index, std::unique_ptr<batch>>;
 using bindings = std::map<key, std::shared_ptr<void>>;
 struct output {
   command_buffer commands;

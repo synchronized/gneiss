@@ -6,6 +6,7 @@
 #include "function/world/scheduler.hpp"
 #include <caors/platform/detection.h>
 #include <iostream>
+#include <limits>
 #include <source_location>
 namespace {
 using namespace gneiss;
@@ -31,6 +32,44 @@ struct fixture {
 struct number {
   int value;
 };
+// 用不可移动的运行组件模拟可补偿的领域注册。日志与实例均为测试夹具。
+struct voice {
+  static inline std::vector<int> changes;
+  static inline ticket cancel_on_activate;
+  int gain;
+  int cursor = 51;
+  int registration{};
+  explicit voice(number d) : gain(d.value) {}
+  voice(const voice&) = delete;
+  voice& operator=(const voice&) = delete;
+};
+}
+namespace gneiss::ecs {
+template <> struct component_traits<voice> {
+  using description = number;
+  static constexpr bool atomic_update = true, isolated_activation = true;
+  static bool validate(const number& d) { return d.value > 0; }
+  static number capture(const voice& v) { return {v.gain}; }
+  static bool activate(voice& v) {
+    v.registration = v.gain;
+    voice::changes.push_back(v.registration);
+    if (v.gain == 5)
+      check(voice::cancel_on_activate.cancel());
+    return v.gain != 9;
+  }
+  static void deactivate(voice& v) noexcept {
+    voice::changes.push_back(-v.registration);
+    v.registration = 0;
+  }
+  static std::optional<std::unique_ptr<int>> prepare_update(const voice&, const number& d) {
+    if (d.value == 13)
+      return {};
+    return std::make_unique<int>(d.value);
+  }
+  static void commit_update(voice& v, std::unique_ptr<int>&& gain) noexcept { v.gain = *gain; }
+};
+}
+namespace {
 struct pinned {
   int& count;
   explicit pinned(int& live) : count(live) { ++count; }
@@ -41,6 +80,12 @@ struct pinned {
 constexpr auto number_id = caors::stable_type_id::literal("ba3e544e-9e7b-4f97-9fe9-1ef521d704b7");
 bool register_number(caors::meta::registry_builder& builder) {
   namespace ser = caors::serialization;
+  if (builder.type<voice>(caors::stable_type_id::literal("05108284-2b49-446d-afe3-dabef68e5e7a"))
+          .capability<component>(
+              {component_adapter::describe<voice>(component_role::authoring, true)})
+          .commit()
+          .failed())
+    return false;
   return !builder.type<number>(number_id)
               .property<&number::value>("value")(ser::field{})
               .capability<component>(
@@ -89,6 +134,122 @@ void reflected() {
   check(component_adapter::remove(*entry, remove, *component_adapter::version(*entry, s, id)));
   auto gone = batch.submit(std::move(remove));
   check(s.commit(batch) && gone.status() == outcome::committed && !s.version<number>(id));
+}
+struct listen {
+  std::vector<int>& values;
+  void update(reader<int> incoming) {
+    incoming.each([&](int n) { values.push_back(n); });
+  }
+};
+void lifecycle() {
+  voice::changes.clear();
+  voice::changes.reserve(32);
+  std::vector<int> seen;
+  fixture f;
+  check(f.app.start(register_number) == start_result::ready);
+  auto generation = f.app.project()->reflection();
+  auto* entry = generation->components.find(caors::type_id_of<voice>());
+  check(entry && entry->description.same_context_type(generation->registry.resolve<number>()));
+  auto& data = f.app.project()->create_world()->entities();
+  check(data.add<listen>({}, seen));
+  command_buffer commands;
+  auto install = [&](transaction& tx, int n) {
+    const number d{n};
+    return component_adapter::install(*entry, tx, tx.create(),
+                                      caors::meta::make_any_ref(entry->description, d));
+  };
+  transaction rejected;
+  check(!install(rejected, -1));
+  auto invalid = commands.submit(std::move(rejected));
+  transaction create;
+  check(install(create, 1));
+  create.emit(11);
+  auto first = commands.submit(std::move(create));
+  check(data.commit(commands) && invalid.status() == outcome::rejected &&
+        first.status() == outcome::committed);
+  auto id = first.created();
+  auto current = *data.version<voice>(id);
+  auto change = [&](transaction& tx, int n) {
+    const number d{n};
+    return component_adapter::update(*entry, tx, current,
+                                     caors::meta::make_any_ref(entry->description, d));
+  };
+  transaction refused;
+  check(change(refused, 13) && install(refused, 6));
+  refused.emit(13);
+  auto failed_prepare = commands.submit(std::move(refused));
+  transaction failed;
+  check(change(failed, 7) && install(failed, 2) && install(failed, 3) && install(failed, 9));
+  failed.emit(999);
+  auto failed_activation = commands.submit(std::move(failed));
+  check(data.commit(commands) && failed_prepare.status() == outcome::rejected &&
+        failed_activation.status() == outcome::rejected);
+  check(!failed_activation.created() && data.version<voice>(id) == current);
+  check(voice::changes == std::vector<int>{1, 2, 3, 9, -9, -3, -2});
+  transaction update;
+  check(change(update, 8));
+  update.emit(12);
+  auto updated = commands.submit(std::move(update));
+  check(data.requests().submit(std::move(commands)) == admission::accepted);
+  check(f.app.tick(0ms) && seen.empty() && updated.status() == outcome::committed);
+  check(data.version<voice>(id)->instance == current.instance &&
+        data.version<voice>(id)->revision == current.revision + 1);
+  check(data.inspect<voice>(
+      id, [](const voice& v) { check(v.cursor == 51 && v.gain == 8 && v.registration == 1); }));
+  check(component_adapter::capture(*entry, data, id, [](caors::meta::const_any_ref v) {
+    check(v.try_cast<number>()->value == 8);
+  }));
+  check(f.app.tick(0ms) && seen == std::vector<int>{11, 12});
+  check(f.app.tick(0ms) && seen.size() == 2);
+  transaction cancel;
+  check(install(cancel, 5));
+  cancel.emit(99);
+  voice::cancel_on_activate = commands.submit(std::move(cancel));
+  check(data.commit(commands) && voice::cancel_on_activate.status() == outcome::cancelled);
+  check(f.app.tick(0ms) && f.app.tick(0ms) && seen.size() == 2);
+  check(data.remove<voice>(id) && voice::changes.back() == -1);
+  transaction last;
+  check(install(last, 4));
+  auto remaining = commands.submit(std::move(last));
+  check(data.commit(commands) && remaining.status() == outcome::committed);
+  f.app.request_stop();
+  f.app.poll();
+  check(voice::changes == std::vector<int>{1, 2, 3, 9, -9, -3, -2, 5, -5, -1, 4, -4});
+}
+struct fail_update {
+  bool update() { return false; }
+};
+void publication_failure() {
+  fixture f;
+  auto& state = f.open();
+  command_buffer commands;
+  transaction tx;
+  (void)tx.create();
+  auto payload = std::make_shared<int>(1);
+  tx.emit(payload);
+  tx.emit(1);
+  auto committed = commands.submit(std::move(tx));
+  check(state.commit(commands) && committed.status() == outcome::committed &&
+        payload.use_count() == 2);
+  check(state.add<fail_update>() && !f.app.tick(0ms));
+  check(state.unpublished_events() == 2 && payload.use_count() == 1 &&
+        committed.status() == outcome::committed && state.alive(committed.created()));
+}
+void post_commit_failure() {
+  fixture f;
+  auto& state = f.open();
+  transaction tx;
+  auto parent = tx.create(), child = tx.create();
+  caors::transform scale;
+  scale.scale.x = std::numeric_limits<float>::max();
+  check(tx.install(parent, scale) && tx.install(child, scale) && tx.parent(child, parent));
+  tx.emit(5);
+  command_buffer commands;
+  auto created = commands.submit(std::move(tx));
+  check(state.requests().submit(std::move(commands)) == admission::accepted);
+  check(!f.app.tick(0ms) && state.last_failure() == failure::transform);
+  check(state.unpublished_events() == 1 && created.status() == outcome::committed &&
+        state.alive(created.created(1)));
 }
 void lifetime() {
   int live = 0;
@@ -469,6 +630,9 @@ void failures() {
 }
 int main() {
   reflected();
+  lifecycle();
+  publication_failure();
+  post_commit_failure();
   lifetime();
   hierarchy();
   check(schedule(false) == schedule(true));
