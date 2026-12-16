@@ -3,7 +3,7 @@
 
 #pragma once
 #include "pipeline.hpp"
-#include "resource/asset/artifact.hpp"
+#include "infrastructure/asset/artifact.hpp"
 #include "resource/physics/material.hpp"
 #include "resource/scene/resolver.hpp"
 #include "resource/scene/scene_record.hpp"

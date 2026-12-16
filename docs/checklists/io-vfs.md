@@ -8,7 +8,7 @@
 
 ## 读取与所有权
 
-对照 [file.hpp](../../engine/src/infrastructure/io/file.hpp)、[file.cpp](../../engine/src/infrastructure/io/file.cpp) 和 [IO 测试](../../tests/integration/caors/io.cpp)。运行 `gneiss_io_test`。
+对照 [file.hpp](../../engine/src/infrastructure/io/file.hpp)、[file.cpp](../../engine/src/infrastructure/io/file.cpp) 和 [IO 测试](../../tests/engine/io/io.cpp)。运行 `gneiss_io_test`。
 
 | 契约 | 检查方式与判定条件 |
 | --- | --- |
@@ -28,10 +28,10 @@
 
 | 契约 | 检查方式与判定条件 |
 | --- | --- |
-| IBE01–08 | [原生测试](../../tests/integration/caors/native_io.cpp)用 8 个线程提交打开和读取。检查独立循环、加锁队列、合并唤醒、应用共享和 libuv 私有依赖。 |
-| IBE09–15 | 读取跨 64 KiB 的范围，确认首尾内容。检查槽、文件记录和取消标志分离，回调前保留在途引用。[故障测试](../../tests/integration/caors/native_faults.cpp)把不同真实文件映射到同一描述符数值，验证取消时在途引用不被提前释放，重开后读取新内容。 |
-| IBE16–21 | [延迟测试](../../tests/integration/caors/native_pressure.cpp)占住单线程池并提交 48 次读取，核对多余请求返回 busy。原生测试占满 64 个文件记录并释放重试。检查完成通知通过 Caors 返回。故障测试阻塞首次提交，验证同级顺序和队首被越过八次后的调度。 |
-| IBE22–25 | [浏览器专项](../../tests/integration/caors/browser_io.cpp)验证真实 206、200、416、超限、版本变化和取消。模拟传输补测错误 Content-Range。 |
+| IBE01–08 | [原生测试](../../tests/engine/io/native_io.cpp)用 8 个线程提交打开和读取。检查独立循环、加锁队列、合并唤醒、应用共享和 libuv 私有依赖。 |
+| IBE09–15 | 读取跨 64 KiB 的范围，确认首尾内容。检查槽、文件记录和取消标志分离，回调前保留在途引用。[故障测试](../../tests/engine/io/native_faults.cpp)把不同真实文件映射到同一描述符数值，验证取消时在途引用不被提前释放，重开后读取新内容。 |
+| IBE16–21 | [延迟测试](../../tests/engine/io/native_pressure.cpp)占住单线程池并提交 48 次读取，核对多余请求返回 busy。原生测试占满 64 个文件记录并释放重试。检查完成通知通过 Caors 返回。故障测试阻塞首次提交，验证同级顺序和队首被越过八次后的调度。 |
+| IBE22–25 | [浏览器专项](../../tests/engine/io/browser_io.cpp)验证真实 206、200、416、超限、版本变化和取消。模拟传输补测错误 Content-Range。 |
 | IBE26–28 | 不启用原生扩展运行内存测试，确认拥有型切片及同步可用结果。 |
 | IBE29–31 | 阻塞期间请求停止，确认循环仍在运行。释放阻塞后排空 Caors 和原生关闭回调，检查残留句柄不阻碍退出。注入文件状态查询、读取和关闭提交失败，检查清理及关闭回调报错后不二次关闭。 |
 

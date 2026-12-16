@@ -8,7 +8,7 @@ target_compile_features(gneiss_foundation INTERFACE cxx_std_20)
 target_link_libraries(gneiss_foundation INTERFACE caors::caors)
 
 add_library(gneiss_scene_data STATIC src/resource/scene/scene_record.cpp src/resource/scene/graph.cpp src/resource/scene/resolver.cpp src/resource/scene/document.cpp src/resource/scene/migration.cpp src/resource/scene/transforms.cpp src/resource/physics/material.cpp
-            src/resource/media.cpp)
+            src/resource/media/media.cpp)
 target_link_libraries(gneiss_scene_data PUBLIC gneiss_foundation PRIVATE caors::math_serialization)
 gneiss_compile_options(gneiss_scene_data)
 
@@ -19,7 +19,7 @@ gneiss_compile_options(gneiss_io)
 target_link_libraries(gneiss_vfs PUBLIC gneiss_io)
 gneiss_compile_options(gneiss_vfs)
 
-add_library(gneiss_artifact STATIC src/resource/asset/artifact.cpp)
+add_library(gneiss_artifact STATIC src/infrastructure/asset/artifact.cpp)
 target_link_libraries(gneiss_artifact PUBLIC gneiss_vfs)
 gneiss_compile_options(gneiss_artifact)
 option(GNEISS_DEFLATE "使用仓库固定的 miniz 读写独立压缩块" OFF)
@@ -42,8 +42,8 @@ if(GNEISS_DEFLATE)
 endif()
 
 add_library(gneiss_assets STATIC
-  src/resource/asset/chunks.cpp
-  src/resource/asset/manager.cpp
+  src/infrastructure/asset/chunks.cpp
+  src/infrastructure/asset/manager.cpp
 )
 target_link_libraries(gneiss_assets PUBLIC gneiss_artifact)
 gneiss_compile_options(gneiss_assets)
@@ -51,15 +51,15 @@ set(entt_root "${CMAKE_CURRENT_SOURCE_DIR}/../3rd/entt/src")
 if(NOT EXISTS "${entt_root}/entt/entity/registry.hpp")
   message(FATAL_ERROR "构建 World 需要 git submodule update --init 3rd/entt")
 endif()
-add_library(gneiss_world STATIC src/function/world/storage.cpp src/function/world/scheduler.cpp)
+add_library(gneiss_world STATIC src/function/ecs/storage.cpp src/function/ecs/scheduler.cpp)
 target_include_directories(gneiss_world SYSTEM PUBLIC "${entt_root}")
 target_link_libraries(gneiss_world PUBLIC gneiss_foundation caors::math)
 gneiss_compile_options(gneiss_world)
-add_library(gneiss_application STATIC src/application/application.cpp src/application/scene_instance.cpp src/application/scene_components.cpp)
+add_library(gneiss_application STATIC src/application/application.cpp src/function/scene/scene_instance.cpp src/function/scene/scene_components.cpp)
 target_link_libraries(gneiss_application PUBLIC gneiss_assets gneiss_scene_data gneiss_world caors::math_serialization)
 gneiss_compile_options(gneiss_application)
 if(GNEISS_OFFLINE_AUDIO)
-  target_sources(gneiss_application PRIVATE src/application/audio_context.cpp)
+  target_sources(gneiss_application PRIVATE src/function/audio/audio_context.cpp)
   target_link_libraries(gneiss_application PRIVATE gneiss_miniaudio)
   target_compile_definitions(gneiss_application PUBLIC GNEISS_OFFLINE_AUDIO)
   if(GNEISS_AUDIO_DEVICE)

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #pragma once
-#include "resource/reflection/generation.hpp"
+#include "infrastructure/reflection/generation.hpp"
 #include <caors/meta/registry_builder.h>
 namespace gneiss {
 // 纯数据，密度单位为千克每立方米。注册与读取均不需要物理世界。

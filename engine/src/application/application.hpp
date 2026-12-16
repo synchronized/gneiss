@@ -5,10 +5,10 @@
 #define GNEISS_HEADLESS_APPLICATION_HPP_
 
 #ifdef GNEISS_OFFLINE_AUDIO
-#include "application/audio_context.hpp"
+#include "function/audio/audio_context.hpp"
 #endif
 #include "infrastructure/vfs/vfs.hpp"
-#include "resource/asset/manager.hpp"
+#include "infrastructure/asset/manager.hpp"
 #include "resource/scene/scene_record.hpp"
 #ifdef GNEISS_NATIVE_IO
 #include "infrastructure/vfs/directory.hpp"

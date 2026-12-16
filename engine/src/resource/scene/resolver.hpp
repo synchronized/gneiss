@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #pragma once
-#include "resource/asset/ref.hpp"
+#include "infrastructure/asset/ref.hpp"
 #include "resource/scene/graph.hpp"
 #include <caors/data/patch.h>
 

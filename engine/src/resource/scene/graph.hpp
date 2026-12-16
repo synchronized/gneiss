@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #pragma once
-#include "resource/reflection/generation.hpp"
+#include "infrastructure/reflection/generation.hpp"
 #include <caors/meta/registry_builder.h>
 #include <map>
 #include <string>

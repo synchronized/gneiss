@@ -42,8 +42,8 @@ ctest --test-dir build/foundation -C Release --output-on-failure --no-tests=erro
 ## World 与 ECS
 
 [World](../../engine/src/function/world/world_runtime.hpp) 使用固定的 EnTT 3.15.0 子模块。
-包含 [scheduler.hpp](../../engine/src/function/world/scheduler.hpp) 后，通过 `world.entities()` 在 Game 域配置。
-[集成用例](../../tests/integration/caors/ecs.cpp) 可用以下命令单独复核。
+包含 [scheduler.hpp](../../engine/src/function/ecs/scheduler.hpp) 后，通过 `world.entities()` 在 Game 域配置。
+[集成用例](../../tests/engine/scene/ecs.cpp) 可用以下命令单独复核。
 
 ```powershell
 cmake --build build/foundation --config Release --target gneiss_ecs_test
@@ -71,7 +71,7 @@ ctest --test-dir build/foundation -C Release -R gneiss_ecs_test --output-on-fail
 ### 跨线程提交与资产写回
 
 在 Game 域取得 `auto inbox = world.entities().requests()` 后，可以跨线程保存这个
-[请求入口](../../engine/src/function/world/endpoint.hpp)。它不保活 World，不能查询组件。
+[请求入口](../../engine/src/function/ecs/endpoint.hpp)。它不保活 World，不能查询组件。
 先向局部 `ecs::command_buffer` 记录操作并保存 Ticket，再调用 `inbox.submit(std::move(buffer))`。
 返回 `accepted` 仅表示已经入队。返回 `full` 时缓冲仍归调用者，可以稍后重试。关闭后拒绝接纳，
 未开始的请求取消。不要在当前 System 内等待自己的 Ticket。
@@ -80,7 +80,7 @@ ctest --test-dir build/foundation -C Release -R gneiss_ecs_test --output-on-fail
 播放期间新提交的请求进入下个窗口。独立的 `emit` 队列容纳 256 条事件，在 Update 结束时合并到系统事件之后。
 延迟参数必须拥有引用的数据，负载析构函数应允许在取消线程执行。
 
-通过 [组件能力](../../engine/src/function/world/component.hpp) 为 Caors 类型登记
+通过 [组件能力](../../engine/src/function/ecs/component.hpp) 为 Caors 类型登记
 `component_adapter::describe<T>()`，在项目的 `reflection()->components` 中按稳定类型 ID 或本代原生类型 ID 查找。
 持久化需显式开启，生成注册代时按描述类型编译计划。描述必须来自同一注册代。
 `inspect` 读取运行组件，`capture` 读取作者描述。两种回调提供的 `const_any_ref` 都只在调用期间有效。
@@ -89,7 +89,7 @@ ctest --test-dir build/foundation -C Release -R gneiss_ecs_test --output-on-fail
 
 默认描述与组件同型。需要分离作者字段和运行状态时，在首次使用组件前特化
 `ecs::component_traits<T>`，并在 Caors 同一注册代登记组件和 `description` 指定的描述类型。
-参考 [ECS 用例](../../tests/integration/caors/ecs.cpp)及[资产槽](../../engine/src/application/asset_binding.hpp)。
+参考 [ECS 用例](../../tests/engine/scene/ecs.cpp)及[资产槽](../../engine/src/function/asset/asset_binding.hpp)。
 
 - 动态安装复制描述，播放时原位构造组件。`validate` 可拒绝无效输入，禁止发起 IO 或修改领域状态。
   `capture` 从当前组件生成描述。资产槽只采集逻辑引用。同一引用保留已有快照，变更引用时清空旧快照和错误，保留运行时变体。
@@ -104,7 +104,7 @@ ctest --test-dir build/foundation -C Release -R gneiss_ecs_test --output-on-fail
   资源清理不能依赖事件消费者。
 
 在所属项目的 Game 域安装 `asset_slot<T>` 后调用
-[`load_slot(world, assets, id, source)`](../../engine/src/application/asset_binding.hpp)。
+[`load_slot(world, assets, id, source)`](../../engine/src/function/asset/asset_binding.hpp)。
 先检查 World 任务是否接纳，再从任务结果检查 `admitted`，最后核对 `completion.status()`。
 每个成功启动的新选择都会清空旧快照并更换槽修订。提交时校验 World、实体、实例和修订。
 已提交的加载失败会写入槽的 `failure`。邮箱拒绝时调用者可重新发起选择。
@@ -133,7 +133,7 @@ ctest --test-dir build/foundation -C Release -R gneiss_ecs_test --output-on-fail
 3. `scene::encode` 生成结构化值，使用 Caors 自描述 JSON 或 MessagePack 编码后可通过
    AssetManager 的 `set_source` 登记。文档加载在固定对象开销之外按解压后的输入大小预留驻留额度，
    这项计量不覆盖解码临时分配、所有容器开销或 World 内的组件内存。
-4. 在所属项目 Game 域使用 [实例化入口](../../engine/src/application/scene_instance.hpp)。
+4. 在所属项目 Game 域使用 [实例化入口](../../engine/src/function/scene/scene_instance.hpp)。
    直接传入对象图时调用 `scene::prepared::prepare(project, world, graph)`。成功后用
    `view()` 取得查询入口，再选择同步 `commit(world.entities())` 或 `submit()` 入队。
    队列满时可重试。错误 World 不能消费准备结果。接纳后不可复用。
@@ -161,7 +161,7 @@ ctest --test-dir build/foundation -C Release -R gneiss_ecs_test --output-on-fail
 宿主为层级变换登记 Caors 的 `vec3`、`quat` 和 `transform`，项目扩展应避免重复登记。
 组件描述需要能默认构造、由冻结计划恢复并移入候选。对象的名称与启用标记存入 `object_info`，
 系统按需读取。外部模板和 Variant 在合成阶段处理，作者文档的迁移应在合成前显式完成。
-[集成测试](../../tests/integration/caors/scene_instance.cpp)展示构造记录、两种编码和两条提交路径。
+[集成测试](../../tests/engine/scene/scene_instance.cpp)展示构造记录、两种编码和两条提交路径。
 
 ### 作者文档与 Schema 迁移
 
@@ -276,7 +276,7 @@ $material = Join-Path $work.FullName "rubber.json"
 编号越界返回 `bounds`，管理器关闭后拒绝新请求，已取得的块可独立保留。
 块读取失败不会撤销描述快照，调用者应检查每次读取结果。此路径只交付 CPU 字节。
 
-[CPU 驻留](../../engine/src/resource/residency.hpp)支持在项目控制域用 World 提交一次性请求。项目应保留至任务排空。
+[CPU 驻留](../../engine/src/resource/media/residency.hpp)支持在项目控制域用 World 提交一次性请求。项目应保留至任务排空。
 `world.spawn(asset::load_mips(assets, snapshot, first))` 从最小图开始逐级读取，返回的 `first` 是实际可用范围起点。
 `world.spawn(asset::load_lods(assets, snapshot, mask))` 先读共享位置和最粗级，再读位集合指定的其他级。
 例如掩码 1 请求第 0 级，`select(i)` 优先选第 i 级，缺失时寻找最近的更粗级。
@@ -300,7 +300,7 @@ $material = Join-Path $work.FullName "rubber.json"
 ### 离线播放与混音
 
 配置时加 `-DGNEISS_OFFLINE_AUDIO=ON` 并初始化 miniaudio。选项默认关闭。开启后也不打开设备。
-[音频上下文](../../engine/src/application/audio_context.hpp)由 Application 在启动成功后按需创建。
+[音频上下文](../../engine/src/function/audio/audio_context.hpp)由 Application 在启动成功后按需创建。
 控制操作和手动混音在宿主线程串行执行，不从设备回调调用。以下用例中的 `clip` 是当前项目的音频快照。
 
 ```cpp
@@ -419,12 +419,12 @@ A 暂停并取消等待后，B 仍可读取结果。Game 和解码在同一宿�
 
 仓内调用 `project.load_scene_file(path, limit)` 默认按 JSON 解码。二进制记录显式传入第三个参数
 `scene_format::messagepack`，不会按扩展名猜测。读取失败时检查 `scene_load::read_error` 获取 IO 错误。
-场景中的 `geometry` 是 [`asset::ref<mesh>`](../../engine/src/resource/asset/ref.hpp)，只保存 GUID。
+场景中的 `geometry` 是 [`asset::ref<mesh>`](../../engine/src/infrastructure/asset/ref.hpp)，只保存 GUID。
 扫描会校验引用域和声明类型，不会触发加载。缺少字段、显式空 GUID 和未解析引用由 `decoded_scene::geometry` 区分。
 
 ## 项目资产与版本读取
 
-[无窗口宿主](../../runtime/headless.cpp)将单份场景输入登记到项目的 [Asset Manager](../../engine/src/resource/asset/manager.hpp)。
+[无窗口宿主](../../runtime/headless.cpp)将单份场景输入登记到项目的 [Asset Manager](../../engine/src/infrastructure/asset/manager.hpp)。
 示例 GUID 仅用于当前进程，文件内容不携带该 GUID。实际调用由上层提供稳定身份、不可变来源和单调递增的非零版本号。
 登记前先挂载 VFS 来源。在控制域中使用下列顺序，`id` 是资产 GUID，`world` 是项目创建的 World。
 
@@ -470,7 +470,7 @@ if (!waiting)
   同键内容或位置变更、删除后恢复都要求更高的资产版本。未变化的记录沿用驻留对象和在途操作。
 - 索引整体校验失败时保留原映射。成功替换时移除新表中缺席的索引项，保留直接登记项。
   若随后读取新产物失败，已驻留的旧快照仍可用，固定新版本的等待者收到失败。
-- [内部读取格式](../../engine/src/resource/asset/artifact.cpp)支持 GNIX 第 1 版、GNLA 第 1 至第 3 版。
+- [内部读取格式](../../engine/src/infrastructure/asset/artifact.cpp)支持 GNIX 第 1 版、GNLA 第 1 至第 3 版。
   整数采用小端，GUID 按 Caors 字节顺序。索引最大 4 MiB、16384 项，规范 VFS 路径最长 4096 字节。
   单文件最大 64 MiB，实际读取仍受 IO 限额约束。前两版整文件读取，每个文件仅接收一个逻辑块，
   Schema 和编码版本均为 1，第 2 版在元数据后增加依赖表，不支持扩展特性。格式尚未对外冻结。
@@ -515,7 +515,7 @@ auto request = world.spawn(assets.load_async(scene));
 首版仅支持编号 1。同一修订下经过相同容器验证的请求与场景加载共享项目生产者，取消一个 World 不会中止其他等待者。
 不同修订重新校验文件。调用者通过 `chunk.view()` 借用字节，跨作用域保存 `chunk.slice(offset, length)` 返回的拥有型切片。
 
-[块缓存](../../engine/src/resource/asset/chunks.cpp)独立于版本预算，默认 64 MiB，最多 256 个在途及缓存槽。
+[块缓存](../../engine/src/infrastructure/asset/chunks.cpp)独立于版本预算，默认 64 MiB，最多 256 个在途及缓存槽。
 按单块文件长度或流式块的存储长度提前预留，校验后仅复制逻辑载荷，释放 IO 输入。该额度不代表进程实际内存，未覆盖容器和协程开销。
 容量不足按最近最少使用顺序驱逐已完成项，无可用额度则返回 `budget`，槽位全部在途则返回 `busy`。
 `trim_chunks()` 仅清除已完成的缓存引用，最后一份结果或切片释放后才归还额度。用 `chunk_bytes()` 查看未归还的额度。
@@ -540,7 +540,7 @@ if (!candidate || !assets.install_package(*candidate))
 
 - 同一挂载代、规范路径、包描述和注册表摘要共享在途操作，最多同时打开八个不同目标。
   已有固定文件句柄时也可调用 `asset::package::open_async`。候选只读，完成读取后由调用方决定是否安装。
-- [GNPK 第 1 版](../../engine/src/resource/asset/artifact.cpp)采用 64 字节头与每项 128 字节的前部索引，
+- [GNPK 第 1 版](../../engine/src/infrastructure/asset/artifact.cpp)采用 64 字节头与每项 128 字节的前部索引，
   头部绑定 GNIX 摘要。注册表的 `package://0` 等位置按包内序号解释。每项独立核对身份、变体、类型、
   文件长度和两种摘要，物理区间必须有序且不重叠。每个区间存放一个 GNLA。
   打开时验证索引，读取时校验对应产物。该路径未扫描整包或验证发布者签名。
