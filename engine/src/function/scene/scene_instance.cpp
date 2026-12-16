@@ -75,7 +75,7 @@ std::optional<instance::bound_target> instance::bound(const ecs::scheduler& data
   return bound_target{target, part};
 }
 std::optional<activity> instance::admit(const ecs::scheduler& data) const {
-  if (!id() || owner_ != data.requests() || index_->closing)
+  if (!data.at_structural_boundary() || !id() || owner_ != data.requests() || index_->closing)
     return {};
   for (auto& entry : index_->objects) {
     if (data.group(result_.created(entry.second)) != id())
@@ -90,7 +90,7 @@ std::optional<activity> instance::admit(const ecs::scheduler& data) const {
   return {};
 }
 unload_status instance::try_unload(ecs::scheduler& data) const {
-  if (!id() || owner_ != data.requests())
+  if (!data.at_structural_boundary() || !id() || owner_ != data.requests())
     return unload_status::invalid;
   index_->closing = true;
   if (auto group = index_->active.lock()) {

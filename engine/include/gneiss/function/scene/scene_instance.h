@@ -105,7 +105,8 @@ class prepared {
   template <class T>
   static caors::task<caors::result<instance, failure>>
   load(generation_ptr generation, ecs::endpoint endpoint, asset::manager& assets,
-       asset::variant profile, caors::task<asset::result<asset::snapshot<T>>> loading) {
+       asset::variant profile, caors::task<asset::result<asset::snapshot<T>>> loading,
+       std::shared_ptr<const instance::index> previous) {
     auto snapshot = co_await std::move(loading);
     if (!snapshot)
       co_return caors::unexpected{failure::load};
@@ -131,7 +132,7 @@ class prepared {
         }
       }
     auto request = build(std::move(generation), std::move(endpoint), objects,
-                         std::is_same_v<T, prefab_asset>, {}, std::move(ready));
+                         std::is_same_v<T, prefab_asset>, std::move(previous), std::move(ready));
     if (!request)
       co_return caors::unexpected{request.error()};
     auto admission = request->submit();
@@ -139,6 +140,17 @@ class prepared {
       co_return caors::unexpected{admission == ecs::admission::full ? failure::full
                                                                     : failure::closed};
     co_return request->view();
+  }
+  template <class T>
+  static auto start(scene_project auto& project, world_runtime& world, asset::ref<T> source,
+                    asset::variant profile, const instance* old)
+      -> caors::result<caors::join_handle<caors::result<instance, failure>>, caors::submit_error> {
+    if (!project.owns(world) || world.stopping() || world.faulted() || source.empty() ||
+        (old && (!old->id() || world.entities().requests() != old->owner_)))
+      return caors::unexpected{caors::submit_error::invalid};
+    return world.spawn(load<T>(project.reflection(), world.entities().requests(), project.assets(),
+                               profile, project.assets().load_async(source, profile),
+                               old ? old->index_ : nullptr));
   }
 
 public:
@@ -170,10 +182,15 @@ public:
   static auto instantiate_async(scene_project auto& project, world_runtime& world,
                                 asset::ref<T> source, asset::variant profile = 0)
       -> caors::result<caors::join_handle<caors::result<instance, failure>>, caors::submit_error> {
-    if (!project.owns(world) || world.stopping() || world.faulted() || source.empty())
-      return caors::unexpected{caors::submit_error::invalid};
-    return world.spawn(load<T>(project.reflection(), world.entities().requests(), project.assets(),
-                               profile, project.assets().load_async(source, profile)));
+    return start(project, world, source, profile, nullptr);
+  }
+  /// 在 Game 域提交替换。异步准备期间旧实例仍可用，回放时复核其成员和访问者。
+  /// 任务成功仅表示已入队，最终结果由返回实例的 status() 给出。
+  template <class T>
+    requires(std::is_same_v<T, scene_asset> || std::is_same_v<T, prefab_asset>)
+  static auto replace_async(scene_project auto& project, world_runtime& world, asset::ref<T> source,
+                            const instance& old, asset::variant profile = 0) {
+    return start(project, world, source, profile, &old);
   }
 };
 }

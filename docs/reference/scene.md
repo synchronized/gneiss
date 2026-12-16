@@ -41,15 +41,20 @@
 6. 提交后用 `find` 查询对象或组件，`resolve` 按声明对象所在路径或文档根解析地址。
    `bound(data, from, slot)` 查询自动绑定的目标实体和可选组件戳。绑定处于实例索引中，不写入业务组件字段。
    同型组件删除重装后旧组件地址失效。`authored_roots` 返回仍属于实例的原始根。
-   Game 域任务在提交前调用 `instance::admit(data)`，失败时放弃任务。按值持有返回的
+   在 Game 域的结构安全点调用 `instance::admit(data)`，失败时放弃任务。按值持有返回的
    `activity` 至访问结束，响应 `token()` 的停止请求。该机制只追踪显式接纳的任务。
    Scene 以实例 ID 作为 ECS 分组键，`data.group(entity)` 查询当前归属。只有 Scene 解释实例身份和任务接纳。
    在结构安全点调用 `try_unload(data)` 停止接纳，通知该实例的访问者退出。返回 `draining` 时
    驱动 World 任务，随后重试。返回 `released` 表示当前成员已移除，已迁出的对象保留。
    `invalid` 表示 World、成员或结构窗口不可用。`unload` 仅在本次释放成功时返回真。
+   在系统执行、组件借用或命令回放期间调用 `try_unload` 会返回 `invalid`，保留原接纳状态和访问者。
    所有副本共享接纳状态，回放替换时旧实例仍有访问者或已开始卸载都会拒绝替换。
 
 7. 用 `prepare_replacement(project, world, graph, old)` 准备整实例替换，提交方式与新增相同。
+   若新场景或 Prefab 需要异步加载，调用 `prepared::replace_async(project, world, ref, old, profile)`。
+   在 Game 域传入同一 World 已提交的旧实例，默认目标编号为零。准备期间旧实例仍可接纳任务。
+   任务成功表示候选已入队。可在回放前通过候选的 `cancel()` 取消替换。
+   推进 World 后检查候选的 `status()`，仅 `committed` 表示已完成替换。
    回放时检查旧成员仍在，验证候选矩阵和激活结果后才移除旧成员。取消、失败或重复替换不会移除其他实例。
    已提交的实例身份保留在回执中，存活性通过对象查询判断。
 

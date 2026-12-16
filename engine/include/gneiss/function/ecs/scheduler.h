@@ -64,7 +64,7 @@ class scheduler final : public storage {
   failure error_{};
   explicit scheduler(std::stop_token stop) : stop_(stop) {}
   bool ready() const {
-    return idle() && !playing_ && error_ == failure::none && !stop_.stop_requested();
+    return at_structural_boundary() && error_ == failure::none && !stop_.stop_requested();
   }
   bool fail(failure reason) {
     error_ = reason;
@@ -156,6 +156,8 @@ class scheduler final : public storage {
   }
 
 public:
+  /// 当前是否可在系统执行、组件借用及命令回放之外修改结构。查询不预留窗口。
+  [[nodiscard]] bool at_structural_boundary() const noexcept { return idle() && !playing_; }
   [[nodiscard]] endpoint requests() const { return requests_; }
   ~scheduler() { close(); }
   [[nodiscard]] failure last_failure() const { return error_; }

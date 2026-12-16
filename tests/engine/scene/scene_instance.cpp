@@ -339,6 +339,37 @@ void additive(application& app, world_runtime& world, const scene_asset& source)
   check(second.unload(data) && data.alive(survivor) && data.destroy_group(left));
 }
 caors::task<bool> observe_stop(activity access) { co_return access.token().stop_requested(); }
+instance replace_loaded(application& app, world_runtime& world, const instance& old) {
+  auto& host = *app.project();
+  auto& data = world.entities();
+  auto source = asset::ref<scene_asset>{left};
+  auto original = old.find(data, object_address{{}, root});
+  check(!prepared::replace_async(host, *host.create_world(), source, old));
+  auto prepare = [&](guid id) {
+    auto request = prepared::replace_async(host, world, asset::ref<scene_asset>{id}, old);
+    check(bool(request));
+    for (int i = 0; i < 16 && !request->ready(); ++i)
+      app.poll();
+    check(request->ready() && data.alive(original) && dependent::live == 1);
+    return std::move(*request).get();
+  };
+  auto failed = prepare(root);
+  check(!failed && failed.error() == failure::component);
+  auto cancelled = prepare(left);
+  check(cancelled && cancelled->cancel() && app.tick(0ms) && data.alive(original));
+  auto busy = prepare(left);
+  auto visitor = old.admit(data);
+  check(busy && visitor && app.tick(0ms) && busy->status() == ecs::outcome::rejected &&
+        !visitor->token().stop_requested() && data.alive(original));
+  visitor.reset();
+  auto next = prepare(left);
+  auto stale = prepare(left);
+  check(next && stale && !next->id() && app.tick(0ms));
+  check(next->id() && stale->status() == ecs::outcome::rejected && !data.alive(original) &&
+        next->find(data, object_address{{}, root}) && dependent::live == 1);
+  return *next;
+}
+
 void loading(application& app, world_runtime& world, const scene_asset& scene,
              const prefab_asset& prefab) {
   auto& host = *app.project();
@@ -382,9 +413,18 @@ void loading(application& app, world_runtime& world, const scene_asset& scene,
         unit->authored_roots(world.entities()).size() == 1);
   auto& data = world.entities();
   check(dependent::live == 1 && loaded->find(data, component_address{{{}, root}, component}));
+  check(bool(host.assets().set_source(root, {scene_asset::type, 1, "res://bad", broken.size()})));
+  *loaded = replace_loaded(app, world, *loaded);
+  const auto retained = host.assets().resident_bytes();
+  check(host.assets().evict(right) && host.assets().resident_bytes() == retained);
   auto replace = prepared::prepare_replacement(host, world, prefab, *loaded);
   auto job = loaded->admit(data);
   check(job && replace && !replace->commit(data) && !job->token().stop_requested());
+  auto entity = loaded->find(data, object_address{{}, root});
+  check(data.inspect<dependent>(entity, [&](const dependent&) {
+    check(loaded->try_unload(data) == unload_status::invalid);
+  }));
+  check(!job->token().stop_requested() && loaded->admit(data));
   auto observer = world.spawn(observe_stop(*job));
   check(bool(observer));
   auto copy = *loaded;
@@ -395,7 +435,7 @@ void loading(application& app, world_runtime& world, const scene_asset& scene,
   app.poll();
   check(observer->ready() && std::move(*observer).get());
   check(loaded->unload(data) && dependent::live == 0 && !copy.admit(data) && unit->unload(data));
-  check(bool(host.assets().set_source(root, {scene_asset::type, 1, "res://bad", broken.size()})));
+  check(host.assets().resident_bytes() == retained - sizeof(prefab_asset) - binary->view().size());
   auto denied = prepared::instantiate_async(host, world, asset::ref<scene_asset>{root});
   check(bool(denied));
   for (int i = 0; i < 16 && !denied->ready(); ++i)
@@ -403,6 +443,18 @@ void loading(application& app, world_runtime& world, const scene_asset& scene,
   check(denied->ready());
   auto failed = std::move(*denied).get();
   check(!failed && failed.error() == failure::component && app.tick(0ms) && dependent::live == 0);
+
+  // 旧实例在异步准备完成前独立卸载，迟到的替换不得退化为新增。
+  auto temporary = prepared::prepare(host, world, prefab);
+  check(temporary && temporary->commit(data));
+  auto late =
+      prepared::replace_async(host, world, asset::ref<prefab_asset>{right}, temporary->view());
+  check(late && temporary->view().unload(data));
+  for (int i = 0; i < 16 && !late->ready(); ++i)
+    app.poll();
+  check(late->ready());
+  auto orphan = std::move(*late).get();
+  check(orphan && app.tick(0ms) && orphan->status() == ecs::outcome::rejected && !orphan->id());
 }
 }
 int main() {
