@@ -11,7 +11,7 @@ ecs::entity_id instance::find(const ecs::scheduler& data, const object_address& 
   if (it == index_->objects.end())
     return {};
   auto entity = result_.created(it->second);
-  return data.scene(entity) == id() ? entity : ecs::entity_id{};
+  return data.group(entity) == id() ? entity : ecs::entity_id{};
 }
 ecs::entity_id instance::resolve(const ecs::scheduler& data, const object_address& declaring,
                                  origin base, object_address reference) const {
@@ -51,7 +51,7 @@ std::vector<ecs::entity_id> instance::authored_roots(const ecs::scheduler& data)
   if (id() && owner_ == data.requests())
     for (auto index : index_->roots) {
       auto entity = result_.created(index);
-      if (data.scene(entity) == id())
+      if (data.group(entity) == id())
         roots.push_back(entity);
     }
   return roots;
@@ -64,7 +64,7 @@ std::optional<instance::bound_target> instance::bound(const ecs::scheduler& data
   if (it == index_->links.end())
     return {};
   auto target = result_.created(it->second.object);
-  if (data.scene(target) != id())
+  if (data.group(target) != id())
     return {};
   auto binding = it->second.component;
   if (!binding)
@@ -78,7 +78,7 @@ std::optional<activity> instance::admit(const ecs::scheduler& data) const {
   if (!id() || owner_ != data.requests() || index_->closing)
     return {};
   for (auto& entry : index_->objects) {
-    if (data.scene(result_.created(entry.second)) != id())
+    if (data.group(result_.created(entry.second)) != id())
       continue;
     auto group = index_->active.lock();
     if (!group) {
@@ -98,7 +98,7 @@ unload_status instance::try_unload(ecs::scheduler& data) const {
       group->request_stop();
     return unload_status::draining;
   }
-  return data.destroy_members(id()) ? unload_status::released : unload_status::invalid;
+  return data.destroy_group(id()) ? unload_status::released : unload_status::invalid;
 }
 caors::result<prepared, failure> prepared::build(generation_ptr generation, ecs::endpoint endpoint,
                                                  const graph& objects, bool single_root,
@@ -117,8 +117,8 @@ caors::result<prepared, failure> prepared::build(generation_ptr generation, ecs:
   positions->roots = std::move(layout->roots);
   ecs::transaction tx;
   if (previous)
-    tx.replace_members(
-        previous->id, caors::unique_function<bool()>{[previous] { return previous->available(); }});
+    tx.replace_group(previous->id,
+                     caors::unique_function<bool()>{[previous] { return previous->available(); }});
   std::vector<ecs::transaction::pending> targets;
   targets.reserve(objects.size());
   for (std::size_t i = 0; i < objects.size(); ++i)
@@ -133,6 +133,8 @@ caors::result<prepared, failure> prepared::build(generation_ptr generation, ecs:
         return caors::unexpected{failure::component};
       auto plan = generation->plans.find(entry->description);
       auto it = ready.find(&component);
+      if (entry->type.capability<preparation>().operations().prepare && it == ready.end())
+        return caors::unexpected{failure::component};
       if (!plan || !ecs::component_adapter::restore(*entry, tx, targets[i], *plan, component.data,
                                                     it == ready.end() ? nullptr : &it->second))
         return caors::unexpected{failure::component};

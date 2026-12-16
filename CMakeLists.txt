@@ -25,6 +25,9 @@ if(GNEISS_BUILD_ASSET_TOOLS AND NOT CMAKE_CROSSCOMPILING)
   add_subdirectory(tools/assetc)
 endif()
 
+include(cmake/testing/architecture.cmake)
+gneiss_check_architecture()
+
 if(GNEISS_BUILD_TESTS)
   enable_testing()
   add_subdirectory(tests/integration/caors)
@@ -34,7 +37,7 @@ endif()
 
 if(PROJECT_IS_TOP_LEVEL)
   add_executable(gneiss_headless runtime/headless.cpp)
-  target_link_libraries(gneiss_headless PRIVATE gneiss_application)
+  target_link_libraries(gneiss_headless PRIVATE gneiss::engine)
   gneiss_compile_options(gneiss_headless)
   if(GNEISS_BUILD_TESTS)
     add_test(NAME gneiss_headless COMMAND gneiss_headless)

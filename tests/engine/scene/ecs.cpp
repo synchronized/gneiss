@@ -320,7 +320,7 @@ void hierarchy() {
   caors::transform angled;
   angled.rotation = glm::angleAxis(.7f, caors::vec3{0, 0, 1});
   check(s.install(d, angled) && !s.reparent(d, p, preservation::world) && s.parent(d) == c);
-  check(s.transfer(c, scene, foreign) && s.scene(d) == scene &&
+  check(s.transfer(c, scene, foreign) && s.group(d) == scene &&
         s.children(foreign) == std::vector{c});
 }
 struct config {

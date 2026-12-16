@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #pragma once
+#include "infrastructure/reflection/asset_loaders.hpp"
 #include "infrastructure/vfs/vfs.hpp"
-#include "infrastructure/asset/catalog.hpp"
 #include <caors/base/sha256.h>
 #include <map>
 

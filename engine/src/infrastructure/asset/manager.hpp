@@ -3,9 +3,9 @@
 
 #pragma once
 #include "infrastructure/asset/artifact.hpp"
-#include "infrastructure/asset/catalog.hpp"
 #include "infrastructure/asset/chunks.hpp"
 #include "infrastructure/asset/ref.hpp"
+#include "infrastructure/reflection/asset_loaders.hpp"
 #include <atomic>
 #include <caors/async/completion.h>
 #include <caors/memory/memory_budget.h>

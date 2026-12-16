@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #pragma once
-#include "infrastructure/asset/catalog.hpp"
+#include "infrastructure/reflection/asset_loaders.hpp"
 #include "infrastructure/reflection/components.hpp"
 namespace gneiss {
 // 跨异步边界保留整个注册代，计划和属性只在代内借用。

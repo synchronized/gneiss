@@ -56,7 +56,7 @@ class transaction {
     void (*undo)(storage&, entity_id) noexcept {};
   };
   std::shared_ptr<ticket::state> state_ = std::make_shared<ticket::state>();
-  std::vector<caors::guid> scenes_;
+  std::vector<caors::guid> groups_;
   std::vector<step> steps_;
   detail::publications events_;
   std::vector<std::pair<std::size_t, std::size_t>> links_;
@@ -107,19 +107,19 @@ class transaction {
   caors::unique_function<bool()> drained_{};
   bool valid_{true};
   bool run(storage& data) {
-    if (!valid_ || (scenes_.empty() && changes_.empty()))
+    if (!valid_ || (groups_.empty() && changes_.empty()))
       return false;
     std::vector<entity_id> retired;
     if (retiring_) {
-      if ((drained_ && !drained_()) || scenes_.empty() || !changes_.empty() ||
-          std::ranges::find(scenes_, retiring_) != scenes_.end())
+      if ((drained_ && !drained_()) || groups_.empty() || !changes_.empty() ||
+          std::ranges::find(groups_, retiring_) != groups_.end())
         return false;
       retired = data.members(retiring_);
       if (retired.empty())
         return false;
     }
     auto& ids = state_->created;
-    ids.reserve(scenes_.size());
+    ids.reserve(groups_.size());
     struct cleanup {
       storage& data;
       std::vector<entity_id>& ids;
@@ -144,8 +144,8 @@ class transaction {
           data.erase(*it);
       }
     } rollback{data, ids, steps_, changes_};
-    for (auto scene : scenes_) {
-      auto id = data.create(scene);
+    for (auto group : groups_) {
+      auto id = data.create(group);
       if (!id)
         return false;
       ids.push_back(id);
@@ -199,7 +199,7 @@ class transaction {
 
 public:
   // 限新建事务，旧成员在激活成功且取消窗口关闭后统一移除。
-  void replace_members(caors::guid previous, caors::unique_function<bool()> drained = {}) {
+  void replace_group(caors::guid previous, caors::unique_function<bool()> drained = {}) {
     drained_ = std::move(drained);
     if (!previous || retiring_)
       valid_ = false;
@@ -221,9 +221,9 @@ public:
     static_cast<detail::events<E>&>(*slot).values.push_back(std::move(event));
     ++events_.front().count;
   }
-  [[nodiscard]] pending create(caors::guid scene = {}) {
-    scenes_.push_back(scene);
-    return {state_, scenes_.size() - 1};
+  [[nodiscard]] pending create(caors::guid group = {}) {
+    groups_.push_back(group);
+    return {state_, groups_.size() - 1};
   }
   template <class T, class... A> bool emplace(pending id, A... args) {
     if (id.owner_.lock() != state_ || !state_)
@@ -359,9 +359,9 @@ public:
   ticket destroy(entity_id id, bool recursive = false) {
     return add([=](storage& d) { return d.destroy(id, recursive); });
   }
-  ticket transfer(entity_id id, caors::guid scene, entity_id parent = {},
+  ticket transfer(entity_id id, caors::guid group, entity_id parent = {},
                   preservation mode = preservation::local) {
-    return add([=](storage& d) { return d.transfer(id, scene, parent, mode); });
+    return add([=](storage& d) { return d.transfer(id, group, parent, mode); });
   }
   ticket reparent(entity_id id, entity_id parent, preservation mode = preservation::local) {
     return add([=](storage& d) { return d.reparent(id, parent, mode); });

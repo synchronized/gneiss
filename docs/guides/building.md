@@ -39,6 +39,28 @@ ctest --test-dir build/foundation -C Release --output-on-failure --no-tests=erro
   工具链、配置及 CRT 必须匹配。Windows 下仓内可执行目标构建后会复制所选 DLL 到运行目录。
   安装包和宿主验证见[独立核验](../checklists/reconstruction.md#独立核验-caors)。
 
+## 源码组织和默认装配
+
+父工程通过 `add_subdirectory` 引入本仓库后，可用
+`target_link_libraries(my_host PRIVATE gneiss::engine)` 链接默认组合。
+[无窗口宿主](../../runtime/headless.cpp)使用这一组合。链接不会启动项目或自动注册业务类型。
+以下路径均相对 [engine/src](../../engine/src/)。
+
+| 目录 | 现行职责 | 构建目标 |
+| --- | --- | --- |
+| `infrastructure/io`、`vfs`、`asset` | 读请求、挂载解析、产物与项目资产加载 | `gneiss_io`、`gneiss_vfs`、`gneiss_artifact`、`gneiss_assets` |
+| `infrastructure/reflection`、`math` | 注册代、加载器和组件能力目录、姿态校验 | 内部头文件，按需编译 |
+| `resource/scene`、`physics`、`media`、`audio` | 文档、解析器、描述记录与媒体块读取 | 数据及注册实现合编到 `gneiss_scene_data`，块读取调用方还需资产库 |
+| `function/world`、`ecs`、`transform` | World 时钟与任务域、实体存储与调度、层级变换 | 合编到 `gneiss_world` |
+| `function/scene`、`asset` | 场景实例化与领域准备、资产槽的 ECS 写回 | `gneiss_scene_runtime`，资产槽为头文件 |
+| `function/audio` | PCM 播放、混音和可选设备 | 启用音频时构建 `gneiss_audio` |
+| `application` | 组合注册、管理项目与 World、协调关闭 | `gneiss_application` |
+
+[构建配置](../../cmake/testing/architecture.cmake)检查受管目标间的直接链接。
+`ctest -R gneiss_isolation` 另查源码中的直接包含，包括同一构建目标内的领域边界。
+这两项检查无法推断前置声明、模板实参或回调中的业务语义，评审时仍需核对所有权与实际调用。
+[领域用例](../../tests/engine/)和[资产工具用例](../../tests/tools/asset/)由原集成入口统一装配。
+
 ## World 与 ECS
 
 [World](../../engine/src/function/world/world_runtime.hpp) 使用固定的 EnTT 3.15.0 子模块。
@@ -139,7 +161,9 @@ ctest --test-dir build/foundation -C Release -R gneiss_ecs_test --output-on-fail
    队列满时可重试。错误 World 不能消费准备结果。接纳后不可复用。
 5. 已登记的资产可用 `scene::prepared::instantiate_async(project, world, ref, profile)` 加载，默认目标编号为零。
    领域组件可在 `component_traits<T>` 中定义 `prepare_async(description, asset::manager&, std::uint32_t profile)`，
-   返回 `caors::task<std::optional<P>>`。候选 P 必须持有安装所需资源，T 可从 P 移入构造。
+   并在组件类型注册时追加 `.capability<scene::preparation>({scene::preparation::describe<T>()})`。
+   该能力由 [Scene](../../engine/src/function/scene/preparation.hpp) 查询，ECS 只接收安装操作。
+   `prepare_async` 返回 `caors::task<std::optional<P>>`。候选 P 必须持有安装所需资源，T 可从 P 移入构造。
    域准备按记录顺序执行，空结果使整批失败。同步准备和同步替换拒绝需要异步准备的组件。
    检查任务接纳和任务结果，再用 `instance::status()` 观察结构提交。单独轮询执行器不会提交结构。
    结合 `application::tick` 的返回值核对变换传播及帧发布。失败或取消的候选不提供实体 ID。
@@ -148,6 +172,7 @@ ctest --test-dir build/foundation -C Release -R gneiss_ecs_test --output-on-fail
    同型组件删除重装后旧组件地址失效。`authored_roots` 返回仍属于实例的原始根。
    Game 域任务在提交前调用 `instance::admit(data)`，失败时放弃任务。按值持有返回的
    `activity` 至访问结束，响应 `token()` 的停止请求。该机制只追踪显式接纳的任务。
+   Scene 以实例 ID 作为 ECS 分组键，`data.group(entity)` 查询当前归属。只有 Scene 解释实例身份和任务接纳。
    在结构安全点调用 `try_unload(data)` 停止接纳，通知该实例的访问者退出。返回 `draining` 时
    驱动 World 任务，随后重试。返回 `released` 表示当前成员已移除，已迁出的对象保留。
    `invalid` 表示 World、成员或结构窗口不可用。`unload` 仅在本次释放成功时返回真。

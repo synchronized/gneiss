@@ -2,9 +2,10 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "application/application.hpp"
-#include "function/scene/scene_instance.hpp"
 #include "document_store.hpp"
+#include "function/scene/scene_instance.hpp"
 #include "identity.hpp"
+#include "resource/audio/pcm.hpp"
 #include "resource/media/residency.hpp"
 #include "writer.hpp"
 #include <algorithm>

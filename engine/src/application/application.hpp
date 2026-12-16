@@ -7,8 +7,8 @@
 #ifdef GNEISS_OFFLINE_AUDIO
 #include "function/audio/audio_context.hpp"
 #endif
-#include "infrastructure/vfs/vfs.hpp"
 #include "infrastructure/asset/manager.hpp"
+#include "infrastructure/vfs/vfs.hpp"
 #include "resource/scene/scene_record.hpp"
 #ifdef GNEISS_NATIVE_IO
 #include "infrastructure/vfs/directory.hpp"
@@ -33,7 +33,6 @@ using shared_scene = caors::shared_operation<scene_load>;
 
 // 项目持有注册代和 World，资产生产者的作用域独立于各 World。
 class project_host final {
-  friend class audio_context;
 
 public:
   // 只有 Application 可以创建，防止无注册代或未受宿主管理的项目。

@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #pragma once
-#include "pipeline.hpp"
 #include "infrastructure/asset/artifact.hpp"
+#include "pipeline.hpp"
 #include "resource/physics/material.hpp"
 #include "resource/scene/resolver.hpp"
 #include "resource/scene/scene_record.hpp"

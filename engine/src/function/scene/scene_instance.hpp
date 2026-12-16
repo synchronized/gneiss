@@ -2,13 +2,22 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #pragma once
-#include "application/application.hpp"
-#include "function/ecs/component.hpp"
 #include "function/ecs/scheduler.hpp"
+#include "function/scene/preparation.hpp"
+#include "function/world/world_runtime.hpp"
+#include "infrastructure/asset/manager.hpp"
 #include "resource/scene/graph.hpp"
+#include <concepts>
 #include <stop_token>
 
 namespace gneiss::scene {
+// 只在启动时借用项目服务。跨挂起点仅持有注册代、请求端点和由项目排空的资产操作。
+template <class T>
+concept scene_project = requires(T& p, const world_runtime& world) {
+  { p.owns(world) } -> std::same_as<bool>;
+  { p.reflection() } -> std::same_as<generation_ptr>;
+  { p.assets() } -> std::same_as<asset::manager&>;
+};
 struct object_info {
   object_address address;
   std::string name;
@@ -108,7 +117,10 @@ class prepared {
         auto* entry = generation->components.find(part.type);
         if (!entry || !entry->ops.persistent())
           co_return caors::unexpected{failure::component};
-        if (auto prepare_part = ecs::component_adapter::preparation_for(*entry)) {
+        auto domain = entry->type.template capability<preparation>().operations();
+        if (auto prepare_part = domain.prepare) {
+          if (domain.type != entry->ops.type())
+            co_return caors::unexpected{failure::component};
           auto plan = generation->plans.find(entry->description);
           if (!plan || !entry->description.same_context_type(plan->root_type()))
             co_return caors::unexpected{failure::component};
@@ -135,7 +147,7 @@ public:
   [[nodiscard]] bool commit(ecs::scheduler&);
   template <class T>
     requires(std::is_same_v<T, scene_asset> || std::is_same_v<T, prefab_asset>)
-  static caors::result<prepared, failure> prepare(project_host& project, world_runtime& world,
+  static caors::result<prepared, failure> prepare(scene_project auto& project, world_runtime& world,
                                                   const T& source) {
     if (!project.owns(world) || world.stopping() || world.faulted())
       return caors::unexpected{failure::wrong_world};
@@ -144,7 +156,7 @@ public:
   }
   template <class T>
     requires(std::is_same_v<T, scene_asset> || std::is_same_v<T, prefab_asset>)
-  static caors::result<prepared, failure> prepare_replacement(project_host& project,
+  static caors::result<prepared, failure> prepare_replacement(scene_project auto& project,
                                                               world_runtime& world, const T& source,
                                                               const instance& old) {
     if (!project.owns(world) || world.stopping() || world.faulted() || !old.id() ||
@@ -155,8 +167,8 @@ public:
   }
   template <class T>
     requires(std::is_same_v<T, scene_asset> || std::is_same_v<T, prefab_asset>)
-  static auto instantiate_async(project_host& project, world_runtime& world, asset::ref<T> source,
-                                asset::variant profile = 0)
+  static auto instantiate_async(scene_project auto& project, world_runtime& world,
+                                asset::ref<T> source, asset::variant profile = 0)
       -> caors::result<caors::join_handle<caors::result<instance, failure>>, caors::submit_error> {
     if (!project.owns(world) || world.stopping() || world.faulted() || source.empty())
       return caors::unexpected{caors::submit_error::invalid};

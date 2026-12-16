@@ -4,11 +4,7 @@
 #pragma once
 #include "function/ecs/commands.hpp"
 #include "infrastructure/reflection/components.hpp"
-#include <caors/async/completion.h>
 #include <caors/meta/value/any_ref.h>
-namespace gneiss::asset {
-class manager;
-}
 
 namespace gneiss::ecs {
 // 作者描述用独立类型注册。原生借用只读，强更新在结构窗口内准备和提交。
@@ -21,10 +17,6 @@ public:
   using installer = caors::unique_function<bool(transaction&, transaction::pending)>;
 
 private:
-  using preparation = caors::task<std::optional<installer>> (*)(const caors::serialization::plan&,
-                                                                const caors::value&,
-                                                                asset::manager&, std::uint32_t);
-  preparation prepare_{};
   bool (*restore_)(transaction&, transaction::pending, const caors::serialization::plan&,
                    const caors::value&){};
   bool (*install_)(transaction&, transaction::pending, value){};
@@ -40,36 +32,22 @@ private:
   static bool matches(const descriptor& entry, value source) {
     return source && entry.description.same_context_type(source.get_type());
   }
+
+public:
   template <class T> static bool validate(const typename component_traits<T>::description& d) {
     if constexpr (requires { component_traits<T>::validate(d); })
       return component_traits<T>::validate(d);
     else
       return true;
   }
+
+private:
   template <class T> static component_adapter make() {
     component_adapter table;
     using traits = component_traits<T>;
     using D = typename traits::description;
-    if constexpr (requires(D d, asset::manager& assets, std::uint32_t profile) {
-                    traits::prepare_async(std::move(d), assets, profile);
-                  }) {
-      table.prepare_ = [](const caors::serialization::plan& plan, const caors::value& source,
-                          asset::manager& assets,
-                          std::uint32_t profile) -> caors::task<std::optional<installer>> {
-        D d{};
-        if (!plan.restore_into(caors::meta::make_any_ref(plan.root_type(), d), source) ||
-            !validate<T>(d))
-          co_return std::nullopt;
-        auto candidate = co_await traits::prepare_async(std::move(d), assets, profile);
-        if (!candidate)
-          co_return std::nullopt;
-        co_return installer{
-            [v = std::move(*candidate)](transaction& tx, transaction::pending id) mutable {
-              return tx.emplace<T>(id, std::move(v));
-            }};
-      };
-    } else if constexpr (std::is_move_constructible_v<D> && std::is_constructible_v<T, D&&> &&
-                         std::is_default_constructible_v<D>) {
+    if constexpr (std::is_move_constructible_v<D> && std::is_constructible_v<T, D&&> &&
+                  std::is_default_constructible_v<D>) {
       table.restore_ = [](transaction& tx, transaction::pending id,
                           const caors::serialization::plan& plan, const caors::value& source) {
         D d{};
@@ -135,9 +113,6 @@ public:
     ops.persistent_ = persistent;
     return ops;
   }
-  static preparation preparation_for(const descriptor& entry) {
-    return valid(entry) && entry.ops.persistent() ? entry.ops.adapter()->prepare_ : nullptr;
-  }
   // 由冻结描述计划恢复拥有型候选，按记录顺序保留实际安装身份供持久地址复核。
   static bool restore(const descriptor& entry, transaction& tx, transaction::pending target,
                       const caors::serialization::plan& plan, const caors::value& source,
@@ -146,8 +121,8 @@ public:
         !entry.description.same_context_type(plan.root_type()))
       return tx.valid_ = false;
     auto* table = entry.ops.adapter();
-    if (table->prepare_ ? (!candidate || !(*candidate)(tx, target))
-                        : (!table->restore_ || !table->restore_(tx, target, plan, source)))
+    if (candidate ? !(*candidate)(tx, target)
+                  : (!table->restore_ || !table->restore_(tx, target, plan, source)))
       return tx.valid_ = false;
     tx.steps_.back().track = table->version_;
     return true;

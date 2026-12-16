@@ -11,6 +11,7 @@ foreach(input IN ITEMS src/journal.cpp src/journal.hpp src/document_store.cpp sr
                        src/audio_import.cpp ../../3rd/miniaudio/miniaudio.h ../../3rd/miniaudio/miniaudio.c
                        src/media_import.cpp src/media_import.hpp src/cook.cpp src/cook.hpp
                        src/writer.cpp src/writer.hpp src/pipeline.hpp
+                       ../../engine/src/resource/audio/clip.hpp
                        ../../engine/src/resource/media/media.cpp
                        ../../engine/src/resource/media/media.hpp
                        ../../engine/src/resource/physics/material.cpp

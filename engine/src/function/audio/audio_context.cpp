@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "application/application.hpp"
+#include "function/audio/audio_context.hpp"
+#include "function/world/world_runtime.hpp"
+#include <algorithm>
 #include <atomic>
 #include <bit>
 #include <cmath>
@@ -13,13 +15,6 @@ constexpr std::uint32_t capacity = 1024;
 constexpr std::uint64_t unit = 65536;
 std::atomic_uint64_t next_generation{1};
 bool valid_gain(float value) { return value >= 0 && value <= 1; }
-}
-audio_context* application::audio(std::uint32_t rate) {
-  if (!project() || rate < 8000 || rate > 192000)
-    return nullptr;
-  if (!audio_)
-    audio_.reset(new audio_context(*project_, rate));
-  return audio_->rate_ == rate ? audio_.get() : nullptr;
 }
 void audio_context::voice::cancel() noexcept {
   // 读取任务只持有快照和独立结果。丢弃唯一交付入口后，迟到的旧结果不能写入新的播放区间。
@@ -50,9 +45,9 @@ audio_context::voice* audio_context::find(voice_id id) noexcept {
 voice_id audio_context::play(clip source, world_runtime* world, bool loop, float gain) {
   if (closed_ || !source || !valid_gain(gain))
     return {};
-  if (world && (std::none_of(project_.worlds_.begin(), project_.worlds_.end(),
-                             [world](auto& w) { return &w == world; }) ||
-                world->stopping()))
+  if (world &&
+      (std::none_of(worlds_.begin(), worlds_.end(), [world](auto& w) { return &w == world; }) ||
+       world->stopping()))
     return {};
   for (std::size_t i = 0; i < pool_.size(); ++i) {
     auto& v = pool_[i];
@@ -293,8 +288,7 @@ bool audio_context::emitter(voice_id id, std::optional<emitter_pose> pose) noexc
 bool audio_context::listener(world_runtime& world, const audio_pose& pose) {
   auto normalized = pose;
   if (closed_ || world.stopping() || !normalize_pose(normalized) ||
-      std::none_of(project_.worlds_.begin(), project_.worlds_.end(),
-                   [&](auto& w) { return &w == &world; }))
+      std::none_of(worlds_.begin(), worlds_.end(), [&](auto& w) { return &w == &world; }))
     return false;
   // 唯一生产端先检查每路队列，再提交同一次监听更新。
   std::array<std::optional<channel::command>, 16> updates{};
@@ -421,10 +415,9 @@ void audio_context::poll() {
     auto first = s.cursor + s.buffered;
     if (!v.loop && first == (*v.source)->frames)
       continue;
-    auto task = asset::read_pcm(project_.assets(), *v.source, first % (*v.source)->frames,
-                                capacity - s.buffered);
-    auto job = v.world ? v.world->spawn(std::move(task))
-                       : project_.project_.spawn(std::move(task), project_.game_);
+    auto task =
+        asset::read_pcm(assets_, *v.source, first % (*v.source)->frames, capacity - s.buffered);
+    auto job = v.world ? v.world->spawn(std::move(task)) : tasks_.spawn(std::move(task), game_);
     if (job)
       v.read.emplace(std::move(*job));
     else

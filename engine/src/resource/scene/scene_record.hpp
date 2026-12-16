@@ -5,8 +5,8 @@
 #define GNEISS_SCENE_RECORD_HPP_
 
 #include "infrastructure/asset/ref.hpp"
-#include "resource/media/media.hpp"
 #include "infrastructure/reflection/generation.hpp"
+#include "resource/media/media.hpp"
 #include <caors/meta/registry_builder.h>
 #include <caors/serialization/plan_set.h>
 #include <memory>

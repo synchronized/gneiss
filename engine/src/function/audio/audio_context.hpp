@@ -2,13 +2,13 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #pragma once
-#include "resource/media/residency.hpp"
+#include "resource/audio/pcm.hpp"
 #include <array>
 #include <atomic>
+#include <list>
 #include <map>
 namespace gneiss {
 class world_runtime;
-class project_host;
 class application;
 // 控制接口仅由宿主线程串行访问。句柄不拥有播放，失效后不能控制复用槽位。
 struct voice_id {
@@ -104,7 +104,10 @@ class audio_context final {
     void cancel() noexcept;
     void reset() noexcept;
   };
-  project_host& project_;
+  asset::manager& assets_;
+  caors::scope& tasks_;
+  caors::executor_ref game_;
+  const std::list<world_runtime>& worlds_;
   std::uint32_t rate_;
   std::array<voice, 16> pool_{};
   bool closed_{};
@@ -115,7 +118,9 @@ class audio_context final {
   std::unique_ptr<device, release_device> device_;
   void render(std::span<float> stereo) noexcept;
   void retire(voice& v) noexcept;
-  audio_context(project_host& project, std::uint32_t rate) : project_(project), rate_(rate) {}
+  audio_context(asset::manager& assets, caors::scope& tasks, caors::executor_ref game,
+                const std::list<world_runtime>& worlds, std::uint32_t rate)
+      : assets_(assets), tasks_(tasks), game_(game), worlds_(worlds), rate_(rate) {}
   bool project_sound(const voice& v, channel::command& next, const emitter_pose* emitter,
                      const audio_pose* listener, float pitch) const noexcept;
   voice* find(voice_id id) noexcept;

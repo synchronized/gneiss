@@ -7,6 +7,16 @@
 #include <utility>
 
 namespace gneiss {
+#ifdef GNEISS_OFFLINE_AUDIO
+audio_context* application::audio(std::uint32_t rate) {
+  if (!project() || rate < 8000 || rate > 192000)
+    return nullptr;
+  if (!audio_)
+    audio_.reset(new audio_context(project_->assets(), project_->project_, project_->game_,
+                                   project_->worlds_, rate));
+  return audio_->rate_ == rate ? audio_.get() : nullptr;
+}
+#endif
 bool register_scene_components(caors::meta::registry_builder&);
 namespace {
 // 接纳发生在 Game 域。切换失败时在原域交付拒绝，不把它报告为解码失败。

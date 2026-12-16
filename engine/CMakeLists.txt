@@ -7,8 +7,15 @@ target_include_directories(gneiss_foundation INTERFACE "${CMAKE_CURRENT_SOURCE_D
 target_compile_features(gneiss_foundation INTERFACE cxx_std_20)
 target_link_libraries(gneiss_foundation INTERFACE caors::caors)
 
-add_library(gneiss_scene_data STATIC src/resource/scene/scene_record.cpp src/resource/scene/graph.cpp src/resource/scene/resolver.cpp src/resource/scene/document.cpp src/resource/scene/migration.cpp src/resource/scene/transforms.cpp src/resource/physics/material.cpp
-            src/resource/media/media.cpp)
+add_library(gneiss_scene_data STATIC
+  src/resource/scene/scene_record.cpp
+  src/resource/scene/graph.cpp
+  src/resource/scene/resolver.cpp
+  src/resource/scene/document.cpp
+  src/resource/scene/migration.cpp
+  src/resource/scene/transforms.cpp
+  src/resource/physics/material.cpp
+  src/resource/media/media.cpp)
 target_link_libraries(gneiss_scene_data PUBLIC gneiss_foundation PRIVATE caors::math_serialization)
 gneiss_compile_options(gneiss_scene_data)
 
@@ -51,19 +58,31 @@ set(entt_root "${CMAKE_CURRENT_SOURCE_DIR}/../3rd/entt/src")
 if(NOT EXISTS "${entt_root}/entt/entity/registry.hpp")
   message(FATAL_ERROR "构建 World 需要 git submodule update --init 3rd/entt")
 endif()
-add_library(gneiss_world STATIC src/function/ecs/storage.cpp src/function/ecs/scheduler.cpp)
+add_library(gneiss_world STATIC
+  src/function/world/world_runtime.cpp
+  src/function/ecs/storage.cpp
+  src/function/ecs/scheduler.cpp
+  src/function/transform/hierarchy.cpp)
 target_include_directories(gneiss_world SYSTEM PUBLIC "${entt_root}")
 target_link_libraries(gneiss_world PUBLIC gneiss_foundation caors::math)
 gneiss_compile_options(gneiss_world)
-add_library(gneiss_application STATIC src/application/application.cpp src/function/scene/scene_instance.cpp src/function/scene/scene_components.cpp)
-target_link_libraries(gneiss_application PUBLIC gneiss_assets gneiss_scene_data gneiss_world caors::math_serialization)
+add_library(gneiss_scene_runtime STATIC
+  src/function/scene/scene_instance.cpp
+  src/function/scene/scene_components.cpp)
+target_link_libraries(gneiss_scene_runtime PUBLIC gneiss_assets gneiss_scene_data gneiss_world caors::math_serialization)
+gneiss_compile_options(gneiss_scene_runtime)
+
+add_library(gneiss_application STATIC src/application/application.cpp)
+target_link_libraries(gneiss_application PUBLIC gneiss_scene_runtime)
 gneiss_compile_options(gneiss_application)
 if(GNEISS_OFFLINE_AUDIO)
-  target_sources(gneiss_application PRIVATE src/function/audio/audio_context.cpp)
-  target_link_libraries(gneiss_application PRIVATE gneiss_miniaudio)
+  add_library(gneiss_audio STATIC src/function/audio/audio_context.cpp)
+  target_link_libraries(gneiss_audio PUBLIC gneiss_assets gneiss_scene_data gneiss_world PRIVATE gneiss_miniaudio)
+  gneiss_compile_options(gneiss_audio)
+  target_link_libraries(gneiss_application PUBLIC gneiss_audio)
   target_compile_definitions(gneiss_application PUBLIC GNEISS_OFFLINE_AUDIO)
   if(GNEISS_AUDIO_DEVICE)
-    target_compile_definitions(gneiss_application PUBLIC GNEISS_AUDIO_DEVICE)
+    target_compile_definitions(gneiss_audio PUBLIC GNEISS_AUDIO_DEVICE)
   endif()
 endif()
 
@@ -80,3 +99,8 @@ if(gneiss_target_SYSTEM STREQUAL "Emscripten")
   target_compile_options(gneiss_foundation INTERFACE "$<$<COMPILE_LANGUAGE:CXX>:-fexceptions>")
   target_link_options(gneiss_foundation INTERFACE -fexceptions)
 endif()
+
+# 默认宿主组合。领域测试与工具继续只链接实际使用的目标。
+add_library(gneiss_engine INTERFACE)
+add_library(gneiss::engine ALIAS gneiss_engine)
+target_link_libraries(gneiss_engine INTERFACE gneiss_application)

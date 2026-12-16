@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "function/scene/scene_instance.hpp"
+#include "application/application.hpp"
 #include "resource/scene/document.hpp"
 #include <caors/integration/math_type_declaration.h>
 #include <caors/serialization/json.h>
@@ -55,6 +56,7 @@ template <> struct component_traits<dependent> {
 namespace {
 bool register_types(caors::meta::registry_builder& builder) {
   if (builder.type<dependent>(dependent_type)
+          .capability<preparation>({preparation::describe<dependent>()})
           .capability<ecs::component>(
               {ecs::component_adapter::describe<dependent>(ecs::component_role::authoring, true)})
           .commit()
@@ -332,7 +334,7 @@ void additive(application& app, world_runtime& world, const scene_asset& source)
   check(overflow && !overflow->commit(data) &&
         overflow->view().status() == ecs::outcome::rejected && data.alive(survivor));
   check(data.transfer(survivor, left) && !second.find(data, x));
-  check(second.unload(data) && data.alive(survivor) && data.destroy_members(left));
+  check(second.unload(data) && data.alive(survivor) && data.destroy_group(left));
 }
 caors::task<bool> observe_stop(activity access) { co_return access.token().stop_requested(); }
 void loading(application& app, world_runtime& world, const scene_asset& scene,

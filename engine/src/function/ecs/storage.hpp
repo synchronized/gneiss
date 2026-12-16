@@ -48,7 +48,7 @@ class storage {
   friend class scheduler;
   template <class...> friend class query;
   struct node {
-    caors::guid scene;
+    caors::guid group;
     entity_id parent;
     std::vector<entity_id> children;
     caors::mat4 matrix{1};
@@ -107,9 +107,9 @@ class storage {
   node& info(entity_id id) { return registry_.get<node>(raw(id)); }
   const node& info(entity_id id) const { return registry_.get<node>(raw(id)); }
   void erase(entity_id id);
-  std::vector<entity_id> members(caors::guid scene);
+  std::vector<entity_id> members(caors::guid group);
   bool propagate(bool publish);
-  bool move(entity_id id, entity_id parent, caors::guid scene, preservation mode, bool transfer);
+  bool move(entity_id id, entity_id parent, caors::guid group, preservation mode, bool transfer);
   std::optional<caors::mat4> compute(entity_id id) const;
   std::vector<entity_id> subtree(entity_id root) const;
   template <class T> static bool acceptable(const T& v) {
@@ -133,20 +133,20 @@ public:
   storage(const storage&) = delete;
   storage& operator=(const storage&) = delete;
   [[nodiscard]] bool alive(entity_id id) const { return idle() && valid(id); }
-  [[nodiscard]] entity_id create(caors::guid scene = {});
+  [[nodiscard]] entity_id create(caors::guid group = {});
   bool destroy(entity_id id, bool recursive = false);
-  bool destroy_members(caors::guid scene);
+  bool destroy_group(caors::guid group);
   [[nodiscard]] entity_id parent(entity_id id) const {
     return alive(id) ? info(id).parent : entity_id{};
   }
-  [[nodiscard]] caors::guid scene(entity_id id) const {
-    return alive(id) ? info(id).scene : caors::guid{};
+  [[nodiscard]] caors::guid group(entity_id id) const {
+    return alive(id) ? info(id).group : caors::guid{};
   }
   [[nodiscard]] std::vector<entity_id> children(entity_id id) const {
     return alive(id) ? info(id).children : std::vector<entity_id>{};
   }
   bool reparent(entity_id id, entity_id parent, preservation mode = preservation::local);
-  bool transfer(entity_id id, caors::guid scene, entity_id parent = {},
+  bool transfer(entity_id id, caors::guid group, entity_id parent = {},
                 preservation mode = preservation::local);
   bool propagate();
   [[nodiscard]] std::optional<caors::mat4> matrix(entity_id id) const;
