@@ -17,8 +17,22 @@ cmake --build --preset windows-clang-debug
 ctest --preset windows-clang-debug
 ```
 
-该预设使用动态 Caors，生成目录为 `build/windows-clang-debug`。第一条 CMake 命令只配置工程，
-第二条才编译。若目录仍有旧引擎缓存，先将其移走。也可手动配置 Release 构建。
+用 `cmake --list-presets=all` 查看当前系统可选项。配置、构建和测试使用同一个名称，
+生成目录为 `build/<预设名>`。若目录仍有旧引擎缓存，先将其移走。
+
+| 名称前缀 | 工具链 | 示例 |
+| --- | --- | --- |
+| `windows-clang` | LLVM 和 Ninja | `windows-clang-debug` |
+| `windows-vs2022` | Visual Studio 2022 x64，构建和测试预设选择配置 | `windows-vs2022-static-release` |
+| `linux-clang` | Clang 和 Ninja | `linux-clang-release` |
+| `linux-gcc` | GCC 和 Ninja | `linux-gcc-static-debug` |
+
+每个前缀均支持 `-debug`、`-release`、`-static-debug`、`-static-release`。
+前两种使用动态 Caors，带 `-static-` 的使用静态 Caors。Gneiss 各领域库保持静态链接。
+额外的 `windows-clang-profiling` 使用动态 Caors 和 `RelWithDebInfo`，可供外部采样分析，
+当前未接入旧工程的 Tracy 插桩。
+
+也可手动配置 Release 构建。
 
 ```powershell
 git submodule update --init 3rd/entt 3rd/miniaudio

@@ -60,8 +60,9 @@ endfunction()
 function(gneiss_compile_options name)
   if(gneiss_compiler_ID STREQUAL "MSVC")
     target_compile_options(${name} PRIVATE /utf-8 /W4 /WX)
-  elseif(gneiss_target_SYSTEM STREQUAL "Windows" AND gneiss_compiler_ID STREQUAL "Clang"
-         AND gneiss_compiler_FRONTEND_VARIANT STREQUAL "GNU")
+  elseif((gneiss_target_SYSTEM MATCHES "^(Windows|Linux)$" AND gneiss_compiler_ID STREQUAL "Clang"
+          AND gneiss_compiler_FRONTEND_VARIANT STREQUAL "GNU")
+         OR (gneiss_target_SYSTEM STREQUAL "Linux" AND gneiss_compiler_ID STREQUAL "GNU"))
     target_compile_options(${name} PRIVATE -Wall -Wextra -Werror)
   endif()
   if(NOT ARGV1 STREQUAL "NO_CAORS")
