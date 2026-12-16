@@ -88,6 +88,37 @@ ctest --test-dir build/foundation -C Release -R gneiss_ecs_test --output-on-fail
 每个成功启动的新选择都会清空旧快照并更换槽修订。提交时校验 World、实体、实例和修订。
 已提交的加载失败会写入槽的 `failure`。邮箱拒绝时调用者可重新发起选择。
 
+## Scene 与 Prefab 实例化
+
+[对象图](../../engine/src/resource/scene/graph.hpp)用 `scene_asset` 表达多根场景，用
+`prefab_asset` 表达单根模板。原来的 `scene_record` 仍只为版本和网格引用提供读写，
+现有 `assetc` 的场景输入格式保持不变。新对象图使用独立的稳定类型 ID。
+
+1. 每个对象以实例路径和对象 GUID 定位。组件记录包含对象内唯一的实例 GUID、组件类型和
+   由描述计划采集的 `caors::value`。在同一对象上不能重复安装同类型组件。应用启动时由 Caors
+   注册数学记录，宿主为 `caors::transform` 增加持久化组件能力。其他类型由项目注册。
+2. 对已展开的 Prefab 调用 `append_prefab`，提供独立实例 GUID、可选父地址及兄弟顺序。
+   连接失败会保留原图。同一模板可重复使用，子对象的路径随实例加前缀。相同顺序的兄弟按记录顺序排列。
+3. `scene::encode` 生成结构化值，使用 Caors 自描述 JSON 或 MessagePack 编码后可通过
+   AssetManager 的 `set_source` 登记。文档加载在固定对象开销之外按解压后的输入大小预留驻留额度，
+   这项计量不覆盖解码临时分配、所有容器开销或 World 内的组件内存。
+4. 在所属项目 Game 域使用 [实例化入口](../../engine/src/application/scene_instance.hpp)。
+   直接传入对象图时调用 `scene::prepared::prepare(project, world, graph)`。成功后用
+   `view()` 取得查询入口，再选择同步 `commit(world.entities())` 或 `submit()` 入队。
+   队列满时可重试。错误 World 不能消费准备结果。接纳后不可复用。
+5. 已登记的资产可用 `scene::prepared::instantiate_async(project, world, ref)` 加载。
+   检查任务接纳和任务结果，再用 `instance::status()` 观察结构提交。单独轮询执行器不会提交结构。
+   结合 `application::tick` 的返回值核对变换传播及帧发布。失败或取消的候选不提供实体 ID。
+6. 提交后用 `find` 查询对象或组件，`resolve` 按声明对象所在路径或文档根解析地址。
+   同型组件删除重装后旧组件地址失效。`authored_roots` 返回仍属于实例的原始根。
+   在结构安全点用 `unload` 按当前场景归属移除成员，已迁出的对象保留。
+
+首版运行入口只接纳非空展开图，最多 65,536 个对象、262,144 个组件和 64 层实例路径。
+宿主为层级变换登记 Caors 的 `vec3`、`quat` 和 `transform`，项目扩展应避免重复登记。
+组件描述需要能默认构造、由冻结计划恢复并移入候选。对象的名称与启用标记存入 `object_info`，
+系统按需读取。此入口不自动展开外部模板、不执行 Variant 覆盖或 Schema 迁移。
+[集成测试](../../tests/integration/caors/scene_instance.cpp)展示构造记录、两种编码和两条提交路径。
+
 ## 离线构建资产
 
 原生顶层构建默认包含 [资产构建库](../../tools/asset/src/cook.hpp) 和 [命令行工具](../../tools/assetc/main.cpp)。
@@ -495,9 +526,10 @@ ctest --test-dir build/io-uv -C Release --output-on-failure --no-tests=error
 
 ```powershell
 emcmake cmake -G Ninja -S . -B build/io-web/app "-Dcaors_DIR=$env:CAORS_WEB_PREFIX/lib/cmake/caors" -DCMAKE_BUILD_TYPE=Release
-cmake --build build/io-web/app --target gneiss_browser_io gneiss_ecs_test gneiss_assets_test
+cmake --build build/io-web/app --target gneiss_browser_io gneiss_ecs_test gneiss_assets_test gneiss_scene_instance_test
 node build/io-web/app/tests/integration/caors/gneiss_ecs_test.js
 node build/io-web/app/tests/integration/caors/gneiss_assets_test.js
+node build/io-web/app/tests/integration/caors/gneiss_scene_instance_test.js
 python tests/integration/caors/check_browser.py build/io-web/app --chrome "$env:CHROME"
 ```
 

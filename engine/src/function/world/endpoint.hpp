@@ -47,6 +47,7 @@ class endpoint {
 public:
   static constexpr std::size_t capacity = 256;
   endpoint() = default;
+  bool operator==(const endpoint&) const = default;
   // 每批占一个席位。拒绝时保留原缓冲，允许调用者选择重试或取消。
   [[nodiscard]] admission submit(command_buffer&& buffer) const {
     if (!state_)

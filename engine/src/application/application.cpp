@@ -7,6 +7,7 @@
 #include <utility>
 
 namespace gneiss {
+bool register_scene_components(caors::meta::registry_builder&);
 namespace {
 // 接纳发生在 Game 域。切换失败时在原域交付拒绝，不把它报告为解码失败。
 caors::task<void> decode_on(caors::executor_ref data, generation_ptr generation, std::string json,
@@ -52,6 +53,9 @@ project_host::project_host(construction_key, caors::scope& root, caors::executor
     : generation_(std::move(generation)), game_(game), data_(data), project_(root.make_child()),
       assets_(project_.make_child()), manager_(generation_, files_, assets_, game_, data_) {}
 
+bool project_host::owns(const world_runtime& target) const noexcept {
+  return !stopping_ && std::ranges::any_of(worlds_, [&](auto& world) { return &world == &target; });
+}
 world_runtime* project_host::create_world(simulation_config config) {
   if (stopping_ || !config.valid() || project_.get_stop_token().stop_requested())
     return nullptr;
@@ -125,7 +129,7 @@ start_result application::start(register_project extend, std::stop_token stop) {
     return start_result::invalid_config;
   if (stop.stop_requested())
     return start_result::cancelled;
-  auto candidate = build_generation(extend);
+  auto candidate = build_generation(extend, register_scene_components);
   if (!candidate)
     return start_result::registration_failed;
   if (stop.stop_requested() || phase_ != application_phase::starting)

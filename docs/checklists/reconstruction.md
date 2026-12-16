@@ -90,6 +90,11 @@ ctest --test-dir build/check-foundation -C Release --output-on-failure
 不可移动组件原位构造、保留运行状态、准备失败、部分激活逆序补偿、关闭释放及故障丢弃未发布事件。
 该用例使用可隔离的模拟注册，实际外部服务仍需逐一证明其隔离和补偿条件。
 
+[场景实例测试](../../tests/integration/caors/scene_instance.cpp)覆盖 300、301、308–310 的部分运行时路径。
+检查多根 Scene、单根 Prefab、层级环、组件唯一性、重复嵌套地址、描述往返、同步提交、异步加载、
+父子位移合成、非法旋转回滚、取消、迁出成员保留及双实例卸载。输入是[已展开对象图](../guides/building.md#scene-与-prefab-实例化)。
+完整作者文档合成、领域依赖准备、替换及独立 Cook 消费仍单独验收。
+
 [音频资产测试](../../tests/integration/caors/cook.cpp)覆盖 16/24 位 PCM、无效 WAV、跨块短读、
 共享缓存、换包后旧版本读取及关闭后切片保活。启用 [离线混音](../guides/building.md#离线播放与混音)
 时追加两路独立播放、跳转、跨环续填、欠载、暂停、循环、停止范围和代次复用检查。

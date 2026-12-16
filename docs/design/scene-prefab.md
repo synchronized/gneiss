@@ -127,7 +127,7 @@ Caors 拥有型擦除及不可移动 Description、Adapter 精确签名、Prepar
 - GSE23: 优先无 UI Editor Core 验收
 - GSE24: Scene/Prefab/Editor Core 按新架构重建
 
-首版单根 Prefab、多根 Scene；同类型普通组件唯一，内部集合使用稳定身份。Resolver 纯逻辑数据，展开环拒绝，普通引用环按 RG；冲突保留。实例化先分配候选实体再解析引用，结构提交隔离。必要激活在提交前完成准备与验证，在提交中保证无失败切换。可延迟激活及普通回调在提交后处理。Plan 固定依赖与 reflection generation；Prepared 不跨 await 借用 World。Editor 多文档事务、before/after 快照、Revision 冲突、Preview 重建、独立 Play 与 Schema Export 保持 SPI/EI/CUD 契约。PRC 一次性切换，不要求旧格式。具体 API 与目录为候选，未编译。
+首版单根 Prefab、多根 Scene；同类型普通组件唯一，内部集合使用稳定身份。Resolver 纯逻辑数据，展开环拒绝，普通引用环按 RG；冲突保留。实例化先分配候选实体再解析引用，结构提交隔离。必要激活在提交前完成准备与验证，在提交中保证无失败切换。可延迟激活及普通回调在提交后处理。Plan 固定依赖与 reflection generation；Prepared 不跨 await 借用 World。Editor 多文档事务、before/after 快照、Revision 冲突、Preview 重建、独立 Play 与 Schema Export 保持 SPI/EI/CUD 契约。PRC 一次性切换，不要求旧格式。具体 API 与目录为候选。当前可执行范围见[场景实例验收](../checklists/reconstruction.md)。
 
 ## GC-A01 / GC-A02（目标契约）
 

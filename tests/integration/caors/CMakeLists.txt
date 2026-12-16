@@ -30,6 +30,13 @@ set_target_properties(gneiss_ecs_test PROPERTIES FOLDER "Tests")
 add_test(NAME gneiss_ecs_test COMMAND gneiss_ecs_test)
 set_tests_properties(gneiss_ecs_test PROPERTIES TIMEOUT 10 LABELS "world;caors;integration")
 
+add_executable(gneiss_scene_instance_test scene_instance.cpp)
+target_link_libraries(gneiss_scene_instance_test PRIVATE gneiss_application)
+gneiss_compile_options(gneiss_scene_instance_test)
+set_target_properties(gneiss_scene_instance_test PROPERTIES FOLDER "Tests")
+add_test(NAME gneiss_scene_instance_test COMMAND gneiss_scene_instance_test)
+set_tests_properties(gneiss_scene_instance_test PROPERTIES TIMEOUT 10 LABELS "scene;world;caors;integration")
+
 add_executable(gneiss_world_shutdown world_shutdown.cpp)
 target_link_libraries(gneiss_world_shutdown PRIVATE gneiss_world)
 gneiss_compile_options(gneiss_world_shutdown)

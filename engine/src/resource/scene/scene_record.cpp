@@ -3,6 +3,7 @@
 
 #include "resource/scene/scene_record.hpp"
 #include "resource/physics/material.hpp"
+#include "resource/scene/graph.hpp"
 #include <caors/meta/cap/identity_reference/model.h>
 #include <caors/serialization/json.h>
 #include <caors/serialization/messagepack.h>
@@ -89,7 +90,7 @@ std::optional<scene_record> build_scene(const reflection_generation& generation,
   return decoded->record;
 }
 }
-generation_ptr build_generation(register_project extend) {
+generation_ptr build_generation(register_project extend, register_project runtime) {
   meta::registry_builder types;
   using contract = meta::cap::identity_reference;
   if (types
@@ -111,7 +112,9 @@ generation_ptr build_generation(register_project extend) {
           .failed()) {
     return {};
   }
-  if (!register_material(types) || !register_media(types))
+  if (!scene::register_graphs(types) || !register_material(types) || !register_media(types))
+    return {};
+  if (runtime && !runtime(types))
     return {};
   if (extend && !extend(types))
     return {};
@@ -132,6 +135,9 @@ generation_ptr build_generation(register_project extend) {
   if (builder.add_root<audio_clip>(operations).failed() ||
       builder.add_root<mesh>(operations).failed() || builder.add_root<texture>(operations).failed())
     return {};
+  if (builder.add_root<scene::scene_asset>(ser::plan_operation::construct).failed() ||
+      builder.add_root<scene::prefab_asset>(ser::plan_operation::construct).failed())
+    return {};
   auto components = ecs::component_catalog::derive(*registry, builder);
   if (!components)
     return {};
@@ -144,10 +150,13 @@ generation_ptr build_generation(register_project extend) {
   auto schema = root->export_schema();
   if (!schema)
     return {};
-  const caors::stable_type_id roots[]{
-      root->root_type().stable_id(), registry->resolve<physics_material>().stable_id(),
-      registry->resolve<audio_clip>().stable_id(), registry->resolve<mesh>().stable_id(),
-      registry->resolve<texture>().stable_id()};
+  const caors::stable_type_id roots[]{scene::scene_asset::type,
+                                      scene::prefab_asset::type,
+                                      root->root_type().stable_id(),
+                                      registry->resolve<physics_material>().stable_id(),
+                                      registry->resolve<audio_clip>().stable_id(),
+                                      registry->resolve<mesh>().stable_id(),
+                                      registry->resolve<texture>().stable_id()};
   auto loaders = asset::catalog::build(*registry, *plans, roots);
   if (!loaders)
     return {};

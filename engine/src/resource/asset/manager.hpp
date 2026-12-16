@@ -51,7 +51,7 @@ struct stream_storage {
 // 逆序析构，先释放数据，再归还预算和注册代。
 struct version {
   std::shared_ptr<const reflection_generation> generation;
-  caors::memory_budget::reservation charge;
+  caors::memory_budget::reservation charge, document_charge;
   caors::guid id;
   std::uint64_t revision;
   variant profile;

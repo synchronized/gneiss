@@ -12,6 +12,8 @@ class component_adapter {
   using descriptor = component_catalog::descriptor;
   using value = caors::meta::const_any_ref;
   using visitor = caors::unique_function<void(value)>;
+  bool (*restore_)(transaction&, transaction::pending, const caors::serialization::plan&,
+                   const caors::value&){};
   bool (*install_)(transaction&, transaction::pending, value){};
   bool (*update_)(transaction&, stamp, value){};
   bool (*remove_)(transaction&, stamp){};
@@ -35,6 +37,17 @@ class component_adapter {
     component_adapter table;
     using traits = component_traits<T>;
     using D = typename traits::description;
+    if constexpr (std::is_move_constructible_v<D> && std::is_constructible_v<T, D&&> &&
+                  std::is_default_constructible_v<D>) {
+      table.restore_ = [](transaction& tx, transaction::pending id,
+                          const caors::serialization::plan& plan, const caors::value& source) {
+        D d{};
+        if (!plan.restore_into(caors::meta::make_any_ref(plan.root_type(), d), source) ||
+            !validate<T>(d))
+          return false;
+        return tx.emplace<T>(id, std::move(d));
+      };
+    }
     if constexpr (std::is_copy_constructible_v<D> && std::is_constructible_v<T, D&&>) {
       table.install_ = [](transaction& tx, transaction::pending id, value source) {
         auto* v = source.try_cast<D>();
@@ -90,6 +103,18 @@ public:
     ops.role_ = role;
     ops.persistent_ = persistent;
     return ops;
+  }
+  // 由冻结描述计划恢复拥有型候选，按记录顺序保留实际安装身份供持久地址复核。
+  static bool restore(const descriptor& entry, transaction& tx, transaction::pending target,
+                      const caors::serialization::plan& plan, const caors::value& source) {
+    if (!valid(entry) || !entry.ops.persistent() ||
+        !entry.description.same_context_type(plan.root_type()))
+      return tx.valid_ = false;
+    auto* table = entry.ops.adapter();
+    if (!table->restore_ || !table->restore_(tx, target, plan, source))
+      return tx.valid_ = false;
+    tx.steps_.back().track = table->version_;
+    return true;
   }
   static bool install(const descriptor& entry, transaction& tx, transaction::pending target,
                       value source) {

@@ -79,6 +79,25 @@ bool storage::destroy(entity_id id, bool recursive) {
     erase(*it);
   return true;
 }
+// 场景内父子不能跨归属。先完整收集，再按子先父后一次移除，已迁出的子树不参与。
+bool storage::destroy_members(caors::guid scene) {
+  if (!idle() || !scene)
+    return false;
+  guard lock(editing_);
+  std::vector<entity_id> nodes;
+  for (auto e : registry_.view<node>()) {
+    auto& n = registry_.get<node>(e);
+    if (n.scene == scene && !n.parent)
+      nodes.push_back(wrap(e));
+  }
+  for (std::size_t i = 0; i < nodes.size(); ++i) {
+    auto& children = info(nodes[i]).children;
+    nodes.insert(nodes.end(), children.begin(), children.end());
+  }
+  for (auto i = nodes.rbegin(); i != nodes.rend(); ++i)
+    erase(*i);
+  return !nodes.empty();
+}
 std::optional<caors::mat4> storage::compute(entity_id id) const {
   caors::mat4 result{1};
   for (auto e = id; e; e = info(e).parent) {
@@ -118,7 +137,8 @@ bool storage::move(entity_id id, entity_id parent, caors::guid scene, preservati
   }
   if (parent) {
     auto& children = info(parent).children;
-    children.reserve(children.size() + 1);
+    if (children.size() == children.capacity())
+      children.reserve(children.size() * 2 + 1);
   }
   if (next) {
     auto* t = registry_.try_get<cell<caors::transform>>(raw(id));

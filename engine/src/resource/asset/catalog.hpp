@@ -44,6 +44,13 @@ public:
     };
     return ops;
   }
+  // 可变长文档按解压后的输入字节数追加驻留额度，避免只计图容器本身。
+  template <class T, auto Decode> static loader_ops document() {
+    auto ops = reflected<T, Decode>();
+    ops.document_ = true;
+    return ops;
+  }
+  [[nodiscard]] bool is_document() const { return document_; }
   using layout_fn = bool (*)(const void*, std::span<stream_part>);
   template <class T, auto Decode, auto Layout> static loader_ops streamed() {
     auto ops = reflected<T, Decode>();
@@ -62,6 +69,7 @@ private:
   std::size_t bytes_{};
   build_fn build_{};
   layout_fn layout_{};
+  bool document_{};
 };
 class loader_view;
 struct loader {

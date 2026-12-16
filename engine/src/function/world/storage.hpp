@@ -138,6 +138,7 @@ public:
   [[nodiscard]] bool alive(entity_id id) const { return idle() && valid(id); }
   [[nodiscard]] entity_id create(caors::guid scene = {});
   bool destroy(entity_id id, bool recursive = false);
+  bool destroy_members(caors::guid scene);
   [[nodiscard]] entity_id parent(entity_id id) const {
     return alive(id) ? info(id).parent : entity_id{};
   }

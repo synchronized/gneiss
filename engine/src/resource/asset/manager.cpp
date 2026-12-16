@@ -505,6 +505,12 @@ caors::task<void> manager::produce(entry_ptr item, detail::operation_ptr operati
         co_return finish(caors::unexpected{error::read}, bytes.error());
       payload = std::move(*bytes);
     }
+    caors::memory_budget::reservation document_charge;
+    if (ops.is_document()) {
+      document_charge = budget_.try_reserve(block ? block->view().size() : payload.view().size());
+      if (!document_charge)
+        co_return finish(caors::unexpected{error::budget});
+    }
     detail::retention retained;
     std::vector<pinned> temporary;
     auto prepare_stage = [&](stage when) -> caors::task<result<void>> {
@@ -539,8 +545,8 @@ caors::task<void> manager::produce(entry_ptr item, detail::operation_ptr operati
       if (live->owner->state == phase::removed)
         co_return finish(caors::unexpected{error::removed});
     finish(std::make_shared<const detail::version>(
-        generation_, std::move(charge), id, target.revision, target.profile, attempt,
-        std::move(retained), std::move(*candidate), std::move(storage)));
+        generation_, std::move(charge), std::move(document_charge), id, target.revision,
+        target.profile, attempt, std::move(retained), std::move(*candidate), std::move(storage)));
 #if CAORS_HAS_EXCEPTIONS
   } catch (const caors::operation_cancelled&) {
     finish(caors::unexpected{error::cancelled});

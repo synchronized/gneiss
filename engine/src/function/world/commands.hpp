@@ -18,6 +18,7 @@ class ticket {
   struct state {
     std::atomic<outcome> status{outcome::pending};
     std::vector<entity_id> created;
+    std::vector<stamp> installed;
   };
   std::shared_ptr<state> result_;
   explicit ticket(std::shared_ptr<state> value) : result_(std::move(value)) {}
@@ -32,6 +33,11 @@ public:
     auto expected = outcome::pending;
     return result_ && result_->status.compare_exchange_strong(expected, outcome::cancelled);
   }
+  [[nodiscard]] std::optional<stamp> installed(std::size_t index) const {
+    if (status() != outcome::committed || index >= result_->installed.size())
+      return {};
+    return result_->installed[index];
+  }
   [[nodiscard]] entity_id created(std::size_t index = 0) const {
     return status() == outcome::committed && index < result_->created.size()
                ? result_->created[index]
@@ -45,6 +51,7 @@ class transaction {
   struct step {
     std::size_t target;
     caors::unique_function<bool(storage&, entity_id)> apply;
+    std::optional<stamp> (*track)(const storage&, entity_id){};
     bool (*activate)(storage&, entity_id){};
     void (*undo)(storage&, entity_id) noexcept {};
   };
@@ -132,9 +139,17 @@ class transaction {
         return false;
       ids.push_back(id);
     }
-    for (auto& op : steps_)
-      if (!op.apply(data, ids[op.target]))
+    for (auto& op : steps_) {
+      auto id = ids[op.target];
+      if (!op.apply(data, id))
         return false;
+      if (op.track) {
+        auto installed = op.track(data, id);
+        if (!installed)
+          return false;
+        state_->installed.push_back(*installed);
+      }
+    }
     for (auto [child, parent] : links_)
       if (!data.reparent(ids[child], ids[parent]))
         return false;
@@ -287,6 +302,7 @@ class command_buffer {
 
 public:
   command_buffer() = default;
+  [[nodiscard]] bool empty() const noexcept { return queue_.empty(); }
   command_buffer(const command_buffer&) = delete;
   ~command_buffer() {
     for (auto& op : queue_)

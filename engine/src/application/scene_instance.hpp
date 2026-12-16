@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Gneiss contributors
+
+#pragma once
+#include "application/application.hpp"
+#include "function/world/component.hpp"
+#include "function/world/scheduler.hpp"
+#include "resource/scene/graph.hpp"
+
+namespace gneiss::scene {
+struct object_info {
+  object_address address;
+  std::string name;
+  bool enabled;
+};
+struct instantiated {
+  guid instance_id;
+};
+struct component_address {
+  object_address object;
+  guid component_id;
+  auto operator<=>(const component_address&) const = default;
+};
+enum class origin { local, document };
+enum class failure { wrong_world, load, invalid_graph, identity, component, full, closed };
+class prepared;
+// 可复制的非拥有访问入口。Ticket 只保留本次提交的身份，不保活 World、模板或组件。
+class instance {
+  friend class prepared;
+  struct index {
+    guid id;
+    std::weak_ptr<const reflection_generation> generation;
+    std::map<object_address, std::size_t> objects;
+    std::vector<std::size_t> roots;
+    struct binding {
+      caors::stable_type_id type;
+      std::size_t ordinal;
+    };
+    std::map<component_address, binding> components;
+  };
+  std::shared_ptr<const index> index_;
+  ecs::endpoint owner_;
+  ecs::ticket result_;
+  instance(std::shared_ptr<const index> positions, ecs::endpoint owner, ecs::ticket result)
+      : index_(std::move(positions)), owner_(std::move(owner)), result_(std::move(result)) {}
+
+public:
+  [[nodiscard]] auto status() const { return result_.status(); }
+  [[nodiscard]] bool cancel() const { return result_.cancel(); }
+  [[nodiscard]] guid id() const {
+    return status() == ecs::outcome::committed ? index_->id : guid{};
+  }
+  [[nodiscard]] ecs::entity_id find(const ecs::scheduler&, const object_address&) const;
+  [[nodiscard]] ecs::entity_id resolve(const ecs::scheduler&, const object_address& declaring,
+                                       origin base, object_address reference) const;
+  [[nodiscard]] std::optional<ecs::stamp> find(const ecs::scheduler&,
+                                               const component_address&) const;
+  [[nodiscard]] std::vector<ecs::entity_id> authored_roots(const ecs::scheduler&) const;
+  bool unload(ecs::scheduler&) const;
+};
+// 单次使用。队列满时保留整批，成功移交后不可再投递。
+class prepared {
+  generation_ptr generation_;
+  instance view_;
+  std::unique_ptr<ecs::command_buffer> commands_;
+  prepared(generation_ptr generation, instance view, std::unique_ptr<ecs::command_buffer> commands)
+      : generation_(std::move(generation)), view_(std::move(view)), commands_(std::move(commands)) {
+  }
+  static caors::result<prepared, failure> build(generation_ptr, ecs::endpoint, const graph&, bool);
+  template <class T>
+  static caors::task<caors::result<instance, failure>>
+  load(generation_ptr generation, ecs::endpoint endpoint,
+       caors::task<asset::result<asset::snapshot<T>>> loading) {
+    auto snapshot = co_await std::move(loading);
+    if (!snapshot)
+      co_return caors::unexpected{failure::load};
+    auto request = build(std::move(generation), std::move(endpoint), (*snapshot)->objects,
+                         std::is_same_v<T, prefab_asset>);
+    if (!request)
+      co_return caors::unexpected{request.error()};
+    auto admission = request->submit();
+    if (admission != ecs::admission::accepted)
+      co_return caors::unexpected{admission == ecs::admission::full ? failure::full
+                                                                    : failure::closed};
+    co_return request->view();
+  }
+
+public:
+  [[nodiscard]] instance view() const { return view_; }
+  [[nodiscard]] ecs::admission submit();
+  [[nodiscard]] bool commit(ecs::scheduler&);
+  template <class T>
+    requires(std::is_same_v<T, scene_asset> || std::is_same_v<T, prefab_asset>)
+  static caors::result<prepared, failure> prepare(project_host& project, world_runtime& world,
+                                                  const T& source) {
+    if (!project.owns(world) || world.stopping() || world.faulted())
+      return caors::unexpected{failure::wrong_world};
+    return build(project.reflection(), world.entities().requests(), source.objects,
+                 std::is_same_v<T, prefab_asset>);
+  }
+  template <class T>
+    requires(std::is_same_v<T, scene_asset> || std::is_same_v<T, prefab_asset>)
+  static auto instantiate_async(project_host& project, world_runtime& world, asset::ref<T> source)
+      -> caors::result<caors::join_handle<caors::result<instance, failure>>, caors::submit_error> {
+    if (!project.owns(world) || world.stopping() || world.faulted() || source.empty())
+      return caors::unexpected{caors::submit_error::invalid};
+    return world.spawn(load<T>(project.reflection(), world.entities().requests(),
+                               project.assets().load_async(source)));
+  }
+};
+}

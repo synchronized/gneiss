@@ -1,0 +1,266 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Gneiss contributors
+
+#include "resource/scene/graph.hpp"
+#include <algorithm>
+#include <caors/serialization/json.h>
+#include <caors/serialization/messagepack.h>
+#include <set>
+
+namespace gneiss::scene {
+namespace {
+namespace ser = caors::serialization;
+using caors::sequence_mode;
+using caors::value;
+constexpr auto positional = sequence_mode::positional;
+constexpr auto identified = sequence_mode::identified;
+constexpr std::size_t max_objects = 65536, max_components = 262144, max_path = 64;
+bool valid_address(const object_address& address) {
+  return address.object_id && address.instance_path.size() <= max_path &&
+         std::ranges::none_of(address.instance_path, &guid::is_nil);
+}
+}
+std::optional<layout> validate(const graph& objects, bool single_root) {
+  if (objects.size() > max_objects)
+    return {};
+  layout result;
+  std::size_t remaining = max_components;
+
+  for (std::size_t i = 0; i < objects.size(); ++i) {
+    const auto& object = objects[i];
+    if (!valid_address(object.address) || !result.index.emplace(object.address, i).second ||
+        object.components.size() > remaining)
+      return {};
+    remaining -= object.components.size();
+    if (!object.parent)
+      result.roots.push_back(i);
+    std::set<guid> identities;
+    std::set<caors::stable_type_id> types;
+    for (auto& c : object.components) {
+      if (!c.instance_id || !c.type || !types.insert(c.type).second ||
+          !identities.insert(c.instance_id).second)
+        return {};
+    }
+    result.ordered.push_back(i);
+  }
+  if (single_root && result.roots.size() != 1)
+    return {};
+  // 每个对象只有一条父边，沿未访问的链检查环，避免递归深度依赖输入。
+  std::vector<unsigned char> marks(objects.size());
+  std::vector<std::size_t> depth(objects.size());
+  std::vector<std::size_t> chain;
+  for (std::size_t start = 0; start < objects.size(); ++start) {
+    auto i = start;
+    while (marks[i] != 2) {
+      if (marks[i] == 1)
+        return {};
+      marks[i] = 1;
+      chain.push_back(i);
+      if (!objects[i].parent)
+        break;
+      auto it = result.index.find(*objects[i].parent);
+      if (it == result.index.end())
+        return {};
+      i = it->second;
+    }
+    auto level = marks[i] == 2 ? depth[i] + 1 : 0;
+    for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
+      marks[*it] = 2;
+      depth[*it] = level++;
+    }
+    chain.clear();
+  }
+  // 从叶子往根连接，每次重挂时父节点尚未挂接，避免长链反复遍历祖先。
+  auto earlier = [&](auto a, auto b) {
+    return depth[a] != depth[b] ? depth[a] > depth[b] : objects[a].order < objects[b].order;
+  };
+  std::stable_sort(result.ordered.begin(), result.ordered.end(), earlier);
+  std::stable_sort(result.roots.begin(), result.roots.end(), earlier);
+  return result;
+}
+bool append_prefab(graph& target, const prefab_asset& prefab, guid instance,
+                   std::optional<object_address> parent, std::uint32_t order) {
+  if (!instance || !validate(prefab.objects, true) ||
+      target.size() > max_objects - prefab.objects.size())
+    return false;
+  auto base = validate(target, false);
+  if (!base || (parent && !base->index.contains(*parent)))
+    return false;
+  for (auto& obj : target)
+    if (!obj.address.instance_path.empty() && obj.address.instance_path.front() == instance)
+      return false;
+  graph next = target;
+  for (auto obj : prefab.objects) {
+    auto prefix = [&](object_address& address) {
+      address.instance_path.insert(address.instance_path.begin(), instance);
+    };
+    prefix(obj.address);
+    if (obj.parent)
+      prefix(*obj.parent);
+    else {
+      obj.parent = parent;
+      obj.order = order;
+    }
+    next.push_back(std::move(obj));
+  }
+  if (!validate(next, false))
+    return false;
+  target.swap(next);
+  return true;
+}
+namespace {
+value address_value(const object_address& address) {
+  std::vector<caors::sequence_element> path;
+  for (auto id : address.instance_path)
+    path.push_back({{}, value{id}});
+  path.push_back({{}, value{address.object_id}});
+  return *value::sequence(positional, path);
+}
+template <class T> std::optional<value> pack(const T& asset) {
+  if (!validate(asset.objects, std::is_same_v<T, prefab_asset>))
+    return {};
+  std::vector<caors::sequence_element> records;
+  for (auto& obj : asset.objects) {
+    std::vector<caors::sequence_element> components;
+    for (auto& c : obj.components) {
+      caors::record_field fields[] = {{"type", value{c.type.value()}}, {"data", c.data}};
+      components.push_back({c.instance_id, *value::record({}, fields)});
+    }
+    auto name = value::text(obj.name);
+    if (!name)
+      return {};
+    caors::record_field fields[] = {{"address", address_value(obj.address)},
+                                    {"parent", obj.parent ? address_value(*obj.parent) : value{}},
+                                    {"order", value{obj.order}},
+                                    {"name", *name},
+                                    {"enabled", value{obj.enabled}},
+                                    {"components", *value::sequence(identified, components)}};
+    records.push_back({{}, *value::record({}, fields)});
+  }
+  caors::record_field root[] = {{"objects", *value::sequence(positional, records)}};
+  return *value::record(T::type.value(), root);
+}
+const value& field(const value& record, std::string_view name) {
+  static const value missing;
+  auto* item = record.find_field(name);
+  return item ? item->content : missing;
+}
+std::optional<object_address> parse_address(const value& v) {
+  auto* seq = v.as_sequence();
+  if (!seq || seq->mode != positional || seq->elements.empty() ||
+      seq->elements.size() > max_path + 1)
+    return {};
+  object_address out;
+  for (auto& part : seq->elements) {
+    auto* id = part.content.get_if<guid>();
+    if (!id || !*id)
+      return {};
+    out.instance_path.push_back(*id);
+  }
+  out.object_id = out.instance_path.back();
+  out.instance_path.pop_back();
+  return out;
+}
+template <class T> std::optional<T> unpack(const value& root) {
+  auto* header = root.as_record();
+  auto* records = field(root, "objects").as_sequence();
+  if (!header || header->type != T::type.value() || header->fields.size() != 1 || !records ||
+      records->mode != positional || records->elements.size() > max_objects)
+    return {};
+  T result;
+  std::size_t remaining = max_components;
+  for (auto& item : records->elements) {
+    auto& v = item.content;
+    if (!v.as_record() || v.as_record()->type || v.as_record()->fields.size() != 6 ||
+        !v.find_field("parent"))
+      return {};
+    auto address = parse_address(field(v, "address"));
+    auto* order = field(v, "order").get_if<std::uint64_t>();
+    auto* name = field(v, "name").as_string();
+    auto* enabled = field(v, "enabled").get_if<bool>();
+    auto* components = field(v, "components").as_sequence();
+    if (!address || !order || *order > UINT32_MAX || !name || !enabled || !components ||
+        components->mode != identified || components->elements.size() > remaining)
+      return {};
+    remaining -= components->elements.size();
+    object_record obj{std::move(*address),
+                      {},
+                      static_cast<std::uint32_t>(*order),
+                      std::string(name->data(), name->size()),
+                      *enabled,
+                      {}};
+    auto& parent = field(v, "parent");
+    if (parent != value{}) {
+      obj.parent = parse_address(parent);
+      if (!obj.parent)
+        return {};
+    }
+    for (auto& part : components->elements) {
+      auto* record = part.content.as_record();
+      auto* type = field(part.content, "type").get_if<guid>();
+      if (!record || record->type || record->fields.size() != 2 || !type ||
+          !part.content.find_field("data"))
+        return {};
+      obj.components.push_back(
+          {part.identity, caors::stable_type_id{*type}, field(part.content, "data")});
+    }
+    result.objects.push_back(std::move(obj));
+  }
+  if (!validate(result.objects, std::is_same_v<T, prefab_asset>))
+    return {};
+  return result;
+}
+template <class T> struct codec {
+  static caors::result<T> construct(ser::reader_node input) {
+    auto root = input.materialize();
+    if (root)
+      if (auto result = unpack<T>(*root))
+        return std::move(*result);
+    return caors::unexpected{caors::error{ser::errc::invalid_argument}};
+  }
+};
+template <class T>
+std::optional<T> load(const reflection_generation& generation, std::span<const std::byte> bytes,
+                      asset::encoding format) {
+  if (bytes.empty())
+    return {};
+  auto plan = generation.plan<T>();
+  if (!plan)
+    return {};
+  auto root = format == asset::encoding::json
+                  ? ser::json::decode(
+                        std::string_view{reinterpret_cast<const char*>(bytes.data()), bytes.size()})
+                  : ser::messagepack::decode(bytes);
+  if (!root)
+    return {};
+  auto built = plan->construct(*root);
+  if (!built)
+    return {};
+  auto* asset = built->template try_cast<T>();
+  if (!asset)
+    return {};
+  for (auto& object : asset->objects)
+    for (auto& c : object.components) {
+      auto* entry = generation.components.find(c.type);
+      if (!entry || !entry->ops.persistent())
+        return {};
+      auto description = generation.plans.find(entry->description);
+      if (!description || !description->scan_references(c.data))
+        return {};
+    }
+  return std::move(*asset);
+}
+template <class T> bool register_type(caors::meta::registry_builder& builder) {
+  return !builder.type<T>(T::type)
+              .capability(ser::cap::codec::of<T, codec<T>>())
+              .template capability<asset::loader>({asset::loader_ops::document<T, load<T>>()})
+              .commit()
+              .failed();
+}
+}
+std::optional<value> encode(const scene_asset& asset) { return pack(asset); }
+std::optional<value> encode(const prefab_asset& asset) { return pack(asset); }
+bool register_graphs(caors::meta::registry_builder& builder) {
+  return register_type<scene_asset>(builder) && register_type<prefab_asset>(builder);
+}
+}

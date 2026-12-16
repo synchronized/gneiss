@@ -22,7 +22,8 @@ struct scene_record {
 };
 
 using register_project = bool (*)(caors::meta::registry_builder&);
-[[nodiscard]] generation_ptr build_generation(register_project extend = nullptr);
+[[nodiscard]] generation_ptr build_generation(register_project extend = nullptr,
+                                              register_project runtime = nullptr);
 
 enum class reference_state { missing, empty, unresolved };
 struct decoded_scene {

@@ -14,6 +14,8 @@ foreach(input IN ITEMS src/audio_import.cpp ../../3rd/miniaudio/miniaudio.h ../.
                        ../../engine/src/resource/media.hpp
                        ../../engine/src/resource/physics/material.cpp
                        ../../engine/src/resource/physics/material.hpp
+                       ../../engine/src/resource/scene/graph.hpp
+                       ../../engine/src/resource/scene/graph.cpp
                        ../../engine/src/resource/scene/scene_record.cpp
                        ../../engine/src/resource/scene/scene_record.hpp)
   set(path "${CMAKE_CURRENT_SOURCE_DIR}/${input}")
