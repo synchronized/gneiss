@@ -187,6 +187,8 @@ public:
     return read_fixed(value.version_, id);
   }
   [[nodiscard]] std::size_t chunk_bytes() const noexcept { return chunks_.used(); }
+  // 控制域回收无需求且无在途任务的条目和已完成块，外部快照仍保活各自的数据。
+  std::size_t collect();
   void trim_chunks() { chunks_.trim(); }
   void close();
   template <class T> [[nodiscard]] result<handle<T>> acquire(ref<T> id, variant profile = 0) {

@@ -354,4 +354,49 @@ package::open_async(io::file_handle file, package_descriptor descriptor, io::byt
     co_return caors::unexpected{error::bounds};
   co_return std::make_shared<const package>(std::move(candidate));
 }
+
+caors::task<result<package_ref>> package::open_set_async(io::bytes manifest,
+                                                         caors::sha256_digest trusted,
+                                                         std::vector<io::file_handle> files) {
+  auto data = manifest.view();
+  if (data.size() < 24 || data.size() > (8u << 20) || files.empty() || files.size() > 256)
+    co_return caors::unexpected{error::bounds};
+  if (*caors::sha256(data) != trusted || std::memcmp(data.data(), "GNMS", 4))
+    co_return caors::unexpected{error::corrupt};
+  if (u32(data, 4) != 1 || u32(data, 20))
+    co_return caors::unexpected{error::unsupported};
+  auto generation = u64(data, 8);
+  if (!generation || u32(data, 16) != files.size())
+    co_return caors::unexpected{error::wrong_target};
+  package combined{index{generation, {}}};
+  std::size_t offset = 24;
+  for (auto& file : files) {
+    if (data.size() - offset < 56)
+      co_return caors::unexpected{error::bounds};
+    auto row = data.subspan(offset, 56);
+    offset += 56;
+    auto length = u64(row, 48), prefix = u64(row, 8);
+    if (length > data.size() - offset || length > (4u << 20) || prefix > 64 + 128 * 16384)
+      co_return caors::unexpected{error::bounds};
+    auto registry = manifest.slice(offset, static_cast<std::size_t>(length));
+    offset += static_cast<std::size_t>(length);
+    package_descriptor descriptor{u64(row, 0), static_cast<std::size_t>(prefix), digest(row, 16)};
+    auto opened = co_await open_async(std::move(file), descriptor, std::move(*registry));
+    if (!opened)
+      co_return caors::unexpected{opened.error()};
+    const auto& part = **opened;
+    if (part.registry_.generation != generation || part.registry_.rows.empty())
+      co_return caors::unexpected{error::wrong_target};
+    if (part.registry_.rows.size() > 16384 - combined.registry_.rows.size())
+      co_return caors::unexpected{error::bounds};
+    for (auto& [k, location] : part.registry_.rows) {
+      if (!combined.registry_.rows.emplace(k, location).second)
+        co_return caors::unexpected{error::invalid};
+      combined.files_.emplace(k, part.files_.at(k));
+    }
+  }
+  if (offset != data.size())
+    co_return caors::unexpected{error::bounds};
+  co_return std::make_shared<const package>(std::move(combined));
+}
 }

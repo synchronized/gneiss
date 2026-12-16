@@ -53,7 +53,7 @@ struct captured {
 };
 auto digest(const std::string& input) { return *caors::sha256(std::as_bytes(std::span{input})); }
 bool publish(const fs::path& destination, const tools::bundle& bundle,
-             std::span<const captured> inputs) {
+             std::span<const captured> inputs, std::size_t per_file) {
   if (fs::exists(destination) || destination.filename().empty())
     return false;
   auto nonce = caors::guid::v4();
@@ -75,6 +75,16 @@ bool publish(const fs::path& destination, const tools::bundle& bundle,
   auto manifest = "GNBUILD1\n" + hex(*caors::sha256(bundle.loose_index.view())) + "\n" +
                   std::to_string(d.size) + " " + std::to_string(d.index_size) + " " +
                   hex(d.index_digest) + " " + hex(*caors::sha256(bundle.packed.view())) + "\n";
+  if (per_file) {
+    auto set = tools::split_packages(bundle, per_file);
+    if (!set || !write(pending / "assets.gnms", set->manifest.view()))
+      return false;
+    for (std::size_t i = 0; i < set->files.size(); ++i)
+      if (!write(pending / ("part-" + std::to_string(i) + ".gnpk"), set->files[i].view()))
+        return false;
+    manifest += "GNMS1 " + std::to_string(set->files.size()) + " " +
+                hex(*caors::sha256(set->manifest.view())) + "\n";
+  }
   if (!write(pending / "manifest.txt", std::as_bytes(std::span{manifest})))
     return false;
   for (auto& in : inputs) {
@@ -158,10 +168,18 @@ int run(int argc, char** argv) {
     --argc;
     ++argv;
   }
+  std::size_t per_file{};
+  if (argc > 2 && std::string_view(argv[1]) == "--split") {
+    if (!number(argv[2], per_file) || !per_file)
+      return 2;
+    argc -= 2;
+    argv += 2;
+  }
   if (argc < 6 || !number(argv[1], settings.target.id) || !number(argv[2], generation) ||
       !generation ||
       (std::string_view(argv[3]) != "json" && std::string_view(argv[3]) != "msgpack")) {
-    std::cerr << "用法 gneiss_assetc [--deflate] <目标编号> <正版本号> <json|msgpack> <新目录> "
+    std::cerr << "用法 gneiss_assetc [--deflate] [--split 每包条数] <目标编号> <正版本号> "
+                 "<json|msgpack> <新目录> "
                  "<源文件> ...\n";
     return 2;
   }
@@ -206,7 +224,7 @@ int run(int argc, char** argv) {
     std::cerr << "资产构建失败 " << explain(result.error()) << "\n";
     return 1;
   }
-  if (!publish(argv[4], *result, inputs)) {
+  if (!publish(argv[4], *result, inputs, per_file)) {
     std::cerr << "输出目录已存在或写入校验失败\n";
     return 1;
   }

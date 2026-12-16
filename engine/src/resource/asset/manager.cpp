@@ -280,6 +280,14 @@ result<void> manager::remove(caors::guid id, variant profile) {
     item->retire(phase::removed);
   return {};
 }
+std::size_t manager::collect() {
+  std::size_t count{};
+  for (auto& [k, row] : records_)
+    if (row.item && evict(k.first, k.second))
+      ++count;
+  chunks_.trim();
+  return count;
+}
 bool manager::evict(caors::guid id, variant profile) {
   auto it = records_.find({id, profile});
   if (it == records_.end() || !it->second.item)

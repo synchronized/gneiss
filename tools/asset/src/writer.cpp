@@ -145,7 +145,9 @@ outcome<product_ref> write_loose(const logical_artifact& scene, caors::sha256_di
                                          hashes{out.hash(), logical.hash()}, signature);
 }
 
-outcome<bundle> pack(std::map<key, product_ref> products, encoding format, std::uint64_t revision) {
+namespace {
+outcome<bundle> pack_part(std::map<key, product_ref> products, encoding format,
+                          std::uint64_t revision, const std::map<key, product_ref>& all) {
   if (!revision || products.empty() || products.size() > 16384)
     return caors::unexpected{problem::invalid_input};
   const auto count = static_cast<std::uint32_t>(products.size());
@@ -172,9 +174,8 @@ outcome<bundle> pack(std::map<key, product_ref> products, encoding format, std::
     if (!checked)
       return caors::unexpected{problem::invalid_output};
     for (auto& dep : checked->dependencies)
-      if (dep.need == requirement::required &&
-          (!products.contains(dep.target) || !products.at(dep.target) ||
-           products.at(dep.target)->type != dep.type))
+      if (dep.need == requirement::required && (!all.contains(dep.target) || !all.at(dep.target) ||
+                                                all.at(dep.target)->type != dep.type))
         return caors::unexpected{problem::missing_port};
     auto row = [&](buffer& index, const std::string& path) {
       index.id(k.first);
@@ -221,5 +222,51 @@ outcome<bundle> pack(std::map<key, product_ref> products, encoding format, std::
   for (auto& [k, entry] : products)
     package.bytes(entry->loose.view());
   return bundle{std::move(products), std::move(a), std::move(b), package.freeze(), descriptor};
+}
+}
+outcome<bundle> pack(std::map<key, product_ref> products, encoding format, std::uint64_t revision) {
+  return pack_part(products, format, revision, products);
+}
+outcome<package_set> split_packages(const bundle& built, std::size_t per_file) {
+  const auto& all = built.products;
+  if (!per_file || all.empty() || all.size() > 16384)
+    return caors::unexpected{problem::invalid_input};
+  auto count = 1 + (all.size() - 1) / per_file;
+  if (count > 256)
+    return caors::unexpected{problem::oversized};
+  auto parsed = read_index(built.packed_index, *caors::sha256(built.packed_index.view()));
+  if (!parsed || parsed->rows.size() != all.size())
+    return caors::unexpected{problem::invalid_output};
+  const auto format = parsed->rows.begin()->second.format;
+  buffer manifest;
+  manifest.text("GNMS");
+  manifest.u32(1);
+  manifest.u64(parsed->generation);
+  manifest.u32(static_cast<std::uint32_t>(count));
+  manifest.u32(0);
+  package_set output;
+  auto it = all.begin();
+  while (it != all.end()) {
+    std::map<key, product_ref> group;
+    for (; it != all.end() && group.size() < per_file; ++it) {
+      auto found = parsed->rows.find(it->first);
+      if (!it->second || found == parsed->rows.end() || found->second.format != format ||
+          found->second.revision != parsed->generation ||
+          found->second.expected != it->second->digests || found->second.type != it->second->type)
+        return caors::unexpected{problem::invalid_output};
+      group.insert(*it);
+    }
+    auto part = pack_part(std::move(group), format, parsed->generation, all);
+    if (!part)
+      return caors::unexpected{part.error()};
+    manifest.u64(part->descriptor.size);
+    manifest.u64(part->descriptor.index_size);
+    manifest.bytes(part->descriptor.index_digest);
+    manifest.u64(part->packed_index.view().size());
+    manifest.bytes(part->packed_index.view());
+    output.files.push_back(std::move(part->packed));
+  }
+  output.manifest = manifest.freeze();
+  return output;
 }
 }

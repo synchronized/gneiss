@@ -79,6 +79,10 @@ class package {
 public:
   [[nodiscard]] static caors::task<result<package_ref>>
   open_async(io::file_handle file, package_descriptor descriptor, io::bytes registry);
+  // 按清单顺序提交固定文件。全部子包通过后才返回可安装的完整候选。
+  [[nodiscard]] static caors::task<result<package_ref>>
+  open_set_async(io::bytes manifest, caors::sha256_digest trusted,
+                 std::vector<io::file_handle> files);
 };
 struct stream_header {
   io::bytes metadata;

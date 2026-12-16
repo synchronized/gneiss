@@ -43,6 +43,12 @@ struct bundle {
   io::bytes loose_index, packed_index, packed;
   package_descriptor descriptor;
 };
+struct package_set {
+  io::bytes manifest;
+  std::vector<io::bytes> files;
+};
+// 按资产键排序分包，依赖闭包在整个集合上检查。
+[[nodiscard]] outcome<package_set> split_packages(const bundle& built, std::size_t per_file);
 class cooker {
   generation_ptr generation_;
   std::map<caors::sha256_digest, product_ref> cache_;

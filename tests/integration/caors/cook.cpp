@@ -318,16 +318,52 @@ void mixed_bundle() {
     for (int i = 0; i < 40; ++i)
       app.poll();
   };
+  std::weak_ptr<const asset::package> previous;
   auto install = [&](std::uint64_t revision, asset::encoding format) {
     auto built = tool.cook(inputs, recipe{{4}, {}, {format}}, revision);
     check(bool(built));
-    auto opened = w.spawn(
-        asset::package::open_async(io::file_handle::memory(app.storage().state(), built->packed),
-                                   built->descriptor, built->packed_index));
-    drain();
-    check(opened && opened->ready());
-    auto result = std::move(*opened).get();
+    check(!split_packages(*built, 0));
+    auto split = split_packages(*built, 1);
+    check(split && split->files.size() == 2);
+    auto open = [&](const package_set& set, caors::sha256_digest trusted) {
+      std::vector<io::file_handle> files;
+      for (auto& bytes : set.files)
+        files.push_back(io::file_handle::memory(app.storage().state(), bytes));
+      auto opened =
+          w.spawn(asset::package::open_set_async(set.manifest, trusted, std::move(files)));
+      drain();
+      check(opened && opened->ready());
+      return std::move(*opened).get();
+    };
+    auto trusted = *caors::sha256(split->manifest.view());
+    check(open(*split, {}).error() == asset::error::corrupt);
+    auto bad = *split;
+    bad.files.pop_back();
+    check(open(bad, trusted).error() == asset::error::wrong_target);
+    bad = *split;
+    bad.files[1] = bad.files[0];
+    check(!open(bad, trusted));
+    // 两个子包自身均有效，重复的资产键仍须在合并前拒绝。
+    auto data = split->manifest.view();
+    auto row = data.subspan(24, (data.size() - 24) / 2);
+    std::vector<std::byte> duplicate(data.begin(), data.end());
+    std::copy(row.begin(), row.end(),
+              duplicate.begin() + 24 + static_cast<std::ptrdiff_t>(row.size()));
+    bad.manifest = io::bytes::copy(duplicate);
+    check(open(bad, *caors::sha256(duplicate)).error() == asset::error::invalid);
+    bad = *split;
+    duplicate.assign(data.begin(), data.end());
+    duplicate[8] ^= std::byte{4};
+    bad.manifest = io::bytes::copy(duplicate);
+    check(open(bad, *caors::sha256(duplicate)).error() == asset::error::wrong_target);
+    if (revision == 2) {
+      auto live = m.find_resident(asset::ref<scene_record>{a}, 4);
+      check(!previous.expired() && live && live->revision() == 1);
+    }
+    auto result = open(*split, trusted);
     check(result && m.install_package(*result));
+    check(previous.expired() && m.install_package(*result).error() == asset::error::stale);
+    previous = *result;
   };
   install(1, asset::encoding::messagepack);
   auto parent = *m.acquire(asset::ref<scene_record>{a}, 4);
@@ -353,9 +389,16 @@ void mixed_bundle() {
   auto current = m.find_resident(asset::ref<physics_material>{b}, 4);
   check(parent.status().current_revision == 2 && current && (*current)->density == 250 &&
         (*old)->density == 1000 && current->revision() == 2);
+  m.collect();
+  check(parent.ready() && m.chunk_bytes() == 0);
+  parent.reset();
+  check(m.collect() > 0 && !m.find_resident(asset::ref<scene_record>{a}, 4));
+  check(m.resident_bytes() > 0 && (*old)->density == 1000);
+  current.reset();
+  check(m.resident_bytes() == sizeof(physics_material));
   app.request_stop();
   drain();
-  check(app.phase() == application_phase::stopped && (*old)->density == 1000);
+  check(app.phase() == application_phase::stopped && previous.expired() && (*old)->density == 1000);
 }
 void builds() {
   auto generation = build_generation();
