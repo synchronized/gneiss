@@ -1,0 +1,177 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Gneiss contributors
+name: Gneiss verification
+run-name: "${{ inputs.scope }} ${{ inputs.version }} @ ${{ github.sha }}"
+on:
+  workflow_dispatch:
+    inputs:
+      scope:
+        type: choice
+        description: 按累计差异选择范围
+        options: [docs, asset, world, native, web, full]
+        required: true
+        default: native
+      version:
+        type: string
+        description: 仅发布候选填写版本标签，必须选 full
+        required: false
+permissions:
+  contents: read
+env:
+  VERSION: ${{ inputs.version }}
+  SCOPE: ${{ inputs.scope }}
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: plan
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          if [[ -n "$VERSION" ]]; then
+            test "$SCOPE" = full
+            test "$GITHUB_REF_TYPE" = branch
+            python -c 'import sys; sys.path.insert(0,"scripts"); from release import identity; identity(*sys.argv[1:])' "$VERSION" "$GITHUB_SHA" "$GITHUB_RUN_ID"
+          fi
+          python - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os
+          jobs = []
+          for compiler in ('gcc', 'clang', 'cl', 'clang-win'):
+              for linkage in ('STATIC', 'SHARED'):
+                  windows = compiler in ('cl', 'clang-win')
+                  jobs.append(dict(os='windows-2022' if windows else 'ubuntu-24.04',
+                                   compiler=compiler, linkage=linkage, sanitizer=False))
+          jobs.append(dict(os='ubuntu-24.04', compiler='clang', linkage='STATIC', sanitizer=True))
+          print('matrix=' + json.dumps({'include': jobs if os.environ['SCOPE']=='full' else jobs[:1]}))
+          PY
+      - run: |
+          python scripts/docs/verify_tasks.py
+          python -B -m unittest discover -s scripts/docs
+          python -B -m unittest discover -s scripts/tests
+      - name: 核对共享规范
+        run: |
+          spec="$RUNNER_TEMP/spec"
+          git init -q "$spec"
+          git -C "$spec" fetch --depth 1 https://github.com/synchronized/engineering-agent-spec.git 242357c36e9d2451b98f00a0e60f1674366c2137
+          git -C "$spec" checkout -q --detach FETCH_HEAD
+          python "$spec/tools/agent_spec.py" check --project .
+          python "$spec/tools/agent_spec.py" verify --project .
+
+  native:
+    needs: checks
+    if: inputs.scope != 'docs' && inputs.scope != 'web'
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.checks.outputs.matrix) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        if: runner.os == 'Windows'
+      - name: 构建和测试
+        shell: bash
+        env:
+          TOOL: ${{ matrix.compiler }}
+          LINKAGE: ${{ matrix.linkage }}
+          SAN: ${{ matrix.sanitizer }}
+          UBSAN_OPTIONS: halt_on_error=1
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          case "$TOOL" in
+            gcc) export CC=gcc CXX=g++ ;;
+            clang*) export CC=clang CXX=clang++ ;;
+            cl) export CC=cl CXX=cl ;;
+          esac
+          args=()
+          if [[ "$SAN" == true ]]; then
+            export CXXFLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer"
+            export LDFLAGS="-fsanitize=address,undefined"
+          elif [[ "$LINKAGE" == SHARED ]]; then
+            args+=(-DGNEISS_NATIVE_IO=ON -DGNEISS_DEFLATE=ON -DGNEISS_AUDIO_DEVICE=ON)
+          fi
+          cmake -G Ninja -S . -B build/ci -DCMAKE_BUILD_TYPE=Release -DCAORS_LIBRARY_TYPE="$LINKAGE" "${args[@]}"
+          targets=()
+          tests=()
+          case "$SCOPE" in
+            asset)
+              targets=(--target gneiss_scene_instance_test gneiss_assets_test gneiss_cook_test gneiss_assetc)
+              tests=(-L 'asset|scene|tools') ;;
+            world)
+              targets=(--target gneiss_headless gneiss_simulation_clock gneiss_ecs_test gneiss_scene_instance_test gneiss_world_shutdown gneiss_application_test)
+              tests=(-L 'world|headless') ;;
+          esac
+          cmake --build build/ci -j 2 "${targets[@]}"
+          ctest --test-dir build/ci --no-tests=error --output-on-failure "${tests[@]}"
+          if [[ "$SCOPE" != full || "$SAN" == true ]]; then exit 0; fi
+          cmake --install build/ci --prefix "$GITHUB_WORKSPACE/build/stage"
+          mv build/stage build/sdk
+          for consumer in tests/engine/headers cmake/testing/fixtures/caors_host; do
+            out=build/$(basename "$consumer")
+            cmake -G Ninja -S "$consumer" -B "$out" -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_PREFIX_PATH="$GITHUB_WORKSPACE/build/sdk" -Dcaors_DIR="$GITHUB_WORKSPACE/build/sdk/lib/cmake/caors"
+            cmake --build "$out" -j 2
+            ctest --test-dir "$out" --no-tests=error --output-on-failure
+          done
+
+  web:
+    needs: checks
+    if: inputs.scope == 'web' || inputs.scope == 'full'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          submodules: true
+          persist-credentials: false
+      - shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git clone --depth 1 --branch 5.0.6 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          test "$(git -C "$RUNNER_TEMP/emsdk" rev-parse HEAD)" = 948c31acd3f369a5da276e33ab2ed57108c165e5
+          "$RUNNER_TEMP/emsdk/emsdk" install 5.0.6
+          "$RUNNER_TEMP/emsdk/emsdk" activate 5.0.6
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          emcmake cmake -G Ninja -S . -B build/web -DCAORS_LIBRARY_TYPE=STATIC -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/web -j 2 --target gneiss_browser_io gneiss_headless gneiss_application_test gneiss_ecs_test gneiss_assets_test gneiss_scene_instance_test
+          for name in application ecs assets scene_instance; do
+            node "build/web/tests/integration/caors/gneiss_${name}_test.js"
+          done
+          node build/web/gneiss_headless.js
+          python tests/integration/caors/check_browser.py build/web --chrome "$(command -v google-chrome)"
+
+  source:
+    needs: [checks, native, web]
+    if: inputs.scope == 'full' && inputs.version != '' && needs.native.result == 'success' && needs.web.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          submodules: true
+          persist-credentials: false
+      - name: 从交付归档构建并验证
+        shell: bash
+        run: |
+          python scripts/release.py create "$VERSION" "$GITHUB_SHA" "$GITHUB_RUN_ID"
+          mkdir build/unpack
+          tar -xzf "build/release/gneiss-$VERSION-source.tar.gz" -C build/unpack
+          cmake -G Ninja -S build/unpack/gneiss -B build/smoke -DCMAKE_BUILD_TYPE=Release -DCAORS_LIBRARY_TYPE=STATIC
+          cmake --build build/smoke --target gneiss_headless -j 2
+          ctest --test-dir build/smoke -R '^gneiss_headless$' --no-tests=error --output-on-failure
+          sha256sum build/release/SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: source-${{ inputs.version }}-${{ github.sha }}
+          path: build/release/
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
