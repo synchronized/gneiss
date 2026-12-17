@@ -75,8 +75,24 @@ jobs:
         with:
           submodules: true
           persist-credentials: false
+      - uses: synchronized/caors-ci/actions/setup-gcc@dbec1077960e0b88f635217a708ad9dd69022ab8 # v0.1.0
+        if: matrix.compiler == 'gcc'
+        with:
+          version: '14'
+          install-if-missing: 'true'
+      - uses: synchronized/caors-ci/actions/setup-llvm@dbec1077960e0b88f635217a708ad9dd69022ab8 # v0.1.0
+        if: matrix.compiler == 'clang'
+        with:
+          version: '19'
+          install-if-missing: 'true'
+      - uses: synchronized/caors-ci/actions/setup-msvc@dbec1077960e0b88f635217a708ad9dd69022ab8 # v0.1.0
+        if: matrix.compiler == 'cl'
+        with:
+          version: '14.41'
+          install-if-missing: 'true'
+      # 保持 Windows 的 clang/clang++ 驱动覆盖，setup-llvm 在 Windows 选择 clang-cl。
       - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
-        if: runner.os == 'Windows'
+        if: matrix.compiler == 'clang-win'
       - name: 构建和测试
         shell: bash
         env:
@@ -86,11 +102,10 @@ jobs:
           UBSAN_OPTIONS: halt_on_error=1
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          case "$TOOL" in
-            gcc) export CC=gcc CXX=g++ ;;
-            clang*) export CC=clang CXX=clang++ ;;
-            cl) export CC=cl CXX=cl ;;
-          esac
+          if [[ "$TOOL" == clang-win ]]; then
+            export CC=clang CXX=clang++
+          fi
+          test -n "$CC" && test -n "$CXX" || exit 1
           args=()
           if [[ "$SAN" == true ]]; then
             export CXXFLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer"
@@ -158,6 +173,10 @@ jobs:
         with:
           submodules: true
           persist-credentials: false
+      - uses: synchronized/caors-ci/actions/setup-gcc@dbec1077960e0b88f635217a708ad9dd69022ab8 # v0.1.0
+        with:
+          version: '14'
+          install-if-missing: 'true'
       - name: 从交付归档构建并验证
         shell: bash
         run: |
