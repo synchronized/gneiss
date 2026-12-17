@@ -52,6 +52,7 @@ python tests/engine/scene/check_profile.py build/poll.tracy build/two-frames.tra
 对照同一工具的零帧捕获，检查主帧增量及一次解码。每次采集使用新文件。
 `asset.started_attempt`、`asset.published_attempt` 和 `asset.completed_attempt` 分别表示管理器内的启动、成功发布与交付入口编号。
 曲线只辅助定位，不能唯一标识跨管理器请求。启用原生 IO 时，`io.native.active_slots` 表示工作线程占用槽数，含打开操作，不含排队请求。
+需要按生产和等待者区分跨帧加载时，运行同一样例的 [`--trace` 模式](../reference/assets.md#追踪跨帧加载)，NONE 构建同样可用。
 完整范围见[专题验收](../engineering/checklists/profiling.md)。
 
 也可手动配置 Release 构建。

@@ -48,9 +48,10 @@ void measure(application& app) {
 
 int main(int argc, char** argv) {
   auto mode = argc == 2 ? std::string_view{argv[1]} : std::string_view{};
-  if (argc > 1 && mode != "--capture" && mode != "--bench" && mode != "--poll")
+  const bool trace = mode == "--trace";
+  if (argc > 1 && !trace && mode != "--capture" && mode != "--bench" && mode != "--poll")
     return 2;
-  if (!mode.empty())
+  if (!mode.empty() && !trace)
     std::this_thread::sleep_for(4s);
   constexpr auto id = guid::literal("02142f60-4307-42b1-a555-8ba917dda5e7");
   constexpr auto root = guid::literal("c93bb069-37ec-4cb2-86f1-82d9fbabbd3c");
@@ -78,12 +79,38 @@ int main(int argc, char** argv) {
   auto files = vfs::memory(app.storage(), {{"level", io::bytes::copy(json)}});
   check(files && host.files().mount("res://", 0, *files));
   check(bool(host.assets().set_source(id, {scene_asset::type, 1, "res://level", json.size()})));
+  std::shared_ptr<caors::trace_buffer> buffer;
+  caors::capture_id session{};
+  if (trace) {
+    buffer = std::make_shared<caors::trace_buffer>(64);
+    session = buffer->start();
+    check(bool(session));
+    host.assets().set_load_trace(buffer, session);
+  }
   auto first = prepared::instantiate_async(host, *a, asset::ref<scene_asset>{id});
   auto second = prepared::instantiate_async(host, *b, asset::ref<scene_asset>{id});
   check(first && second);
   for (int i = 0; i < 16; ++i)
     app.poll();
   check(first->ready() && second->ready());
+  if (trace) {
+    host.assets().set_load_trace();
+    check(buffer->stop(session) && !buffer->dropped());
+    std::array<caors::captured_event, 64> events;
+    auto count = buffer->snapshot(session, events);
+    check(count && count <= events.size());
+    std::cout << "event,trace,attempt,span,parent,begin_ns,end_ns\n";
+    for (auto& e : std::span{events}.first(count)) {
+      check(!e.incomplete && e.context.trace == events.front().context.trace);
+      auto ns = [&](auto point) {
+        return std::chrono::duration_cast<std::chrono::nanoseconds>(point - events.front().begin)
+            .count();
+      };
+      std::cout << e.name() << ',' << e.context.trace << ',' << e.context.correlation << ','
+                << e.context.span << ',' << e.context.parent << ',' << ns(e.begin) << ','
+                << ns(e.end) << '\n';
+    }
+  }
   auto x = std::move(*first).get(), y = std::move(*second).get();
   check(x && y && !x->id() && !y->id());
   check(app.tick(0ms) && x->id() && y->id() && x->id() != y->id());
@@ -99,6 +126,6 @@ int main(int argc, char** argv) {
   app.request_stop();
   while (app.phase() != application_phase::stopped)
     app.poll();
-  if (!mode.empty())
+  if (!mode.empty() && !trace)
     std::this_thread::sleep_for(1s);
 }

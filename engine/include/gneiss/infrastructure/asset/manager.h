@@ -4,6 +4,7 @@
 #pragma once
 #include <atomic>
 #include <caors/async/completion.h>
+#include <caors/diagnostics/trace_buffer.h>
 #include <caors/memory/memory_budget.h>
 #include <gneiss/infrastructure/asset/artifact.h>
 #include <gneiss/infrastructure/asset/chunks.h>
@@ -11,6 +12,7 @@
 #include <gneiss/infrastructure/reflection/asset_loaders.h>
 #include <map>
 #include <mutex>
+#include <string_view>
 #include <tuple>
 
 namespace gneiss::asset {
@@ -36,11 +38,7 @@ struct retention {
   std::vector<std::shared_ptr<lease>> live;
   std::vector<pinned> fixed;
 };
-// 每次生产分配独立节点。串行准备时每个节点最多有一条实际等待边。
-struct operation {
-  std::shared_ptr<operation> waiting;
-  std::uint64_t registry{};
-};
+struct operation;
 using operation_ptr = std::shared_ptr<operation>;
 struct stream_storage {
   std::shared_ptr<const int> owner;
@@ -161,7 +159,16 @@ class manager {
   struct ticket {
     detail::pinned current;
     std::optional<detail::completion> pending;
-    detail::operation_ptr active{};
+    detail::operation_ptr active;
+    caors::span_token waiter{};
+    std::uint64_t span{};
+    ticket(detail::pinned value, std::optional<detail::completion> pending,
+           detail::operation_ptr active = {})
+        : current(std::move(value)), pending(std::move(pending)), active(std::move(active)) {}
+    ticket(ticket&&) noexcept = default;
+    ~ticket();
+    void join() noexcept;
+    void finish(std::string_view event) noexcept;
   };
 
 public:
@@ -171,6 +178,12 @@ public:
   manager(const manager&) = delete;
   manager& operator=(const manager&) = delete;
   ~manager() { close(); }
+  /** @brief 控制域设置后续生产的逻辑追踪。传空关闭。在途操作共享原缓冲，捕获启停由调用方负责。 */
+  void set_load_trace(std::shared_ptr<caors::trace_buffer> buffer = {},
+                      caors::capture_id session = {}) noexcept {
+    trace_ = std::move(buffer);
+    session_ = session;
+  }
   [[nodiscard]] result<void> set_source(caors::guid id, source location);
   [[nodiscard]] result<void> install_index(const io::bytes& data,
                                            const caors::sha256_digest& trusted);
@@ -217,7 +230,10 @@ public:
     auto r = lookup({id.id(), profile}, caors::type_id_of<T>());
     if (!r)
       return observe<T>(caors::unexpected{r.error()});
-    return observe<T>(ensure(id.id(), **r));
+    auto load = ensure(id.id(), **r);
+    if (load && load->active)
+      load->join();
+    return observe<T>(std::move(load));
   }
 
 private:
@@ -227,9 +243,12 @@ private:
     if (t->current)
       co_return snapshot<T>{std::move(t->current)};
     auto value = co_await t->pending->observe();
-    if (!value)
+    if (!value) {
+      t->finish("asset.wait.cancelled");
       co_return caors::unexpected{error::cancelled};
+    }
     auto& outcome = **value;
+    t->finish(outcome ? "asset.wait.ready" : "asset.wait.failed");
     if (!outcome)
       co_return caors::unexpected{outcome.error()};
     co_return snapshot<T>{*outcome};
@@ -255,6 +274,8 @@ private:
   chunk_task read_fixed(const detail::pinned& value, std::uint32_t id);
   bool closed_{};
   void refresh(caors::guid id, record& row);
+  std::shared_ptr<caors::trace_buffer> trace_;
+  caors::capture_id session_{};
   std::uint64_t index_generation_{};
   std::uint64_t next_attempt_{}, next_publication_{};
   result<void> replace(index parsed, package_ref files);

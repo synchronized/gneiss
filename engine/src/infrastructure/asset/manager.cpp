@@ -8,6 +8,85 @@
 #include <utility>
 
 namespace gneiss::asset {
+// 每次生产独占一个节点。等待边和等待者编号限控制域，数据域只读捕获身份。
+struct detail::operation {
+  enum span_id : std::uint64_t {
+    root = 1,
+    read,
+    decode,
+    open_file,
+    read_all,
+    header,
+    prefix,
+    chunk,
+    first_waiter
+  };
+  operation_ptr waiting;
+  std::uint64_t registry{};
+  std::shared_ptr<caors::trace_buffer> buffer;
+  caors::capture_id session{};
+  std::uint64_t trace{}, attempt{}, next_waiter{first_waiter};
+  caors::span_token production{}, reading{};
+
+  caors::trace_context context(std::uint64_t span) const noexcept {
+    auto parent = span >= open_file && span <= chunk ? read : root;
+    return {trace, span, span == root ? 0u : static_cast<std::uint64_t>(parent), attempt};
+  }
+  caors::span_token begin(std::string_view name, std::uint64_t span) const noexcept {
+    return buffer ? buffer->begin_span(session, name, context(span)) : caors::span_token{};
+  }
+  void end(caors::span_token token) const noexcept {
+    if (token)
+      buffer->end_span(token);
+  }
+  void mark(std::string_view name, std::uint64_t span = root) const noexcept {
+    if (buffer)
+      buffer->instant(session, name, context(span));
+  }
+  // 一个生产最多各执行一次打开、整读、头部、前缀或块请求，子区间归入读取阶段。
+  struct interval {
+    const operation& owner;
+    caors::span_token token;
+    interval(const operation& op, std::string_view name, std::uint64_t span)
+        : owner(op), token(op.begin(name, span)) {}
+    interval(const interval&) = delete;
+    void close() noexcept { owner.end(std::exchange(token, {})); }
+    ~interval() { close(); }
+  };
+
+  void start(const std::shared_ptr<caors::trace_buffer>& sink, caors::capture_id capture,
+             std::uint64_t number) noexcept {
+    if (!sink || !capture)
+      return;
+    // 同一引擎实例内多个项目可共用缓冲，Attempt 仅在所属管理器内唯一。
+    static std::atomic_uint64_t sequence{};
+    trace = sequence.fetch_add(1, std::memory_order_relaxed) + 1;
+    attempt = number;
+    buffer = sink;
+    session = capture;
+    production = begin("asset.production", root);
+  }
+  void finish(std::string_view name) noexcept {
+    mark(name);
+    end(production);
+  }
+};
+
+void manager::ticket::join() noexcept {
+  if (active->buffer) {
+    span = active->next_waiter++;
+    waiter = active->begin("asset.wait", span);
+  }
+}
+void manager::ticket::finish(std::string_view event) noexcept {
+  if (active && waiter) {
+    active->end(std::exchange(waiter, {}));
+    active->mark(event, span);
+  }
+}
+// 未提交给执行器的惰性任务也须结清。移动后原凭据不再拥有 active。
+manager::ticket::~ticket() { finish("asset.wait.abandoned"); }
+
 namespace {
 using detail::entry;
 using detail::pinned;
@@ -36,16 +115,20 @@ vfs::open_task packed_file(io::file_handle file) { co_return std::move(file); }
 chunk_task reject_chunk(error reason) { co_return caors::unexpected{reason}; }
 caors::task<loader_ops::payload> decode(std::shared_ptr<const reflection_generation> generation,
                                         loader_ops ops, io::bytes bytes, std::optional<chunk> block,
-                                        encoding format) {
+                                        encoding format, detail::operation_ptr op) {
   CAORS_PROFILE_SCOPE("asset.decode");
-  co_return ops.build()(*generation, block ? block->view() : bytes.view(), format);
+  detail::operation::interval decoding{*op, "asset.decode", detail::operation::decode};
+  auto value = ops.build()(*generation, block ? block->view() : bytes.view(), format);
+  if (value)
+    op->mark("asset.candidate", detail::operation::decode);
+  co_return std::move(value);
 }
 
 // 移出旧版本后在锁外销毁。失去发布资格的结果仍可交给原目标的等待者。
-void publish(std::uint64_t& publication, entry& item, std::uint64_t attempt, std::uint64_t revision,
+bool publish(std::uint64_t& publication, entry& item, std::uint64_t attempt, std::uint64_t revision,
              const result<pinned>& outcome, std::optional<io::error> cause = {}) {
   if (item.attempt != attempt || item.state == phase::removed || item.state == phase::closed)
-    return;
+    return false;
   CAORS_PROFILE_SCOPE("asset.publish");
   item.pending.reset();
   item.active.reset();
@@ -61,6 +144,7 @@ void publish(std::uint64_t& publication, entry& item, std::uint64_t attempt, std
     item.state = phase::failed;
     item.last_error = failure{outcome.error(), revision, attempt, cause};
   }
+  return true;
 }
 }
 void detail::entry::retire(phase reason) {
@@ -244,6 +328,7 @@ result<manager::ticket> manager::ensure(caors::guid id, record& row) {
   if (pair) {
     auto operation = std::make_shared<detail::operation>();
     operation->registry = index_generation_;
+    operation->start(trace_, session_, attempt);
     auto job = tasks_.spawn(produce(row.item, operation, attempt, id, row.location,
                                     open({id, row.location.profile}, row.location),
                                     std::move(pair->first)),
@@ -256,6 +341,7 @@ result<manager::ticket> manager::ensure(caors::guid id, record& row) {
 
       return ticket{{}, item.pending, item.active};
     }
+    operation->finish("asset.rejected");
   }
   publish(next_publication_, item, attempt, row.location.revision, caors::unexpected{error::busy});
   return caors::unexpected{error::busy};
@@ -327,7 +413,12 @@ caors::task<void> manager::produce(entry_ptr item, detail::operation_ptr operati
     if (outcome && item->attempt == attempt && item->state != phase::removed &&
         reaches(**outcome, *item))
       outcome = caors::unexpected{error::retention_cycle};
-    publish(next_publication_, *item, attempt, target.revision, outcome, cause);
+    operation->end(std::exchange(operation->reading, {}));
+    bool accepted = publish(next_publication_, *item, attempt, target.revision, outcome, cause);
+    operation->finish(closed_     ? "asset.closed"
+                      : !accepted ? "asset.superseded"
+                      : outcome   ? "asset.published"
+                                  : "asset.failed");
     CAORS_PROFILE_SCOPE("asset.deliver");
     CAORS_PROFILE_PLOT("asset.completed_attempt", attempt);
     (void)done.try_set_value(std::move(outcome));
@@ -346,21 +437,31 @@ caors::task<void> manager::produce(entry_ptr item, detail::operation_ptr operati
     io::bytes payload;
     std::optional<chunk> block;
     std::shared_ptr<detail::stream_storage> storage;
+    operation->reading = operation->begin("asset.read", detail::operation::read);
     if (ops.layout()) {
       if (!target.expected)
         co_return finish(caors::unexpected{error::unsupported});
+      detail::operation::interval file_wait{*operation, "asset.io.open",
+                                            detail::operation::open_file};
       auto file = co_await std::move(opening);
+      file_wait.close();
       if (!file)
         co_return finish(caors::unexpected{error::read}, file.error());
       if (file->size() != target.limit)
         co_return finish(caors::unexpected{error::bounds});
+      detail::operation::interval head_wait{*operation, "asset.io.header",
+                                            detail::operation::header};
       auto head = co_await file->read_at_async(0, 112);
+      head_wait.close();
       if (!head)
         co_return finish(caors::unexpected{error::read}, head.error());
       auto length = prefix_size(head->view(), target.limit);
       if (!length)
         co_return finish(caors::unexpected{length.error()});
+      detail::operation::interval prefix_wait{*operation, "asset.io.prefix",
+                                              detail::operation::prefix};
       auto prefix = co_await file->read_at_async(0, *length);
+      prefix_wait.close();
       if (!prefix)
         co_return finish(caors::unexpected{error::read}, prefix.error());
       auto header = read_prefix(prefix->view(), id, target);
@@ -378,20 +479,30 @@ caors::task<void> manager::produce(entry_ptr item, detail::operation_ptr operati
                                                          std::move(header->parts));
       target.dependencies = std::move(header->dependencies);
     } else if (target.expected) {
+      detail::operation::interval content_wait{*operation, "asset.io.chunk",
+                                               detail::operation::chunk};
       auto content = co_await chunks_.read(id, target, std::move(opening));
+      content_wait.close();
       if (!content)
         co_return finish(caors::unexpected{content.error()});
       block.emplace(std::move(*content));
       target.dependencies = block->owner_->dependencies;
     } else {
+      detail::operation::interval file_wait{*operation, "asset.io.open",
+                                            detail::operation::open_file};
       auto file = co_await std::move(opening);
+      file_wait.close();
       if (!file)
         co_return finish(caors::unexpected{error::read}, file.error());
+      detail::operation::interval bytes_wait{*operation, "asset.io.read_all",
+                                             detail::operation::read_all};
       auto bytes = co_await file->read_all_async(target.limit);
+      bytes_wait.close();
       if (!bytes)
         co_return finish(caors::unexpected{error::read}, bytes.error());
       payload = std::move(*bytes);
     }
+    operation->end(std::exchange(operation->reading, {}));
     caors::memory_budget::reservation document_charge;
     if (ops.is_document()) {
       document_charge = budget_.try_reserve(block ? block->view().size() : payload.view().size());
@@ -416,7 +527,8 @@ caors::task<void> manager::produce(entry_ptr item, detail::operation_ptr operati
     if (!ready)
       co_return finish(caors::unexpected{ready.error()});
     auto build = tasks_.spawn(
-        decode(generation_, ops, std::move(payload), std::move(block), target.format), data_);
+        decode(generation_, ops, std::move(payload), std::move(block), target.format, operation),
+        data_);
     if (!build)
       co_return finish(caors::unexpected{error::busy});
     auto candidate = co_await std::move(*build).observe();

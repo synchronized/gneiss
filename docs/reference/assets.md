@@ -60,6 +60,47 @@ if (!waiting)
   运行时按需读取只校验可信索引中的逻辑摘要、物理范围和请求块的解码摘要，不重算整个文件的物理摘要。
   从待检查的索引本身计算摘要只能测试解析流程，无法证明来源。
 
+## 追踪跨帧加载
+
+在控制域给 `asset::manager` 设置显式的 Caors 捕获。默认关闭，独立于 Tracy 构建选项。
+例如在启动两个 World 的加载前调用以下代码。缓冲容量以事件条数计。
+
+```cpp
+auto buffer = std::make_shared<caors::trace_buffer>(256);
+auto session = buffer->start();
+if (session)
+  project.assets().set_load_trace(buffer, session);
+```
+
+按正常流程提交请求和推进宿主。等目标请求结束后，在项目关闭前封存结果。
+`set_load_trace()` 只解除后续生产的追踪。在途操作保留原缓冲和会话，后加入同一生产的等待者也沿用原会话。
+中途封存会保留未完成标志，迟到事件不能写入重新开始的捕获。
+
+```cpp
+project.assets().set_load_trace();
+if (session && buffer->stop(session)) {
+  std::vector<caors::captured_event> events(buffer->snapshot(session, {}));
+  if (buffer->snapshot(session, events) == events.size()) {
+    // 检查 buffer->dropped() 的增量及每条记录的 incomplete 后再分析。
+  }
+}
+```
+
+同一引擎实例内按捕获会话和 `context.trace` 分组。`context.correlation` 是管理器内的 Attempt，
+可与成功快照的 `attempt()` 或失败记录核对。`span` 标识组内区间，`parent` 指向所属区间。
+切勿跨管理器单独用 Attempt 合并。每次生产独立编号，已驻留命中与查找失败不创建生产区间。
+
+| 记录 | 含义 |
+| --- | --- |
+| `asset.production` | 生产至发布判定。终态为 published、failed、superseded、closed 或 rejected。旧目标仍可交付给原等待者 |
+| `asset.read` 和 `asset.io.*` | 加载侧读取阶段，以及打开、整读、头部、前缀或块请求的逻辑等待。包含排队与恢复时间，不能据此计算物理设备耗时 |
+| `asset.decode` 和 `asset.candidate` | 同步解码和生成候选的时间点。后续校验和依赖仍可能导致失败 |
+| `asset.wait` 和 `asset.wait.*` | 每次等待在途生产的 load_async 各有一个区间。ready、failed、cancelled 或 abandoned 表示取得结果、生产失败、等待取消或未返回即销毁 |
+
+缓冲满、竞争和跨会话迟到可能导致丢失。只在同一时钟内比较端点，重叠区间不能相加。
+在原生构建目录运行 `tests/integration/caors/gneiss_profile_test --trace` 可导出双 World 的 CSV，
+起止时间为相对首条记录的纳秒数。完整用例见[场景探针](../../tests/engine/scene/profile.cpp)和[资产测试](../../tests/engine/asset/assets.cpp)。
+
 ## 声明和检查场景依赖
 
 直接登记时在调用 `set_source` 前填写 `source.dependencies`，索引加载时从 GNLA 第 2、3 版读取。

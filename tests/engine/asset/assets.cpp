@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
+#include <algorithm>
 #include <caors/platform/detection.h>
 #include <caors/serialization/json.h>
 #include <caors/serialization/messagepack.h>
@@ -10,6 +11,8 @@
 #include <gneiss/function/asset/asset_binding.h>
 #include <gneiss/function/ecs/component.h>
 #include <iostream>
+#include <iterator>
+#include <map>
 #include <source_location>
 #include <vector>
 #if !CAORS_PLATFORM_WEB
@@ -67,7 +70,8 @@ struct files final : vfs::provider {
 struct fixture {
   application app;
   std::shared_ptr<files> input = std::make_shared<files>();
-  explicit fixture(register_project extra = nullptr) {
+  explicit fixture(register_project extra = nullptr, application_options options = {})
+      : app(options) {
     check(app.start(extra) == start_result::ready);
     input->storage = app.storage().state();
     check(bool(app.project()->files().mount("res://", 0, input)));
@@ -735,6 +739,115 @@ void residency() {
 #endif
   check(generation.expired());
 }
+struct load_capture {
+  std::shared_ptr<caors::trace_buffer> buffer;
+  caors::capture_id session;
+  explicit load_capture(asset::manager& m, std::size_t capacity = 64)
+      : buffer(std::make_shared<caors::trace_buffer>(capacity)), session(buffer->start()) {
+    check(bool(session));
+    m.set_load_trace(buffer, session);
+  }
+  std::vector<caors::captured_event> events() const {
+    std::vector<caors::captured_event> result(buffer->snapshot(session, {}));
+    check(buffer->snapshot(session, result) == result.size());
+    return result;
+  }
+  std::vector<caors::captured_event> finish(asset::manager& m) {
+    m.set_load_trace();
+    check(buffer->stop(session) && !buffer->dropped());
+    auto result = events();
+    for (auto& e : result)
+      check(!e.incomplete && e.session == session && e.context.trace && e.context.correlation);
+    return result;
+  }
+};
+#if !CAORS_PLATFORM_WEB
+void trace_background() {
+  fixture f(nullptr, {.background_threads = 2});
+  auto& m = f.manager();
+  load_capture capture(m);
+  f.set(1, "first");
+  auto request = f.app.project()->create_world()->spawn(m.load_async(scene));
+  check(bool(request));
+  while (!request->ready())
+    f.app.poll();
+  check(bool(std::move(*request).get()));
+  auto events = capture.finish(m);
+  bool decoded = false, published = false;
+  for (auto& e : events) {
+    if (e.name() == "asset.decode")
+      decoded = e.first_thread != std::this_thread::get_id() && e.first_thread == e.last_thread;
+    if (e.name() == "asset.published")
+      published = e.first_thread == std::this_thread::get_id();
+  }
+  check(decoded && published);
+}
+#endif
+void trace_projects() {
+  fixture a, b;
+  load_capture capture(a.manager());
+  b.manager().set_load_trace(capture.buffer, capture.session);
+  a.set(1, "first");
+  b.set(1, "first");
+  auto x = a.manager().acquire(scene), y = b.manager().acquire(scene);
+  a.drain();
+  b.drain();
+  check(x && y && x->ready() && y->ready());
+  b.manager().set_load_trace();
+  auto events = capture.finish(a.manager());
+  std::vector<std::uint64_t> traces;
+  for (auto& e : events)
+    if (e.name() == "asset.production") {
+      check(e.context.correlation == x->try_snapshot()->attempt() &&
+            e.context.correlation == y->try_snapshot()->attempt());
+      traces.push_back(e.context.trace);
+    }
+  check(traces.size() == 2 && traces[0] != traces[1]);
+}
+void trace_boundaries() {
+  fixture f;
+  auto& m = f.manager();
+  auto& world = *f.app.project()->create_world();
+  f.input->gate = *world.next_frame();
+  f.set(1, "delayed");
+  load_capture capture(m);
+  auto pending = world.spawn(m.load_async(scene));
+  f.drain();
+  check(pending && !pending->ready() && capture.buffer->stop(capture.session));
+  auto old = capture.events();
+  check(!old.empty() && old.front().incomplete);
+  capture.session = capture.buffer->start();
+  m.set_load_trace(capture.buffer, capture.session);
+  check(f.app.tick(simulation_clock::seconds{0}));
+  f.drain();
+  check(pending->ready() && std::move(*pending).get() && capture.events().empty());
+  check(capture.buffer->dropped() && capture.buffer->stop(capture.session));
+
+  load_capture failed(m);
+  f.set(2, "bad");
+  {
+    auto abandoned = m.load_async(scene);
+  }
+  auto observer = world.spawn(m.load_async(scene));
+  f.drain();
+  check(observer && observer->ready() && !std::move(*observer).get());
+  auto events = failed.finish(m);
+  auto count = [&](std::string_view name) {
+    return std::count_if(events.begin(), events.end(), [&](auto& e) { return e.name() == name; });
+  };
+  check(count("asset.failed") == 1 && count("asset.published") == 0 &&
+        count("asset.wait.abandoned") == 1 && count("asset.wait.failed") == 1);
+  load_capture full(m, 1);
+  f.set(3, "second");
+  auto current = m.acquire(scene);
+  f.drain();
+  check(current && current->ready() && full.buffer->dropped() && full.buffer->stop(full.session));
+  m.set_load_trace();
+  auto dropped = full.buffer->dropped();
+  f.set(4, "first");
+  f.drain();
+  check(current->status().current_revision == 4 && full.buffer->dropped() == dropped);
+}
 void out_of_order(bool remove) {
   fixture f;
   auto& m = f.manager();
@@ -742,6 +855,7 @@ void out_of_order(bool remove) {
   auto& b = *f.app.project()->create_world();
   f.input->gate = *b.next_frame();
   f.set(1, "delayed");
+  load_capture capture(m);
   auto old = *m.acquire(scene);
   auto first = a.spawn(m.load_async(scene));
   auto second = b.spawn(m.load_async(scene));
@@ -770,6 +884,20 @@ void out_of_order(bool remove) {
   check(current.try_snapshot()->revision() == 2 && old.ready() != remove);
   if (!remove)
     check(old.try_snapshot()->revision() == 2);
+  auto events = capture.finish(m);
+  auto published = current.try_snapshot()->attempt();
+  int late = 0, success = 0;
+  for (auto& e : events) {
+    if (e.name() == "asset.published") {
+      check(e.context.correlation == published);
+      ++success;
+    }
+    if (e.name() == "asset.superseded") {
+      check(e.context.correlation == s->attempt() && s->attempt() != published);
+      ++late;
+    }
+  }
+  check(late == 1 && success == 1);
   check(m.remove(scene_id) && !current.ready() && !m.find_resident(scene) && (*s)->revision == 1);
 }
 void publication() {
@@ -829,6 +957,7 @@ void controlled_load() {
   caors::async_runtime host;
   asset::manager m{f.app.project()->reflection(), f.app.project()->files(),  host.root_scope(),
                    caors::executor_ref{game},     caors::executor_ref{data}, 1024};
+  load_capture capture(m);
   auto& scope = host.root_scope();
   auto cancelled = scope.make_child();
   auto gate = caors::make_completion<void>(scope);
@@ -862,6 +991,9 @@ void controlled_load() {
   pump();
   check(second->ready() && !first->ready() && !third->ready() && !data.poll());
   check(clock.now - ab == 3 && clock.finished == -1);
+  auto active = capture.events();
+  check(std::any_of(active.begin(), active.end(),
+                    [](auto& e) { return e.name() == "asset.io.open" && e.incomplete; }));
   clock.now = 9;
   check(bool(gate->first.try_set_value()));
   pump();
@@ -870,6 +1002,11 @@ void controlled_load() {
   clock.now = 12;
   check(data.poll() == 1 && !m.find_resident(scene));
   const int candidate = clock.now;
+  auto waiting = capture.events();
+  check(std::any_of(waiting.begin(), waiting.end(),
+                    [](auto& e) { return e.name() == "asset.candidate"; }));
+  check(std::none_of(waiting.begin(), waiting.end(),
+                     [](auto& e) { return e.name() == "asset.published"; }));
   check(!first->ready() && !third->ready());
   clock.now = 20;
   pump();
@@ -877,6 +1014,33 @@ void controlled_load() {
   auto x = std::move(*first).get(), y = std::move(*third).get();
   check(x && y && x->attempt() == y->attempt() && f.input->opened == 1);
   check(clock.now - candidate == 8 && clock.now - ab == 20 && clock.now - c == 18);
+  auto events = capture.finish(m);
+  std::map<std::uint64_t, std::string_view> waiters;
+  int reads = 0, decodes = 0, publications = 0, candidates = 0, productions = 0;
+  check(!events.empty());
+  for (auto& event : events) {
+    auto ctx = event.context;
+    check(ctx.trace == events.front().context.trace && ctx.correlation == x->attempt());
+    auto name = event.name();
+    check(ctx.parent == (name == "asset.production" || name == "asset.published" ? 0u
+                         : name.starts_with("asset.io.")                         ? 2u
+                                                                                 : 1u));
+    if (name == "asset.wait")
+      check(waiters.emplace(ctx.span, "").second);
+    if (name.starts_with("asset.wait.")) {
+      check(waiters.contains(ctx.span) && waiters.at(ctx.span).empty());
+      waiters[ctx.span] = name;
+    }
+    reads += name == "asset.read";
+    decodes += name == "asset.decode";
+    productions += name == "asset.production";
+    publications += name == "asset.published";
+    candidates += name == "asset.candidate";
+  }
+  check(reads == 1 && decodes == 1 && publications == 1 && candidates == 1 && productions == 1);
+  check(waiters.size() == 3 && waiters.begin()->second == "asset.wait.ready" &&
+        std::next(waiters.begin())->second == "asset.wait.cancelled" &&
+        waiters.rbegin()->second == "asset.wait.ready");
   m.close();
   game.close();
   data.close();
@@ -896,12 +1060,18 @@ void pressure() {
   auto another = caors::guid::literal("894e6a4b-c7ec-402f-b294-dcf13beddd22");
   check(bool(m.set_source(scene_id, {f.type(), 1, "res://first", 512})));
   check(bool(m.set_source(another, {f.type(), 1, "res://second", 512})));
+  load_capture capture(m);
   auto first = *m.acquire(scene);
   asset::ref<scene_record> second{another};
   auto rejected = *m.acquire(second);
   check(rejected.status().last_error->reason == error::busy);
   drain();
   check(first.ready() && !rejected.ready());
+  auto events = capture.finish(m);
+  check(std::count_if(events.begin(), events.end(), [&](auto& e) {
+          return e.name() == "asset.rejected" &&
+                 e.context.correlation == rejected.status().last_error->attempt;
+        }) == 1);
   check(bool(m.set_source(scene_id, {f.type(), 2, "res://second", 512})));
   drain();
   check(first.status().last_error->reason == error::budget &&
@@ -1112,6 +1282,7 @@ void dependency_shutdown() {
 }
 void shutdown() {
   fixture f;
+  load_capture capture(f.manager());
   auto& b = *f.app.project()->create_world();
   f.input->gate = *b.next_frame();
   f.set(1, "delayed");
@@ -1122,6 +1293,11 @@ void shutdown() {
   f.drain();
   check(f.app.phase() == application_phase::stopped && h.status().state == phase::closed &&
         !h.ready());
+  check(capture.buffer->stop(capture.session) && !capture.buffer->dropped());
+  auto events = capture.events();
+  check(std::none_of(events.begin(), events.end(), [](auto& e) { return e.incomplete; }));
+  check(std::count_if(events.begin(), events.end(),
+                      [](auto& e) { return e.name() == "asset.closed"; }) == 1);
 }
 }
 int main() {
@@ -1143,6 +1319,11 @@ int main() {
   out_of_order(true);
   publication();
   controlled_load();
+  trace_boundaries();
+  trace_projects();
+#if !CAORS_PLATFORM_WEB
+  trace_background();
+#endif
   pressure();
   shutdown();
 }
