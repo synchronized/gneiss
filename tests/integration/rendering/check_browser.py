@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 
-def run(directory, chrome, disabled):
+def run(directory, chrome, disabled, shaders=False):
     done = threading.Event()
     output = []
 
@@ -67,6 +67,10 @@ def run(directory, chrome, disabled):
                 process.terminate()
                 server.shutdown()
     print(output)
+    if shaders:
+        for name in ("dxc", "slang", "slang-glsl", "material-dxc", "material-slang-glsl"):
+            if output.count(f"SHADER_OK={name}") != 1:
+                raise SystemExit(f"着色器绘制未完成 {name}")
     expected = "GPU_RESULT=untimed" if disabled else "GPU_RESULT=timed"
     if "GNEISS_GPU_DONE" not in output or expected not in output:
         raise SystemExit(f"缺少浏览器验收结果 {expected}")
@@ -76,6 +80,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("build", type=Path)
     parser.add_argument("--chrome", required=True)
+    parser.add_argument("--shaders", action="store_true")
     args = parser.parse_args()
     for off in (False, True):
-        run(args.build / "tests/integration/rendering", args.chrome, off)
+        run(args.build / "tests/integration/rendering", args.chrome, off, args.shaders)

@@ -1,0 +1,92 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Gneiss contributors
+
+"""通过宿主工具构建对照样本，向目标机测试交付已验证的代码。"""
+
+import argparse
+import base64
+import json
+from pathlib import Path
+import runpy
+import struct
+import subprocess
+import sys
+
+here = Path(__file__).resolve().parent
+
+
+def build(args, name, frontend, *, fail=False):
+    path = args.output / f"{name}-{frontend}.json"
+    stage = "vertex" if name == "triangle" else "fragment"
+    cmd = [sys.executable, args.cooker, here / f"{name}.hlsl", path, "--stage", stage,
+           "--frontend", frontend, "--compiler", args.compiler, "--validator", args.validator,
+           "--slang", args.slang, "--tint", args.tint]
+    if fail:
+        saved = path.read_bytes()
+        result = subprocess.run([*cmd, "--tint", here / "missing-tint"], capture_output=True)
+        if result.returncode == 0 or path.read_bytes() != saved:
+            raise ValueError("失败覆盖了原产物")
+        return
+    subprocess.run(cmd, check=True)
+    return json.loads(path.read_bytes())
+
+
+def emit(name, artifact):
+    expected = []
+    if name.startswith("material"):
+        expected = [dict(group=0, binding=0, kind=0, fields=[[0, 16, 1, 0], [16, 32, 2, 16]])]
+    if artifact["native"]["resources"] != expected:
+        raise ValueError("绘制样本的反射与固定输入不一致")
+    binary = base64.b64decode(artifact["spirv"], validate=True)
+    words = ",".join(map(str, struct.unpack(f"<{len(binary)//4}I", binary)))
+    return f"""#ifdef __EMSCRIPTEN__
+inline constexpr auto {name} = gpu::shader_code::wgsl({json.dumps(artifact["wgsl"])});
+#else
+inline constexpr std::uint32_t {name}_words[] = {{{words}}};
+inline constexpr auto {name} = gpu::shader_code::validated_spirv({name}_words);
+#endif
+"""
+
+
+def check_rejection(cooker, material):
+    validate = runpy.run_path(str(cooker))["validate"]
+    web = material["web"]
+    resource, = web["resources"]
+    for change in ({"binding": 1}, {"group": 1}, {"fields": [[0, 48, 3, 32]]},
+                   {"fields": [[16, 48, 3, 16]]}, {"kind": 3}):
+        wrong = dict(web, resources=[dict(resource, **change)])
+        try:
+            validate(material["native"], wrong, "fragment")
+        except ValueError:
+            continue
+        raise ValueError(f"未拒绝错误反射 {change}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for flag in ("cooker", "compiler", "validator", "slang", "tint", "output"):
+        parser.add_argument("--" + flag, required=True, type=Path)
+    args = parser.parse_args()
+    args.output.mkdir(exist_ok=True, parents=True)
+    material = build(args, "material", "dxc")
+    other = build(args, "material", "slang-glsl")
+    if material["native"] != other["native"] or material["web"] != other["web"]:
+        raise ValueError("不同前端的材质布局不一致")
+    check_rejection(args.cooker, material)
+    build(args, "material", "dxc", fail=True)
+    lines, cases = [], []
+    for i, frontend in enumerate(("dxc", "slang", "slang-glsl")):
+        for name in ("triangle", "red"):
+            lines.append(emit(f"{name}_{i}", build(args, name, frontend)))
+        cases.append(f'{{"{frontend}", triangle_{i}, red_{i}, false}}')
+    for i, shader, frontend in ((0, material, "dxc"), (2, other, "slang-glsl")):
+        lines.append(emit(f"material_{i}", shader))
+        cases.append(f'{{"material-{frontend}", triangle_{i}, material_{i}, true}}')
+    lines.append("inline constexpr shader_pair pairs[] = {" + ",".join(cases) + "};")
+    candidate = args.output / "shader_cases.tmp"
+    candidate.write_text("".join(lines), encoding="utf8")
+    candidate.replace(args.output / "shader_cases.h")
+
+
+if __name__ == "__main__":
+    main()

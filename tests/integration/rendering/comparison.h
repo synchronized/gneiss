@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Gneiss contributors
+
+#pragma once
+#include <granit/gpu/shader_library.h>
+
+namespace shader_test {
+namespace gpu = granit::gpu;
+struct shader_pair {
+  const char* name;
+  gpu::shader_code vertex, fragment;
+  bool material;
+};
+#include <shader_cases.h>
+
+// 每轮只推进已经完成的请求。读回之后才复用同一离屏目标。
+class comparison {
+  std::size_t index{};
+  gpu::pipeline_layout_request layout_request;
+  gpu::shader_module_request vs_request, fs_request;
+  gpu::graphics_pipeline_request pipeline_request;
+  std::optional<gpu::pipeline_layout> layout;
+  std::optional<gpu::shader_module> vertex, fragment;
+  std::optional<gpu::graphics_pipeline> pipeline;
+  std::optional<gpu::readback> download;
+  gpu::bind_group_layout_request group_layout_request;
+  gpu::bind_group_request group_request;
+  gpu::buffer_request buffer_request;
+  std::optional<gpu::bind_group_layout> group_layout;
+  std::optional<gpu::bind_group> group;
+  std::optional<gpu::buffer> uniform;
+  bool started{}, binding{}, compiling{};
+
+  template <class T> static bool take(gpu::request<T>& request, std::optional<T>& target) {
+    if (target)
+      return true;
+    auto result = request.try_take();
+    if (!result)
+      return false;
+    CHECK(result->ok());
+    target.emplace(std::move(*result).value());
+    return true;
+  }
+
+public:
+  bool poll(gpu::device& device, gpu::texture_view_ref target) {
+    const auto& pair = pairs[index];
+    const gpu::shader_binding slot{0, 0, gpu::binding_kind::uniform_buffer,
+                                   gpu::shader_stage::fragment, 48};
+    if (!started) {
+      gpu::reflected_entry vs{"main", gpu::shader_stage::vertex, {}, {}};
+      gpu::reflected_entry fs{"main", gpu::shader_stage::fragment, {}, {}};
+      const gpu::shader_member members[] = {{"color", 0, 0, 0, 16, 16, 0, 1},
+                                            {"weights", 0, 0, 16, 16, 16, 16, 2}};
+      if (pair.material) {
+        fs.bindings = {&slot, 1};
+        fs.members = members;
+      }
+      auto a = gpu::shader_reflection::create({&vs, 1});
+      auto b = gpu::shader_reflection::create({&fs, 1});
+      CHECK(a.ok() && b.ok());
+      gpu::shader_artifact artifacts[] = {{"triangle", pair.vertex, a.value()},
+                                          {"red", pair.fragment, b.value()}};
+      auto library = gpu::shader_library::load(artifacts);
+      CHECK(library.ok());
+      auto request = [&](std::string_view name) {
+        auto* shader = library.value().find(name, gpu::target_shader_format());
+        CHECK(shader);
+        return device.request_shader_module(shader->code);
+      };
+      vs_request = request("triangle");
+      fs_request = request("red");
+      if (pair.material) {
+        gpu::binding_layout field{0, gpu::binding_kind::uniform_buffer, gpu::shader_stage::fragment,
+                                  48};
+        group_layout_request = device.request_bind_group_layout({&field, 1});
+        buffer_request =
+            device.request_buffer({48, gpu::buffer_usage::uniform | gpu::buffer_usage::copy_dst});
+      } else {
+        layout_request = device.request_pipeline_layout({});
+      }
+      started = true;
+    }
+    if (pair.material) {
+      if (!take(group_layout_request, group_layout) || !take(buffer_request, uniform))
+        return false;
+      if (!binding) {
+        auto ref = group_layout->ref();
+        gpu::binding item{0, uniform->ref(), 0, 48};
+        group_request = device.request_bind_group(ref, {&item, 1});
+        layout_request = device.request_pipeline_layout({&ref, 1}, {&slot, 1});
+        binding = true;
+      }
+      if (!take(group_request, group))
+        return false;
+    }
+    if (!take(vs_request, vertex) || !take(fs_request, fragment) || !take(layout_request, layout))
+      return false;
+    if (!compiling) {
+      gpu::graphics_pipeline_desc desc{
+          layout->ref(), {vertex->ref(), "main"}, {fragment->ref(), "main"}};
+      pipeline_request = device.request_graphics_pipeline(desc);
+      compiling = true;
+    }
+    if (!take(pipeline_request, pipeline))
+      return false;
+    if (!download) {
+      auto encoder = device.create_command_encoder();
+      CHECK(encoder.ok());
+      auto& e = encoder.value();
+      if (pair.material) {
+        // 只有正确读取第二个权重时才得到绿色。
+        const float values[]{1, 1, 1, 1, 0, 0, 1, 1, 0, 1, 0, 1};
+        CHECK(e.upload_buffer(uniform->ref(), 0, std::as_bytes(std::span{values})).ok());
+      }
+      CHECK(e.begin_render_pass(target, gpu::attachment_load::clear,
+                                group ? group->ref() : gpu::bind_group_ref{}, {}, "Gneiss.Triangle")
+                .ok());
+      CHECK(e.draw(pipeline->ref(), 3).ok() && e.end_pass().ok() && e.read_texture(target).ok());
+      auto commands = std::move(e).finish();
+      CHECK(commands.ok());
+      download = device.default_queue().submit(commands.value()).download;
+      CHECK(download);
+    }
+    auto status = download->status();
+    if (!status)
+      return false;
+    CHECK(status->ok());
+    auto bytes = status->value().bytes.view();
+    CHECK(bytes.size() == 64 * 64 * 4);
+    std::size_t center = 4 * (32 * 64 + 32);
+    CHECK(bytes[center] == (pair.material ? std::byte{} : std::byte{255}) &&
+          bytes[center + 1] == (pair.material ? std::byte{255} : std::byte{}) &&
+          bytes[center + 2] == std::byte{} && bytes[center + 3] == std::byte{255} &&
+          bytes.front() == std::byte{} && bytes[1] == std::byte{});
+    std::printf("SHADER_OK=%s\n", pair.name);
+    download.reset();
+    pipeline.reset();
+    vertex.reset();
+    fragment.reset();
+    layout.reset();
+    group.reset();
+    uniform.reset();
+    group_layout.reset();
+    started = binding = compiling = false;
+    return ++index == std::size(pairs);
+  }
+};
+}

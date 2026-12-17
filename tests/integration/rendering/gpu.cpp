@@ -21,7 +21,15 @@ void check(bool ok, int line) {
 }
 #define CHECK(x) check(bool(x), __LINE__)
 
+}
+#ifdef GNEISS_SHADER_CASES
+#include "comparison.h"
+#endif
+namespace {
 struct probe {
+#ifdef GNEISS_SHADER_CASES
+  shader_test::comparison shaders;
+#endif
   gneiss::application app;
   gpu::instance root;
   gpu::device_request device_request;
@@ -82,7 +90,8 @@ struct probe {
       CHECK(d->ok());
       device.emplace(std::move(*d).value());
       texture_request = device->request_texture(
-          {64, 64, 1, 1, gpu::texture_format::rgba8_unorm, gpu::texture_usage::render_attachment});
+          {64, 64, 1, 1, gpu::texture_format::rgba8_unorm,
+           gpu::texture_usage::render_attachment | gpu::texture_usage::copy_src});
     }
     if (!texture) {
       auto t = texture_request.try_take();
@@ -120,6 +129,10 @@ struct probe {
     CHECK(!stats.saturated && !stats.capturing && !stats.invalid_samples && !stats.skipped_scopes &&
           !stats.discarded_samples && !renderer->unmatched());
     CHECK(received_a == bool(a) && received_b == bool(b) && stats.valid_samples == (a ? 2u : 0u));
+#ifdef GNEISS_SHADER_CASES
+    if (!shaders.poll(*device, view->ref()))
+      return false;
+#endif
     std::puts(a ? "GPU_RESULT=timed" : "GPU_RESULT=untimed");
     first.reset();
     second.reset();

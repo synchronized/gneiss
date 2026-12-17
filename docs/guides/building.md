@@ -100,6 +100,34 @@ python tests/integration/rendering/check_browser.py build/web-gpu --chrome "$env
 原生程序传 `--capture` 可留出四秒连接 Tracy。传 `--disabled` 可检查不请求时间戳时的提交、回收和关闭。
 产品配置与非法组合可单独运行 `cmake -P cmake/testing/check_products.cmake` 检查。
 
+### 宿主 Shader 工具与跨后端绘制验证
+
+`GNEISS_BUILD_SHADER_TOOLS` 默认关闭。仅在原生宿主启用，COOKER 无需 GPU。
+Windows x64 需要 Python 3、Vulkan SDK 的 DXC 开发文件和 `spirv-val`。
+对比测试还需要配置时能找到 `slangc`，否则只构建 `gneiss_shaderc`，不注册对比测试。
+在开发者 PowerShell 中首次联网准备 Granit 锁定的 DXC 和 Tint，可执行
+
+```powershell
+cmake -S . -B build/shader-host -G Ninja -DCMAKE_BUILD_TYPE=Release -DGNEISS_PRODUCT=COOKER -DGNEISS_BUILD_SHADER_TOOLS=ON -DGRANIT_SHADER_TOOLCHAIN_MODE=download -DGRANIT_SHADER_TOOLCHAIN_POLICY=locked "-DGRANIT_SHADER_TOOLCHAIN_CACHE_DIR=$PWD/vendor/cache"
+```
+
+依赖源码与工具缓存齐备后，离线配置须使用 system 模式。以下路径和 Tint 修订号对应 Granit 0.76.0 Windows x64 工具包。
+
+```powershell
+$root = "$PWD/vendor/cache/toolchains/shader-toolchain/granit-shader-toolchain-v20260720.160313-windows-x64"
+cmake -S . -B build/shader-host -G Ninja -DCMAKE_BUILD_TYPE=Release -DGNEISS_PRODUCT=COOKER -DGNEISS_BUILD_SHADER_TOOLS=ON -DCAORS_BUILD_OFFLINE=ON -DGRANIT_SHADER_TOOLCHAIN_MODE=system -DGRANIT_SHADER_TOOLCHAIN_POLICY=locked "-DGRANIT_SHADER_TOOLCHAIN_ROOT=$root" -DGRANIT_TINT_REVISION=0bc38adde72b79013536f8ce354b639ae19ae195
+cmake --build build/shader-host --target gneiss_shader_cases
+```
+
+将 `"-DGNEISS_SHADER_CASES=$PWD/build/shader-host/shader-cases"` 追加到上节 CLIENT 和 WEB 的配置命令，
+重新构建并运行对应测试。浏览器脚本追加 `--shaders` 检查五个用例的回读结果。修改样本后先重新生成，再构建消费端。
+
+[离线脚本](../../tools/shader/cook.py)只处理独立源码的 main 入口。显式选择 `dxc`（DXC 加 Tint）、
+`slang`（直接生成两个目标）或 `slang-glsl`（SPIR-V 经 GLSL，WGSL 直接生成）。
+三条路径均验证三角形。带数组的材质只对比 dxc 与 slang-glsl，直接生成的 SPIR-V 可能包含
+Granit 反射不接受的嵌套结构。失败时保留上次成功的单个文件，不自动切换前端。
+JSON 和生成头仅供实验，未接入正式资产格式。反射数组大小按整个数组报告，运行时绑定布局使用单元素大小。
+
 ## 依赖与运行库
 
 - 源码构建默认使用仓库 `vendor/cache`，锁等待 300 秒。可指定绝对路径 `CAORS_BUILD_CACHE_DIR`、
