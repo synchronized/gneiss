@@ -67,6 +67,39 @@ ctest --test-dir build/foundation -C Release --output-on-failure --no-tests=erro
 首次验证请使用空构建目录。旧缓存可能引用已隔离的源码和 Granit。顶层默认启用测试，父工程嵌入时默认关闭。
 [引擎目标](../../engine/CMakeLists.txt)可通过源码或安装包消费。当前无编辑器或图形示例。
 
+## 可选图形构建与离屏验证
+
+`GNEISS_PRODUCT` 选择当前构建需要的图形依赖。产品名仅表示构建配置，客户端和编辑器还没有独立入口。
+
+| 配置 | 图形后端 | 限制 |
+| --- | --- | --- |
+| HEADLESS（默认）、SERVER、COOKER | 无 | Cooker 要求本机资产工具。Server、Cooker 禁用音频设备 |
+| CLIENT、EDITOR | Vulkan | Windows、Linux 原生目标 |
+| WEB | WebGPU | Emscripten 浏览器，需要 emdawnwebgpu Port，禁用原生音频设备 |
+
+[依赖声明](../../cmake/dependencies/granit.cmake)固定 Granit v0.76.0 预发布源码及摘要，沿用父工程的缓存、
+Caors 0.17.x 与可选 Tracy 目标。选择源码是为了让 Clang 构建和 CPU 插桩共享同一运行库。
+静态 Caors 配静态 Granit。预编译 SDK 不包含 Tracy Client，本入口不额外加载 SDK。
+图形库只用于构建树，当前安装包仍提供无图形的基础接口。切换产品建议使用独立目录。
+
+```powershell
+cmake --preset windows-clang-tracy-basic -B build/client -DGNEISS_PRODUCT=CLIENT
+cmake --build build/client --target gneiss_gpu_test
+ctest --test-dir build/client -R "gneiss_gpu|gneiss_products" -V
+
+emcmake cmake -G Ninja -S . -B build/web-gpu -DGNEISS_PRODUCT=WEB -DCAORS_LIBRARY_TYPE=STATIC -DCMAKE_BUILD_TYPE=Release
+cmake --build build/web-gpu --target gneiss_gpu_test
+python tests/integration/rendering/check_browser.py build/web-gpu --chrome "$env:CHROME"
+```
+
+[渲染宿主测试](../../tests/integration/rendering/gpu.cpp)创建两个 World，各自发布空场景快照。
+共用一台设备向同一离屏目标清屏两次，分别关联两个宿主帧。停止第一轮后立即开启第二轮，旧停止请求必须被拒绝。
+唯一收集者按采集代与提交点匹配来源，最多保留 64 条关联，每轮至多消费 8 条。曲线
+`gpu.clear_duration_ns` 的横轴是 CPU 发布时刻。这里每次提交只有一个清屏通道，不覆盖多视图或多通道归属。
+原生测试输出 timed 或 untimed，后者表示未获得计时能力。浏览器检查要求分别通过计时和主动禁用两种情形。
+原生程序传 `--capture` 可留出四秒连接 Tracy。传 `--disabled` 可检查不请求时间戳时的提交、回收和关闭。
+产品配置与非法组合可单独运行 `cmake -P cmake/testing/check_products.cmake` 检查。
+
 ## 依赖与运行库
 
 - 源码构建默认使用仓库 `vendor/cache`，锁等待 300 秒。可指定绝对路径 `CAORS_BUILD_CACHE_DIR`、

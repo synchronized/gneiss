@@ -13,6 +13,7 @@ set(edges_resource_scene infrastructure/asset infrastructure/math infrastructure
     resource/media resource/physics)
 set(edges_function_ecs infrastructure/math infrastructure/reflection)
 set(edges_function_world function/ecs)
+set(edges_function_rendering function/world)
 set(edges_function_transform function/ecs)
 set(edges_function_scene function/world function/ecs infrastructure/asset resource/scene)
 set(edges_function_audio function/world resource/audio infrastructure/asset)
@@ -70,7 +71,9 @@ foreach(path IN LISTS files)
     endif()
     string(TOLOWER "${line}" line)
     if(line MATCHES "^[ \t]*(#[ \t]*include|[a-z_]+[ \t]*[(]|target_)" AND
-       line MATCHES "(legacy/|granit::|granit/|[(]granit[ )])")
+       (line MATCHES "legacy/" OR (line MATCHES "(granit::|granit/|[(]granit[ )])" AND
+         NOT path STREQUAL "${root}/cmake/dependencies/granit.cmake" AND
+         NOT path MATCHES "/(tests/integration/rendering|engine/src/function/rendering)/")))
       message(FATAL_ERROR "基础构建引用旧工程或图形依赖：${path}：${line}")
     endif()
   endforeach()

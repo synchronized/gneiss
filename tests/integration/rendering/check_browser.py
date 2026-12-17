@@ -1,0 +1,81 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Gneiss contributors
+
+"""用独立浏览器上下文分别验证时间戳采集和禁用降级。"""
+
+import argparse
+import http.server
+import subprocess
+import tempfile
+import threading
+from pathlib import Path
+from urllib.parse import urlsplit
+
+
+def run(directory, chrome, disabled):
+    done = threading.Event()
+    output = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            path = urlsplit(self.path).path
+            if path == "/":
+                body = b"""<script>
+                var lines = [];
+                function report(s) {
+                    lines.push(s);
+                    if (s === 'GNEISS_GPU_DONE' || s === 'ABORT')
+                        fetch('/result', {method:'POST', body:lines.join(String.fromCharCode(10))});
+                }
+                window.onerror = function(s) { report(s); report('ABORT'); };
+                var Module = {arguments: ARGS, print:report, printErr:report,
+                              onAbort: () => report('ABORT')};
+                </script><script src="gneiss_gpu_test.js"></script>""".replace(
+                    b"ARGS", b"['--disabled']" if disabled else b"[]")
+                mime = "text/html"
+            elif path in ("/gneiss_gpu_test.js", "/gneiss_gpu_test.wasm"):
+                body = (directory / path[1:]).read_bytes()
+                mime = "application/wasm" if path.endswith(".wasm") else "text/javascript"
+            else:
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", mime)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_POST(self):
+            message = self.rfile.read(int(self.headers["Content-Length"])).decode()
+            output.extend(message.splitlines())
+            self.send_response(204)
+            self.end_headers()
+            if "GNEISS_GPU_DONE" in output or "ABORT" in output:
+                done.set()
+
+    with http.server.HTTPServer(("127.0.0.1", 0), Handler) as server, tempfile.TemporaryDirectory(
+        ignore_cleanup_errors=True
+    ) as profile:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        with subprocess.Popen(
+            [chrome, "--headless", "--no-first-run",
+             f"--user-data-dir={profile}", f"http://127.0.0.1:{server.server_port}/"],
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        ) as process:
+            try:
+                done.wait(35)
+            finally:
+                process.terminate()
+                server.shutdown()
+    print(output)
+    expected = "GPU_RESULT=untimed" if disabled else "GPU_RESULT=timed"
+    if "GNEISS_GPU_DONE" not in output or expected not in output:
+        raise SystemExit(f"缺少浏览器验收结果 {expected}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("build", type=Path)
+    parser.add_argument("--chrome", required=True)
+    args = parser.parse_args()
+    for off in (False, True):
+        run(args.build / "tests/integration/rendering", args.chrome, off)

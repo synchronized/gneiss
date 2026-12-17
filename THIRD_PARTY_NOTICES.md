@@ -7,6 +7,7 @@
 | --- | --- | --- |
 | [CaorsBuild 0.1.0](https://github.com/synchronized/caors-build/tree/v0.1.0) | MIT | 构建期平台探测与依赖管理 |
 | [caors-core 0.17.0](https://github.com/synchronized/caors-core/releases/tag/v0.17.0) | MIT | 原生公共类型和运行库，随 Caors 包保留上游及传递依赖声明 |
+| [Granit 0.76.0](https://github.com/synchronized/granit/tree/v0.76.0) | MIT | 可选 Vulkan、WebGPU 渲染与计时。源码构建使用其固定的图形依赖，分发时保留对应许可 |
 | [EnTT 3.15.0](https://github.com/skypjack/entt/tree/v3.15.0) | MIT | ECS 模板实现，随安装包提供头文件 |
 | [miniaudio 0.11.26](https://github.com/mackron/miniaudio/tree/0.11.26) | MIT-0 或 Unlicense | 宿主音频导入、可选混音与设备 |
 | [miniz 3.1.2](https://github.com/richgel999/miniz/tree/3.1.2) | MIT | 可选资产块 Deflate 压缩 |

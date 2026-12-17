@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Gneiss contributors
+
+cmake_minimum_required(VERSION 3.23)
+if(DEFINED expected)
+  include("${CMAKE_CURRENT_LIST_DIR}/../products.cmake")
+  if(NOT expected STREQUAL gneiss_backend)
+    message(FATAL_ERROR "实际图形配置为 ${gneiss_backend}")
+  endif()
+  return()
+endif()
+
+function(check_product product backend)
+  execute_process(COMMAND "${CMAKE_COMMAND}" "-DGNEISS_PRODUCT=${product}" "-Dexpected=${backend}"
+    ${ARGN} -P "${CMAKE_CURRENT_LIST_FILE}" RESULT_VARIABLE result ERROR_VARIABLE detail)
+  if(backend STREQUAL "INVALID")
+    if(result EQUAL 0 OR NOT detail MATCHES "products.cmake")
+      message(FATAL_ERROR "${product} 未按预期拒绝 ${ARGN} ${detail}")
+    endif()
+  elseif(NOT result EQUAL 0)
+    message(FATAL_ERROR "${product} 配置失败 ${detail}")
+  endif()
+endfunction()
+
+check_product(HEADLESS NONE)
+check_product(SERVER NONE)
+check_product(COOKER NONE -DGNEISS_BUILD_ASSET_TOOLS=ON)
+check_product(CLIENT VULKAN)
+check_product(EDITOR VULKAN)
+check_product(WEB WEBGPU -DEMSCRIPTEN=ON)
+check_product(WEB INVALID)
+check_product(CLIENT INVALID -DGRANIT_GPU_BACKEND=WEBGPU)
+check_product(WEB INVALID -DEMSCRIPTEN=ON -DGRANIT_GPU_BACKEND=VULKAN)
+check_product(EDITOR INVALID -DEMSCRIPTEN=ON)
+check_product(COOKER INVALID -DGNEISS_BUILD_ASSET_TOOLS=OFF)
+check_product(SERVER INVALID -DGNEISS_AUDIO_DEVICE=ON)

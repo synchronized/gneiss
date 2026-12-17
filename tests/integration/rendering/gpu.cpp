@@ -1,0 +1,161 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Gneiss contributors
+
+#include "service.h"
+#include <cstdio>
+#include <cstdlib>
+#include <gneiss/application/application.h>
+#include <thread>
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
+
+namespace {
+namespace gpu = granit::gpu;
+using gneiss::rendering::service;
+void check(bool ok, int line) {
+  if (!ok) {
+    std::fprintf(stderr, "GPU 检查失败 %d\n", line);
+    std::abort();
+  }
+}
+#define CHECK(x) check(bool(x), __LINE__)
+
+struct probe {
+  gneiss::application app;
+  gpu::instance root;
+  gpu::device_request device_request;
+  gpu::texture_request texture_request;
+  gpu::texture_view_request view_request;
+  std::optional<gpu::device> device;
+  std::optional<gpu::texture> texture;
+  std::optional<gpu::texture_view> view;
+  std::optional<service> renderer;
+  std::optional<gpu::submission> first, second;
+  std::optional<gpu::capture_id> a, b;
+  bool received_a{}, received_b{}, closing{}, disabled;
+  explicit probe(gpu::instance instance, bool disable)
+      : root(std::move(instance)), disabled(disable) {
+    CHECK(app.start() == gneiss::start_result::ready);
+    gpu::device_desc desc;
+    desc.request_timestamps = !disabled;
+    device_request = root.request_device(desc);
+  }
+  void submit() {
+    auto& project = *app.project();
+    auto* left = project.create_world();
+    auto* right = project.create_world();
+    CHECK(left && right && project.owns(*left) && project.owns(*right));
+    renderer.emplace(*device);
+    CHECK(renderer->attach(*left) && renderer->attach(*right));
+    CHECK(!renderer->attach(*left));
+    CHECK(app.tick(std::chrono::milliseconds{0}));
+    a = renderer->start();
+    CHECK(bool(a) == device->profiling_capabilities().render && (!disabled || !a));
+    first = renderer->clear(*left, view->ref(), 1);
+    CHECK(first && renderer->detach(*left));
+    left->request_stop();
+    CHECK(!renderer->clear(*left, view->ref(), 2));
+    if (a) {
+      CHECK(renderer->stop(*a));
+      b = renderer->start();
+      CHECK(b && a != b && !renderer->stop(*a) && device->capturing());
+    }
+    CHECK(app.tick(std::chrono::milliseconds{17}));
+    second = renderer->clear(*right, view->ref(), 2);
+    CHECK(second && (!b || renderer->stop(*b)));
+    CHECK(renderer->detach(*right));
+  }
+  bool poll() {
+    root.poll();
+    if (closing) {
+      app.poll();
+      if (!root.close_status().drained() || app.phase() != gneiss::application_phase::stopped)
+        return false;
+      CHECK(root.close_status().error().ok());
+      return true;
+    }
+    if (!device) {
+      auto d = device_request.try_take();
+      if (!d)
+        return false;
+      CHECK(d->ok());
+      device.emplace(std::move(*d).value());
+      texture_request = device->request_texture(
+          {64, 64, 1, 1, gpu::texture_format::rgba8_unorm, gpu::texture_usage::render_attachment});
+    }
+    if (!texture) {
+      auto t = texture_request.try_take();
+      if (!t)
+        return false;
+      CHECK(t->ok());
+      texture.emplace(std::move(*t).value());
+      view_request = device->request_texture_view(texture->ref());
+    }
+    if (!view) {
+      auto v = view_request.try_take();
+      if (!v)
+        return false;
+      CHECK(v->ok());
+      view.emplace(std::move(*v).value());
+      submit();
+    }
+    std::array<service::timing, 1> batch;
+    if (renderer->collect(batch)) {
+      auto& sample = batch.front();
+      if (sample.capture == a) {
+        CHECK(!received_a && sample.frame == 1 && sample.scene_epoch == 1);
+        received_a = true;
+      } else {
+        CHECK(sample.capture == b && !received_b && sample.frame == 2 && sample.scene_epoch == 2);
+        received_b = true;
+      }
+      std::printf("frame=%llu ns=%lld\n", static_cast<unsigned long long>(sample.frame),
+                  static_cast<long long>(sample.elapsed.count()));
+    }
+    auto stats = device->profiling_statistics();
+    if (!first->status() || !second->status() || stats.pending_scopes || stats.ready_samples)
+      return false;
+    CHECK(first->status()->ok() && second->status()->ok());
+    CHECK(!stats.saturated && !stats.capturing && !stats.invalid_samples && !stats.skipped_scopes &&
+          !stats.discarded_samples && !renderer->unmatched());
+    CHECK(received_a == bool(a) && received_b == bool(b) && stats.valid_samples == (a ? 2u : 0u));
+    std::puts(a ? "GPU_RESULT=timed" : "GPU_RESULT=untimed");
+    first.reset();
+    second.reset();
+    renderer.reset();
+    view.reset();
+    texture.reset();
+    device.reset();
+    app.request_stop();
+    root.request_close();
+    closing = true;
+    return false;
+  }
+};
+}
+int main(int argc, char** argv) {
+#ifndef __EMSCRIPTEN__
+  const bool capture = argc == 2 && std::string_view(argv[1]) == "--capture";
+  if (capture)
+    std::this_thread::sleep_for(std::chrono::seconds{4});
+#endif
+  auto root = gpu::create_instance();
+  CHECK(root.ok());
+  static probe test(std::move(root).value(), argc > 1 && std::string_view(argv[1]) == "--disabled");
+#ifdef __EMSCRIPTEN__
+  emscripten_set_main_loop(
+      [] {
+        if (test.poll()) {
+          emscripten_cancel_main_loop();
+          std::puts("GNEISS_GPU_DONE");
+        }
+      },
+      0, 1);
+#else
+  while (!test.poll())
+    std::this_thread::yield();
+  if (capture)
+    std::this_thread::sleep_for(std::chrono::seconds{1});
+#endif
+}
