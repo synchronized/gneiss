@@ -106,7 +106,7 @@ jobs:
               targets=(--target gneiss_scene_instance_test gneiss_assets_test gneiss_cook_test gneiss_assetc)
               tests=(-L 'asset|scene|tools') ;;
             world)
-              targets=(--target gneiss_headless gneiss_simulation_clock gneiss_ecs_test gneiss_scene_instance_test gneiss_world_shutdown gneiss_application_test)
+              targets=(--target gneiss_headless gneiss_simulation_clock gneiss_ecs_test gneiss_scene_instance_test gneiss_profile_test gneiss_world_shutdown gneiss_application_test)
               tests=(-L 'world|headless') ;;
           esac
           cmake --build build/ci -j 2 "${targets[@]}"

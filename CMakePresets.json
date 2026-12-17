@@ -145,7 +145,28 @@
       "displayName": "Windows x64 Clang RelWithDebInfo (Shared Caors, no Tracy)",
       "inherits": "windows-clang-release",
       "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "RelWithDebInfo"
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "CAORS_PROFILING_BACKEND": "NONE"
+      }
+    },
+    {
+      "name": "windows-clang-tracy-basic",
+      "displayName": "Windows x64 Clang RelWithDebInfo (Shared Caors, Tracy BASIC)",
+      "inherits": "windows-clang-profiling",
+      "cacheVariables": {
+        "CAORS_PROFILING_BACKEND": "TRACY",
+        "CAORS_PROFILING_LEVEL": "BASIC",
+        "TRACY_STATIC": "OFF"
+      }
+    },
+    {
+      "name": "windows-clang-tracy-detailed",
+      "displayName": "Windows x64 Clang RelWithDebInfo (Shared Caors, Tracy DETAILED)",
+      "inherits": "windows-clang-profiling",
+      "cacheVariables": {
+        "CAORS_PROFILING_BACKEND": "TRACY",
+        "CAORS_PROFILING_LEVEL": "DETAILED",
+        "TRACY_STATIC": "OFF"
       }
     },
     {
@@ -256,6 +277,16 @@
       "name": "windows-clang-profiling",
       "inherits": "build-windows",
       "configurePreset": "windows-clang-profiling"
+    },
+    {
+      "name": "windows-clang-tracy-basic",
+      "inherits": "build-windows",
+      "configurePreset": "windows-clang-tracy-basic"
+    },
+    {
+      "name": "windows-clang-tracy-detailed",
+      "inherits": "build-windows",
+      "configurePreset": "windows-clang-tracy-detailed"
     },
     {
       "name": "windows-clang-static-debug",
@@ -378,6 +409,16 @@
       "name": "windows-clang-profiling",
       "inherits": "test-windows",
       "configurePreset": "windows-clang-profiling"
+    },
+    {
+      "name": "windows-clang-tracy-basic",
+      "inherits": "test-windows",
+      "configurePreset": "windows-clang-tracy-basic"
+    },
+    {
+      "name": "windows-clang-tracy-detailed",
+      "inherits": "test-windows",
+      "configurePreset": "windows-clang-tracy-detailed"
     },
     {
       "name": "windows-clang-static-debug",

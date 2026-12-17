@@ -30,7 +30,29 @@ ctest --preset windows-clang-debug
 每个前缀均支持 `-debug`、`-release`、`-static-debug`、`-static-release`。
 前两种使用动态 Caors，带 `-static-` 的使用静态 Caors。Gneiss 各领域库保持静态链接。
 额外的 `windows-clang-profiling` 使用动态 Caors 和 `RelWithDebInfo`，可供外部采样分析，
-当前未接入 Tracy 插桩。
+显式选择 NONE。原生 CPU 插桩由 Caors 提供。使用匹配的 Tracy 0.15.0 工具，在两个终端先启动样例，再在四秒内连接本机。
+
+```powershell
+cmake --preset windows-clang-tracy-basic
+cmake --build --preset windows-clang-tracy-basic --target gneiss_profile_test
+build/windows-clang-tracy-basic/tests/integration/caors/gneiss_profile_test.exe --capture
+# 另一个终端
+tracy-capture -a 127.0.0.1 -o build/two-frames.tracy > build/two-frames.log
+# 用 --poll 替换 --capture，另存为 build/poll.tracy 和 build/poll.log，再核对两次采集
+python tests/engine/scene/check_profile.py build/poll.tracy build/two-frames.tracy
+```
+
+将预设和路径换成 `windows-clang-tracy-detailed` 可查看逐次 `ecs.update`，核对时增加 `--detailed`。
+两种预设使用共享 Caors 和同一份动态 Client。静态构建配合 `CAORS_LIBRARY_TYPE=STATIC` 和 `TRACY_STATIC=ON`。
+安装树消费者需要部署对应运行库，见[独立消费者](../../tests/engine/headers/CMakeLists.txt)。
+预编译 Caors 的后端与级别必须匹配。退出采集工具即断开，彻底去掉插桩可在新目录执行
+`cmake --preset windows-clang-profiling -B build/clean-none`，再执行 `cmake --build build/clean-none` 与 `ctest --test-dir build/clean-none`。
+
+样例默认运行双 World 场景，`--poll` 仅轮询和关闭，`--capture` 跑两个有效帧，`--bench` 再测 4096 次同步 tick（微秒）。
+对照同一工具的零帧捕获，检查主帧增量及一次解码。每次采集使用新文件。
+`asset.started_attempt`、`asset.published_attempt` 和 `asset.completed_attempt` 分别表示管理器内的启动、成功发布与交付入口编号。
+曲线只辅助定位，不能唯一标识跨管理器请求。启用原生 IO 时，`io.native.active_slots` 表示工作线程占用槽数，含打开操作，不含排队请求。
+完整范围见[专题验收](../engineering/checklists/profiling.md)。
 
 也可手动配置 Release 构建。
 

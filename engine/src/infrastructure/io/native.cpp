@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <caors/async/completion.h>
+#include <caors/profiling/profiling.h>
 #include <gneiss/infrastructure/io/native.h>
 #include <list>
 #include <mutex>
@@ -109,6 +110,7 @@ struct native_loop::worker : std::enable_shared_from_this<worker> {
     }
     try {
       thread = std::thread([this] {
+        CAORS_PROFILE_THREAD("Gneiss IO");
         uv_run(&loop, UV_RUN_DEFAULT);
         if (uv_loop_close(&loop) != 0)
           std::terminate();
@@ -149,8 +151,14 @@ struct native_loop::worker : std::enable_shared_from_this<worker> {
       (void)job.read->try_set_value(result<bytes>{caors::unexpected{reason}});
     recycle(s);
   }
+  void report_slots() const {
+    CAORS_PROFILE_PLOT("io.native.active_slots",
+                       std::count_if(slots.begin(), slots.end(),
+                                     [](const auto& item) { return bool(item.work); }));
+  }
   void recycle(slot& s) {
     s.work.reset();
+    report_slots();
     s.releasing = false;
     uv_async_send(&wake);
   }
@@ -169,6 +177,8 @@ struct native_loop::worker : std::enable_shared_from_this<worker> {
     return closing || state->closed || s.work->stop.stop_requested();
   }
   void start(slot& s) {
+    CAORS_PROFILE_DETAIL_SCOPE("io.native.submit");
+    report_slots();
     auto& job = *s.work;
     if (cancelled(s))
       return finish(s, closing || state->closed ? error::closed : error::cancelled);

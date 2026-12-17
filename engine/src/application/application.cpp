@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <caors/execution/thread_pool.h>
 #include <caors/platform/detection.h>
+#include <caors/profiling/profiling.h>
 #include <cmath>
 #include <gneiss/application/application.h>
 #include <gneiss/function/ecs/scheduler.h>
@@ -197,6 +198,9 @@ bool application::tick(simulation_clock::seconds delta) {
   if (phase_ != application_phase::ready || polling_ || !std::isfinite(delta.count()) ||
       delta.count() < 0)
     return false;
+  // 一个有效宿主帧只有此处标记，固定步、额外轮询和关闭排空都不补帧。
+  CAORS_PROFILE_FRAME_MARK();
+  CAORS_PROFILE_SCOPE("runtime.update");
   // EX05：先交付已排队的 Game 工作。回调可能已发起停止或完成排空。
   const auto worlds = project_->prepare_frame();
   poll();
@@ -224,6 +228,7 @@ void application::request_stop() noexcept {
   if (phase_ == application_phase::stopping || phase_ == application_phase::stopped)
     return;
   phase_ = application_phase::stopping;
+  CAORS_PROFILE_SCOPE("runtime.stop");
   // 停止期间的重入 poll 不能提前销毁正在执行 stop 的项目。
   const bool previous = std::exchange(polling_, true);
 #if GNEISS_HAS_OFFLINE_AUDIO
@@ -245,6 +250,7 @@ void application::request_stop() noexcept {
 void application::poll() {
   if (polling_ || phase_ == application_phase::stopped)
     return;
+  CAORS_PROFILE_SCOPE("runtime.poll");
   polling_ = true;
   if (data_)
     data_->poll_n(options_.data_capacity);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
+#include <caors/profiling/profiling.h>
 #include <gneiss/infrastructure/asset/manager.h>
 #include <gneiss/infrastructure/reflection/generation.h>
 #include <unordered_set>
@@ -36,6 +37,7 @@ chunk_task reject_chunk(error reason) { co_return caors::unexpected{reason}; }
 caors::task<loader_ops::payload> decode(std::shared_ptr<const reflection_generation> generation,
                                         loader_ops ops, io::bytes bytes, std::optional<chunk> block,
                                         encoding format) {
+  CAORS_PROFILE_SCOPE("asset.decode");
   co_return ops.build()(*generation, block ? block->view() : bytes.view(), format);
 }
 
@@ -44,11 +46,13 @@ void publish(std::uint64_t& publication, entry& item, std::uint64_t attempt, std
              const result<pinned>& outcome, std::optional<io::error> cause = {}) {
   if (item.attempt != attempt || item.state == phase::removed || item.state == phase::closed)
     return;
+  CAORS_PROFILE_SCOPE("asset.publish");
   item.pending.reset();
   item.active.reset();
   pinned previous;
   std::lock_guard lock(item.mutex);
   if (outcome) {
+    CAORS_PROFILE_PLOT("asset.published_attempt", attempt);
     item.publication = ++publication;
     previous = std::exchange(item.current, *outcome);
     item.state = phase::idle;
@@ -232,7 +236,9 @@ result<manager::ticket> manager::ensure(caors::guid id, record& row) {
     return ticket{item.current, {}};
   if (item.pending)
     return ticket{{}, item.pending, item.active};
+  CAORS_PROFILE_SCOPE("asset.start");
   const auto attempt = ++next_attempt_;
+  CAORS_PROFILE_PLOT("asset.started_attempt", attempt);
   item.attempt = attempt;
   auto pair = caors::make_completion<result<pinned>>(tasks_);
   if (pair) {
@@ -322,6 +328,8 @@ caors::task<void> manager::produce(entry_ptr item, detail::operation_ptr operati
         reaches(**outcome, *item))
       outcome = caors::unexpected{error::retention_cycle};
     publish(next_publication_, *item, attempt, target.revision, outcome, cause);
+    CAORS_PROFILE_SCOPE("asset.deliver");
+    CAORS_PROFILE_PLOT("asset.completed_attempt", attempt);
     (void)done.try_set_value(std::move(outcome));
   };
   // 项目生产者没有外部 join_handle。异常必须交付给共享结果，避免成为未观察的根任务错误。

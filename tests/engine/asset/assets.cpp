@@ -31,6 +31,10 @@ struct files final : vfs::provider {
   std::shared_ptr<io::limits> storage;
   io::bytes loose, other;
   mutable int opened{};
+  struct timing {
+    int now{}, accepted{-1}, finished{-1};
+  };
+  mutable std::optional<timing> clock;
   io::bytes binary;
   std::optional<caors::shared_operation<void>> gate;
   vfs::open_task open(std::string path) const override {
@@ -42,7 +46,11 @@ struct files final : vfs::provider {
     if (path == "missing")
       co_return caors::unexpected{io::error::not_found};
     if (path == "delayed" || (path == "loose" && gate)) {
+      if (clock)
+        clock->accepted = clock->now;
       auto wait = co_await gate->observe();
+      if (clock)
+        clock->finished = clock->now;
       if (!wait)
         co_return caors::unexpected{io::error::cancelled};
     }
@@ -814,6 +822,65 @@ void publication() {
   check(rebuilt.try_snapshot()->attempt() > snapshot->attempt() && (*snapshot)->revision == 2 &&
         rebuilt.status().publication == initial.publication + 2);
 }
+// 用真实的手动执行器分开 IO、解码和发布。时钟只驱动测试，不改变生产调度。
+void controlled_load() {
+  fixture f;
+  caors::manual_executor game{16}, data{16};
+  caors::async_runtime host;
+  asset::manager m{f.app.project()->reflection(), f.app.project()->files(),  host.root_scope(),
+                   caors::executor_ref{game},     caors::executor_ref{data}, 1024};
+  auto& scope = host.root_scope();
+  auto cancelled = scope.make_child();
+  auto gate = caors::make_completion<void>(scope);
+  check(bool(gate));
+  f.input->gate = std::move(gate->second);
+  check(bool(m.set_source(scene_id, {f.type(), 1, "res://delayed", 512})));
+  auto& clock = f.input->clock.emplace();
+  auto join = [&](caors::scope& owner) {
+    return owner.spawn(m.load_async(scene), caors::executor_ref{game});
+  };
+  auto pump = [&] {
+    while (game.poll()) {
+    }
+  };
+  // 0 ms 加入，1 ms 开始读取，2 ms 再加入一个等待者。
+  const int ab = clock.now;
+  auto first = join(scope);
+  auto second = join(cancelled);
+  check(first && second);
+  clock.now = 1;
+  pump();
+  check(f.input->opened == 1 && !first->ready() && !second->ready());
+  clock.now = 2;
+  const int c = clock.now;
+  auto third = join(scope);
+  pump();
+  check(third && !third->ready());
+  // 3 ms 取消只结束 B，9 ms 允许 IO 继续。
+  clock.now = 3;
+  cancelled.request_cancel();
+  pump();
+  check(second->ready() && !first->ready() && !third->ready() && !data.poll());
+  check(clock.now - ab == 3 && clock.finished == -1);
+  clock.now = 9;
+  check(bool(gate->first.try_set_value()));
+  pump();
+  check(!m.find_resident(scene) && clock.finished - clock.accepted == 8);
+  // 12 ms 在数据域完成一次解码，20 ms 才推进发布。
+  clock.now = 12;
+  check(data.poll() == 1 && !m.find_resident(scene));
+  const int candidate = clock.now;
+  check(!first->ready() && !third->ready());
+  clock.now = 20;
+  pump();
+  check(first->ready() && third->ready() && m.find_resident(scene));
+  auto x = std::move(*first).get(), y = std::move(*third).get();
+  check(x && y && x->attempt() == y->attempt() && f.input->opened == 1);
+  check(clock.now - candidate == 8 && clock.now - ab == 20 && clock.now - c == 18);
+  m.close();
+  game.close();
+  data.close();
+}
 void pressure() {
   fixture f;
   caors::manual_executor game{1}, data{1};
@@ -1075,6 +1142,7 @@ int main() {
   out_of_order(false);
   out_of_order(true);
   publication();
+  controlled_load();
   pressure();
   shutdown();
 }

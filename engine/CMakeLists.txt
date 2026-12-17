@@ -87,6 +87,9 @@ target_link_libraries(gneiss_scene_runtime PUBLIC gneiss_assets gneiss_scene_dat
 gneiss_compile_options(gneiss_scene_runtime)
 
 add_library(gneiss_application STATIC src/application/application.cpp)
+foreach(domain IN ITEMS application world assets io)
+  target_link_libraries(gneiss_${domain} PRIVATE caors::profiling)
+endforeach()
 target_link_libraries(gneiss_application PUBLIC gneiss_scene_runtime)
 gneiss_compile_options(gneiss_application)
 if(GNEISS_OFFLINE_AUDIO)

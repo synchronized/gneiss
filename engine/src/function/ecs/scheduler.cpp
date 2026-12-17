@@ -5,6 +5,7 @@
 #include <caors/execution/thread_pool.h>
 #include <caors/jobs/scheduler.h>
 #include <caors/platform/detection.h>
+#include <caors/profiling/profiling.h>
 #include <gneiss/function/ecs/scheduler.h>
 
 namespace gneiss::ecs {
@@ -127,6 +128,7 @@ bool scheduler::execute(frame_time time) {
   detail::mailbox next;
   {
     guard lock(running_);
+    CAORS_PROFILE_SCOPE("ecs.schedule");
     for (auto& group : plan_) {
       if (group.stage != time.stage)
         continue;
@@ -150,6 +152,7 @@ bool scheduler::execute(frame_time time) {
 #endif
               detail::invocation call{*this, objects_, previous,           result,
                                       time,  slice,    s.config.grain != 0};
+              CAORS_PROFILE_DETAIL_SCOPE("ecs.update");
               result.success = s.update(call) && call.lifetime->good;
 #if CAORS_HAS_EXCEPTIONS
             } catch (...) {
@@ -191,6 +194,7 @@ bool scheduler::execute(frame_time time) {
   }
   auto& committed = time.stage == phase::fixed ? fixed_events_ : update_events_;
   guard playback(playing_);
+  CAORS_PROFILE_SCOPE("ecs.commit");
   endpoint::queues external;
   requests_.drain(external, false);
   for (auto& result : outputs)
@@ -225,9 +229,11 @@ bool scheduler::run(std::uint64_t tick, std::uint32_t steps, double fixed, doubl
       return fail(failure::stopped);
     if (!compile())
       return false;
-    for (std::uint32_t i = 0; i < steps; ++i)
+    for (std::uint32_t i = 0; i < steps; ++i) {
+      CAORS_PROFILE_SCOPE("world.fixed_step");
       if (!execute({phase::fixed, ++tick, fixed}))
         return false;
+    }
     return execute({phase::update, tick, delta});
 #if CAORS_HAS_EXCEPTIONS
   } catch (...) {

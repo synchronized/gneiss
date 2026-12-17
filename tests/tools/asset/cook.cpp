@@ -469,7 +469,12 @@ void scene_packages(bool fixtures = false) {
     auto first =
         scene::prepared::instantiate_async(host, world, asset::ref<scene::scene_asset>{b}, 4);
     auto second = scene::prepared::instantiate_async(host, world, ref, 4);
+    auto& other = *host.create_world();
+    auto shared =
+        scene::prepared::instantiate_async(host, other, asset::ref<scene::scene_asset>{b}, 4);
     drain();
+    check(shared && shared->ready());
+    auto z = std::move(*shared).get();
     check(first && second && first->ready() && second->ready());
     auto x = std::move(*first).get(), y = std::move(*second).get();
     check(x && y && app.tick(std::chrono::milliseconds{0}));
@@ -477,6 +482,12 @@ void scene_packages(bool fixtures = false) {
     auto entity = x->find(data, scene::object_address{{c}, a});
     check(entity && data.matrix(entity) && (*data.matrix(entity))[3].x == 5.f);
     check(y->find(data, scene::object_address{{}, a}) && x->unload(data) && y->unload(data));
+    check(z && z->id() && z->id() != x->id());
+    world.request_stop();
+    drain();
+    auto& live = other.entities();
+    auto remaining = z->find(live, scene::object_address{{c}, a});
+    check(remaining && live.matrix(remaining) && (*live.matrix(remaining))[3].x == 5.f);
     app.request_stop();
     drain();
   }

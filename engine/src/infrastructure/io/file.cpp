@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include <algorithm>
+#include <caors/profiling/profiling.h>
 #include <gneiss/infrastructure/io/file.h>
 #include <limits>
 #include <utility>
@@ -22,6 +23,7 @@ class memory_source final : public source {
 public:
   explicit memory_source(bytes data) : data_(std::move(data)) {}
   read_task read_some(std::uint64_t offset, std::size_t count, priority) const override {
+    CAORS_PROFILE_SCOPE("io.memory.read");
     auto slice = data_.slice(static_cast<std::size_t>(offset), count);
     if (!slice)
       co_return caors::unexpected{error::range};

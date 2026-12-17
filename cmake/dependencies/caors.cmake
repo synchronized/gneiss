@@ -48,8 +48,30 @@ endif()
 caors_detect_platform(PREFIX gneiss_target)
 caors_detect_compiler(PREFIX gneiss_compiler LANGUAGE CXX)
 
+# 父工程和安装包可能已经固定后端。以实际目标为准，显式请求不能悄悄失效。
+get_target_property(profile_defs caors::profiling INTERFACE_COMPILE_DEFINITIONS)
+set(gneiss_profile_backend NONE)
+if("CAORS_PROFILE_TRACY" IN_LIST profile_defs)
+  set(gneiss_profile_backend TRACY)
+  if(DEFINED CAORS_PROFILING_LEVEL AND NOT profile_defs MATCHES "STREQUAL:${CAORS_PROFILING_LEVEL},DETAILED")
+    message(FATAL_ERROR "Caors 目标与请求的性能采集等级不一致")
+  endif()
+endif()
+if(DEFINED CAORS_PROFILING_BACKEND AND NOT CAORS_PROFILING_BACKEND STREQUAL gneiss_profile_backend)
+  message(FATAL_ERROR "Caors 目标与请求的性能采集后端不一致")
+endif()
+
 # Windows 的应用程序目录优先于 PATH，显式部署本次链接的同一个 DLL。
 function(gneiss_deploy_caors name)
+  # 父工程也会调用此函数，从调用目录可见的目标读取实际配置。
+  if(WIN32 AND TARGET Tracy::TracyClient)
+    get_target_property(definitions caors::profiling INTERFACE_COMPILE_DEFINITIONS)
+    get_target_property(client Tracy::TracyClient TYPE)
+    if("CAORS_PROFILE_TRACY" IN_LIST definitions AND client STREQUAL "SHARED_LIBRARY")
+      add_custom_command(TARGET ${name} POST_BUILD COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+        "$<TARGET_FILE:Tracy::TracyClient>" "$<TARGET_FILE_DIR:${name}>" VERBATIM)
+    endif()
+  endif()
   get_target_property(runtime caors::caors TYPE)
   if(WIN32 AND runtime STREQUAL "SHARED_LIBRARY")
     add_custom_command(TARGET ${name} POST_BUILD COMMAND "${CMAKE_COMMAND}" -E copy_if_different
