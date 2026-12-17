@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Gneiss contributors
 
-set(gneiss_caors_version "0.16.0")
-set(gneiss_caors_commit "1b31467666c6b8b95886963f1af23ee9c5ced1f0")
-set(gneiss_caors_sha256 "2309a360ffe2eba776b09f317b7ce5974ad32d8b327468159b5744dbb334d521")
+set(gneiss_caors_version "0.17.0")
+set(gneiss_caors_commit "a52c46849cb59ae4e784d1ff4089bd60cd566fde")
+set(gneiss_caors_sha256 "0b18addd82fee86860c2f7426b48f8690af6b7b948775a0e5116042d5fee1af2")
 
 if(CMAKE_SCRIPT_MODE_FILE STREQUAL CMAKE_CURRENT_LIST_FILE)
   file(SHA256 "${archive}" actual)

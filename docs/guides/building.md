@@ -5,7 +5,7 @@
 
 从仓库根目录运行。准备 CMake 3.23 以上、C 和 C++20 编译器。首次联网配置会引入
 [CaorsBuild v0.1.0](../../cmake/dependencies/bootstrap.cmake) 和
-[caors-core v0.16.0](../../cmake/dependencies/caors_pin.cmake)。两者独立版本化。
+[caors-core v0.17.0](../../cmake/dependencies/caors_pin.cmake)。两者独立版本化。
 [构建入口](../../cmake/dependencies/caors.cmake)通过 CaorsBuild 探测目标系统和 C++ 编译器。
 下例使用 PowerShell。Windows 安装 LLVM、Ninja、Visual Studio C++ 构建工具和 Windows SDK 后，
 可用[根工程预设](../../CMakePresets.json)构建 Debug 版本。确保 `clang`、`clang++` 和 `ninja` 在 PATH 中。
@@ -50,19 +50,19 @@ ctest --test-dir build/foundation -C Release --output-on-failure --no-tests=erro
   非负秒数 `CAORS_BUILD_LOCK_TIMEOUT` 和 `CAORS_BUILD_OFFLINE=ON`。
   联网配置一次后，将 `archives` 中以名称和 SHA-256 命名的 caors-build、caors、glm 归档
   复制到离线缓存的同名子目录。启用原生 IO 时还需 libuv。保留完整文件名。
-  core 使用 [Release 附件](https://github.com/synchronized/caors-core/releases/tag/v0.16.0)，
+  core 使用 [Release 附件](https://github.com/synchronized/caors-core/releases/tag/v0.17.0)，
   自动生成的源码归档不能通过该摘要。EnTT、miniaudio 和 miniz 仍按 Git 子模块固定，离线前按需初始化。
 - 已有安装包可分别指定 `CaorsBuild_DIR` 和 `caors_DIR`，两者均指向相应 Config 文件的目录。
   也可用 `CAORS_TOOLS_ARCHIVE` 指定固定工具归档的绝对路径。切换源码和安装包时使用新构建目录。
 - 父工程先加载兼容的 CaorsBuild 0.1.x，调用 `caors_configure_dependencies` 设置全局策略，
   再用 `caors_declare_dependency` 精确锁定 `caors` 和可选的 `libuv`。Gneiss 仅提供目录默认值，
-  接受 0.16.x 的 core 和 1.52.1 至 2.0 之前的 libuv。相同版本须匹配摘要。
+  接受 0.17.x 的 core 和 1.52.1 至 2.0 之前的 libuv。相同版本须匹配摘要。
   多个子工程共享时建议由父工程先 `caors_add_dependency(caors ...)`，再 `add_subdirectory`。
   引入预装包时在共同父目录调用 `find_package(caors ...)`，确保所有子目录可见。
 - `CAORS_LIBRARY_TYPE` 接受 `AUTO`、`STATIC` 或 `SHARED`。本地单体可用静态库，Web 使用静态库。
   跨模块共享 CAORS 对象时，父工程选择 `SHARED`，宿主与插件使用同一套目标和同一份运行库文件，
   工具链、配置及 CRT 必须匹配。Windows 下仓内可执行目标构建后会复制所选 DLL 到运行目录。
-  升级到 0.16.x 时，Meta 成员句柄和操作表布局已变化，须一起重编译运行库、宿主和插件。
+  Caors 0.17.x 默认关闭性能采集（`CAORS_PROFILING_BACKEND=NONE`）。Web 保持关闭。升级时一起重编译运行库、宿主和插件。
   安装包和宿主验证见[独立核验](../engineering/checklists/reconstruction.md#独立核验-caors)。
 
 ## 源码组织和默认装配

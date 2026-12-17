@@ -6,13 +6,13 @@ include("${CMAKE_CURRENT_LIST_DIR}/bootstrap.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/caors_pin.cmake")
 
 caors_declare_dependency(caors DEFAULTS VERSION "${gneiss_caors_version}"
-  VERSION_RANGE "0.16...<0.17"
+  VERSION_RANGE "0.17...<0.18"
   URL "https://github.com/synchronized/caors-core/releases/download/v${gneiss_caors_version}/caors-${gneiss_caors_version}.tar.gz"
   SHA256 "${gneiss_caors_sha256}")
 
 # 父工程的目标优先。仅显式传入 caors_DIR 时消费安装包。
 if(NOT TARGET caors::caors AND caors_DIR)
-  find_package(caors 0.16.0 CONFIG REQUIRED PATHS "${caors_DIR}" NO_DEFAULT_PATH)
+  find_package(caors 0.17.0 CONFIG REQUIRED PATHS "${caors_DIR}" NO_DEFAULT_PATH)
 endif()
 if(NOT TARGET caors::caors)
   if(TARGET caors OR TARGET caors_runtime::caors OR TARGET caors::base)
@@ -35,15 +35,15 @@ if(imported)
 else()
   get_target_property(src caors::caors SOURCE_DIR)
   get_directory_property(gneiss_core_version DIRECTORY "${src}" DEFINITION PROJECT_VERSION)
-  caors_resolve_dependency(caors PREFIX selected VERSION_RANGE "0.16...<0.17")
+  caors_resolve_dependency(caors PREFIX selected VERSION_RANGE "0.17...<0.18")
   if(NOT selected_VERSION VERSION_EQUAL gneiss_core_version)
     message(FATAL_ERROR "CAORS 目标版本与依赖声明不一致")
   endif()
   set(gneiss_core_identity "${selected_VERSION}-${selected_SHA256}")
 endif()
-if(NOT gneiss_core_version VERSION_GREATER_EQUAL 0.16 OR NOT gneiss_core_version VERSION_LESS 0.17
+if(NOT gneiss_core_version VERSION_GREATER_EQUAL 0.17 OR NOT gneiss_core_version VERSION_LESS 0.18
    OR NOT TARGET caors::math OR NOT TARGET caors::math_serialization)
-  message(FATAL_ERROR "需要完整的 caors-core 0.16.x，当前版本 ${gneiss_core_version}")
+  message(FATAL_ERROR "需要完整的 caors-core 0.17.x，当前版本 ${gneiss_core_version}")
 endif()
 caors_detect_platform(PREFIX gneiss_target)
 caors_detect_compiler(PREFIX gneiss_compiler LANGUAGE CXX)
