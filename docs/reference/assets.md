@@ -135,6 +135,8 @@ if (!candidate || !assets.install_package(*candidate))
 需要分包时在目标编号前加 `--split N`，N 是每个子包的最大资产数。若启用压缩，将 `--deflate` 放在它之前。
 例如 `& $assetc --split 1 7 2 msgpack build-2 scene.json physics.json`。
 [打包器](../../tools/asset/src/writer.cpp)按 GUID 和变体排序切分，必需依赖在全集上校验，支持跨包依赖。
+分包前用原包描述校验 GNPK 长度和前部索引摘要，再按包头绑定的摘要校验 GNIX。
+混用 Loose 注册表或其他代的注册表会使分包失败。子包内容从逐项校验的 GNLA 产物生成。
 仍会生成单包和 Loose 输出，整包 256 MiB 上限仍有效。部署多包时只需传递下列文件和可信的清单摘要。
 
 - `manifest.txt` 追加一行 `GNMS1 包数 SHA256`，摘要对应 `assets.gnms`。宿主应通过可信来源取得该行。

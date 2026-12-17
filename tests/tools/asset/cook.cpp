@@ -712,6 +712,26 @@ void mixed_bundle() {
     auto built = tool.cook(inputs, recipe{{4}, {}, {format}}, revision);
     check(bool(built));
     check(!split_packages(*built, 0));
+    auto reject_split = [](const bundle& mixed) {
+      auto result = split_packages(mixed, 1);
+      check(!result && result.error() == problem::invalid_output);
+    };
+    auto mixed = *built;
+    mixed.packed_index = built->loose_index;
+    reject_split(mixed);
+    auto other = pack(built->products, format, revision + 1);
+    check(bool(other));
+    mixed.packed_index = other->packed_index;
+    reject_split(mixed);
+    mixed = *built;
+    auto bytes = built->packed.view();
+    std::vector<std::byte> damaged(bytes.begin(), bytes.end());
+    damaged[32] ^= std::byte{1};
+    mixed.packed = io::bytes::copy(damaged);
+    reject_split(mixed);
+    mixed = *built;
+    ++mixed.descriptor.size;
+    reject_split(mixed);
     auto split = split_packages(*built, 1);
     check(split && split->files.size() == 2);
     auto open = [&](const package_set& set, caors::sha256_digest trusted) {

@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "writer.h"
+#include <algorithm>
 #ifdef GNEISS_DEFLATE
 #include <miniz.h>
 #endif
@@ -234,7 +235,16 @@ outcome<package_set> split_packages(const bundle& built, std::size_t per_file) {
   auto count = 1 + (all.size() - 1) / per_file;
   if (count > 256)
     return caors::unexpected{problem::oversized};
-  auto parsed = read_index(built.packed_index, *caors::sha256(built.packed_index.view()));
+  // 先用原包描述验证 GNPK 前部索引，再用包头绑定的摘要读取 GNIX。
+  const auto package = built.packed.view();
+  const auto length = 64u + 128u * all.size();
+  if (built.descriptor.size != package.size() || built.descriptor.index_size != length ||
+      package.size() < length || package.size() > (256u << 20) ||
+      *caors::sha256(package.first(length)) != built.descriptor.index_digest)
+    return caors::unexpected{problem::invalid_output};
+  caors::sha256_digest registry{};
+  std::copy_n(package.begin() + 32, registry.size(), registry.begin());
+  auto parsed = read_index(built.packed_index, registry);
   if (!parsed || parsed->rows.size() != all.size())
     return caors::unexpected{problem::invalid_output};
   const auto format = parsed->rows.begin()->second.format;
@@ -245,12 +255,15 @@ outcome<package_set> split_packages(const bundle& built, std::size_t per_file) {
   manifest.u32(static_cast<std::uint32_t>(count));
   manifest.u32(0);
   package_set output;
+  std::size_t ordinal = 0;
   auto it = all.begin();
   while (it != all.end()) {
     std::map<key, product_ref> group;
-    for (; it != all.end() && group.size() < per_file; ++it) {
+    for (; it != all.end() && group.size() < per_file; ++it, ++ordinal) {
       auto found = parsed->rows.find(it->first);
       if (!it->second || found == parsed->rows.end() || found->second.format != format ||
+          found->second.limit != it->second->loose.view().size() ||
+          found->second.path != "package://" + std::to_string(ordinal) ||
           found->second.revision != parsed->generation ||
           found->second.expected != it->second->digests || found->second.type != it->second->type)
         return caors::unexpected{problem::invalid_output};
