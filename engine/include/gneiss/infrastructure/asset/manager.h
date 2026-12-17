@@ -237,8 +237,10 @@ private:
   result<record*> lookup(key id, caors::type_id type);
   result<const record*> lookup(key id, caors::type_id type) const;
   result<ticket> ensure(caors::guid id, record& row);
+  using pending_live = std::pair<requirement, std::shared_ptr<detail::lease>>;
   caors::task<result<void>> prepare(const dependency& dep, detail::operation& parent,
-                                    detail::retention& retained,
+                                    std::vector<pending_live>& leases,
+                                    std::vector<detail::pinned>& fixed,
                                     std::vector<detail::pinned>& temporary);
   caors::task<void> produce(entry_ptr item, detail::operation_ptr operation, std::uint64_t attempt,
                             caors::guid id, source target, vfs::open_task opening,

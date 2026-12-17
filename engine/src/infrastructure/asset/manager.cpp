@@ -256,7 +256,8 @@ result<manager::ticket> manager::ensure(caors::guid id, record& row) {
 }
 
 caors::task<result<void>> manager::prepare(const dependency& dep, detail::operation& parent,
-                                           detail::retention& retained,
+                                           std::vector<pending_live>& leases,
+                                           std::vector<pinned>& fixed,
                                            std::vector<pinned>& temporary) {
   if (closed_)
     co_return caors::unexpected{error::closed};
@@ -295,7 +296,7 @@ caors::task<result<void>> manager::prepare(const dependency& dep, detail::operat
       value = *outcome;
     }
     if (dep.ownership == binding::pinned)
-      retained.fixed.push_back(std::move(value));
+      fixed.push_back(std::move(value));
     else
       temporary.push_back(std::move(value));
   }
@@ -304,7 +305,7 @@ caors::task<result<void>> manager::prepare(const dependency& dep, detail::operat
       co_return caors::unexpected{error::removed};
     if (dep.when != stage::deferred && !live->owner->current)
       co_return caors::unexpected{error::stale};
-    retained.live.push_back(std::move(live));
+    leases.emplace_back(dep.need, std::move(live));
   }
   co_return result<void>{};
 }
@@ -390,12 +391,13 @@ caors::task<void> manager::produce(entry_ptr item, detail::operation_ptr operati
         co_return finish(caors::unexpected{error::budget});
     }
     detail::retention retained;
+    std::vector<pending_live> leases;
     std::vector<pinned> temporary;
     auto prepare_stage = [&](stage when) -> caors::task<result<void>> {
       for (auto& dep : target.dependencies) {
         if (dep.need == requirement::reference || dep.when != when)
           continue;
-        auto ready = co_await prepare(dep, *operation, retained, temporary);
+        auto ready = co_await prepare(dep, *operation, leases, retained.fixed, temporary);
         if (!ready && (dep.need == requirement::required || ready.error() == error::cancelled ||
                        ready.error() == error::stale || ready.error() == error::closed))
           co_return caors::unexpected{ready.error()};
@@ -419,9 +421,13 @@ caors::task<void> manager::produce(entry_ptr item, detail::operation_ptr operati
       if (!prepared)
         co_return finish(caors::unexpected{prepared.error()});
     }
-    for (auto& live : retained.live)
-      if (live->owner->state == phase::removed)
+    // 等待其他依赖时条目可能被移除。按原声明复核，不追随同键重新登记的新条目。
+    for (auto& [need, live] : leases) {
+      if (live->owner->state != phase::removed)
+        retained.live.push_back(std::move(live));
+      else if (need == requirement::required)
         co_return finish(caors::unexpected{error::removed});
+    }
     finish(std::make_shared<const detail::version>(
         generation_, std::move(charge), std::move(document_charge), id, target.revision,
         target.profile, attempt, std::move(retained), std::move(*candidate), std::move(storage)));

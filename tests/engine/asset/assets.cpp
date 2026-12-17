@@ -1001,6 +1001,32 @@ void deferred_live() {
   f.drain();
   check(replacement.ready() && replacement.status().demand == 1);
 }
+void removed_during_prepare(requirement need) {
+  graph_fixture f;
+  auto& m = f.manager();
+  auto& w = *f.app.project()->create_world();
+  f.input->gate = *w.next_frame();
+  check(bool(f.put(1, 1)));
+  check(bool(f.put(2, 1, {}, "delayed")));
+  check(bool(f.put(0, 1, {f.dep(1, binding::live, need), f.dep(2, binding::identity)})));
+  auto parent = *m.acquire(scene);
+  auto child = *m.acquire(scene, 1);
+  f.drain();
+  check(child.ready() && child.status().demand == 2 && !parent.ready() && f.input->opened == 3);
+  check(bool(m.remove(scene_id, 1)));
+  check(bool(f.put(1, 2)));
+  check(f.app.tick(simulation_clock::seconds{0}));
+  f.drain();
+  check(child.status().demand == 1 && !m.find_resident(scene, 1) && f.input->opened == 3);
+  if (need == requirement::required)
+    check(!parent.ready() && parent.status().last_error &&
+          parent.status().last_error->reason == error::removed);
+  else
+    check(parent.ready() && !parent.status().last_error);
+  parent.reset();
+  m.collect();
+  check(m.resident_bytes() == 0);
+}
 void dependency_shutdown() {
   graph_fixture f;
   auto& w = *f.app.project()->create_world();
@@ -1038,6 +1064,8 @@ int main() {
   changed_session();
   distinct_attempts();
   deferred_live();
+  removed_during_prepare(requirement::required);
+  removed_during_prepare(requirement::optional_skip);
   dependency_shutdown();
   loose_assets();
   catalog_checks();
