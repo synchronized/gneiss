@@ -7,6 +7,8 @@
 
 性能采集按[Tracy 专题验收](profiling.md)核对独立进程、帧标记、加载和设备证据。
 
+[Shader 与材质专项验收](shader-material.md)覆盖源码与模板导入、变体裁剪、双目标读回、热重载和资源退休。
+
 ## 重建验收
 
 从[使用说明](reconstruction.md)进入，按[任务](tasks.md)查前置和判定条件，按[验收映射](coverage.md)反查契约范围，用[场景](scenarios.md)复核失败和关闭路径。

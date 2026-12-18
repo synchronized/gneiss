@@ -53,8 +53,10 @@ public:
 
 ## RND24–30 Shader / Material
 
+详见[Shader 与材质目标设计](shader-material.md)和[专项验收](../engineering/checklists/shader-material.md)。
+
 - RND24：Build/Runtime/Demand 依赖分离；GPU Material 固定实际 Shader/Texture 版本，反向依赖触发候选重绑，旧绑定不原地改；同 Texture/View 的安全 mip 增量不必重绑。拒绝强依赖环。
-- RND25：按 GSL05–08 先核验基线并优先验证 Slang，主力源语言未冻结，Cooker 输出 SPIR-V/WGSL 及 reflection、entry point、variant；Runtime 不依赖源语言工具链。只编译实际使用组合，验证后端输出。
+- RND25：Slang 为唯一主力候选，双目标实测通过后才冻结选型。先选 Program，再投影相关离线维度，Cooker 输出 SPIR-V/WGSL 及 reflection、entry point、variant；Runtime 不依赖源语言工具链。只编译实际使用组合，验证后端输出。
 - RND26：独立 Shader、Material Template、Material Asset；资产 Template 定义稳定参数 GUID、类型、默认值、显示信息、Pass/状态与逻辑映射，物理布局由目标反射及 Granit 绑定规则导出；Reflection 验证布局而非持久身份。Material 保存覆盖，不多层继承。
 - RND27：Runtime Material Instance 独立覆盖，不改资产；数值更新参数、纹理变更重绑、feature/state 选择 variant/pipeline；高频对象值优先 Object Data；Logic 修改经同步。
 - RND28：共享 Pipeline Cache，Key 含 shader version/variant/entry points、vertex layout、render state、attachment format/sample count、specialization 等实际兼容项；普通参数/纹理 GUID 不入 Key；Granit 管底层 cache。

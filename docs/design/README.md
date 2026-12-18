@@ -26,7 +26,7 @@ Tracy 专题 v0.1.2 补充[性能采集边界](profiling.md)，独立于原任�
 | 资产与构建产物 | [资产需求、版本发布与关闭](asset-manager.md) · [导入、身份与构建缓存](asset-pipeline.md) · [逻辑产物与物理包](artifact-format.md) · [分块读取与驻留预算](asset-streaming.md) |
 | World 与 ECS | [World、实体与组件存储](world.md) · [组件目录、安装与写回](component-lifecycle.md) · [实体访问与结构事务](ecs-access.md) · [系统调度、并行与故障排空](ecs-scheduler.md) |
 | 层级与场景 | [层级变换与姿态权威](transform-hierarchy.md) · [场景、预制体与实例替换](scene-prefab.md) · [对象记录、引用与覆盖地址](scene-records.md) |
-| 渲染 | [场景提取与多视图呈现](rendering.md) · [Granit 消费与交接](granit-integration.md) |
+| 渲染 | [场景提取与多视图呈现](rendering.md) · [Shader 与材质](shader-material.md) · [Granit 消费与交接](granit-integration.md) |
 | 模拟与音频 | [固定步与跨域姿态](simulation.md) · [物理步、查询与写回](physics.md) · [动画采样、混合与蒙皮](animation.md) · [音频播放、流送与设备关闭](audio.md) |
 | 玩家交互 | [输入状态、分配与回放](input.md) · [文本排版与编辑](text.md) · [运行时界面与绘制包](ui.md) |
 | 脚本与创作 | [脚本绑定、调度与关闭](scripting.md) · [作者文档、撤销与保存](editor.md) · [编辑器与运行宿主协议](editor-runtime-rpc.md) |
