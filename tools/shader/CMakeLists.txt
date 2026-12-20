@@ -3,25 +3,7 @@
 
 caors_cache_source(granit_source NAME granit MARKER src/shader_tools/CMakeLists.txt)
 if(NOT TARGET granit::shader_tools)
-  if(EXISTS "${granit_source}/tools/shader_compiler/CMakeLists.txt" OR
-     NOT selected_granit_VERSION VERSION_EQUAL "0.77.0")
-    add_subdirectory("${granit_source}/src/shader_tools" granit-tools EXCLUDE_FROM_ALL)
-  else()
-    # 0.77.0 发布包遗漏了上游无条件配置的命令行目录。只装配同包的宿主库。
-    project(granit_shader_tools LANGUAGES C CXX)
-    include(GNUInstallDirs)
-    include("${granit_source}/cmake/dependencies/granit.cmake")
-    include("${granit_source}/cmake/dependencies/slang.cmake")
-    set(sources artifact.cpp encode.cpp compiler.cpp cache.cpp program.cpp definition.cpp reflection.cpp)
-    list(TRANSFORM sources PREPEND "${granit_source}/src/shader_tools/")
-    add_library(granit_shader_tools STATIC ${sources})
-    add_library(granit::shader_tools ALIAS granit_shader_tools)
-    granit_use_spirv(granit_shader_tools GranitShaderTools)
-    target_include_directories(granit_shader_tools PUBLIC "${granit_source}/include")
-    target_compile_features(granit_shader_tools PUBLIC cxx_std_20)
-    target_link_libraries(granit_shader_tools PUBLIC caors::base caors::identity PRIVATE slang::slang)
-    caors_target_warnings(granit_shader_tools LEVEL STRICT WARNINGS_AS_ERRORS ON)
-  endif()
+  add_subdirectory("${granit_source}/src/shader_tools" granit-tools EXCLUDE_FROM_ALL)
 endif()
 
 find_program(GRANIT_TINT_EXECUTABLE tint HINTS "${GRANIT_SHADER_TOOLCHAIN_ROOT}/bin" REQUIRED)

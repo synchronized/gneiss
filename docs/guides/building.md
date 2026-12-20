@@ -77,7 +77,7 @@ ctest --test-dir build/foundation -C Release --output-on-failure --no-tests=erro
 | CLIENT、EDITOR | Vulkan | Windows、Linux 原生目标 |
 | WEB | WebGPU | Emscripten 浏览器，需要 emdawnwebgpu Port，禁用原生音频设备 |
 
-[依赖声明](../../cmake/dependencies/granit.cmake)固定 Granit v0.77.0 预发布源码及摘要，沿用父工程的缓存、
+[依赖声明](../../cmake/dependencies/granit.cmake)固定 Granit v0.77.1 预发布源码及摘要，沿用父工程的缓存、
 Caors 0.19.x 与可选 Tracy 目标。选择源码是为了让 Clang 构建和 CPU 插桩共享同一运行库。
 静态 Caors 配静态 Granit。预编译 SDK 不包含 Tracy Client，本入口不额外加载 SDK。
 图形库只用于构建树，当前安装包仍提供无图形的基础接口。切换产品建议使用独立目录。
@@ -105,8 +105,8 @@ python tests/integration/rendering/check_browser.py build/web-gpu --chrome "$env
 `GNEISS_BUILD_SHADER_TOOLS` 默认关闭。仅在原生宿主启用，COOKER 无需 GPU。
 宿主需要 Python 3、`spirv-val` 和 Tint。Granit 按 CaorsBuild 缓存和离线策略解析 Slang SDK 2026.24.1，
 也可用 `GRANIT_SLANG_ROOT` 指定匹配的 SDK。首次联网构建后，离线缓存需保留 Slang SDK 的 zip、
-Granit、SPIRV-Headers 和 SPIRV-Reflect 的源码归档。0.77.0 发布包缺少上游命令行子目录，
-[Gneiss 宿主构建](../../tools/shader/CMakeLists.txt)直接用该包的源码构建 Shader 库。
+Granit、SPIRV-Headers 和 SPIRV-Reflect 的源码归档。
+[Gneiss 宿主构建](../../tools/shader/CMakeLists.txt)直接接入 Granit 的 `src/shader_tools`，复用 `granit::shader_tools` 目标。
 
 对比测试另需本机 `slangc` 和 `dxc`，两者齐备时注册 `gneiss_shader_cases`。
 将上述命令放入 PATH，或用 `GRANIT_SHADER_TOOLCHAIN_ROOT` 指向含 bin/tint 和 bin/dxc 的工具目录。

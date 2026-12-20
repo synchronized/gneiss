@@ -7,7 +7,7 @@
 | --- | --- | --- |
 | [CaorsBuild 0.1.0](https://github.com/synchronized/caors-build/tree/v0.1.0) | MIT | 构建期平台探测与依赖管理 |
 | [caors-core 0.19.0](https://github.com/synchronized/caors-core/releases/tag/v0.19.0) | MIT | 原生公共类型和运行库，随 Caors 包保留上游及传递依赖声明 |
-| [Granit 0.77.0](https://github.com/synchronized/granit/tree/v0.77.0) | MIT | 可选 Vulkan、WebGPU 渲染与计时。源码构建使用其固定的图形依赖，分发时保留对应许可 |
+| [Granit 0.77.1](https://github.com/synchronized/granit/tree/v0.77.1) | MIT | 可选 Vulkan、WebGPU 渲染与计时。源码构建使用其固定的图形依赖，分发时保留对应许可 |
 | Granit Shader Toolchain v20260720.160313（DXC、Tint） | 见工具包 DXC-LICENSE.txt 和 Dawn 许可声明 | 本机工具，Tint 校验 WGSL，DXC 仅用于对照。再分发须保留工具包对应许可及第三方声明 |
 | [SPIRV-Tools](https://github.com/KhronosGroup/SPIRV-Tools/blob/main/LICENSE) | Apache-2.0 | 使用本机 spirv-val 校验产物，不随引擎安装 |
 | [Slang](https://github.com/shader-slang/slang/blob/master/LICENSE) | Apache-2.0 WITH LLVM-exception | 宿主 Shader 工具链接 SDK 2026.24.1，Windows 复制其运行库。本机 slangc 用于对照，不随引擎安装 |
