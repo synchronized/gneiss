@@ -9,13 +9,13 @@
 namespace st = granit::shader_tools;
 
 int main(int argc, char** argv) {
-  if (argc != 3 && argc != 5)
+  if (argc != 3 && argc != 6)
     return 2;
   std::ifstream input(argv[2], std::ios::binary);
   if (!input)
     return 1;
   std::string_view mode = argv[1];
-  if (argc == 5 && mode == "compile") {
+  if (argc == 6 && mode == "compile") {
     std::string_view stage = argv[3];
     if (stage != "vertex" && stage != "fragment" && stage != "compute")
       return 2;
@@ -23,7 +23,7 @@ int main(int argc, char** argv) {
                   : stage == "fragment" ? st::stage::fragment
                                         : st::stage::compute;
     std::string source{std::istreambuf_iterator<char>{input}, {}};
-    auto result = st::compile_hlsl({"source.hlsl", source, target});
+    auto result = st::compile_slang({"source.slang", source, target});
     if (result.failed()) {
       std::cerr << result.error().message << '\n';
       return 1;
@@ -32,7 +32,10 @@ int main(int argc, char** argv) {
     std::ofstream output(argv[4], std::ios::binary);
     output.write(reinterpret_cast<const char*>(code.data()), code.size() * sizeof(std::uint32_t));
     output.close();
-    return output ? 0 : 1;
+    std::ofstream web(argv[5], std::ios::binary);
+    web << result.value().wgsl;
+    web.close();
+    return output && web ? 0 : 1;
   }
   if (argc != 3 || mode != "inspect")
     return 2;

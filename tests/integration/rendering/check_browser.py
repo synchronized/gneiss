@@ -68,7 +68,7 @@ def run(directory, chrome, disabled, shaders=False):
                 server.shutdown()
     print(output)
     if shaders:
-        for name in ("dxc", "slang", "slang-glsl", "material-dxc", "material-slang-glsl"):
+        for name in ("dxc", "slang", "slang-glsl", "material-dxc", "material-slang", "material-slang-glsl"):
             if output.count(f"SHADER_OK={name}") != 1:
                 raise SystemExit(f"着色器绘制未完成 {name}")
     expected = "GPU_RESULT=untimed" if disabled else "GPU_RESULT=timed"

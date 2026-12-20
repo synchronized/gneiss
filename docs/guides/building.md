@@ -5,7 +5,7 @@
 
 从仓库根目录运行。准备 CMake 3.23 以上、C 和 C++20 编译器。首次联网配置会引入
 [CaorsBuild v0.1.0](../../cmake/dependencies/bootstrap.cmake) 和
-[caors-core v0.17.0](../../cmake/dependencies/caors_pin.cmake)。两者独立版本化。
+[caors-core v0.19.0](../../cmake/dependencies/caors_pin.cmake)。两者独立版本化。
 [构建入口](../../cmake/dependencies/caors.cmake)通过 CaorsBuild 探测目标系统和 C++ 编译器。
 下例使用 PowerShell。Windows 安装 LLVM、Ninja、Visual Studio C++ 构建工具和 Windows SDK 后，
 可用[根工程预设](../../CMakePresets.json)构建 Debug 版本。确保 `clang`、`clang++` 和 `ninja` 在 PATH 中。
@@ -77,8 +77,8 @@ ctest --test-dir build/foundation -C Release --output-on-failure --no-tests=erro
 | CLIENT、EDITOR | Vulkan | Windows、Linux 原生目标 |
 | WEB | WebGPU | Emscripten 浏览器，需要 emdawnwebgpu Port，禁用原生音频设备 |
 
-[依赖声明](../../cmake/dependencies/granit.cmake)固定 Granit v0.76.0 预发布源码及摘要，沿用父工程的缓存、
-Caors 0.17.x 与可选 Tracy 目标。选择源码是为了让 Clang 构建和 CPU 插桩共享同一运行库。
+[依赖声明](../../cmake/dependencies/granit.cmake)固定 Granit v0.77.0 预发布源码及摘要，沿用父工程的缓存、
+Caors 0.19.x 与可选 Tracy 目标。选择源码是为了让 Clang 构建和 CPU 插桩共享同一运行库。
 静态 Caors 配静态 Granit。预编译 SDK 不包含 Tracy Client，本入口不额外加载 SDK。
 图形库只用于构建树，当前安装包仍提供无图形的基础接口。切换产品建议使用独立目录。
 
@@ -103,29 +103,27 @@ python tests/integration/rendering/check_browser.py build/web-gpu --chrome "$env
 ### 宿主 Shader 工具与跨后端绘制验证
 
 `GNEISS_BUILD_SHADER_TOOLS` 默认关闭。仅在原生宿主启用，COOKER 无需 GPU。
-Windows x64 需要 Python 3、Vulkan SDK 的 DXC 开发文件和 `spirv-val`。
-对比测试还需要配置时能找到 `slangc`，否则只构建 `gneiss_shaderc`，不注册对比测试。
-在开发者 PowerShell 中首次联网准备 Granit 锁定的 DXC 和 Tint，可执行
+宿主需要 Python 3、`spirv-val` 和 Tint。Granit 按 CaorsBuild 缓存和离线策略解析 Slang SDK 2026.24.1，
+也可用 `GRANIT_SLANG_ROOT` 指定匹配的 SDK。首次联网构建后，离线缓存需保留 Slang SDK 的 zip、
+Granit、SPIRV-Headers 和 SPIRV-Reflect 的源码归档。0.77.0 发布包缺少上游命令行子目录，
+[Gneiss 宿主构建](../../tools/shader/CMakeLists.txt)直接用该包的源码构建 Shader 库。
 
-```powershell
-cmake -S . -B build/shader-host -G Ninja -DCMAKE_BUILD_TYPE=Release -DGNEISS_PRODUCT=COOKER -DGNEISS_BUILD_SHADER_TOOLS=ON -DGRANIT_SHADER_TOOLCHAIN_MODE=download -DGRANIT_SHADER_TOOLCHAIN_POLICY=locked "-DGRANIT_SHADER_TOOLCHAIN_CACHE_DIR=$PWD/vendor/cache"
-```
-
-依赖源码与工具缓存齐备后，离线配置须使用 system 模式。以下路径和 Tint 修订号对应 Granit 0.76.0 Windows x64 工具包。
+对比测试另需本机 `slangc` 和 `dxc`，两者齐备时注册 `gneiss_shader_cases`。
+将上述命令放入 PATH，或用 `GRANIT_SHADER_TOOLCHAIN_ROOT` 指向含 bin/tint 和 bin/dxc 的工具目录。
+已有 Windows x64 工具包可用以下命令。缓存齐备后追加 `-DCAORS_BUILD_OFFLINE=ON`。
 
 ```powershell
 $root = "$PWD/vendor/cache/toolchains/shader-toolchain/granit-shader-toolchain-v20260720.160313-windows-x64"
-cmake -S . -B build/shader-host -G Ninja -DCMAKE_BUILD_TYPE=Release -DGNEISS_PRODUCT=COOKER -DGNEISS_BUILD_SHADER_TOOLS=ON -DCAORS_BUILD_OFFLINE=ON -DGRANIT_SHADER_TOOLCHAIN_MODE=system -DGRANIT_SHADER_TOOLCHAIN_POLICY=locked "-DGRANIT_SHADER_TOOLCHAIN_ROOT=$root" -DGRANIT_TINT_REVISION=0bc38adde72b79013536f8ce354b639ae19ae195
+cmake --preset windows-clang-debug -B build/shader-host -DGNEISS_PRODUCT=COOKER -DGNEISS_BUILD_SHADER_TOOLS=ON "-DGRANIT_SHADER_TOOLCHAIN_ROOT=$root"
 cmake --build build/shader-host --target gneiss_shader_cases
 ```
 
 将 `"-DGNEISS_SHADER_CASES=$PWD/build/shader-host/shader-cases"` 追加到上节 CLIENT 和 WEB 的配置命令，
-重新构建并运行对应测试。浏览器脚本追加 `--shaders` 检查五个用例的回读结果。修改样本后先重新生成，再构建消费端。
+重新构建并运行对应测试。浏览器脚本追加 `--shaders` 检查六个用例的回读结果。修改样本后先重新生成，再构建消费端。
 
 [离线脚本](../../tools/shader/cook.py)只处理独立源码的 main 入口。显式选择 `dxc`（DXC 加 Tint）、
-`slang`（直接生成两个目标）或 `slang-glsl`（SPIR-V 经 GLSL，WGSL 直接生成）。
-三条路径均验证三角形。带数组的材质只对比 dxc 与 slang-glsl，直接生成的 SPIR-V 可能包含
-Granit 反射不接受的嵌套结构。失败时保留上次成功的单个文件，不自动切换前端。
+`slang`（Granit 调用 Slang SDK 直接生成两个目标）或 `slang-glsl`（SPIR-V 经 GLSL，WGSL 直接生成）。
+三条路径均验证三角形和带数组的材质。失败时保留上次成功的单个文件，不自动切换前端。
 JSON 和生成头仅供实验，未接入正式资产格式。反射数组大小按整个数组报告，运行时绑定布局使用单元素大小。
 
 ## 依赖与运行库
@@ -134,19 +132,19 @@ JSON 和生成头仅供实验，未接入正式资产格式。反射数组大小
   非负秒数 `CAORS_BUILD_LOCK_TIMEOUT` 和 `CAORS_BUILD_OFFLINE=ON`。
   联网配置一次后，将 `archives` 中以名称和 SHA-256 命名的 caors-build、caors、glm 归档
   复制到离线缓存的同名子目录。启用原生 IO 时还需 libuv。保留完整文件名。
-  core 使用 [Release 附件](https://github.com/synchronized/caors-core/releases/tag/v0.17.0)，
+  core 使用 [Release 附件](https://github.com/synchronized/caors-core/releases/tag/v0.19.0)，
   自动生成的源码归档不能通过该摘要。EnTT、miniaudio 和 miniz 仍按 Git 子模块固定，离线前按需初始化。
 - 已有安装包可分别指定 `CaorsBuild_DIR` 和 `caors_DIR`，两者均指向相应 Config 文件的目录。
   也可用 `CAORS_TOOLS_ARCHIVE` 指定固定工具归档的绝对路径。切换源码和安装包时使用新构建目录。
 - 父工程先加载兼容的 CaorsBuild 0.1.x，调用 `caors_configure_dependencies` 设置全局策略，
   再用 `caors_declare_dependency` 精确锁定 `caors` 和可选的 `libuv`。Gneiss 仅提供目录默认值，
-  接受 0.17.x 的 core 和 1.52.1 至 2.0 之前的 libuv。相同版本须匹配摘要。
+  接受 0.19.x 的 core 和 1.52.1 至 2.0 之前的 libuv。相同版本须匹配摘要。
   多个子工程共享时建议由父工程先 `caors_add_dependency(caors ...)`，再 `add_subdirectory`。
   引入预装包时在共同父目录调用 `find_package(caors ...)`，确保所有子目录可见。
 - `CAORS_LIBRARY_TYPE` 接受 `AUTO`、`STATIC` 或 `SHARED`。本地单体可用静态库，Web 使用静态库。
   跨模块共享 CAORS 对象时，父工程选择 `SHARED`，宿主与插件使用同一套目标和同一份运行库文件，
   工具链、配置及 CRT 必须匹配。Windows 下仓内可执行目标构建后会复制所选 DLL 到运行目录。
-  Caors 0.17.x 默认关闭性能采集（`CAORS_PROFILING_BACKEND=NONE`）。Web 保持关闭。升级时一起重编译运行库、宿主和插件。
+  Caors 0.19.x 默认关闭性能采集（`CAORS_PROFILING_BACKEND=NONE`）。Web 保持关闭。升级时一起重编译运行库、宿主和插件。
   安装包和宿主验证见[独立核验](../engineering/checklists/reconstruction.md#独立核验-caors)。
 
 ## 源码组织和默认装配

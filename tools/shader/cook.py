@@ -21,7 +21,7 @@ def compatible(native, web):
     """允许 Tint 把连续、无填充的 16 字节 Uniform 槽合并为一个数组。"""
     if native == web:
         return True
-    # Granit 0.76 的 resource_kind::uniform 编号为零。
+    # Granit 0.77 的 resource_kind::uniform 编号为零。
     if native["kind"] != 0 or native["fields"] == []:
         return False
     offset = 0
@@ -51,20 +51,22 @@ def cook(args):
         source = root / "source.hlsl"
         source.write_bytes(args.source.read_bytes())
         spv, wgsl, back = root / "code.spv", root / "code.wgsl", root / "back.spv"
-        if args.frontend == "dxc":
-            run(args.compiler, "compile", source, args.stage, spv)
+        if args.frontend == "slang":
+            run(args.compiler, "compile", source, args.stage, spv, wgsl)
+        elif args.frontend == "dxc":
+            profile = {"vertex": "vs_6_0", "fragment": "ps_6_0", "compute": "cs_6_0"}
+            run(args.dxc, "-spirv", "-fspv-target-env=vulkan1.1", "-T", profile[args.stage],
+                "-E", "main", "-Fo", spv, source)
+            run(args.validator, "--target-env", "vulkan1.1", spv)
+            run(args.tint, "--input-format", "spirv", "--format", "wgsl",
+                "--validate", "-o", wgsl, spv)
         else:
             command = [args.slang, source, "-entry", "main", "-stage", args.stage]
-            route = ["-emit-spirv-via-glsl"] if args.frontend == "slang-glsl" else []
-            run(*command, "-target", "spirv", "-profile", "spirv_1_3", *route, "-o", spv)
+            run(*command, "-target", "spirv", "-profile", "spirv_1_3",
+                "-emit-spirv-via-glsl", "-o", spv)
             run(*command, "-target", "wgsl", "-o", wgsl)
-        if args.frontend == "dxc":
-            translate = runpy.run_path(str(args.translator))["translate"]
-            back.write_bytes(translate(spv, wgsl, args.tint, args.validator))
-        else:
-            run(args.validator, "--target-env", "vulkan1.1", spv)
-            run(args.tint, "-f", "spirv", "-o", back, wgsl)
-            run(args.validator, "--target-env", "vulkan1.1", back)
+        check = runpy.run_path(str(Path(__file__).with_name("validate.py")))["validate"]
+        back.write_bytes(check(spv, wgsl, args.tint, args.validator))
         native, web = (json.loads(run(args.compiler, "inspect", path)) for path in (spv, back))
         validate(native, web, args.stage)
         result = dict(frontend=args.frontend, variant=args.variant,
@@ -84,7 +86,7 @@ if __name__ == "__main__":
     parser.add_argument("--frontend", required=True, choices=["dxc", "slang", "slang-glsl"])
     parser.add_argument("--variant", type=int, default=0)
     parser.add_argument("--compiler", required=True)
-    parser.add_argument("--translator", type=Path, default=Path(__file__).with_name("translate.py"))
+    parser.add_argument("--dxc", default="dxc")
     parser.add_argument("--slang", default="slangc")
     parser.add_argument("--tint", default="tint")
     parser.add_argument("--validator", default="spirv-val")

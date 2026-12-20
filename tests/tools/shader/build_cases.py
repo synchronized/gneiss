@@ -20,7 +20,7 @@ def build(args, name, frontend, *, fail=False):
     stage = "vertex" if name == "triangle" else "fragment"
     cmd = [sys.executable, args.cooker, here / f"{name}.hlsl", path, "--stage", stage,
            "--frontend", frontend, "--compiler", args.compiler, "--validator", args.validator,
-           "--slang", args.slang, "--tint", args.tint]
+           "--dxc", args.dxc, "--slang", args.slang, "--tint", args.tint]
     if fail:
         saved = path.read_bytes()
         result = subprocess.run([*cmd, "--tint", here / "missing-tint"], capture_output=True)
@@ -64,22 +64,24 @@ def check_rejection(cooker, material):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for flag in ("cooker", "compiler", "validator", "slang", "tint", "output"):
+    for flag in ("cooker", "compiler", "validator", "dxc", "slang", "tint", "output"):
         parser.add_argument("--" + flag, required=True, type=Path)
     args = parser.parse_args()
     args.output.mkdir(exist_ok=True, parents=True)
-    material = build(args, "material", "dxc")
-    other = build(args, "material", "slang-glsl")
-    if material["native"] != other["native"] or material["web"] != other["web"]:
+    frontends = ("dxc", "slang", "slang-glsl")
+    materials = [build(args, "material", name) for name in frontends]
+    if any(m[target] != materials[0][target]
+           for target in ("native", "web") for m in materials[1:]):
         raise ValueError("不同前端的材质布局不一致")
-    check_rejection(args.cooker, material)
-    build(args, "material", "dxc", fail=True)
+    check_rejection(args.cooker, materials[0])
+    for frontend in ("slang", "dxc"):
+        build(args, "material", frontend, fail=True)
     lines, cases = [], []
-    for i, frontend in enumerate(("dxc", "slang", "slang-glsl")):
+    for i, frontend in enumerate(frontends):
         for name in ("triangle", "red"):
             lines.append(emit(f"{name}_{i}", build(args, name, frontend)))
         cases.append(f'{{"{frontend}", triangle_{i}, red_{i}, false}}')
-    for i, shader, frontend in ((0, material, "dxc"), (2, other, "slang-glsl")):
+    for i, (frontend, shader) in enumerate(zip(frontends, materials)):
         lines.append(emit(f"material_{i}", shader))
         cases.append(f'{{"material-{frontend}", triangle_{i}, material_{i}, true}}')
     lines.append("inline constexpr shader_pair pairs[] = {" + ",".join(cases) + "};")
