@@ -40,6 +40,21 @@ $scene = Join-Path $work.FullName "scene.json"
   子项变化可能触发父项重建，即使父项输出的字节保持不变。实时绑定和身份引用不传播子项内容变化。
   普通网格引用只保留 GUID。库调用方可另外声明类型化依赖，必需依赖须在同次构建内构成无环闭包。
 
+## Shader 分包
+
+[Shader 宿主工具](../guides/building.md#单文件-slang-归档)的 `--package` 模式接受一份带身份文件的
+Slang 源码，使用目标编号 0 和 MessagePack 描述符。它复用通用 Cooker 和输出目录发布逻辑，
+并生成 `assets.gnms`、`part-0.gnpk` 和清单末行的 `GNMS1` 记录。普通 `gneiss_assetc` 无需 Shader 工具链。
+
+在构建库中，用 `kind::shader` 标记源码，在构造 Cooker 时传入编译回调。回调按资产 GUID 生成完整双目标归档。
+未绑定编译器、编译失败或返回空数据时整批失败。仅在同一实例内复用缓存，切换编译器、验证策略或工具版本要新建实例。
+目前只跟踪单文件源内容和身份，不读取外部模块。
+
+运行时通过 `asset::ref<shader_archive>` 获取描述符。块 1 是 `shader_library`，解码长度须等于描述符的
+`bytes`。媒体层的 `asset::load_shader_archive` 按该快照读取块。渲染层接收归档字节和资产 GUID，
+核验归档并查询当前后端的 `default` 程序。普通资产加载只检查描述布局
+和块完整性，成功取得描述符不代表已创建 GPU 管线。
+
 ## 在场景包中加入物理材质
 
 [物理材质](../../engine/include/gneiss/resource/physics/material_io.h) 是 CPU 数据值。以下命令复用上面的工作目录。

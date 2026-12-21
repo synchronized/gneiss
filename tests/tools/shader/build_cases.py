@@ -5,12 +5,14 @@
 
 import argparse
 import base64
+import hashlib
 import json
 from pathlib import Path
 import runpy
 import struct
 import subprocess
 import sys
+import tempfile
 
 here = Path(__file__).resolve().parent
 
@@ -64,15 +66,22 @@ def check_rejection(cooker, material):
 
 def build_asset(args):
     if not args.asset:
-        return "inline constexpr std::span<const unsigned char> blue{};\n"
-    output = args.output / "blue.grshlib"
+        return ("inline constexpr std::span<const unsigned char> blue{}, blue_manifest{};\n"
+                "inline constexpr caors::sha256_digest blue_digest{};\n")
     source = here / "blue.slang"
-
-    subprocess.run([args.asset, source, output, args.validator, args.tint], check=True)
-    saved = output.read_bytes()
-    if not saved.startswith(b"GRSL"):
-        raise ValueError("未生成 GRSL 归档")
-    return "inline constexpr unsigned char blue[]{" + ",".join(map(str, saved)) + "};\n"
+    with tempfile.TemporaryDirectory(dir=args.output) as directory:
+        output = Path(directory) / "package"
+        subprocess.run([args.asset, source, output, args.validator, args.tint,
+                        "--package", "1"], check=True)
+        manifest = (output / "assets.gnms").read_bytes()
+        data = (output / "part-0.gnpk").read_bytes()
+        tag, count, digest = (output / "manifest.txt").read_text().splitlines()[-1].split()
+        if (tag, count, digest) != ("GNMS1", "1", hashlib.sha256(manifest).hexdigest()):
+            raise ValueError("Shader 分包清单校验失败")
+    trusted = ",".join("std::byte{" + str(b) + "}" for b in bytes.fromhex(digest))
+    return ("inline constexpr unsigned char blue[]{" + ",".join(map(str, data)) + "};\n"
+            "inline constexpr unsigned char blue_manifest[]{" + ",".join(map(str, manifest)) + "};\n"
+            "inline constexpr caors::sha256_digest blue_digest{" + trusted + "};\n")
 
 
 def main():

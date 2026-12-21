@@ -141,9 +141,16 @@ ctest --test-dir build/shader-host -R gneiss_shader_archive --output-on-failure
 后者用于运行时查询。当前只接受一个顶点入口和一个片元入口自动组成的 `default` 程序，
 不解析外部模块或项目变体。两个目标均编译验证成功后，工具才替换输出文件。
 
-归档使用 Granit GRSL，含 SPIR-V、WGSL 和目标反射。绘制测试把整份归档嵌入测试程序，
-按资产 GUID 和当前后端选择程序，检查 Uniform 数组布局、实际入口和读回颜色。
-目前只验证独立归档，尚未接入通用资产注册表、分包或材质模板。
+归档使用 Granit GRSL，含 SPIR-V、WGSL 和目标反射。要生成[通用资产分包](../reference/cooking.md#shader-分包)，
+把输出改为尚不存在的目录，追加 `--package` 和正版本号。
+
+```powershell
+& ./build/shader-host/tools/shader/gneiss_shader_cook.exe tests/tools/shader/blue.slang build/shader-host/blue-v1 (Get-Command spirv-val).Source "$root/bin/tint.exe" --package 1
+```
+
+绘制测试嵌入分包、清单和预期摘要。在 World 任务中打开包集合并安装注册表，按资产 GUID
+异步读取归档，再按当前后端选择程序，检查 Uniform 数组布局、实际入口和读回颜色。
+样本通过内存文件提供包数据，尚未覆盖磁盘或网络交付和材质模板。
 
 #### 前端对照
 

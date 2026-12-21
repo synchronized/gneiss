@@ -2,6 +2,8 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "identity.h"
+#include "publish.h"
+#include <charconv>
 #include <fstream>
 #include <granit/shader_tools/library.h>
 #include <iostream>
@@ -11,18 +13,6 @@ namespace {
 namespace fs = std::filesystem;
 namespace st = granit::shader_tools;
 using granit::gpu::shader_format;
-
-std::string read(const fs::path& file, std::size_t limit) {
-  auto size = fs::file_size(file);
-  if (!size || size > limit)
-    throw std::runtime_error("文件长度超出范围");
-  std::ifstream input(file, std::ios::binary);
-  std::string text(static_cast<std::size_t>(size), '\0');
-  if (!input.read(text.data(), static_cast<std::streamsize>(size)) || input.peek() != EOF ||
-      text.find('\0') != text.npos)
-    throw std::runtime_error("读取源码或身份文件失败");
-  return text;
-}
 
 std::vector<std::byte> cook(const std::string& source, std::string_view shader,
                             st::validation_tools tools) {
@@ -88,17 +78,52 @@ void publish(const fs::path& output, std::span<const std::byte> bytes) {
 }
 
 int main(int argc, char** argv) try {
-  if (argc != 5 || fs::path(argv[1]).extension() != ".slang" ||
-      fs::path(argv[2]).extension() != ".grshlib") {
-    std::cerr << "gneiss_shader_cook input.slang output.grshlib spirv-val tint\n";
+  namespace tools = gneiss::asset::tools;
+  const bool package = argc == 7 && std::string_view(argv[5]) == "--package";
+  if ((!package && argc != 5) || fs::path(argv[1]).extension() != ".slang" ||
+      (!package && fs::path(argv[2]).extension() != ".grshlib")) {
+    std::cerr << "gneiss_shader_cook input.slang output.grshlib|directory spirv-val tint "
+                 "[--package revision]\n";
     return 2;
   }
-  auto ids = gneiss::asset::tools::parse_identities(read(std::string(argv[1]) + ".meta", 1u << 20));
+  std::uint64_t revision{};
+  if (package) {
+    std::string_view value = argv[6];
+    auto end = value.data() + value.size();
+    auto parsed = std::from_chars(value.data(), end, revision);
+    if (parsed.ec != std::errc{} || parsed.ptr != end || !revision)
+      return 2;
+  }
+  auto path = std::string(argv[1]) + ".meta";
+  auto meta = tools::read_input(path, 1u << 20);
+  auto source = tools::read_input(argv[1], 16u << 20);
+  if (!source || source->empty() || source->find('\0') != source->npos || !meta ||
+      fs::exists(path + ".pending"))
+    throw std::runtime_error("无法读取有效源码或身份文件");
+  auto ids = tools::parse_identities(*meta);
   if (!ids || !ids->entries.contains("shader") || ids->entries.at("shader").removed)
     throw std::runtime_error("缺少有效的 shader 身份");
-  auto bytes = cook(read(argv[1], 16u << 20), ids->entries.at("shader").asset.string(),
-                    {fs::absolute(argv[3]), fs::absolute(argv[4])});
-  publish(argv[2], bytes);
+  auto id = ids->entries.at("shader").asset;
+  st::validation_tools validators{fs::absolute(argv[3]), fs::absolute(argv[4])};
+  if (!package) {
+    publish(argv[2], cook(*source, id.string(), validators));
+    return 0;
+  }
+  tools::captured input{argv[1], tools::digest(*source), tools::digest(*meta)};
+  tools::source_input shader{ids->source, id, std::move(*source), {}, tools::kind::shader};
+  tools::cooker cooker{gneiss::build_generation(),
+                       [&](const tools::source_input& item) -> tools::outcome<gneiss::io::bytes> {
+                         try {
+                           return gneiss::io::bytes::copy(
+                               cook(item.json, item.asset_id.string(), validators));
+                         } catch (const std::runtime_error& e) {
+                           std::cerr << e.what() << '\n';
+                           return caors::unexpected{tools::problem::invalid_input};
+                         }
+                       }};
+  auto built = cooker.cook({&shader, 1}, {}, revision);
+  if (!built || !tools::publish(argv[2], *built, {&input, 1}, 1))
+    throw std::runtime_error("Shader 构建或分包发布失败，请检查输入与输出目录");
   return 0;
 } catch (const std::exception& e) {
   std::cerr << argv[1] << ": " << e.what() << '\n';

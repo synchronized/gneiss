@@ -73,6 +73,9 @@ struct probe {
     second = renderer->clear(*right, view->ref(), 2);
     CHECK(second && (!b || renderer->stop(*b)));
     CHECK(renderer->detach(*right));
+#ifdef GNEISS_SHADER_CASES
+    shaders.start(app, *right);
+#endif
   }
   bool poll() {
     root.poll();
@@ -130,6 +133,7 @@ struct probe {
           !stats.discarded_samples && !renderer->unmatched());
     CHECK(received_a == bool(a) && received_b == bool(b) && stats.valid_samples == (a ? 2u : 0u));
 #ifdef GNEISS_SHADER_CASES
+    app.poll();
     if (!shaders.poll(*device, view->ref()))
       return false;
 #endif

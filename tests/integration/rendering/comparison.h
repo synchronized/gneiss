@@ -3,6 +3,7 @@
 
 #pragma once
 #include "shader.h"
+#include <gneiss/resource/media/residency.h>
 #include <vector>
 
 namespace shader_test {
@@ -18,15 +19,36 @@ struct shader_pair {
 class comparison {
   std::size_t index{};
   gpu::shader_program program;
-  void load_asset(gpu::device& device) {
-    using gneiss::rendering::load_graphics_program;
-    auto id = caors::guid::parse("c0aafdbb-3c3c-4da4-a26b-ef0714b5a2ba");
-    auto source = caors::guid::parse("0b2767e8-e70b-42ce-808a-e33812b50ab9");
-    CHECK(id && source);
-    auto bytes = std::as_bytes(std::span{blue});
+  std::optional<caors::join_handle<gpu::shader_program>> pending;
+  static caors::task<gpu::shader_program> open_asset(gneiss::application& app) {
+    using namespace gneiss;
+    constexpr auto id = caors::guid::literal("c0aafdbb-3c3c-4da4-a26b-ef0714b5a2ba");
+    constexpr auto source = caors::guid::literal("0b2767e8-e70b-42ce-808a-e33812b50ab9");
+    std::vector<io::file_handle> files;
+    files.push_back(io::file_handle::memory(app.storage().state(),
+                                            io::bytes::copy(std::as_bytes(std::span{blue}))));
+    auto manifest = io::bytes::copy(std::as_bytes(std::span{blue_manifest}));
+    auto package = co_await asset::package::open_set_async(manifest, blue_digest, std::move(files));
+    auto& assets = app.project()->assets();
+    CHECK(package && assets.install_package(*package));
+    asset::ref<shader_archive> ref{id};
+    auto wrong = co_await asset::load_shader_archive(assets, asset::ref<shader_archive>{source});
+    CHECK(!wrong);
+    auto block = co_await asset::load_shader_archive(assets, ref);
+    CHECK(block);
+    auto bytes = block->view();
+    auto loaded = rendering::load_graphics_program(bytes, id);
+    CHECK(loaded);
+    CHECK(!rendering::load_graphics_program(bytes, source));
     std::vector<std::byte> copy(bytes.begin(), bytes.end());
-    CHECK(!load_graphics_program(copy, *source));
-    program = load_graphics_program(copy, *id);
+    copy.back() ^= std::byte{1};
+    CHECK(!rendering::load_graphics_program(copy, id));
+    co_return loaded;
+  }
+
+  void load_asset(gpu::device& device) {
+    program = std::move(*pending).get();
+    pending.reset();
     CHECK(program);
     CHECK(program->vertex->reflection.entries().front().bindings.empty());
     auto& fs = program->fragment->reflection.entries().front();
@@ -40,8 +62,6 @@ class comparison {
       CHECK((member.offset == 0 && member.count == 1) ||
             (member.offset == 16 && member.stride == 16 && member.count == 2));
     }
-    copy.back() ^= std::byte{1};
-    CHECK(!load_graphics_program(copy, *id));
     vs_request = device.request_shader_module(program->vertex->code);
     fs_request = device.request_shader_module(program->fragment->code);
   }
@@ -73,6 +93,13 @@ class comparison {
   }
 
 public:
+  void start(gneiss::application& app, gneiss::world_runtime& world) {
+    if (std::size(blue)) {
+      auto job = world.spawn(open_asset(app));
+      CHECK(job);
+      pending.emplace(std::move(*job));
+    }
+  }
   bool poll(gpu::device& device, gpu::texture_view_ref target) {
     const bool asset = index == std::size(pairs);
     const shader_pair cooked{"blue-asset", {}, {}, true};
@@ -81,6 +108,9 @@ public:
                                    gpu::shader_stage::fragment, 48};
     if (!started) {
       if (asset) {
+        CHECK(pending);
+        if (!pending->ready())
+          return false;
         load_asset(device);
       } else {
         gpu::reflected_entry vs{"main", gpu::shader_stage::vertex, {}, {}};

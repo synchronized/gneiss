@@ -20,7 +20,10 @@ std::optional<T> restore(const reflection_generation& generation, std::span<cons
   auto read = [&](ser::reader_node root) -> std::optional<T> {
     T value{};
     auto count = root.size();
-    if (!count || *count != (std::is_same_v<T, mesh> ? 2u : 3u) ||
+    constexpr auto fields = std::is_same_v<T, shader_archive> ? 1u
+                            : std::is_same_v<T, mesh>         ? 2u
+                                                              : 3u;
+    if (!count || *count != fields ||
         !plan->restore_into(caors::meta::make_any_ref(plan->root_type(), value), root))
       return {};
     return value;
@@ -65,6 +68,10 @@ bool geometry(const mesh& m, std::span<stream_part> parts) {
   }
   return true;
 }
+bool library(const shader_archive& shader, std::span<stream_part> parts) {
+  return shader.bytes && parts.size() == 1 && parts.front().usage == semantic::shader_library &&
+         parts.front().decoded == shader.bytes;
+}
 bool samples(const audio_clip& clip, std::span<stream_part> parts) {
   if (!clip.frames || clip.frames > (8u << 20) || clip.channels < 1 || clip.channels > 2 ||
       clip.rate < 8000 || clip.rate > 192000)
@@ -94,6 +101,15 @@ bool pixels(const texture& t, std::span<stream_part> parts) {
 }
 bool register_media(caors::meta::registry_builder& types) {
   return !types
+              .type<shader_archive>(
+                  caors::stable_type_id::literal("259b1749-305d-4f63-b0c0-95f79766185b"))
+              .property<&shader_archive::bytes>("bytes")(ser::field{.required = true})
+              .capability<asset::loader>(
+                  {asset::loader_ops::streamed<shader_archive, restore<shader_archive>, library>()})
+              .metadata(ser::record{})
+              .commit()
+              .failed() &&
+         !types
               .type<audio_clip>(
                   caors::stable_type_id::literal("63d49856-7485-4d9e-a6a7-8eb37bd89b2d"))
               .property<&audio_clip::rate>("rate")(ser::field{.required = true})

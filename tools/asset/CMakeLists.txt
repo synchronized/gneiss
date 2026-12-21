@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Gneiss contributors
 
-add_library(gneiss_asset_tools STATIC src/audio_import.cpp src/media_import.cpp src/cook.cpp src/writer.cpp src/identity.cpp src/journal.cpp src/document_store.cpp)
+add_library(gneiss_asset_tools STATIC src/publish.cpp src/audio_import.cpp src/media_import.cpp src/cook.cpp src/writer.cpp src/identity.cpp src/journal.cpp src/document_store.cpp)
 target_include_directories(gneiss_asset_tools PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(gneiss_asset_tools PUBLIC gneiss_scene_data gneiss_artifact PRIVATE gneiss_miniaudio)
 gneiss_compile_options(gneiss_asset_tools)

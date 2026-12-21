@@ -5,6 +5,10 @@
 #include <cstdint>
 
 namespace gneiss {
+/// 块 1 保存完整的离线程序库。渲染服务按当前后端解析，描述符不持有设备对象。
+struct shader_archive {
+  std::uint32_t bytes{};
+};
 /// 位置在块 1，第 i 级三角形索引在块 i+2。indices 为第 0 级数量。
 struct mesh {
   std::uint32_t vertices{}, indices{};

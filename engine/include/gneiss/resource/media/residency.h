@@ -9,6 +9,16 @@
 #include <gneiss/resource/media/media.h>
 namespace gneiss::asset {
 
+/// 在项目控制域的 World 任务中按同一快照读取程序库，项目须存活至任务排空。
+/// 返回块独立保活归档字节，错误透传自描述符加载或块读取。
+inline chunk_task load_shader_archive(manager& assets, ref<shader_archive> id,
+                                      variant profile = 0) {
+  auto version = co_await assets.load_async(id, profile);
+  if (!version)
+    co_return caors::unexpected{version.error()};
+  co_return co_await assets.read_chunk_async(*version, 1);
+}
+
 struct texture_residency {
   snapshot<texture> version;
   std::uint32_t first;

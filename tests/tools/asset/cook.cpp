@@ -492,6 +492,50 @@ void scene_packages(bool fixtures = false) {
     drain();
   }
 }
+void shader_packages() {
+  auto generation = build_generation();
+  auto type = generation->registry.resolve<shader_archive>().stable_id();
+  source_input inputs[] = {{caors::guid::v5(a, "source"), a, "A", {}, kind::shader},
+                           {caors::guid::v5(b, "source"), b, "B", {}, kind::shader}};
+  check(!cooker{generation}.cook(inputs, {}, 1));
+  // 编译器替身仅检查通用管线的缓存和事务，真实 GRSL 由绘制测试覆盖。
+  int calls = 0;
+  cooker tool{generation, [&](const source_input& in) -> outcome<io::bytes> {
+                ++calls;
+                if (in.json == "bad")
+                  return caors::unexpected{problem::invalid_input};
+                return io::bytes::copy(std::as_bytes(std::span{in.json}));
+              }};
+  auto first = tool.cook(inputs, {}, 1);
+  check(first && calls == 2);
+  auto again = tool.cook(inputs, {}, 2);
+  check(again && again->products == first->products && calls == 2);
+  inputs[0].json = "new";
+  inputs[1].json = "bad";
+  check(!tool.cook(inputs, {}, 3) && calls == 4);
+  inputs[1].json = "B";
+  auto next = tool.cook(inputs, {}, 3);
+  check(next && calls == 5 && next->products.at({b, 0}) == first->products.at({b, 0}) &&
+        next->products.at({a, 0}) != first->products.at({a, 0}));
+  auto set = split_packages(*next, 1);
+  check(set && set->files.size() == 2);
+  auto& item = *next->products.at({a, 0});
+  auto bytes = item.loose.view();
+  asset::source target{
+      type, 3, "res://shader", bytes.size(), asset::encoding::messagepack, 0, item.digests};
+  auto length = asset::prefix_size(bytes, bytes.size());
+  check(bool(length));
+  auto header = asset::read_prefix(bytes.first(*length), a, target);
+  check(header && header->parts.size() == 1);
+  auto ops = generation->loaders.find(type)->ops;
+  shader_archive shape{3};
+  check(ops.layout()(&shape, header->parts));
+  ++shape.bytes;
+  check(!ops.layout()(&shape, header->parts));
+  --shape.bytes;
+  header->parts.front().usage = asset::semantic::rgba8;
+  check(!ops.layout()(&shape, header->parts));
+}
 void streaming() {
   application app;
   check(app.start() == start_result::ready);
@@ -996,6 +1040,7 @@ int main(int argc, char** argv) {
 #endif
   scene_packages();
   audio_assets();
+  shader_packages();
   streaming();
   mixed_bundle();
   sidecars();

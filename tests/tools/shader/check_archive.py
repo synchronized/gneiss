@@ -39,6 +39,19 @@ def check(tool, validator, tint):
         cook(text, identity, tint).check_returncode()
         if output.read_bytes() != saved:
             raise ValueError("同一输入重复构建产生不同归档")
+        package = candidate.parent / "package"
+        cmd = [tool, candidate, package, validator, tint, "--package", "7"]
+        candidate.write_bytes(text + b" invalid {")
+        if subprocess.run(cmd).returncode != 1 or package.exists():
+            raise ValueError("编译失败后暴露了分包")
+        candidate.write_bytes(text)
+        subprocess.run(cmd, check=True)
+        part = package / "part-0.gnpk"
+        packed = part.read_bytes()
+        if saved not in packed or not (package / "assets.gnms").is_file():
+            raise ValueError("分包未包含原始归档或缺少清单")
+        if subprocess.run(cmd).returncode != 1 or part.read_bytes() != packed:
+            raise ValueError("覆盖了已有分包目录")
 
 
 if __name__ == "__main__":

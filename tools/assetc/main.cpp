@@ -3,11 +3,11 @@
 
 #include "identity.h"
 #include "media_import.h"
+#include "publish.h"
 #include <algorithm>
 #include <array>
 #include <charconv>
 #include <filesystem>
-#include <fstream>
 #include <iostream>
 
 namespace {
@@ -17,89 +17,6 @@ namespace tools = asset::tools;
 template <class T> bool number(std::string_view arg, T& value) {
   auto [p, ec] = std::from_chars(arg.data(), arg.data() + arg.size(), value);
   return ec == std::errc{} && p == arg.data() + arg.size();
-}
-std::optional<std::string> read(const fs::path& path, std::size_t limit) {
-  std::ifstream file(path, std::ios::binary | std::ios::ate);
-  if (!file || file.tellg() < 0 || static_cast<std::uint64_t>(file.tellg()) > limit)
-    return {};
-  std::string bytes(static_cast<std::size_t>(file.tellg()), '\0');
-  file.seekg(0);
-  if (!file.read(bytes.data(), static_cast<std::streamsize>(bytes.size())) || file.peek() != EOF)
-    return {};
-  return bytes;
-}
-std::string hex(const caors::sha256_digest& digest) {
-  std::string text;
-  for (auto v : digest) {
-    auto n = std::to_integer<unsigned>(v);
-    constexpr std::string_view alphabet = "0123456789abcdef";
-    text += alphabet[n >> 4];
-    text += alphabet[n & 15];
-  }
-  return text;
-}
-bool write(const fs::path& file, std::span<const std::byte> data) {
-  std::ofstream stream(file, std::ios::binary);
-  stream.write(reinterpret_cast<const char*>(data.data()),
-               static_cast<std::streamsize>(data.size()));
-  stream.close();
-  auto verify = read(file, data.size());
-  return stream && verify &&
-         *caors::sha256(std::as_bytes(std::span{*verify})) == *caors::sha256(data);
-}
-struct captured {
-  fs::path path;
-  caors::sha256_digest source, metadata;
-};
-auto digest(const std::string& input) { return *caors::sha256(std::as_bytes(std::span{input})); }
-bool publish(const fs::path& destination, const tools::bundle& bundle,
-             std::span<const captured> inputs, std::size_t per_file) {
-  if (fs::exists(destination) || destination.filename().empty())
-    return false;
-  auto nonce = caors::guid::v4();
-  if (!nonce)
-    return false;
-  auto pending = destination.parent_path() / (".cook-" + nonce->string());
-  if (!fs::create_directory(pending))
-    return false;
-  for (const auto& [k, entry] : bundle.products) {
-    auto file = k.first.string() + "-" + std::to_string(k.second) + ".gnla";
-    if (!write(pending / file, entry->loose.view()))
-      return false;
-  }
-  if (!write(pending / "loose.gnix", bundle.loose_index.view()) ||
-      !write(pending / "packed.gnix", bundle.packed_index.view()) ||
-      !write(pending / "assets.gnpk", bundle.packed.view()))
-    return false;
-  auto& d = bundle.descriptor;
-  auto manifest = "GNBUILD1\n" + hex(*caors::sha256(bundle.loose_index.view())) + "\n" +
-                  std::to_string(d.size) + " " + std::to_string(d.index_size) + " " +
-                  hex(d.index_digest) + " " + hex(*caors::sha256(bundle.packed.view())) + "\n";
-  if (per_file) {
-    auto set = tools::split_packages(bundle, per_file);
-    if (!set || !write(pending / "assets.gnms", set->manifest.view()))
-      return false;
-    for (std::size_t i = 0; i < set->files.size(); ++i)
-      if (!write(pending / ("part-" + std::to_string(i) + ".gnpk"), set->files[i].view()))
-        return false;
-    manifest += "GNMS1 " + std::to_string(set->files.size()) + " " +
-                hex(*caors::sha256(set->manifest.view())) + "\n";
-  }
-  if (!write(pending / "manifest.txt", std::as_bytes(std::span{manifest})))
-    return false;
-  for (auto& in : inputs) {
-    auto source = read(in.path, 16u << 20);
-    auto meta = in.path;
-    meta += ".meta";
-    auto metadata = read(meta, 1u << 20);
-    if (!source || !metadata || digest(*source) != in.source || digest(*metadata) != in.metadata ||
-        fs::exists(meta.string() + ".pending"))
-      return false;
-  }
-  if (fs::exists(fs::symlink_status(destination)))
-    return false;
-  fs::rename(pending, destination);
-  return true;
 }
 std::string_view explain(tools::problem p) {
   using tools::problem;
@@ -138,7 +55,7 @@ int run(int argc, char** argv) {
     auto path = fs::path(argv[2]);
     path += ".meta";
     if (graph || prefab || obj || ppm || wav || material || std::string_view(argv[1]) == "--init") {
-      auto json = read(argv[2], 16u << 20);
+      auto json = tools::read_input(argv[2], 16u << 20);
       auto generation = build_generation();
       if (!json || !generation ||
           !((graph || prefab)
@@ -199,12 +116,12 @@ int run(int argc, char** argv) {
   if (std::string_view(argv[3]) == "json")
     settings.compiler.format = asset::encoding::json;
   std::vector<tools::source_input> sources;
-  std::vector<captured> inputs;
+  std::vector<tools::captured> inputs;
   std::size_t budget = 128u << 20;
   for (int i = 5; i < argc; ++i) {
-    auto json = read(argv[i], std::min<std::size_t>(16u << 20, budget));
+    auto json = tools::read_input(argv[i], std::min<std::size_t>(16u << 20, budget));
     auto meta = std::string(argv[i]) + ".meta";
-    auto sidecar = read(meta, 1u << 20);
+    auto sidecar = tools::read_input(meta, 1u << 20);
     auto identity = sidecar ? tools::parse_identities(*sidecar) : std::nullopt;
     auto active = [&](const char* name) {
       return identity && identity->entries.contains(name) && !identity->entries.at(name).removed;
@@ -224,7 +141,7 @@ int run(int argc, char** argv) {
       return 1;
     }
     budget -= json->size();
-    inputs.push_back({argv[i], digest(*json), digest(*sidecar)});
+    inputs.push_back({argv[i], tools::digest(*json), tools::digest(*sidecar)});
     sources.push_back({identity->source,
                        identity->entries.at(role).asset,
                        std::move(*json),
@@ -243,7 +160,7 @@ int run(int argc, char** argv) {
     std::cerr << "资产构建失败 " << explain(result.error()) << "\n";
     return 1;
   }
-  if (!publish(argv[4], *result, inputs, per_file)) {
+  if (!tools::publish(argv[4], *result, inputs, per_file)) {
     std::cerr << "输出目录已存在或写入校验失败\n";
     return 1;
   }

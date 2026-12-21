@@ -30,6 +30,7 @@ struct request {
   caors::stable_type_id type;
   const std::vector<dependency>& ordered;
   caors::sha256_digest signature;
+  const shader_compiler& compile_shader;
 };
 outcome<caors::value> import_graph(const request& ctx) {
   auto* descriptor = ctx.generation.loaders.find(ctx.type);
@@ -88,6 +89,19 @@ template <class T> outcome<logical_artifact> compile_record(const request& ctx, 
 outcome<product_ref> emit(const request& ctx, logical_artifact&& value) {
   return write_loose(value, ctx.signature);
 }
+outcome<imported<shader_archive>> import_shader(const request& ctx) {
+  if (!ctx.compile_shader || ctx.input.json.empty() ||
+      ctx.input.json.find('\0') != std::string::npos)
+    return caors::unexpected{problem::invalid_input};
+  auto bytes = ctx.compile_shader(ctx.input);
+  if (!bytes)
+    return caors::unexpected{bytes.error()};
+  auto size = bytes->view().size();
+  if (!size || size > UINT32_MAX)
+    return caors::unexpected{problem::invalid_output};
+  return imported<shader_archive>{{static_cast<std::uint32_t>(size)},
+                                  {{semantic::shader_library, std::move(*bytes)}}};
+}
 auto import_geometry(const request& ctx) { return import_obj(ctx.input.json); }
 auto import_audio(const request& ctx) { return import_wav(ctx.input.json); }
 auto import_image(const request& ctx) { return import_ppm(ctx.input.json); }
@@ -114,6 +128,8 @@ caors::stable_type_id resolve(const reflection_generation& generation, kind doma
     return scene::prefab_asset::type;
   case kind::geometry:
     return generation.registry.resolve<mesh>().stable_id();
+  case kind::shader:
+    return generation.registry.resolve<shader_archive>().stable_id();
   case kind::audio:
     return generation.registry.resolve<audio_clip>().stable_id();
   case kind::image:
@@ -195,7 +211,8 @@ outcome<bundle> cooker::cook(std::span<const source_input> inputs, recipe settin
   auto meshes = build_plan(import_geometry);
   auto textures = build_plan(import_image);
   auto sounds = build_plan(import_audio);
-  if (!graphs || !scenes || !materials || !meshes || !textures || !sounds)
+  auto shaders = build_plan(import_shader);
+  if (!shaders || !graphs || !scenes || !materials || !meshes || !textures || !sounds)
     return caors::unexpected{problem::invalid_input};
   std::map<key, product_ref> candidates;
   for (auto index : *valid) {
@@ -220,9 +237,10 @@ outcome<bundle> cooker::cook(std::span<const source_input> inputs, recipe settin
                    : in.domain == kind::scene                                    ? scenes
                    : in.domain == kind::material                                 ? materials
                    : in.domain == kind::geometry                                 ? meshes
+                   : in.domain == kind::shader                                   ? shaders
                    : in.domain == kind::audio                                    ? sounds
                                                                                  : textures;
-      auto result = plan->run({*generation_, in, settings, type, deps, signature});
+      auto result = plan->run({*generation_, in, settings, type, deps, signature, compile_shader_});
       if (!result)
         return caors::unexpected{result.error()};
       value = std::move(*result);

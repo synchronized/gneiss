@@ -7,5 +7,12 @@
 namespace gneiss::asset {
 /// 记录编码与数据块语义。
 enum class encoding { json, messagepack };
-enum class semantic : std::uint32_t { record = 1, positions, indices, rgba8, pcm_s16 };
+enum class semantic : std::uint32_t {
+  record = 1,
+  positions,
+  indices,
+  rgba8,
+  pcm_s16,
+  shader_library
+};
 }
