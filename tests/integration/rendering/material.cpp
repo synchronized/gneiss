@@ -43,6 +43,15 @@ float4 fs() : SV_Target0 { return baseColor * maskColor * gainColor; }
 )",
                      {},
                      kind::shader};
+  auto textured = input;
+  textured.json.insert(textured.json.find("[shader(\"fragment"), R"(
+[[vk::binding(1,0)]] Texture2D<float4> albedo;
+[[vk::binding(2,0)]] SamplerState pointFilter;
+)");
+  textured.json.insert(textured.json.find("baseColor *"),
+                       "albedo.Sample(pointFilter, float2(0.375, 0.5)) * ");
+  auto probe = compile_slang_program(textured, {}, {argv[1], argv[2]});
+  check(bool(probe));
   auto shader = compile_slang_program(input, {}, {argv[1], argv[2]});
   check(bool(shader));
   auto definition = tinted::definition();
@@ -152,7 +161,28 @@ float4 fs() : SV_Target0 { return baseColor * maskColor * gainColor; }
                        json(instance),
                        {},
                        kind::render_material};
+  auto sampled = definition;
+  sampled.parameters.front().initial = caors::vec4{1};
+  sampled.parameters.push_back(
+      {tinted::albedo, "Albedo", "albedo", asset::ref<texture>{tinted::green}});
+  sampled.parameters.push_back({tinted::filter, "Filter", "pointFilter", sampler_filter::linear});
+  auto override_image = instance;
+  override_image.overrides[tinted::albedo] = asset::ref<texture>{tinted::pink};
+  override_image.overrides[tinted::filter] = sampler_filter::nearest;
+  auto selected = resolve_material(tinted::base, sampled, override_image, *probe);
+  check(selected &&
+        std::get<asset::ref<texture>>(selected->at(tinted::albedo)).id() == tinted::pink);
+  check(!resolve_material(tinted::base, sampled, instance, *shader));
+  auto bad_layout = sampled;
+  std::swap(bad_layout.parameters[3].field, bad_layout.parameters[4].field);
+  check(!resolve_material(tinted::base, bad_layout, instance, *probe));
+  bad_layout.parameters.back().initial = static_cast<sampler_filter>(99);
+  check(!encode_material(bad_layout));
+  bad_layout.parameters.back().initial = asset::ref<texture>{};
+  check(!encode_material(bad_layout));
   if (argc == 4) {
+    base.json = json(sampled);
+    surface.json = json(override_image);
     auto write = [&](const char* name, const char* role, const source_input& item, caors::guid id) {
       auto path = std::filesystem::path(argv[3]) / name;
       std::ofstream file(path, std::ios::binary);
@@ -164,9 +194,17 @@ float4 fs() : SV_Target0 { return baseColor * maskColor * gainColor; }
       meta.close();
       check(file && meta);
     };
-    write("tinted.slang", "shader", input, tinted::shader);
+    write("tinted.slang", "shader", textured, tinted::shader);
+    source_input pixels{{}, {}, std::string("P6\n2 1\n255\n", 11), {}, kind::image};
+    pixels.json.append("\0\xff\0\0\xff\0", 6);
+    write("green.ppm", "texture", pixels, tinted::green);
+    pixels.json.resize(11);
+    pixels.json.append("\xff\0\xff\0\0\0", 6);
+    write("pink.ppm", "texture", pixels, tinted::pink);
     write("base.json", "material_template", base, tinted::base);
     write("surface.json", "material", surface, tinted::surface);
+    surface.json = json(instance);
+    write("inherited.json", "material", surface, tinted::inherited);
     return 0;
   }
   cooker cook{gneiss::build_generation(),
@@ -197,6 +235,8 @@ float4 fs() : SV_Target0 { return baseColor * maskColor * gainColor; }
   reject_tag({tinted::mask, 1});
   reject_tag({domain, 99});
   reject_tag({domain, 2});
+  reject_tag({domain, 3});
+  reject_tag({domain, 4});
   sources[0].json = json(instance);
   auto second = cook.cook(sources, {}, 2);
   check(bool(second));

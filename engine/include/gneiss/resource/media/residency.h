@@ -20,11 +20,25 @@ inline chunk_task load_shader_archive(manager& assets, ref<shader_archive> id,
   co_return co_await assets.read_chunk_async(*version, 1);
 }
 
-/// 三份快照来自同一固定依赖链，程序库按 shader 快照读取块 1。
+/// 材质和有效纹理均来自同一固定依赖链，程序库按 shader 快照读取块 1。
 struct material_residency {
   snapshot<material> instance;
   snapshot<material_template> definition;
   snapshot<shader_archive> shader;
+  /// 以参数 GUID 索引最终选中的纹理快照，像素按需读取。
+  std::map<caors::guid, snapshot<texture>> textures;
+  /// 从固定快照取显式覆盖或模板默认值。未知参数返回空，结果独立持有。
+  [[nodiscard]] std::optional<material_value> value(caors::guid id) const {
+    if (!instance || !definition)
+      return {};
+    auto it = instance->overrides.find(id);
+    if (it != instance->overrides.end())
+      return it->second;
+    for (auto& p : definition->parameters)
+      if (p.id == id)
+        return p.initial;
+    return {};
+  }
 };
 /// 在项目控制域中加载。缺少固定引用或覆盖不匹配时不交付部分结果。
 inline caors::task<result<material_residency>> load_material(manager& assets, ref<material> id,
@@ -38,7 +52,20 @@ inline caors::task<result<material_residency>> load_material(manager& assets, re
   auto shader = base->pinned_dependency((*base)->shader, profile);
   if (!shader)
     co_return caors::unexpected{error::decode};
-  co_return material_residency{*item, *base, *shader};
+  material_residency result{*item, *base, *shader, {}};
+  for (auto& p : (*base)->parameters) {
+    auto it = (*item)->overrides.find(p.id);
+    bool inherited = it == (*item)->overrides.end();
+    auto image = std::get_if<ref<texture>>(inherited ? &p.initial : &it->second);
+    if (!image)
+      continue;
+    auto version = inherited ? base->pinned_dependency(*image, profile)
+                             : item->pinned_dependency(*image, profile);
+    if (!version)
+      co_return caors::unexpected{error::decode};
+    result.textures.emplace(p.id, *version);
+  }
+  co_return result;
 }
 
 struct texture_residency {

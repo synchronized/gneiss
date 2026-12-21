@@ -40,7 +40,8 @@ int main(int argc, char** argv) try {
   if ((argc < 5 || argc % 2 == 0) || fs::path(argv[1]).extension() != ".slang" ||
       (!package && fs::path(argv[2]).extension() != ".grshlib")) {
     std::cerr << "gneiss_shader_cook input.slang output.grshlib|directory spirv-val tint "
-                 "[--package revision [--template file]... [--material file]...] [--module "
+                 "[--package revision [--template file]... [--material file]... [--texture "
+                 "file]...] [--module "
                  "relative-path]...\n";
     return 2;
   }
@@ -61,7 +62,8 @@ int main(int argc, char** argv) try {
     auto meta = tools::read_input(path, 1u << 20);
     path += ".pending";
     auto source = tools::read_input(file, std::min<std::size_t>(16u << 20, remaining));
-    if (!source || source->empty() || source->find('\0') != source->npos || !meta ||
+    if (!source || source->empty() ||
+        (kind != tools::kind::image && source->find('\0') != source->npos) || !meta ||
         fs::exists(path))
       throw std::runtime_error("无法读取有效源码或身份文件 " + file.string());
     auto ids = tools::parse_identities(*meta);
@@ -77,6 +79,10 @@ int main(int argc, char** argv) try {
   auto root = fs::canonical(argv[1]).parent_path();
   for (int i = package ? 7 : 5; i < argc; i += 2) {
     fs::path relative(argv[i + 1]);
+    if (package && std::string_view(argv[i]) == "--texture") {
+      capture(relative, "texture", tools::kind::image);
+      continue;
+    }
     if (package && std::string_view(argv[i]) == "--template") {
       capture(relative, "material_template", tools::kind::render_template);
       continue;

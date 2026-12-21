@@ -24,6 +24,7 @@ class comparison {
   struct cooked_assets {
     gpu::shader_program blue_program, tinted_program;
     gneiss::asset::material_residency surface;
+    gneiss::asset::chunk pixels;
   };
   std::optional<cooked_assets> cooked_data;
   std::optional<caors::join_handle<cooked_assets>> pending;
@@ -53,13 +54,18 @@ class comparison {
     std::vector<io::file_handle> parts;
     for (std::span<const unsigned char> part :
          {std::span<const unsigned char>{tinted_0}, std::span<const unsigned char>{tinted_1},
-          std::span<const unsigned char>{tinted_2}})
+          std::span<const unsigned char>{tinted_2}, std::span<const unsigned char>{tinted_3},
+          std::span<const unsigned char>{tinted_4}, std::span<const unsigned char>{tinted_5}})
       parts.push_back(
           io::file_handle::memory(app.storage().state(), io::bytes::copy(std::as_bytes(part))));
     auto set = co_await asset::package::open_set_async(
         io::bytes::copy(std::as_bytes(std::span{tinted_manifest})), tinted_digest,
         std::move(parts));
     CHECK(set && assets.install_package(*set));
+    auto inherited = co_await asset::load_material(assets, asset::ref<material>{tinted::inherited});
+    CHECK(inherited && inherited->textures.at(tinted::albedo).reference().id() == tinted::green);
+    CHECK(inherited->value(tinted::filter) == material_value{sampler_filter::linear});
+    CHECK(!inherited->value(tinted::green));
     auto surface = co_await asset::load_material(assets, asset::ref<material>{tinted::surface});
     CHECK(surface && surface->instance.revision() == 2 && surface->definition.revision() == 2 &&
           surface->shader.revision() == 2);
@@ -73,7 +79,13 @@ class comparison {
     auto tinted_program =
         rendering::load_graphics_program(data->view(), shader_id, surface->definition->program);
     CHECK(tinted_program);
-    co_return cooked_assets{std::move(loaded), std::move(tinted_program), std::move(*surface)};
+    auto& selected = surface->textures.at(tinted::albedo);
+    CHECK(selected.reference().id() == tinted::pink && selected.revision() == 2);
+    CHECK(surface->definition.pinned_dependency(asset::ref<texture>{tinted::green}, 0));
+    auto pixels = co_await assets.read_chunk_async(selected, 1);
+    CHECK(pixels);
+    co_return cooked_assets{std::move(loaded), std::move(tinted_program), std::move(*surface),
+                            std::move(*pixels)};
   }
 
   void load_asset(gpu::device& device) {
@@ -97,32 +109,55 @@ class comparison {
     fs_request = device.request_shader_module(program->fragment->code);
   }
 
+  const gpu::shader_binding& slot_for(gpu::binding_kind kind) const {
+    auto slots = program->fragment->reflection.entries().front().bindings;
+    auto it = std::ranges::find(slots, kind, &gpu::shader_binding::kind);
+    CHECK(it != slots.end());
+    return *it;
+  }
+  gpu::texture_request image_request;
+  gpu::texture_view_request view_request;
+  gpu::sampler_request sampler_request;
+  std::optional<gpu::texture> image;
+  std::optional<gpu::texture_view> view;
+  std::optional<gpu::sampler> sampler;
+
   caors::shared_byte_buffer pack_material() const {
     namespace render = granit::rendering;
     const auto& definition = *cooked_data->surface.definition;
     const auto& instance = *cooked_data->surface.instance;
     CHECK(instance.base.id() == tinted::base);
     std::vector<render::parameter_desc> parameters;
-    auto convert = [](const gneiss::material_value& value) {
-      return std::visit([](auto v) -> render::parameter_value { return v; }, value);
+    std::vector<render::resource_parameter_desc> resources;
+    auto convert = [](const gneiss::material_value& value) -> render::parameter_value {
+      if (auto f = std::get_if<float>(&value))
+        return *f;
+      return std::get<caors::vec4>(value);
     };
     for (auto& p : definition.parameters) {
       CHECK(p.name);
-      parameters.push_back({p.id, *p.name, p.field, convert(p.initial)});
+      if (std::holds_alternative<gneiss::asset::ref<gneiss::texture>>(p.initial) ||
+          std::holds_alternative<gneiss::sampler_filter>(p.initial)) {
+        auto kind = std::holds_alternative<gneiss::sampler_filter>(p.initial)
+                        ? gpu::binding_kind::sampler
+                        : gpu::binding_kind::texture_2d;
+        resources.push_back({p.id, *p.name, kind, {slot_for(kind).binding}});
+      } else
+        parameters.push_back({p.id, *p.name, p.field, convert(p.initial)});
     }
     auto family = instance.base.id().string();
-    auto bindings = program->fragment->reflection.entries().front().bindings;
-    CHECK(bindings.size() == 1);
-    auto layout_result =
-        render::material_template::create(program, {.family = family,
-                                                    .binding = bindings.front().binding,
-                                                    .parameters = parameters,
-                                                    .group = bindings.front().group});
+    auto& block = slot_for(gpu::binding_kind::uniform_buffer);
+    auto layout_result = render::material_template::create(program, {.family = family,
+                                                                     .binding = block.binding,
+                                                                     .parameters = parameters,
+                                                                     .resources = resources,
+                                                                     .group = block.group});
     CHECK(layout_result);
     render::material_instance material{std::move(*layout_result)};
     std::vector<render::parameter_edit> edits;
     for (auto& [id, value] : instance.overrides)
-      edits.push_back({id, convert(value)});
+      if (std::holds_alternative<float>(value) || std::holds_alternative<caors::vec4>(value))
+        edits.push_back({id, convert(value)});
     CHECK(material.edit(edits));
     auto packed = material.pack();
     CHECK(packed && packed->view().size() == 48);
@@ -208,7 +243,22 @@ public:
       if (pair.material) {
         gpu::binding_layout field{0, gpu::binding_kind::uniform_buffer, gpu::shader_stage::fragment,
                                   48};
-        group_layout_request = device.request_bind_group_layout({&field, 1});
+        std::vector<gpu::binding_layout> fields;
+        if (overridden) {
+          for (auto& info : program->fragment->reflection.entries().front().bindings)
+            fields.push_back({info.binding, info.kind, info.visibility, info.min_size});
+          auto& surface = cooked_data->surface;
+          auto& desc = *surface.textures.at(tinted::albedo);
+          image_request = device.request_texture(
+              {desc.width, desc.height, 1, 1, gpu::texture_format::rgba8_unorm,
+               gpu::texture_usage::sampled | gpu::texture_usage::copy_dst});
+          auto filter = std::get<gneiss::sampler_filter>(surface.value(tinted::filter).value());
+          auto mode = filter == gneiss::sampler_filter::nearest ? gpu::filter_mode::nearest
+                                                                : gpu::filter_mode::linear;
+          sampler_request = device.request_sampler({mode, mode});
+        } else
+          fields.push_back(field);
+        group_layout_request = device.request_bind_group_layout(fields);
         buffer_request =
             device.request_buffer({48, gpu::buffer_usage::uniform | gpu::buffer_usage::copy_dst});
       } else {
@@ -219,10 +269,25 @@ public:
     if (pair.material) {
       if (!take(group_layout_request, group_layout) || !take(buffer_request, uniform))
         return false;
+      if (overridden) {
+        if (!image) {
+          if (!take(image_request, image))
+            return false;
+          view_request = device.request_texture_view(image->ref());
+        }
+        if (!take(view_request, view) || !take(sampler_request, sampler))
+          return false;
+      }
       if (!binding) {
         auto ref = group_layout->ref();
-        gpu::binding item{0, uniform->ref(), 0, 48};
-        group_request = device.request_bind_group(ref, {&item, 1});
+        std::vector<gpu::binding> items;
+        items.emplace_back(overridden ? slot_for(gpu::binding_kind::uniform_buffer).binding : 0u,
+                           uniform->ref(), 0, 48);
+        if (overridden) {
+          items.emplace_back(slot_for(gpu::binding_kind::texture_2d).binding, view->ref());
+          items.emplace_back(slot_for(gpu::binding_kind::sampler).binding, sampler->ref());
+        }
+        group_request = device.request_bind_group(ref, items);
         auto slots = program ? program->fragment->reflection.entries().front().bindings
                              : std::span{&slot, 1};
         layout_request = device.request_pipeline_layout({&ref, 1}, slots);
@@ -246,6 +311,15 @@ public:
     if (!take(pipeline_request, pipeline))
       return false;
     if (!download) {
+      if (overridden) {
+        auto upload = device.create_upload_batch();
+        auto& desc = *cooked_data->surface.textures.at(tinted::albedo);
+        CHECK(upload && upload->upload_texture(image->ref(), {0, 0, 0, 0, desc.width, desc.height},
+                                               {}, cooked_data->pixels.view()));
+        auto commands = std::move(*upload).finish();
+        CHECK(commands &&
+              device.default_queue().submit(*commands).status == gpu::submit_status::accepted);
+      }
       auto encoder = device.create_command_encoder();
       CHECK(encoder.ok());
       auto& e = encoder.value();
@@ -286,6 +360,9 @@ public:
     fragment.reset();
     layout.reset();
     group.reset();
+    sampler.reset();
+    view.reset();
+    image.reset();
     uniform.reset();
     group_layout.reset();
     started = binding = compiling = false;

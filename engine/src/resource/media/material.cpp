@@ -39,6 +39,16 @@ std::optional<value> pack(const material_value& v) {
       return {};
     return *value::tagged(caors::scoped_tag{domain, 1}, value{*f});
   }
+  if (auto image = std::get_if<asset::ref<texture>>(&v)) {
+    if (image->empty())
+      return {};
+    return *value::tagged(caors::scoped_tag{domain, 3}, value{image->id()});
+  }
+  if (auto filter = std::get_if<sampler_filter>(&v)) {
+    if (*filter != sampler_filter::nearest && *filter != sampler_filter::linear)
+      return {};
+    return *value::tagged(caors::scoped_tag{domain, 4}, value{static_cast<std::uint64_t>(*filter)});
+  }
   const auto& vec = std::get<caors::vec4>(v);
   caors::sequence_element elements[4]{};
   for (int i = 0; i < 4; ++i) {
@@ -60,6 +70,18 @@ std::optional<material_value> unpack(const value& v) {
     if (f && std::isfinite(*f))
       return *f;
     return {};
+  }
+  if (tag->id == 3) {
+    auto id = t->content.get_if<caors::guid>();
+    if (!id || !*id)
+      return {};
+    return asset::ref<texture>{*id};
+  }
+  if (tag->id == 4) {
+    auto mode = t->content.get_if<std::uint64_t>();
+    if (!mode || (*mode != 1 && *mode != 2))
+      return {};
+    return static_cast<sampler_filter>(*mode);
   }
   auto seq = t->content.as_sequence();
   if (tag->id != 2 || !seq || seq->mode != positional || seq->elements.size() != 4)

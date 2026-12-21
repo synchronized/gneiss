@@ -5,7 +5,12 @@
 #include <gneiss/resource/media/material.h>
 namespace tinted {
 using namespace gneiss;
+inline constexpr auto albedo = caors::guid::literal("eff0c61e-60df-453d-bfdb-28875210f607");
+inline constexpr auto filter = caors::guid::literal("76a4784e-b7ad-4c86-a5fa-a4d88868dd96");
+inline constexpr auto green = caors::guid::literal("1b10ed45-e101-4f13-b0ff-18142ba61d4d");
+inline constexpr auto pink = caors::guid::literal("b267402b-cd10-4add-90b3-23f38a148574");
 inline constexpr auto shader = caors::guid::literal("11057bf1-4b66-43bd-90a2-7f001b161485");
+inline constexpr auto inherited = caors::guid::literal("d3499a8b-80e2-4b04-84dc-fa7be07470dc");
 inline constexpr auto surface = caors::guid::literal("5ec87da0-dace-4af4-b65c-7fc3b87d7951");
 inline constexpr auto base = caors::guid::literal("209aa3b0-80ff-487a-ae3b-3004f051e279");
 inline constexpr auto tint = caors::guid::literal("10f78f5c-cab2-4d87-98f2-ccd38ad53ba9");

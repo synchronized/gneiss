@@ -60,7 +60,7 @@ Slang 源码，使用目标编号 0 和 MessagePack 描述符。它复用通用 
 核验归档并查询当前后端的 `default` 程序。普通资产加载只检查描述布局
 和块完整性，成功取得描述符不代表已创建 GPU 管线。
 
-## 数值材质联合校验
+## 材质联合校验
 
 [逻辑数据](../../engine/include/gneiss/resource/media/material.h)区分模板和材质。模板引用 Shader 和 Program，
 每个参数有模板内唯一的 GUID、可选公开名、目标字段和数值默认值。材质引用模板，只保存按 GUID 设置的覆盖。
@@ -70,10 +70,12 @@ Slang 源码，使用目标编号 0 和 MessagePack 描述符。它复用通用 
 [`resolve_material`](../../tools/shader/material.h) 检查模板身份、程序、参数及覆盖。
 同一编译结果可检查多个候选，返回完整有效值或诊断，不修改原始输入。
 当前只接受单个无变体图形程序、唯一的片元 Uniform 块和有限的 `float`、`caors::vec4`。
+同一片元组可另有一对二维纹理与非比较采样器。它们各有独立参数 GUID，
+`field` 指向目标反射中的资源名，两个目标都必须匹配名称和资源类别。
 两种目标都要精确匹配字段名、类型和形状。物理绑定位置由目标反射提供。
 
 [材质编解码](../../engine/include/gneiss/resource/media/material_io.h)以 Caors 带类型的 JSON 为源文档，
-Cooker 可输出 JSON 或 MessagePack。当前单绘制项实现以根记录类型区分格式，尚未覆盖多绘制项、纹理、采样器或历史格式迁移。
+Cooker 可输出 JSON 或 MessagePack。当前单绘制项实现以根记录类型区分格式，尚未覆盖多绘制项、多组采样资源或历史格式迁移。
 
 | 文档 | 根记录类型 | 字段 |
 | --- | --- | --- |
@@ -82,12 +84,16 @@ Cooker 可输出 JSON 或 MessagePack。当前单绘制项实现以根记录类�
 
 模板有 1 至 4096 个参数，参数记录含 `field`、`initial` 和可选的 `name`。覆盖最多 4096 项。
 默认值和覆盖均使用标签域 `a53d4efa-e03c-4721-b829-0fb8708aad94`，标签 1 表示 float32，
-标签 2 表示按位置排列的四个 float32。未知标签、非有限值、重复字段路径或重复公开名均拒绝。
+标签 2 表示按位置排列的四个 float32。标签 3 保存非空纹理资产 GUID，标签 4 保存 uint64 过滤配置，
+1 为最近邻，2 为线性，均用于缩小和放大，边缘钳制。未知标签、非法过滤值、非有限值、重复字段路径或重复公开名均拒绝。
 
 `gneiss_shader_cook` 在分包模式下按引用扫描材质、模板和 Shader，自动建立同一目标上的必需固定依赖，
+模板固定默认纹理，材质固定显式覆盖的纹理。同一文档对同一纹理只建立一次依赖。采样器配置内联保存。
 发布前校验覆盖与模板及双目标反射。只改覆盖时，同一 Cooker 可复用模板和程序产物。
-[加载入口](../../engine/include/gneiss/resource/media/residency.h) `asset::load_material` 返回同一依赖链上的三份快照，
+[加载入口](../../engine/include/gneiss/resource/media/residency.h) `asset::load_material` 返回同一依赖链上的材质、模板、Shader 和有效纹理快照，
 从 Shader 快照读取块 1 获取程序库。参数 GUID 不产生资产依赖。
+`material_residency::value` 按参数 GUID 返回覆盖或默认值，`textures` 按同一 GUID 取得选中的纹理快照，
+像素通过该快照按 mip 读取，加载材质时不创建设备对象。
 [用例](../../tests/integration/rendering/material.cpp)展示如何生成源文档。
 `gneiss_assetc` 的物理材质入口保持独立。
 

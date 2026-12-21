@@ -158,11 +158,11 @@ ctest --test-dir build/shader-host -R "gneiss_(shader_archive|shader_incremental
 异步读取归档，再按当前后端选择程序，检查 Uniform 数组布局、实际入口和读回颜色。
 分包样本使用内存文件，尚未覆盖磁盘或网络交付。
 
-独立的[材质联合校验](../reference/cooking.md#数值材质联合校验)用例在宿主上编译并检查另一个程序。
-在 `--package revision` 后可重复追加 `--template base.json` 和 `--material surface.json`，
-文件路径相对当前工作目录或使用绝对路径。相邻的 `.meta` 分别需要有效的 `material_template` 和 `material` 身份。
-绘制测试从三个分包读取材质、模板和 Shader，按目标反射创建 Granit 材质模板，
-用参数 GUID 应用实例覆盖并上传打包结果。
+独立的[材质联合校验](../reference/cooking.md#材质联合校验)用例在宿主上编译并检查另一个程序。
+在 `--package revision` 后可重复追加 `--template base.json`、`--material surface.json` 和 `--texture color.ppm`，
+文件路径相对当前工作目录或使用绝对路径。相邻的 `.meta` 分别需要有效的 `material_template`、`material` 和 `texture` 身份。纹理使用二进制 P6。
+绘制测试从分包读取两个材质、一个模板、一个 Shader 和两张纹理。先核对默认纹理与线性过滤的继承，
+再用覆盖材质上传第 0 级 RGBA8 像素，按反射绑定纹理和最近邻采样器，核对洋红色读回结果。
 
 #### 前端对照
 

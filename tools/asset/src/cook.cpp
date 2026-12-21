@@ -165,17 +165,26 @@ bool scan(const source_input& in, variant profile, const reflection_generation& 
                     binding::pinned,
                     stage::before_publish});
   };
+  std::set<caors::guid> images;
+  auto image = [&](const material_value& value) {
+    if (auto id = std::get_if<ref<texture>>(&value); id && images.insert(id->id()).second)
+      pin(id->id(), kind::image);
+  };
   if (in.domain == kind::render_template) {
     auto value = decode_material_template(*root);
     if (!value)
       return false;
     pin(value->shader.id(), kind::shader);
+    for (auto& p : value->parameters)
+      image(p.initial);
     docs.definitions.emplace(in.asset_id, std::move(*value));
   } else {
     auto value = decode_material(*root);
     if (!value)
       return false;
     pin(value->base.id(), kind::render_template);
+    for (auto& [id, override_value] : value->overrides)
+      image(override_value);
     docs.instances.emplace(in.asset_id, std::move(*value));
   }
   return true;

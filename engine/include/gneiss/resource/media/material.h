@@ -12,8 +12,10 @@
 #include <vector>
 
 namespace gneiss {
-/// 数值参数按模板内的 GUID 关联，类型由默认值决定。
-using material_value = std::variant<float, caors::vec4>;
+/// 非比较采样，边缘钳制。缩小和放大使用相同过滤方式。
+enum class sampler_filter : std::uint32_t { nearest = 1, linear = 2 };
+/// 参数按模板内的 GUID 关联，纹理保存资产身份，设备对象由渲染端持有。
+using material_value = std::variant<float, caors::vec4, asset::ref<texture>, sampler_filter>;
 /// 公开名可省略，字段路径独立于公开名，不用字段名替代参数身份。
 struct material_parameter {
   caors::guid id;
