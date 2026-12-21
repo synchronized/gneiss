@@ -134,7 +134,7 @@ struct probe {
     CHECK(received_a == bool(a) && received_b == bool(b) && stats.valid_samples == (a ? 2u : 0u));
 #ifdef GNEISS_SHADER_CASES
     app.poll();
-    if (!shaders.poll(*device, view->ref()))
+    if (!shaders.poll(*renderer, *device, view->ref()))
       return false;
 #endif
     std::puts(a ? "GPU_RESULT=timed" : "GPU_RESULT=untimed");

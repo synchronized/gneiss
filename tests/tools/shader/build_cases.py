@@ -80,7 +80,7 @@ def emit_package(output, prefix, names):
 
 def build_asset(args):
     if not args.asset:
-        return ("inline constexpr std::span<const unsigned char> blue{}, blue_manifest{}, tinted_manifest{}, tinted_0{}, tinted_1{}, tinted_2{}, tinted_3{}, tinted_4{}, tinted_5{};\n"
+        return ("inline constexpr std::span<const unsigned char> blue{}, blue_manifest{}, tinted_manifest{}, tinted_0{}, tinted_1{}, tinted_2{}, tinted_3{}, tinted_4{}, tinted_5{}, tinted_6{};\n"
                 "inline constexpr caors::sha256_digest blue_digest{}, tinted_digest{};\n")
     source = here / "blue.slang"
     with tempfile.TemporaryDirectory(dir=args.output) as directory:
@@ -96,12 +96,12 @@ def build_asset(args):
         if subprocess.run(command, capture_output=True).returncode == 0 or tinted.exists():
             raise ValueError("缺失材质模板时不应发布")
         command += ["--template", root / "base.json", "--texture", root / "green.ppm",
-                    "--material", root / "inherited.json"]
+                    "--material", root / "inherited.json", "--material", root / "shared.json"]
         if subprocess.run(command, capture_output=True).returncode == 0 or tinted.exists():
             raise ValueError("缺失覆盖纹理时不应发布")
         subprocess.run(command + ["--texture", root / "pink.ppm"], check=True)
         return (emit_package(output, "blue", ["blue"]) +
-                emit_package(tinted, "tinted", [f"tinted_{i}" for i in range(6)]))
+                emit_package(tinted, "tinted", [f"tinted_{i}" for i in range(7)]))
 
 
 def main():

@@ -161,8 +161,9 @@ ctest --test-dir build/shader-host -R "gneiss_(shader_archive|shader_incremental
 独立的[材质联合校验](../reference/cooking.md#材质联合校验)用例在宿主上编译并检查另一个程序。
 在 `--package revision` 后可重复追加 `--template base.json`、`--material surface.json` 和 `--texture color.ppm`，
 文件路径相对当前工作目录或使用绝对路径。相邻的 `.meta` 分别需要有效的 `material_template`、`material` 和 `texture` 身份。纹理使用二进制 P6。
-绘制测试从分包读取两个材质、一个模板、一个 Shader 和两张纹理。通过引擎准备并发布材质后释放请求，
-核对继承默认纹理和线性过滤时的绿色像素，以及覆盖纹理和最近邻过滤时的洋红色像素。
+绘制测试从分包读取三个材质、一个模板、一个 Shader 和两张纹理。通过引擎准备并发布材质后释放请求，
+核对默认绿色纹理的两种过滤配置和覆盖纹理的洋红色像素。三个材质共申请两张纹理与两个采样器，
+清空缓存后重新申请并确认原绑定仍可绘制。
 
 #### 前端对照
 

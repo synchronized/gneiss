@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #pragma once
-#include "material_binding.h"
+#include "service.h"
 #include "shader.h"
 #include "tinted.h"
 #include <gneiss/resource/media/residency.h>
@@ -24,7 +24,7 @@ class comparison {
   gpu::shader_program program;
   struct cooked_assets {
     gpu::shader_program blue_program;
-    gneiss::rendering::material_input inherited, input;
+    gneiss::rendering::material_input inherited, shared, input;
   };
   std::optional<cooked_assets> cooked_data;
   std::optional<caors::join_handle<cooked_assets>> pending;
@@ -55,7 +55,8 @@ class comparison {
     for (std::span<const unsigned char> part :
          {std::span<const unsigned char>{tinted_0}, std::span<const unsigned char>{tinted_1},
           std::span<const unsigned char>{tinted_2}, std::span<const unsigned char>{tinted_3},
-          std::span<const unsigned char>{tinted_4}, std::span<const unsigned char>{tinted_5}})
+          std::span<const unsigned char>{tinted_4}, std::span<const unsigned char>{tinted_5},
+          std::span<const unsigned char>{tinted_6}})
       parts.push_back(
           io::file_handle::memory(app.storage().state(), io::bytes::copy(std::as_bytes(part))));
     auto set = co_await asset::package::open_set_async(
@@ -83,7 +84,12 @@ class comparison {
     CHECK(input);
     auto defaults = co_await rendering::read_material(assets, std::move(*inherited));
     CHECK(defaults);
-    co_return cooked_assets{std::move(loaded), std::move(*defaults), std::move(*input)};
+    auto other = co_await asset::load_material(assets, asset::ref<material>{tinted::shared});
+    CHECK(other);
+    auto shared = co_await rendering::read_material(assets, std::move(*other));
+    CHECK(shared);
+    co_return cooked_assets{std::move(loaded), std::move(*defaults), std::move(*shared),
+                            std::move(*input)};
   }
 
   void load_asset(gpu::device& device) {
@@ -144,13 +150,17 @@ public:
       pending.emplace(std::move(*job));
     }
   }
-  bool poll(gpu::device& device, gpu::texture_view_ref target) {
+  bool poll(gneiss::rendering::service& renderer, gpu::device& device,
+            gpu::texture_view_ref target) {
     const bool asset = index == std::size(pairs);
     const bool inherited = index == std::size(pairs) + 1;
-    const bool sampled = inherited || index == std::size(pairs) + 2;
-    const shader_pair cooked{inherited ? "material-inherited"
-                             : sampled ? "material-override"
-                                       : "blue-asset",
+    const bool shared = index == std::size(pairs) + 2;
+    const bool green = inherited || shared;
+    const bool sampled = green || index == std::size(pairs) + 3;
+    const shader_pair cooked{shared      ? "material-shared"
+                             : inherited ? "material-inherited"
+                             : sampled   ? "material-override"
+                                         : "blue-asset",
                              {},
                              {},
                              true};
@@ -159,16 +169,24 @@ public:
                                    gpu::shader_stage::fragment, 48};
     if (!started) {
       if (sampled) {
-        auto& input = inherited ? cooked_data->inherited : cooked_data->input;
+        auto& input = shared      ? cooked_data->shared
+                      : inherited ? cooked_data->inherited
+                                  : cooked_data->input;
         program = input.program;
         auto invalid = input;
         invalid.pixels.reset();
-        CHECK(!gneiss::rendering::material_request::begin(device, invalid));
-        auto request = gneiss::rendering::material_request::begin(device, input);
+        CHECK(!renderer.prepare_material(invalid));
+        auto request = renderer.prepare_material(input);
         CHECK(request);
         preparing.emplace(std::move(*request));
-        if (!inherited)
-          cooked_data.reset();
+        // 另一个请求先推进再放弃，不能取消其余使用者的上传或重复分配。
+        auto sibling = renderer.prepare_material(input);
+        CHECK(sibling);
+        auto early = sibling->poll();
+        CHECK(!early || *early);
+        auto counts = renderer.material_allocations();
+        CHECK(counts.textures == (green ? 1u : 2u) && counts.samplers == (inherited ? 1u : 2u));
+
         CHECK(program);
         vs_request = device.request_shader_module(program->vertex->code);
         fs_request = device.request_shader_module(program->fragment->code);
@@ -222,6 +240,15 @@ public:
       CHECK(repeated && !*repeated &&
             repeated->error() == granit::rendering::material_issue::stale);
       preparing.reset();
+      if (!green) {
+        // 清空后重新申请应产生新资源，旧发布结果仍须独立完成绘制。
+        renderer.clear_material_cache();
+        CHECK(renderer.prepare_material(cooked_data->input));
+        auto counts = renderer.material_allocations();
+        CHECK(counts.textures == 3 && counts.samplers == 3);
+        renderer.clear_material_cache();
+        cooked_data.reset();
+      }
       auto ref = published->layout();
       layout_request = device.request_pipeline_layout(
           {&ref, 1}, program->fragment->reflection.entries().front().bindings);
@@ -283,11 +310,10 @@ public:
     auto bytes = status->value().bytes.view();
     CHECK(bytes.size() == 64 * 64 * 4);
     std::size_t center = 4 * (32 * 64 + 32);
-    CHECK(bytes[center] ==
-              (pair.material && (!sampled || inherited) ? std::byte{} : std::byte{255}) &&
+    CHECK(bytes[center] == (pair.material && (!sampled || green) ? std::byte{} : std::byte{255}) &&
           bytes[center + 1] ==
-              (pair.material && !asset && (!sampled || inherited) ? std::byte{255} : std::byte{}) &&
-          bytes[center + 2] == (asset || (sampled && !inherited) ? std::byte{255} : std::byte{}) &&
+              (pair.material && !asset && (!sampled || green) ? std::byte{255} : std::byte{}) &&
+          bytes[center + 2] == (asset || (sampled && !green) ? std::byte{255} : std::byte{}) &&
           bytes[center + 3] == std::byte{255} && bytes.front() == std::byte{} &&
           bytes[1] == std::byte{} && bytes[2] == std::byte{});
     std::printf("SHADER_OK=%s\n", pair.name);
@@ -302,7 +328,7 @@ public:
     group_layout.reset();
     started = binding = compiling = false;
     program = {};
-    return ++index == std::size(pairs) + (std::size(blue) ? 3u : 0u);
+    return ++index == std::size(pairs) + (std::size(blue) ? 4u : 0u);
   }
 };
 }

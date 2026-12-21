@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #pragma once
+#include "material_binding.h"
 #include <array>
 #include <gneiss/function/world/world_runtime.h>
 #include <granit/rendering/scene.h>
@@ -16,6 +17,15 @@ public:
   explicit service(granit::gpu::device& device) : device_(device) {}
   service(const service&) = delete;
   ~service();
+  // 同设备上的请求共享准备中或已就绪的资源。设备需比请求和发布结果长寿。
+  granit::rendering::material_result<material_request>
+  prepare_material(const material_input& input);
+  // 释放缓存持有的引用，已开始的请求和已发布的绑定继续有效。
+  void clear_material_cache();
+  struct resource_counts {
+    std::uint64_t textures{}, samplers{};
+  };
+  resource_counts material_allocations() const { return allocations_; }
   bool attach(world_runtime& world);
   bool detach(world_runtime& world);
   std::optional<granit::gpu::capture_id> start();
@@ -38,6 +48,9 @@ private:
     std::uint64_t epoch, frame;
   };
   granit::gpu::device& device_;
+  std::vector<std::shared_ptr<material_request::image_entry>> images_;
+  std::map<granit::gpu::filter_mode, std::shared_ptr<material_request::sampler_entry>> samplers_;
+  resource_counts allocations_;
   std::map<world_runtime*, granit::rendering::scene> scenes_;
   std::uint64_t epoch_{};
   std::optional<granit::gpu::capture_id> active_;

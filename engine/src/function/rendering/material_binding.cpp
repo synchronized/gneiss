@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "material_binding.h"
+#include "service.h"
 #include "shader.h"
 
 namespace gneiss::rendering {
@@ -30,8 +30,98 @@ caors::task<asset::result<material_input>> read_material(asset::manager& assets,
   co_return material_input{std::move(surface), std::move(program), std::move(pixels)};
 }
 
-render::material_result<material_request> material_request::begin(gpu::device& device,
-                                                                  const material_input& input) {
+// 快照本身保活描述符，同一资产重新加载即使 GUID 相同也不能命中旧表示。
+// 当前表示固定为 RGBA8、仅第 0 级和默认视图。
+struct material_request::image_entry {
+  asset::snapshot<texture> version;
+  std::optional<asset::chunk> pixels;
+  gpu::texture_request request;
+  gpu::texture_view_request view_request;
+  std::optional<gpu::texture> image;
+  std::optional<gpu::texture_view> view;
+  std::optional<issue> failure;
+
+  image_entry(gpu::device& device, asset::snapshot<texture> v, asset::chunk data)
+      : version(std::move(v)), pixels(std::move(data)),
+        request(device.request_texture(
+            {version->width, version->height, 1, 1, gpu::texture_format::rgba8_unorm,
+             gpu::texture_usage::sampled | gpu::texture_usage::copy_dst})) {}
+  std::size_t bytes() const { return 4ull * version->width * version->height; }
+  bool upload_pixels(gpu::device& device) {
+    // 按整行拆分，避免 RGBA8 展开后超过单批上传预算。同一队列保证上传先于绘制。
+    const std::size_t stride = version->width * 4u;
+    for (std::uint32_t y = 0; y < version->height;) {
+      auto upload = device.create_upload_batch();
+      if (!upload)
+        return false;
+      auto rows = static_cast<std::uint32_t>(
+          std::min<std::uint64_t>(version->height - y, upload->remaining().bytes / stride));
+      if (!rows || !upload->upload_texture(image->ref(), {0, 0, 0, y, version->width, rows}, {},
+                                           pixels->view().subspan(y * stride, rows * stride)))
+        return false;
+      auto commands = std::move(*upload).finish();
+      if (!commands ||
+          device.default_queue().submit(*commands).status != gpu::submit_status::accepted)
+        return false;
+      y += rows;
+    }
+    return true;
+  }
+  render::material_result<bool> poll(gpu::device& device) {
+    if (failure)
+      return caors::unexpected{*failure};
+    if (view)
+      return true;
+    if (!image) {
+      auto item = request.try_take();
+      if (!item)
+        return false;
+      if (!*item)
+        return caors::unexpected{failure.emplace(issue::allocation_failed)};
+      image.emplace(std::move(**item));
+      view_request = device.request_texture_view(image->ref());
+    }
+    auto item = view_request.try_take();
+    if (!item)
+      return false;
+    if (!*item)
+      return caors::unexpected{failure.emplace(issue::allocation_failed)};
+    if (!upload_pixels(device))
+      return caors::unexpected{failure.emplace(issue::upload_failed)};
+    pixels.reset();
+    view.emplace(std::move(**item));
+    return true;
+  }
+};
+struct material_request::sampler_entry {
+  gpu::sampler_request request;
+  std::optional<gpu::sampler> sampler;
+  bool failed{};
+  sampler_entry(gpu::device& device, gpu::filter_mode mode)
+      : request(device.request_sampler({mode, mode})) {}
+  render::material_result<bool> poll() {
+    if (failed)
+      return caors::unexpected{issue::allocation_failed};
+    if (sampler)
+      return true;
+    auto item = request.try_take();
+    if (!item)
+      return false;
+    if (!*item) {
+      failed = true;
+      return caors::unexpected{issue::allocation_failed};
+    }
+    sampler.emplace(std::move(**item));
+    return true;
+  }
+};
+
+void service::clear_material_cache() {
+  images_.clear();
+  samplers_.clear();
+}
+
+render::material_result<material_request> service::prepare_material(const material_input& input) {
   auto& surface = input.surface;
   if (!surface.definition || !surface.instance || !surface.shader ||
       surface.definition.reference() != surface.instance->base ||
@@ -100,7 +190,7 @@ render::material_result<material_request> material_request::begin(gpu::device& d
                                                                   .group = block->group});
   if (!layout)
     return caors::unexpected{layout.error()};
-  material_request result(device, std::move(*layout));
+  material_request result(device_, std::move(*layout));
   auto edited = result.instance_.edit(edits);
   if (!edited)
     return caors::unexpected{edited.error()};
@@ -109,15 +199,40 @@ render::material_result<material_request> material_request::begin(gpu::device& d
     if (!desc.width || !desc.height || desc.width > 4096 || desc.height > 4096 ||
         input.pixels->view().size() != 4ull * desc.width * desc.height)
       return caors::unexpected{issue::invalid_resource};
-    result.width_ = desc.width;
-    result.height_ = desc.height;
     result.image_id_ = image_id;
     result.sampler_id_ = sampler_id;
-    result.pixels_ = input.pixels;
-    result.image_request_ =
-        device.request_texture({desc.width, desc.height, 1, 1, gpu::texture_format::rgba8_unorm,
-                                gpu::texture_usage::sampled | gpu::texture_usage::copy_dst});
-    result.sampler_request_ = device.request_sampler({mode, mode});
+    const auto& version = surface.textures.at(image_id);
+    std::erase_if(images_, [](auto& entry) { return entry->failure.has_value(); });
+    auto found = std::ranges::find_if(images_, [&](auto& entry) {
+      return entry->version.get() == version.get() &&
+             entry->version.reference() == version.reference() &&
+             entry->version.profile() == version.profile() &&
+             entry->version.revision() == version.revision() &&
+             entry->version.attempt() == version.attempt();
+    });
+    if (found != images_.end()) {
+      result.image_ = *found;
+      images_.erase(found);
+    } else {
+      // 只限制缓存持有的引用。淘汰不会撤回正在使用的请求或绑定。
+      auto used = input.pixels->view().size();
+      for (auto& entry : images_)
+        used += entry->bytes();
+      while (!images_.empty() && (images_.size() >= 64 || used > (64u << 20))) {
+        used -= images_.front()->bytes();
+        images_.erase(images_.begin());
+      }
+      result.image_ =
+          std::make_shared<material_request::image_entry>(device_, version, *input.pixels);
+      ++allocations_.textures;
+    }
+    images_.push_back(result.image_);
+    auto& sampler_slot = samplers_[mode];
+    if (!sampler_slot || sampler_slot->failed) {
+      sampler_slot = std::make_shared<material_request::sampler_entry>(device_, mode);
+      ++allocations_.samplers;
+    }
+    result.sampler_ = sampler_slot;
   }
   return result;
 }
@@ -130,49 +245,19 @@ std::optional<render::material_result<render::material>> material_request::poll(
     return caors::unexpected{error};
   };
   if (!pending_) {
-    if (pixels_) {
-      if (!image_) {
-        auto item = image_request_.try_take();
-        if (!item)
-          return {};
-        if (!*item)
-          return fail(issue::allocation_failed);
-        image_.emplace(std::move(**item));
-        view_request_ = device_.request_texture_view(image_->ref());
-      }
-      if (!view_) {
-        auto item = view_request_.try_take();
-        if (!item)
-          return {};
-        if (!*item)
-          return fail(issue::allocation_failed);
-        view_.emplace(std::move(**item));
-      }
-      auto item = sampler_request_.try_take();
-      if (!item)
+    if (image_) {
+      auto ready = image_->poll(device_);
+      if (!ready)
+        return fail(ready.error());
+      if (!*ready)
         return {};
-      if (!*item)
-        return fail(issue::allocation_failed);
-      sampler_.emplace(std::move(**item));
-      // 按整行拆分，避免 RGBA8 展开后超过单批上传预算。同一队列保证上传先于绘制。
-      const std::size_t stride = width_ * 4u;
-      for (std::uint32_t y = 0; y < height_;) {
-        auto upload = device_.create_upload_batch();
-        if (!upload)
-          return fail(issue::upload_failed);
-        auto rows = static_cast<std::uint32_t>(
-            std::min<std::uint64_t>(height_ - y, upload->remaining().bytes / stride));
-        if (!rows || !upload->upload_texture(image_->ref(), {0, 0, 0, y, width_, rows}, {},
-                                             pixels_->view().subspan(y * stride, rows * stride)))
-          return fail(issue::upload_failed);
-        auto commands = std::move(*upload).finish();
-        if (!commands ||
-            device_.default_queue().submit(*commands).status != gpu::submit_status::accepted)
-          return fail(issue::upload_failed);
-        y += rows;
-      }
-      render::material_resources resources[] = {{image_id_, view_->ref()},
-                                                {sampler_id_, sampler_->ref()}};
+      ready = sampler_->poll();
+      if (!ready)
+        return fail(ready.error());
+      if (!*ready)
+        return {};
+      render::material_resources resources[] = {{image_id_, image_->view->ref()},
+                                                {sampler_id_, sampler_->sampler->ref()}};
       auto edited = instance_.edit(device_, resources);
       if (!edited)
         return fail(edited.error());

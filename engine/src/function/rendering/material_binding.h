@@ -18,12 +18,13 @@ caors::task<asset::result<material_input>> read_material(asset::manager& assets,
 // 设备线程独占。设备必须比请求长寿，丢弃请求取消观察。只发布完整的绑定。
 class material_request {
 public:
-  static granit::rendering::material_result<material_request> begin(granit::gpu::device& device,
-                                                                    const material_input& input);
   // 空表示等待设备推进。成功或失败均为终态，重复取回返回 stale。
   std::optional<granit::rendering::material_result<granit::rendering::material>> poll();
 
 private:
+  friend class service;
+  struct image_entry;
+  struct sampler_entry;
   explicit material_request(granit::gpu::device& device,
                             granit::rendering::material_template definition)
       : device_(device), instance_(std::move(definition)) {}
@@ -31,14 +32,8 @@ private:
   granit::rendering::material_instance instance_;
   std::optional<granit::rendering::prepared_material> pending_;
   caors::guid image_id_, sampler_id_;
-  std::uint32_t width_{}, height_{};
-  std::optional<asset::chunk> pixels_;
-  granit::gpu::texture_request image_request_;
-  granit::gpu::texture_view_request view_request_;
-  granit::gpu::sampler_request sampler_request_;
-  std::optional<granit::gpu::texture> image_;
-  std::optional<granit::gpu::texture_view> view_;
-  std::optional<granit::gpu::sampler> sampler_;
+  std::shared_ptr<image_entry> image_;
+  std::shared_ptr<sampler_entry> sampler_;
   bool finished_{};
 };
 }

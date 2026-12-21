@@ -10,6 +10,7 @@ inline constexpr auto filter = caors::guid::literal("76a4784e-b7ad-4c86-a5fa-a4d
 inline constexpr auto green = caors::guid::literal("1b10ed45-e101-4f13-b0ff-18142ba61d4d");
 inline constexpr auto pink = caors::guid::literal("b267402b-cd10-4add-90b3-23f38a148574");
 inline constexpr auto shader = caors::guid::literal("11057bf1-4b66-43bd-90a2-7f001b161485");
+inline constexpr auto shared = caors::guid::literal("15874794-f7e7-4755-83ec-f0de43338145");
 inline constexpr auto inherited = caors::guid::literal("d3499a8b-80e2-4b04-84dc-fa7be07470dc");
 inline constexpr auto surface = caors::guid::literal("5ec87da0-dace-4af4-b65c-7fc3b87d7951");
 inline constexpr auto base = caors::guid::literal("209aa3b0-80ff-487a-ae3b-3004f051e279");

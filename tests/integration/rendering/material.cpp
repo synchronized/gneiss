@@ -205,6 +205,10 @@ float4 fs() : SV_Target0 { return baseColor * maskColor * gainColor; }
     write("surface.json", "material", surface, tinted::surface);
     surface.json = json(instance);
     write("inherited.json", "material", surface, tinted::inherited);
+    auto shared = instance;
+    shared.overrides[tinted::filter] = sampler_filter::nearest;
+    surface.json = json(shared);
+    write("shared.json", "material", surface, tinted::shared);
     return 0;
   }
   cooker cook{gneiss::build_generation(),
