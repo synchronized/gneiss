@@ -3,7 +3,9 @@
 
 #pragma once
 #include "shader.h"
+#include "tinted.h"
 #include <gneiss/resource/media/residency.h>
+#include <granit/rendering/material.h>
 #include <vector>
 
 namespace shader_test {
@@ -66,6 +68,38 @@ class comparison {
     fs_request = device.request_shader_module(program->fragment->code);
   }
 
+  caors::shared_byte_buffer pack_material() const {
+    namespace render = granit::rendering;
+    auto definition = tinted::definition();
+    auto instance = tinted::instance();
+    CHECK(instance.base.id() == tinted::base);
+    std::vector<render::parameter_desc> parameters;
+    auto convert = [](const gneiss::material_value& value) {
+      return std::visit([](auto v) -> render::parameter_value { return v; }, value);
+    };
+    for (auto& p : definition.parameters) {
+      CHECK(p.name);
+      parameters.push_back({p.id, *p.name, p.field, convert(p.initial)});
+    }
+    auto family = instance.base.id().string();
+    auto bindings = program->fragment->reflection.entries().front().bindings;
+    CHECK(bindings.size() == 1);
+    auto layout_result =
+        render::material_template::create(program, {.family = family,
+                                                    .binding = bindings.front().binding,
+                                                    .parameters = parameters,
+                                                    .group = bindings.front().group});
+    CHECK(layout_result);
+    render::material_instance material{std::move(*layout_result)};
+    std::vector<render::parameter_edit> edits;
+    for (auto& [id, value] : instance.overrides)
+      edits.push_back({id, convert(value)});
+    CHECK(material.edit(edits));
+    auto packed = material.pack();
+    CHECK(packed && packed->view().size() == 48);
+    return std::move(*packed);
+  }
+
   gpu::pipeline_layout_request layout_request;
   gpu::shader_module_request vs_request, fs_request;
   gpu::graphics_pipeline_request pipeline_request;
@@ -102,12 +136,23 @@ public:
   }
   bool poll(gpu::device& device, gpu::texture_view_ref target) {
     const bool asset = index == std::size(pairs);
-    const shader_pair cooked{"blue-asset", {}, {}, true};
-    const auto& pair = asset ? cooked : pairs[index];
+    const bool overridden = index == std::size(pairs) + 1;
+    const shader_pair cooked{overridden ? "material-override" : "blue-asset", {}, {}, true};
+    const auto& pair = asset || overridden ? cooked : pairs[index];
     const gpu::shader_binding slot{0, 0, gpu::binding_kind::uniform_buffer,
                                    gpu::shader_stage::fragment, 48};
     if (!started) {
-      if (asset) {
+      if (overridden) {
+        auto definition = tinted::definition();
+        auto archive = std::as_bytes(std::span{tinted_bytes});
+        CHECK(
+            !gneiss::rendering::load_graphics_program(archive, definition.shader.id(), "unknown"));
+        program = gneiss::rendering::load_graphics_program(archive, definition.shader.id(),
+                                                           definition.program);
+        CHECK(program);
+        vs_request = device.request_shader_module(program->vertex->code);
+        fs_request = device.request_shader_module(program->fragment->code);
+      } else if (asset) {
         CHECK(pending);
         if (!pending->ready())
           return false;
@@ -180,7 +225,10 @@ public:
       auto encoder = device.create_command_encoder();
       CHECK(encoder.ok());
       auto& e = encoder.value();
-      if (pair.material) {
+      if (overridden) {
+        auto packed = pack_material();
+        CHECK(e.upload_buffer(uniform->ref(), 0, packed.view()).ok());
+      } else if (pair.material) {
         // 第二个权重控制颜色，归档样本为蓝色，对照样本为绿色。
         const float values[]{1, 1, 1, 1, 1, 0, 0, 1, 0, asset ? 0.f : 1.f, asset ? 1.f : 0.f, 1};
         CHECK(e.upload_buffer(uniform->ref(), 0, std::as_bytes(std::span{values})).ok());
@@ -201,9 +249,10 @@ public:
     auto bytes = status->value().bytes.view();
     CHECK(bytes.size() == 64 * 64 * 4);
     std::size_t center = 4 * (32 * 64 + 32);
-    CHECK(bytes[center] == (pair.material ? std::byte{} : std::byte{255}) &&
-          bytes[center + 1] == (pair.material && !asset ? std::byte{255} : std::byte{}) &&
-          bytes[center + 2] == (asset ? std::byte{255} : std::byte{}) &&
+    CHECK(bytes[center] == (pair.material && !overridden ? std::byte{} : std::byte{255}) &&
+          bytes[center + 1] ==
+              (pair.material && !asset && !overridden ? std::byte{255} : std::byte{}) &&
+          bytes[center + 2] == (asset || overridden ? std::byte{255} : std::byte{}) &&
           bytes[center + 3] == std::byte{255} && bytes.front() == std::byte{} &&
           bytes[1] == std::byte{} && bytes[2] == std::byte{});
     std::printf("SHADER_OK=%s\n", pair.name);
@@ -217,7 +266,7 @@ public:
     group_layout.reset();
     started = binding = compiling = false;
     program = {};
-    return ++index == std::size(pairs) + (std::size(blue) ? 1u : 0u);
+    return ++index == std::size(pairs) + (std::size(blue) ? 2u : 0u);
   }
 };
 }

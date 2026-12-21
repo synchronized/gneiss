@@ -14,6 +14,7 @@
 #include <gneiss/infrastructure/vfs/mount.h>
 #include <gneiss/resource/audio/clip.h>
 #include <gneiss/resource/media/layout.h>
+#include <gneiss/resource/media/material.h>
 #include <gneiss/resource/physics/material.h>
 
 #if __has_include("resource/scene/graph_codec.h") || __has_include("application/application.hpp")
@@ -26,6 +27,9 @@
 int main() {
   gneiss::simulation_config config;
   gneiss::audio_clip clip{48000, 2, 48000};
+  gneiss::material surface;
+  if (!surface.base.empty() || !surface.overrides.empty())
+    return 5;
   gneiss::physics_material material{};
   if (!config.valid() || clip.block_frames() != 16384 || material.density != 1000.f ||
       gneiss::ecs::entity_id{} || gneiss::voice_id{})

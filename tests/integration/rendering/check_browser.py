@@ -67,8 +67,10 @@ def run(directory, chrome, disabled, shaders=False, shader_asset=False):
                 process.terminate()
                 server.shutdown()
     print(output)
-    if shader_asset and output.count("SHADER_OK=blue-asset") != 1:
-        raise SystemExit("未完成 Shader 归档绘制")
+    if shader_asset:
+        for name in ("blue-asset", "material-override"):
+            if output.count(f"SHADER_OK={name}") != 1:
+                raise SystemExit(f"未完成 Shader 资产绘制 {name}")
     if shaders:
         for name in ("dxc", "slang", "slang-glsl", "material-dxc", "material-slang", "material-slang-glsl"):
             if output.count(f"SHADER_OK={name}") != 1:

@@ -123,7 +123,7 @@ cmake --build build/shader-host --target gneiss_shader_cases
 
 将 `"-DGNEISS_SHADER_CASES=$PWD/build/shader-host/shader-cases"` 追加到上节 CLIENT 和 WEB 的配置命令，
 重新构建并运行对应测试。浏览器脚本追加 `--shaders` 检查六个对照用例。宿主同时启用资产工具时，
-再追加 `--shader-asset` 核对第七个样本的蓝色像素回读。修改样本后先重新生成，再构建消费端。
+再追加 `--shader-asset` 核对 Shader 分包的蓝色和材质覆盖的洋红色像素回读。修改样本后先重新生成，再构建消费端。
 
 #### Slang 归档与模块依赖
 
@@ -131,9 +131,9 @@ cmake --build build/shader-host --target gneiss_shader_cases
 归档和增量测试均无需 DXC、slangc 或 GPU。沿用上面的 Windows 目录。
 
 ```powershell
-cmake --build build/shader-host --target gneiss_shader_cook gneiss_shader_incremental
+cmake --build build/shader-host --target gneiss_shader_cook gneiss_shader_incremental gneiss_material_test
 & ./build/shader-host/tools/shader/gneiss_shader_cook.exe tests/tools/shader/blue.slang build/shader-host/blue.grshlib (Get-Command spirv-val).Source "$root/bin/tint.exe" --module palette.slang --module scale.slangh
-ctest --test-dir build/shader-host -R "gneiss_shader_(archive|incremental)" --output-on-failure
+ctest --test-dir build/shader-host -R "gneiss_(shader_archive|shader_incremental|material_test)" --output-on-failure
 ```
 
 输入是[根源码](../../tests/tools/shader/blue.slang)和同名的
@@ -156,7 +156,11 @@ ctest --test-dir build/shader-host -R "gneiss_shader_(archive|incremental)" --ou
 
 绘制测试嵌入分包、清单和预期摘要。在 World 任务中打开包集合并安装注册表，按资产 GUID
 异步读取归档，再按当前后端选择程序，检查 Uniform 数组布局、实际入口和读回颜色。
-样本通过内存文件提供包数据，尚未覆盖磁盘或网络交付和材质模板。
+分包样本使用内存文件，尚未覆盖磁盘或网络交付。
+
+独立的[材质联合校验](../reference/cooking.md#数值材质联合校验)用例在宿主上编译并检查另一个程序。
+绘制测试使用同一组 C++ 模板和覆盖数据，按目标反射创建 Granit 材质模板，
+用参数 GUID 修改实例并上传打包结果。材质文档尚未通过资产分包加载。
 
 #### 前端对照
 

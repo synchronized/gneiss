@@ -39,7 +39,16 @@ st::build_session open(shader_modules sources, st::validation_tools validators) 
                                          validators));
 }
 
-std::vector<std::byte> encode(const st::program_artifact& program, std::string_view shader) {
+struct prepared {
+  st::build_session session;
+  st::program_plan plan;
+  caors::guid id;
+  compiled_shader compile() { return {id, require(session.compile(plan))}; }
+};
+}
+
+outcome<io::bytes> compiled_shader::archive() const try {
+  auto shader = id.string();
   for (auto& target : program.targets) {
     bool vertex = false, fragment = false;
     for (auto& entry : target.entries) {
@@ -56,16 +65,18 @@ std::vector<std::byte> encode(const st::program_artifact& program, std::string_v
   auto encoded = st::encode_library(archive.value());
   if (encoded.failed())
     throw std::runtime_error(encoded.error().message);
-  return std::move(encoded).value();
+  return io::bytes::copy(encoded.value());
+} catch (const std::runtime_error& e) {
+  std::cerr << e.what() << '\n';
+  return caors::unexpected{problem::invalid_output};
 }
 
-}
-
-outcome<shader_plan> plan_slang(const source_input& input, const shader_modules& modules,
-                                st::validation_tools validators) try {
+static prepared prepare(const source_input& input, const shader_modules& modules,
+                        st::validation_tools validators) {
   auto files = modules;
-  if (!files.emplace(roots[0], input.json).second)
-    return caors::unexpected{problem::invalid_input};
+  if (!input.asset_id || input.domain != kind::shader ||
+      !files.emplace(roots[0], input.json).second)
+    throw std::runtime_error("无效 Shader 身份或根模块冲突");
   auto session = open(std::move(files), validators);
   auto catalog = require(session.analyze(roots));
   // Granit 的计划包含快照修订。剔除未读取的候选模块，避免无关文件变化使计划失效。
@@ -79,12 +90,24 @@ outcome<shader_plan> plan_slang(const source_input& input, const shader_modules&
   auto definition = require(session.resolve(catalog, {}));
   st::target_profile targets[]{{formats[0], "portable"}, {formats[1], "portable"}};
   auto plan = require(session.plan(definition, {"default", {}, targets}));
-  auto key = plan.fingerprint();
-  return shader_plan{key,
-                     [owner = std::make_shared<st::build_session>(std::move(session)),
-                      plan = std::move(plan), id = input.asset_id]() -> outcome<io::bytes> {
+  return {std::move(session), std::move(plan), input.asset_id};
+}
+
+outcome<compiled_shader> compile_slang_program(const source_input& input,
+                                               const shader_modules& modules,
+                                               st::validation_tools validators) try {
+  return prepare(input, modules, validators).compile();
+} catch (const std::runtime_error& e) {
+  std::cerr << e.what() << '\n';
+  return caors::unexpected{problem::invalid_input};
+}
+
+outcome<shader_plan> plan_slang(const source_input& input, const shader_modules& modules,
+                                st::validation_tools validators) try {
+  auto owner = std::make_shared<prepared>(prepare(input, modules, validators));
+  return shader_plan{owner->plan.fingerprint(), [owner]() -> outcome<io::bytes> {
                        try {
-                         return io::bytes::copy(encode(require(owner->compile(plan)), id.string()));
+                         return owner->compile().archive();
                        } catch (const std::runtime_error& e) {
                          std::cerr << e.what() << '\n';
                          return caors::unexpected{problem::invalid_output};

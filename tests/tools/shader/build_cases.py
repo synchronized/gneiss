@@ -66,7 +66,7 @@ def check_rejection(cooker, material):
 
 def build_asset(args):
     if not args.asset:
-        return ("inline constexpr std::span<const unsigned char> blue{}, blue_manifest{};\n"
+        return ("inline constexpr std::span<const unsigned char> blue{}, blue_manifest{}, tinted_bytes{};\n"
                 "inline constexpr caors::sha256_digest blue_digest{};\n")
     source = here / "blue.slang"
     with tempfile.TemporaryDirectory(dir=args.output) as directory:
@@ -74,13 +74,17 @@ def build_asset(args):
         subprocess.run([args.asset, source, output, args.validator, args.tint,
                         "--package", "1", "--module", "palette.slang",
                         "--module", "scale.slangh"], check=True)
+        tinted = Path(directory) / "tinted.grshlib"
+        subprocess.run([args.material, args.validator, args.tint, tinted], check=True)
+        library = tinted.read_bytes()
         manifest = (output / "assets.gnms").read_bytes()
         data = (output / "part-0.gnpk").read_bytes()
         tag, count, digest = (output / "manifest.txt").read_text().splitlines()[-1].split()
         if (tag, count, digest) != ("GNMS1", "1", hashlib.sha256(manifest).hexdigest()):
             raise ValueError("Shader 分包清单校验失败")
     trusted = ",".join("std::byte{" + str(b) + "}" for b in bytes.fromhex(digest))
-    return ("inline constexpr unsigned char blue[]{" + ",".join(map(str, data)) + "};\n"
+    return ("inline constexpr unsigned char tinted_bytes[]{" + ",".join(map(str, library)) + "};\n"
+            "inline constexpr unsigned char blue[]{" + ",".join(map(str, data)) + "};\n"
             "inline constexpr unsigned char blue_manifest[]{" + ",".join(map(str, manifest)) + "};\n"
             "inline constexpr caors::sha256_digest blue_digest{" + trusted + "};\n")
 
@@ -90,6 +94,7 @@ def main():
     for flag in ("cooker", "compiler", "validator", "dxc", "slang", "tint", "output"):
         parser.add_argument("--" + flag, required=True, type=Path)
     parser.add_argument("--asset", type=Path)
+    parser.add_argument("--material", type=Path)
     args = parser.parse_args()
     args.output.mkdir(exist_ok=True, parents=True)
     frontends = ("dxc", "slang", "slang-glsl")

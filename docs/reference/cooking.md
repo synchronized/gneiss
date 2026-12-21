@@ -60,6 +60,22 @@ Slang 源码，使用目标编号 0 和 MessagePack 描述符。它复用通用 
 核验归档并查询当前后端的 `default` 程序。普通资产加载只检查描述布局
 和块完整性，成功取得描述符不代表已创建 GPU 管线。
 
+## 数值材质联合校验
+
+[逻辑数据](../../engine/include/gneiss/resource/media/material.h)区分模板和材质。模板引用 Shader 和 Program，
+每个参数有模板内唯一的 GUID、可选公开名、目标字段和数值默认值。材质引用模板，只保存按 GUID 设置的覆盖。
+重排参数或改公开名不会改变覆盖。显式设置默认值仍保留覆盖，删除该键后才重新继承模板值。
+
+宿主通过 `compile_slang_program` 取得带双目标反射的程序，再调用
+[`resolve_material`](../../tools/shader/material.h) 检查模板身份、程序、参数及覆盖。
+同一编译结果可检查多个候选，返回完整有效值或诊断，不修改原始输入。
+当前只接受单个无变体图形程序、唯一的片元 Uniform 块和有限的 `float`、`caors::vec4`。
+两种目标都要精确匹配字段名、类型和形状。物理绑定位置由目标反射提供。
+
+[用例](../../tests/integration/rendering/material.cpp)使用内存中的 C++ 数据。
+尚未定义 AF05、AF06 的持久化编码或注册加载器，不能用 `gneiss_assetc` 导入这些材质。
+以下物理材质是独立领域。
+
 ## 在场景包中加入物理材质
 
 [物理材质](../../engine/include/gneiss/resource/physics/material_io.h) 是 CPU 数据值。以下命令复用上面的工作目录。
