@@ -37,6 +37,21 @@ static bool write(const fs::path& file, std::span<const std::byte> data) {
 caors::sha256_digest digest(const std::string& input) {
   return *caors::sha256(std::as_bytes(std::span{input}));
 }
+bool unchanged(std::span<const captured> inputs) {
+  for (auto& in : inputs) {
+    auto source = read_input(in.path, 16u << 20);
+    if (!source || digest(*source) != in.source)
+      return false;
+    if (!in.metadata)
+      continue;
+    auto meta = in.path;
+    meta += ".meta";
+    auto metadata = read_input(meta, 1u << 20);
+    if (!metadata || digest(*metadata) != *in.metadata || fs::exists(meta.string() + ".pending"))
+      return false;
+  }
+  return true;
+}
 bool publish(const fs::path& destination, const bundle& bundle, std::span<const captured> inputs,
              std::size_t per_file) {
   if (fs::exists(destination) || destination.filename().empty())
@@ -72,15 +87,8 @@ bool publish(const fs::path& destination, const bundle& bundle, std::span<const 
   }
   if (!write(pending / "manifest.txt", std::as_bytes(std::span{manifest})))
     return false;
-  for (auto& in : inputs) {
-    auto source = read_input(in.path, 16u << 20);
-    auto meta = in.path;
-    meta += ".meta";
-    auto metadata = read_input(meta, 1u << 20);
-    if (!source || !metadata || digest(*source) != in.source || digest(*metadata) != in.metadata ||
-        fs::exists(meta.string() + ".pending"))
-      return false;
-  }
+  if (!unchanged(inputs))
+    return false;
   if (fs::exists(fs::symlink_status(destination)))
     return false;
   fs::rename(pending, destination);

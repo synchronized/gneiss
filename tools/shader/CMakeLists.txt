@@ -21,8 +21,18 @@ gneiss_add_shader_tool(gneiss_shaderc main.cpp)
 configure_file(cook.py cook.py COPYONLY)
 configure_file("${granit_source}/src/shader_tools/validate.py" validate.py COPYONLY)
 if(TARGET gneiss_asset_tools)
-  gneiss_add_shader_tool(gneiss_shader_cook asset.cpp gneiss_asset_tools)
+  add_library(gneiss_shader_program STATIC program.cpp)
+  target_link_libraries(gneiss_shader_program PUBLIC gneiss_asset_tools granit::shader_tools)
+  target_include_directories(gneiss_shader_program PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+  gneiss_compile_options(gneiss_shader_program)
+  gneiss_add_shader_tool(gneiss_shader_cook asset.cpp gneiss_shader_program)
   if(GNEISS_BUILD_TESTS)
+    gneiss_add_shader_tool(gneiss_shader_incremental
+      "${gneiss_SOURCE_DIR}/tests/tools/shader/incremental.cpp" gneiss_shader_program)
+    set_target_properties(gneiss_shader_incremental PROPERTIES FOLDER Tests)
+    add_test(NAME gneiss_shader_incremental COMMAND gneiss_shader_incremental
+      "${gneiss_validator}" "${GRANIT_TINT_EXECUTABLE}")
+    set_tests_properties(gneiss_shader_incremental PROPERTIES LABELS "asset;shader;integration" TIMEOUT 60)
     add_test(NAME gneiss_shader_archive COMMAND "${Python3_EXECUTABLE}"
       "${gneiss_SOURCE_DIR}/tests/tools/shader/check_archive.py"
       "$<TARGET_FILE:gneiss_shader_cook>" "${gneiss_validator}" "${GRANIT_TINT_EXECUTABLE}")

@@ -72,7 +72,8 @@ def build_asset(args):
     with tempfile.TemporaryDirectory(dir=args.output) as directory:
         output = Path(directory) / "package"
         subprocess.run([args.asset, source, output, args.validator, args.tint,
-                        "--package", "1"], check=True)
+                        "--package", "1", "--module", "palette.slang",
+                        "--module", "scale.slangh"], check=True)
         manifest = (output / "assets.gnms").read_bytes()
         data = (output / "part-0.gnpk").read_bytes()
         tag, count, digest = (output / "manifest.txt").read_text().splitlines()[-1].split()

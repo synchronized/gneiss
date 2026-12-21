@@ -42,13 +42,18 @@ $scene = Join-Path $work.FullName "scene.json"
 
 ## Shader 分包
 
-[Shader 宿主工具](../guides/building.md#单文件-slang-归档)的 `--package` 模式接受一份带身份文件的
+[Shader 宿主工具](../guides/building.md#slang-归档与模块依赖)的 `--package` 模式接受一份带身份文件的
 Slang 源码，使用目标编号 0 和 MessagePack 描述符。它复用通用 Cooker 和输出目录发布逻辑，
 并生成 `assets.gnms`、`part-0.gnpk` 和清单末行的 `GNMS1` 记录。普通 `gneiss_assetc` 无需 Shader 工具链。
 
-在构建库中，用 `kind::shader` 标记源码，在构造 Cooker 时传入编译回调。回调按资产 GUID 生成完整双目标归档。
-未绑定编译器、编译失败或返回空数据时整批失败。仅在同一实例内复用缓存，切换编译器、验证策略或工具版本要新建实例。
-目前只跟踪单文件源内容和身份，不读取外部模块。
+在构建库中，用 `kind::shader` 标记根源码，在构造 Cooker 时传入生成计划的回调。
+[Slang 计划](../../tools/shader/program.cpp)以宿主提供的模块表为快照。每次查询缓存前重新分析，
+只用实际读取的源码形成最终快照。Granit 的计划指纹覆盖依赖路径、内容和缺失查询、入口、目标和 Slang 版本。
+它和现有的源身份、配方、固定依赖指纹共同决定能否复用产物。共享源码不进入运行时资产依赖表。
+
+复用同一 Cooker 才能跳过未变化的编译。独立 CLI 调用之间不共享缓存。宿主更换验证工具或策略时，
+须更新 `validation_tools::revision` 或重建 Cooker。未提供计划、依赖缺失、编译失败或返回空数据时整批失败。
+命令行发布前复核根源码、身份文件及全部声明模块；构建期间保持这些文件不变。
 
 运行时通过 `asset::ref<shader_archive>` 获取描述符。块 1 是 `shader_library`，解码长度须等于描述符的
 `bytes`。媒体层的 `asset::load_shader_archive` 按该快照读取块。渲染层接收归档字节和资产 GUID，

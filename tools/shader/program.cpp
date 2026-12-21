@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Gneiss contributors
+
+#include "program.h"
+#include <granit/shader_tools/library.h>
+#include <iostream>
+#include <stdexcept>
+
+namespace gneiss::asset::tools {
+namespace {
+namespace st = granit::shader_tools;
+using granit::gpu::shader_format;
+constexpr shader_format formats[]{shader_format::spirv, shader_format::wgsl};
+constexpr std::string_view roots[]{"source.slang"};
+
+template <class T> T require(st::build_result<T> result) {
+  if (result.failed())
+    throw std::runtime_error(result.error().detail.location + " " + result.error().detail.message);
+  return std::move(result).value();
+}
+
+st::build_session open(shader_modules sources, st::validation_tools validators) {
+  caors::sha256_hasher hash;
+  for (const auto& [path, text] : sources) {
+    for (auto* value : {&path, &text}) {
+      if (value->find('\0') != std::string::npos ||
+          !hash.update(std::as_bytes(std::span(value->c_str(), value->size() + 1))).ok())
+        throw std::runtime_error("非法源码或摘要失败");
+    }
+  }
+  return require(st::build_session::open({hash.digest(),
+                                          [files = std::move(sources)](std::string_view path)
+                                              -> st::build_result<std::optional<std::string>> {
+                                            auto found = files.find(path);
+                                            if (found == files.end())
+                                              return std::optional<std::string>{};
+                                            return std::optional{found->second};
+                                          }},
+                                         validators));
+}
+
+std::vector<std::byte> encode(const st::program_artifact& program, std::string_view shader) {
+  for (auto& target : program.targets) {
+    bool vertex = false, fragment = false;
+    for (auto& entry : target.entries) {
+      vertex |= entry.source.execution == st::stage::vertex;
+      fragment |= entry.source.execution == st::stage::fragment;
+    }
+    if (!vertex || !fragment || target.entries.size() != 2)
+      throw std::runtime_error("需要唯一的顶点和片元入口");
+  }
+  st::library_input record{shader, program};
+  auto archive = st::build_library({&record, 1}, formats);
+  if (archive.failed())
+    throw std::runtime_error(archive.error().message);
+  auto encoded = st::encode_library(archive.value());
+  if (encoded.failed())
+    throw std::runtime_error(encoded.error().message);
+  return std::move(encoded).value();
+}
+
+}
+
+outcome<shader_plan> plan_slang(const source_input& input, const shader_modules& modules,
+                                st::validation_tools validators) try {
+  auto files = modules;
+  if (!files.emplace(roots[0], input.json).second)
+    return caors::unexpected{problem::invalid_input};
+  auto session = open(std::move(files), validators);
+  auto catalog = require(session.analyze(roots));
+  // Granit 的计划包含快照修订。剔除未读取的候选模块，避免无关文件变化使计划失效。
+  if (catalog.dependencies().size() != modules.size() + 1) {
+    shader_modules used;
+    for (auto& dep : catalog.dependencies())
+      used.emplace(dep.path, dep.text);
+    session = open(std::move(used), validators);
+    catalog = require(session.analyze(roots));
+  }
+  auto definition = require(session.resolve(catalog, {}));
+  st::target_profile targets[]{{formats[0], "portable"}, {formats[1], "portable"}};
+  auto plan = require(session.plan(definition, {"default", {}, targets}));
+  auto key = plan.fingerprint();
+  return shader_plan{key,
+                     [owner = std::make_shared<st::build_session>(std::move(session)),
+                      plan = std::move(plan), id = input.asset_id]() -> outcome<io::bytes> {
+                       try {
+                         return io::bytes::copy(encode(require(owner->compile(plan)), id.string()));
+                       } catch (const std::runtime_error& e) {
+                         std::cerr << e.what() << '\n';
+                         return caors::unexpected{problem::invalid_output};
+                       }
+                     }};
+} catch (const std::runtime_error& e) {
+  std::cerr << e.what() << '\n';
+  return caors::unexpected{problem::invalid_input};
+}
+}

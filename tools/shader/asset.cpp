@@ -2,60 +2,17 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "identity.h"
+#include "program.h"
 #include "publish.h"
+#include <algorithm>
 #include <charconv>
 #include <fstream>
-#include <granit/shader_tools/library.h>
 #include <iostream>
 #include <stdexcept>
 
 namespace {
 namespace fs = std::filesystem;
 namespace st = granit::shader_tools;
-using granit::gpu::shader_format;
-
-std::vector<std::byte> cook(const std::string& source, std::string_view shader,
-                            st::validation_tools tools) {
-  caors::sha256_hasher hash;
-  if (!hash.update(std::as_bytes(std::span{source})).ok())
-    throw std::runtime_error("源码摘要失败");
-  // 固定虚拟路径，禁止编译器读取未声明的磁盘依赖。
-  constexpr std::string_view roots[]{"source.slang"};
-  auto opened = st::build_session::open(
-      {hash.digest(),
-       [&](std::string_view path) -> st::build_result<std::optional<std::string>> {
-         if (path != roots[0])
-           return std::optional<std::string>{};
-         return std::optional{source};
-       }},
-      tools);
-  if (opened.failed())
-    throw std::runtime_error(opened.error().detail.message);
-  constexpr shader_format formats[]{shader_format::spirv, shader_format::wgsl};
-  st::target_profile targets[]{{formats[0], "portable"}, {formats[1], "portable"}};
-  auto program = opened.value().compile_program(roots, targets);
-  if (program.failed())
-    throw std::runtime_error(program.error().detail.location + " " +
-                             program.error().detail.message);
-  for (auto& target : program.value().targets) {
-    bool vertex = false, fragment = false;
-    for (auto& entry : target.entries) {
-      vertex |= entry.source.execution == st::stage::vertex;
-      fragment |= entry.source.execution == st::stage::fragment;
-    }
-    if (!vertex || !fragment || target.entries.size() != 2)
-      throw std::runtime_error("需要唯一的顶点和片元入口");
-  }
-  st::library_input record{shader, program.value()};
-  auto archive = st::build_library({&record, 1}, formats);
-  if (archive.failed())
-    throw std::runtime_error(archive.error().message);
-  auto encoded = st::encode_library(archive.value());
-  if (encoded.failed())
-    throw std::runtime_error(encoded.error().message);
-  return std::move(encoded).value();
-}
-
 void publish(const fs::path& output, std::span<const std::byte> bytes) {
   auto id = caors::guid::v4();
   if (!id)
@@ -79,11 +36,11 @@ void publish(const fs::path& output, std::span<const std::byte> bytes) {
 
 int main(int argc, char** argv) try {
   namespace tools = gneiss::asset::tools;
-  const bool package = argc == 7 && std::string_view(argv[5]) == "--package";
-  if ((!package && argc != 5) || fs::path(argv[1]).extension() != ".slang" ||
+  const bool package = argc >= 7 && std::string_view(argv[5]) == "--package";
+  if ((argc < 5 || argc % 2 == 0) || fs::path(argv[1]).extension() != ".slang" ||
       (!package && fs::path(argv[2]).extension() != ".grshlib")) {
     std::cerr << "gneiss_shader_cook input.slang output.grshlib|directory spirv-val tint "
-                 "[--package revision]\n";
+                 "[--package revision] [--module relative-path]...\n";
     return 2;
   }
   std::uint64_t revision{};
@@ -105,24 +62,46 @@ int main(int argc, char** argv) try {
     throw std::runtime_error("缺少有效的 shader 身份");
   auto id = ids->entries.at("shader").asset;
   st::validation_tools validators{fs::absolute(argv[3]), fs::absolute(argv[4])};
+  std::vector<tools::captured> inputs{{argv[1], tools::digest(*source), tools::digest(*meta)}};
+  tools::shader_modules modules;
+  auto root = fs::canonical(argv[1]).parent_path();
+  std::size_t remaining = (128u << 20) - source->size();
+  for (int i = package ? 7 : 5; i < argc; i += 2) {
+    fs::path relative(argv[i + 1]);
+    if (std::string_view(argv[i]) != "--module" || relative.empty() || relative.has_root_path() ||
+        relative.generic_string().find_first_of(":\\") != std::string::npos ||
+        relative.generic_string() != argv[i + 1] || relative.lexically_normal() != relative ||
+        *relative.begin() == ".." ||
+        (relative.extension() != ".slang" && relative.extension() != ".slangh"))
+      throw std::runtime_error("模块必须是根源码目录内的规范相对路径");
+    auto file = root / relative;
+    if (fs::canonical(file).lexically_relative(root) != relative || !fs::is_regular_file(file))
+      throw std::runtime_error("无效的模块文件");
+    auto text = tools::read_input(file, std::min<std::size_t>(16u << 20, remaining));
+    if (!text || text->empty() || text->find('\0') != text->npos)
+      throw std::runtime_error("无法读取模块 " + relative.string());
+    remaining -= text->size();
+    inputs.push_back({file, tools::digest(*text), std::nullopt});
+    if (!modules.emplace(relative.generic_string(), std::move(*text)).second)
+      throw std::runtime_error("重复模块 " + relative.string());
+  }
+  tools::source_input shader{ids->source, id, std::move(*source), {}, tools::kind::shader};
+  auto prepare = [&](const tools::source_input& item) {
+    return tools::plan_slang(item, modules, validators);
+  };
   if (!package) {
-    publish(argv[2], cook(*source, id.string(), validators));
+    auto plan = prepare(shader);
+    if (!plan)
+      return 1;
+    auto archive = plan->compile();
+    if (!archive || !tools::unchanged(inputs))
+      throw std::runtime_error("编译失败或输入已变化");
+    publish(argv[2], archive->view());
     return 0;
   }
-  tools::captured input{argv[1], tools::digest(*source), tools::digest(*meta)};
-  tools::source_input shader{ids->source, id, std::move(*source), {}, tools::kind::shader};
-  tools::cooker cooker{gneiss::build_generation(),
-                       [&](const tools::source_input& item) -> tools::outcome<gneiss::io::bytes> {
-                         try {
-                           return gneiss::io::bytes::copy(
-                               cook(item.json, item.asset_id.string(), validators));
-                         } catch (const std::runtime_error& e) {
-                           std::cerr << e.what() << '\n';
-                           return caors::unexpected{tools::problem::invalid_input};
-                         }
-                       }};
+  tools::cooker cooker{gneiss::build_generation(), prepare};
   auto built = cooker.cook({&shader, 1}, {}, revision);
-  if (!built || !tools::publish(argv[2], *built, {&input, 1}, 1))
+  if (!built || !tools::publish(argv[2], *built, inputs, 1))
     throw std::runtime_error("Shader 构建或分包发布失败，请检查输入与输出目录");
   return 0;
 } catch (const std::exception& e) {

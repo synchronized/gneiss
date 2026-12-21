@@ -500,11 +500,15 @@ void shader_packages() {
   check(!cooker{generation}.cook(inputs, {}, 1));
   // 编译器替身仅检查通用管线的缓存和事务，真实 GRSL 由绘制测试覆盖。
   int calls = 0;
-  cooker tool{generation, [&](const source_input& in) -> outcome<io::bytes> {
-                ++calls;
-                if (in.json == "bad")
-                  return caors::unexpected{problem::invalid_input};
-                return io::bytes::copy(std::as_bytes(std::span{in.json}));
+  caors::sha256_digest revision{};
+  cooker tool{generation, [&](const source_input& in) -> outcome<shader_plan> {
+                return shader_plan{in.asset_id == a ? revision : caors::sha256_digest{},
+                                   [&]() -> outcome<io::bytes> {
+                                     ++calls;
+                                     if (in.json == "bad")
+                                       return caors::unexpected{problem::invalid_input};
+                                     return io::bytes::copy(std::as_bytes(std::span{in.json}));
+                                   }};
               }};
   auto first = tool.cook(inputs, {}, 1);
   check(first && calls == 2);
@@ -517,6 +521,21 @@ void shader_packages() {
   auto next = tool.cook(inputs, {}, 3);
   check(next && calls == 5 && next->products.at({b, 0}) == first->products.at({b, 0}) &&
         next->products.at({a, 0}) != first->products.at({a, 0}));
+  revision[0] = std::byte{1};
+  auto changed = tool.cook(inputs, {}, 4);
+  check(changed && calls == 6 && changed->products.at({a, 0}) != next->products.at({a, 0}) &&
+        changed->products.at({b, 0}) == next->products.at({b, 0}));
+  // 固定依赖传播上游编译计划的变化。
+  inputs[1].dependencies.push_back({{a, 0},
+                                    type,
+                                    asset::requirement::required,
+                                    asset::binding::pinned,
+                                    asset::stage::before_publish});
+  auto pinned = tool.cook(inputs, {}, 5);
+  check(pinned && calls == 7);
+  revision[0] = std::byte{2};
+  auto propagated = tool.cook(inputs, {}, 6);
+  check(propagated && calls == 9 && propagated->products.at({b, 0}) != pinned->products.at({b, 0}));
   auto set = split_packages(*next, 1);
   check(set && set->files.size() == 2);
   auto& item = *next->products.at({a, 0});

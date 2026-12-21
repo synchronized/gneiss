@@ -56,16 +56,21 @@ struct package_set {
 };
 // 按资产键排序分包，依赖闭包在整个集合上检查。
 [[nodiscard]] outcome<package_set> split_packages(const bundle& built, std::size_t per_file);
-// 宿主提供的单文件编译器。每个 Cooker 实例固定工具链与验证策略，仅返回双目标验证通过的完整归档。
-using shader_compiler = std::function<outcome<io::bytes>(const source_input&)>;
+// 在缓存查询前重新分析源码。指纹覆盖解析依赖、程序、目标及工具版本。
+// 编译闭包仅在缓存未命中时由同一线程同步执行，不得借用已失效的会话。
+struct shader_plan {
+  caors::sha256_digest fingerprint;
+  std::function<outcome<io::bytes>()> compile;
+};
+using shader_planner = std::function<outcome<shader_plan>(const source_input&)>;
 class cooker {
-  shader_compiler compile_shader_;
+  shader_planner plan_shader_;
   generation_ptr generation_;
   std::map<caors::sha256_digest, product_ref> cache_;
 
 public:
-  explicit cooker(generation_ptr generation, shader_compiler compile_shader = {})
-      : compile_shader_(std::move(compile_shader)), generation_(std::move(generation)) {}
+  explicit cooker(generation_ptr generation, shader_planner plan_shader = {})
+      : plan_shader_(std::move(plan_shader)), generation_(std::move(generation)) {}
   // 同一实例由宿主串行调用。仅完整验证成功后提交新缓存，旧结果独立保活。
   [[nodiscard]] outcome<bundle> cook(std::span<const source_input> inputs, recipe settings,
                                      std::uint64_t revision, std::stop_token stop = {});

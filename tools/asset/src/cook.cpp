@@ -30,7 +30,7 @@ struct request {
   caors::stable_type_id type;
   const std::vector<dependency>& ordered;
   caors::sha256_digest signature;
-  const shader_compiler& compile_shader;
+  const shader_plan& shader;
 };
 outcome<caors::value> import_graph(const request& ctx) {
   auto* descriptor = ctx.generation.loaders.find(ctx.type);
@@ -90,10 +90,7 @@ outcome<product_ref> emit(const request& ctx, logical_artifact&& value) {
   return write_loose(value, ctx.signature);
 }
 outcome<imported<shader_archive>> import_shader(const request& ctx) {
-  if (!ctx.compile_shader || ctx.input.json.empty() ||
-      ctx.input.json.find('\0') != std::string::npos)
-    return caors::unexpected{problem::invalid_input};
-  auto bytes = ctx.compile_shader(ctx.input);
+  auto bytes = ctx.shader.compile();
   if (!bytes)
     return caors::unexpected{bytes.error()};
   auto size = bytes->view().size();
@@ -227,6 +224,18 @@ outcome<bundle> cooker::cook(std::span<const source_input> inputs, recipe settin
     for (auto& dep : deps)
       if (dep.need == requirement::required && dep.ownership == binding::pinned)
         pinned.push_back(candidates.at(dep.target)->fingerprint);
+    shader_plan shader{};
+    if (in.domain == kind::shader) {
+      if (!plan_shader_ || in.json.empty() || in.json.find('\0') != std::string::npos)
+        return caors::unexpected{problem::invalid_input};
+      auto planned = plan_shader_(in);
+      if (!planned)
+        return caors::unexpected{planned.error()};
+      shader = std::move(*planned);
+      if (!shader.compile)
+        return caors::unexpected{problem::invalid_output};
+      pinned.push_back(shader.fingerprint);
+    }
     auto signature = fingerprint(in, settings, type, deps, pinned);
     auto found = cache_.find(signature);
     auto& value = candidates[{in.asset_id, settings.target.id}];
@@ -240,7 +249,7 @@ outcome<bundle> cooker::cook(std::span<const source_input> inputs, recipe settin
                    : in.domain == kind::shader                                   ? shaders
                    : in.domain == kind::audio                                    ? sounds
                                                                                  : textures;
-      auto result = plan->run({*generation_, in, settings, type, deps, signature, compile_shader_});
+      auto result = plan->run({*generation_, in, settings, type, deps, signature, shader});
       if (!result)
         return caors::unexpected{result.error()};
       value = std::move(*result);

@@ -125,27 +125,33 @@ cmake --build build/shader-host --target gneiss_shader_cases
 重新构建并运行对应测试。浏览器脚本追加 `--shaders` 检查六个对照用例。宿主同时启用资产工具时，
 再追加 `--shader-asset` 核对第七个样本的蓝色像素回读。修改样本后先重新生成，再构建消费端。
 
-#### 单文件 Slang 归档
+#### Slang 归档与模块依赖
 
 同时启用 `GNEISS_BUILD_ASSET_TOOLS` 和 `GNEISS_BUILD_SHADER_TOOLS` 后，可以单独构建归档。
-这个命令和 `gneiss_shader_archive` 测试都无需 DXC、slangc 或 GPU。沿用上面的 Windows 目录。
+归档和增量测试均无需 DXC、slangc 或 GPU。沿用上面的 Windows 目录。
 
 ```powershell
-cmake --build build/shader-host --target gneiss_shader_cook
-& ./build/shader-host/tools/shader/gneiss_shader_cook.exe tests/tools/shader/blue.slang build/shader-host/blue.grshlib (Get-Command spirv-val).Source "$root/bin/tint.exe"
-ctest --test-dir build/shader-host -R gneiss_shader_archive --output-on-failure
+cmake --build build/shader-host --target gneiss_shader_cook gneiss_shader_incremental
+& ./build/shader-host/tools/shader/gneiss_shader_cook.exe tests/tools/shader/blue.slang build/shader-host/blue.grshlib (Get-Command spirv-val).Source "$root/bin/tint.exe" --module palette.slang --module scale.slangh
+ctest --test-dir build/shader-host -R "gneiss_shader_(archive|incremental)" --output-on-failure
 ```
 
-输入是[单个源码](../../tests/tools/shader/blue.slang)和同名的
+输入是[根源码](../../tests/tools/shader/blue.slang)和同名的
 [.slang.meta](../../tests/tools/shader/blue.slang.meta)。保留源 GUID 和有效的 `shader` 资产 GUID，
 后者用于运行时查询。当前只接受一个顶点入口和一个片元入口自动组成的 `default` 程序，
-不解析外部模块或项目变体。两个目标均编译验证成功后，工具才替换输出文件。
+不展开项目变体。两个目标均编译验证成功且输入复核通过后，工具才替换输出文件。
+
+每个外部源码用一个 `--module` 显式提供。样本通过 `import palette` 加载
+[palette.slang](../../tests/tools/shader/palette.slang)，它又通过 `#include` 读取
+[scale.slangh](../../tests/tools/shader/scale.slangh)。路径相对根源码所在目录，使用正斜杠，
+只接受规范的 `.slang` 和 `.slangh` 文件名。`source.slang` 是根源码的保留逻辑路径。
+共享模块不需身份文件。无依赖时省略所有 `--module`。
 
 归档使用 Granit GRSL，含 SPIR-V、WGSL 和目标反射。要生成[通用资产分包](../reference/cooking.md#shader-分包)，
 把输出改为尚不存在的目录，追加 `--package` 和正版本号。
 
 ```powershell
-& ./build/shader-host/tools/shader/gneiss_shader_cook.exe tests/tools/shader/blue.slang build/shader-host/blue-v1 (Get-Command spirv-val).Source "$root/bin/tint.exe" --package 1
+& ./build/shader-host/tools/shader/gneiss_shader_cook.exe tests/tools/shader/blue.slang build/shader-host/blue-v1 (Get-Command spirv-val).Source "$root/bin/tint.exe" --package 1 --module palette.slang --module scale.slangh
 ```
 
 绘制测试嵌入分包、清单和预期摘要。在 World 任务中打开包集合并安装注册表，按资产 GUID

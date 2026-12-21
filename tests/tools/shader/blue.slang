@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
+import palette;
+
 [shader("vertex")]
 float4 triangleVertex(uint id : SV_VertexID) : SV_Position {
   float2 p = float2(id == 1 ? 0.75 : (id == 0 ? -0.75 : 0), id == 2 ? 0.75 : -0.75);
@@ -14,5 +16,5 @@ float4 triangleVertex(uint id : SV_VertexID) : SV_Position {
 
 [shader("fragment")]
 float4 triangleFragment() : SV_Target0 {
-  return color * weights[1];
+  return shade(color * weights[1]);
 }

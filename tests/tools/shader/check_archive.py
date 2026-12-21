@@ -18,10 +18,14 @@ def check(tool, validator, tint):
         meta = candidate.with_suffix(".slang.meta")
         output = candidate.with_suffix(".grshlib")
 
+        modules = ["--module", "palette.slang", "--module", "scale.slangh"]
+        for name in modules[1::2]:
+            (candidate.parent / name).write_bytes(fixture.with_name(name).read_bytes())
+
         def cook(data, ids, verifier):
             candidate.write_bytes(data)
             meta.write_bytes(ids)
-            return subprocess.run([tool, candidate, output, validator, verifier])
+            return subprocess.run([tool, candidate, output, validator, verifier, *modules])
 
         cook(text, identity, tint).check_returncode()
         saved = output.read_bytes()
@@ -39,8 +43,18 @@ def check(tool, validator, tint):
         cook(text, identity, tint).check_returncode()
         if output.read_bytes() != saved:
             raise ValueError("同一输入重复构建产生不同归档")
+        for options in ([], modules[:2], modules + modules[:2],
+                        modules + ["--module", "../other.slang"]):
+            result = subprocess.run([tool, candidate, output, validator, tint, *options])
+            if result.returncode != 1 or output.read_bytes() != saved:
+                raise ValueError("未拒绝未声明、重复或越界的模块")
+        standalone = text.replace(b"import palette;", b"float4 shade(float4 c) { return c; }")
+        candidate.write_bytes(standalone)
+        subprocess.run([tool, candidate, output, validator, tint], check=True)
+        if not output.read_bytes().startswith(b"GRSL"):
+            raise ValueError("无模块的独立源码未生成归档")
         package = candidate.parent / "package"
-        cmd = [tool, candidate, package, validator, tint, "--package", "7"]
+        cmd = [tool, candidate, package, validator, tint, "--package", "7", *modules]
         candidate.write_bytes(text + b" invalid {")
         if subprocess.run(cmd).returncode != 1 or package.exists():
             raise ValueError("编译失败后暴露了分包")
