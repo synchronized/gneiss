@@ -13,7 +13,7 @@ set(edges_resource_scene infrastructure/asset infrastructure/math infrastructure
     resource/media resource/physics)
 set(edges_function_ecs infrastructure/math infrastructure/reflection)
 set(edges_function_world function/ecs)
-set(edges_function_rendering function/world)
+set(edges_function_rendering function/world resource/media)
 set(edges_function_transform function/ecs)
 set(edges_function_scene function/world function/ecs infrastructure/asset resource/scene)
 set(edges_function_audio function/world resource/audio infrastructure/asset)

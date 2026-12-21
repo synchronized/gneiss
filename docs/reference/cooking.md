@@ -94,6 +94,11 @@ Cooker 可输出 JSON 或 MessagePack。当前单绘制项实现以根记录类�
 从 Shader 快照读取块 1 获取程序库。参数 GUID 不产生资产依赖。
 `material_residency::value` 按参数 GUID 返回覆盖或默认值，`textures` 按同一 GUID 取得选中的纹理快照，
 像素通过该快照按 mip 读取，加载材质时不创建设备对象。
+
+[渲染内部接口](../../engine/src/function/rendering/material_binding.h)的 `read_material` 按固定快照
+读取目标程序和所选纹理的第 0 级像素。设备线程用 `material_request::begin` 提交准备，
+由宿主推进设备并调用 `poll`。等待时返回空，失败不交付绑定，成功后由 Granit 材质快照保活布局和绑定组。
+请求只能取回一次，设备需持续存活。当前每次请求独立准备，尚未跨材质缓存纹理或采样器。
 [用例](../../tests/integration/rendering/material.cpp)展示如何生成源文档。
 `gneiss_assetc` 的物理材质入口保持独立。
 

@@ -68,7 +68,7 @@ def run(directory, chrome, disabled, shaders=False, shader_asset=False):
                 server.shutdown()
     print(output)
     if shader_asset:
-        for name in ("blue-asset", "material-override"):
+        for name in ("blue-asset", "material-inherited", "material-override"):
             if output.count(f"SHADER_OK={name}") != 1:
                 raise SystemExit(f"未完成 Shader 资产绘制 {name}")
     if shaders:
