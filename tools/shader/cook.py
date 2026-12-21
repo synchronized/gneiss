@@ -21,7 +21,7 @@ def compatible(native, web):
     """允许 Tint 把连续、无填充的 16 字节 Uniform 槽合并为一个数组。"""
     if native == web:
         return True
-    # Granit 0.77 的 resource_kind::uniform 编号为零。
+    # Granit 0.81 的 binding_kind::uniform_buffer 编号为零。
     if native["kind"] != 0 or native["fields"] == []:
         return False
     offset = 0

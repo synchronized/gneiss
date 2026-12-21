@@ -40,10 +40,10 @@ def emit(name, artifact):
     binary = base64.b64decode(artifact["spirv"], validate=True)
     words = ",".join(map(str, struct.unpack(f"<{len(binary)//4}I", binary)))
     return f"""#ifdef __EMSCRIPTEN__
-inline constexpr auto {name} = gpu::shader_code::wgsl({json.dumps(artifact["wgsl"])});
+inline constexpr auto {name} = gpu::shader_code::from_native<gpu::shader_format::wgsl>({json.dumps(artifact["wgsl"])});
 #else
 inline constexpr std::uint32_t {name}_words[] = {{{words}}};
-inline constexpr auto {name} = gpu::shader_code::validated_spirv({name}_words);
+inline constexpr auto {name} = gpu::shader_code::from_native<gpu::shader_format::spirv>({name}_words);
 #endif
 """
 

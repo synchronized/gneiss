@@ -77,7 +77,7 @@ ctest --test-dir build/foundation -C Release --output-on-failure --no-tests=erro
 | CLIENT、EDITOR | Vulkan | Windows、Linux 原生目标 |
 | WEB | WebGPU | Emscripten 浏览器，需要 emdawnwebgpu Port，禁用原生音频设备 |
 
-[依赖声明](../../cmake/dependencies/granit.cmake)固定 Granit v0.80.0 预发布源码及摘要，沿用父工程的缓存、
+[依赖声明](../../cmake/dependencies/granit.cmake)固定 Granit v0.81.0 预发布源码及摘要，沿用父工程的缓存、
 Caors 0.19.x 与可选 Tracy 目标。选择源码是为了让 Clang 构建和 CPU 插桩共享同一运行库。
 静态 Caors 配静态 Granit。预编译 SDK 不包含 Tracy Client，本入口不额外加载 SDK。
 图形库只用于构建树，当前安装包仍提供无图形的基础接口。切换产品建议使用独立目录。
@@ -106,10 +106,10 @@ python tests/integration/rendering/check_browser.py build/web-gpu --chrome "$env
 宿主需要 Python 3、`spirv-val` 和 Tint。Granit 按 CaorsBuild 缓存和离线策略解析 Slang SDK 2026.24.1，
 也可用 `GRANIT_SLANG_ROOT` 指定匹配的 SDK。首次联网构建后，离线缓存需保留 Slang SDK 的 zip、
 Granit、SPIRV-Headers 和 SPIRV-Reflect 的源码归档。
-[Gneiss 宿主构建](../../tools/shader/CMakeLists.txt)优先复用已有的 `granit::shader_tools`。
-Granit 0.80.0 只允许从根目录配置，作为子工程时固定开启运行库、关闭宿主工具。
-Gneiss 在私有构建目录复制宿主所需文件，只切换根入口的这两个选项，复用同一 Caors 目标。
-共享源码缓存保持原样。上游支持父工程直接选择宿主工具后即可移除这段适配。
+Gneiss 在 [Granit 根入口](../../cmake/dependencies/granit.cmake)一次选择所需组件。
+图形产品启用 `GRANIT_BUILD_RUNTIME`，本机 Shader 工具启用 `GRANIT_BUILD_SHADER_TOOLS`。
+两者可同时启用。仅构建宿主工具时无需图形运行库，Web 只消费原生宿主生成的样本。
+若父工程已经引入 Granit，须在首次引入时启用全部所需组件，并使用 CaorsBuild 0.1.2 和 Caors 0.19.1 或更新的 0.19.x 补丁。
 
 对比测试另需本机 `slangc` 和 `dxc`，两者齐备时注册 `gneiss_shader_cases`。
 将上述命令放入 PATH，或用 `GRANIT_SHADER_TOOLCHAIN_ROOT` 指向含 bin/tint 和 bin/dxc 的工具目录。
@@ -139,7 +139,7 @@ JSON 和生成头仅供实验，未接入正式资产格式。反射数组大小
   自动生成的源码归档不能通过该摘要。EnTT、miniaudio 和 miniz 仍按 Git 子模块固定，离线前按需初始化。
 - 已有安装包可分别指定 `CaorsBuild_DIR` 和 `caors_DIR`，两者均指向相应 Config 文件的目录。
   也可用 `CAORS_TOOLS_ARCHIVE` 指定固定工具归档的绝对路径。切换源码和安装包时使用新构建目录。
-- 父工程先加载兼容的 CaorsBuild 0.1.x（构建 Granit 0.80.0 时必须为 0.1.2），调用 `caors_configure_dependencies` 设置全局策略，
+- 父工程先加载兼容的 CaorsBuild 0.1.x（构建 Granit 0.81.0 时必须为 0.1.2），调用 `caors_configure_dependencies` 设置全局策略，
   再用 `caors_declare_dependency` 精确锁定 `caors` 和可选的 `libuv`。Gneiss 仅提供目录默认值，
   接受 0.19.x 的 core 和 1.52.1 至 2.0 之前的 libuv。相同版本须匹配摘要。
   多个子工程共享时建议由父工程先 `caors_add_dependency(caors ...)`，再 `add_subdirectory`。

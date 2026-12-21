@@ -56,9 +56,9 @@ int main(int argc, char** argv) {
   if (data.entry != "main")
     return 1;
   std::cout << R"({"entry":"main","stage":")"
-            << (data.target == st::stage::vertex     ? "vertex"
-                : data.target == st::stage::fragment ? "fragment"
-                                                     : "compute")
+            << (data.execution == st::stage::vertex     ? "vertex"
+                : data.execution == st::stage::fragment ? "fragment"
+                                                        : "compute")
             << R"(","workgroup":[)" << data.workgroup[0] << ',' << data.workgroup[1] << ','
             << data.workgroup[2] << R"(],"resources":[)";
   const char* sep = "";
