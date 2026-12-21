@@ -40,7 +40,8 @@ int main(int argc, char** argv) try {
   if ((argc < 5 || argc % 2 == 0) || fs::path(argv[1]).extension() != ".slang" ||
       (!package && fs::path(argv[2]).extension() != ".grshlib")) {
     std::cerr << "gneiss_shader_cook input.slang output.grshlib|directory spirv-val tint "
-                 "[--package revision] [--module relative-path]...\n";
+                 "[--package revision [--template file]... [--material file]...] [--module "
+                 "relative-path]...\n";
     return 2;
   }
   std::uint64_t revision{};
@@ -51,23 +52,39 @@ int main(int argc, char** argv) try {
     if (parsed.ec != std::errc{} || parsed.ptr != end || !revision)
       return 2;
   }
-  auto path = std::string(argv[1]) + ".meta";
-  auto meta = tools::read_input(path, 1u << 20);
-  auto source = tools::read_input(argv[1], 16u << 20);
-  if (!source || source->empty() || source->find('\0') != source->npos || !meta ||
-      fs::exists(path + ".pending"))
-    throw std::runtime_error("无法读取有效源码或身份文件");
-  auto ids = tools::parse_identities(*meta);
-  if (!ids || !ids->entries.contains("shader") || ids->entries.at("shader").removed)
-    throw std::runtime_error("缺少有效的 shader 身份");
-  auto id = ids->entries.at("shader").asset;
+  std::vector<tools::captured> inputs;
+  std::vector<tools::source_input> sources;
+  std::size_t remaining = 128u << 20;
+  auto capture = [&](const fs::path& file, const std::string& role, tools::kind kind) {
+    auto path = file;
+    path += ".meta";
+    auto meta = tools::read_input(path, 1u << 20);
+    path += ".pending";
+    auto source = tools::read_input(file, std::min<std::size_t>(16u << 20, remaining));
+    if (!source || source->empty() || source->find('\0') != source->npos || !meta ||
+        fs::exists(path))
+      throw std::runtime_error("无法读取有效源码或身份文件 " + file.string());
+    auto ids = tools::parse_identities(*meta);
+    if (!ids || !ids->entries.contains(role) || ids->entries.at(role).removed)
+      throw std::runtime_error("缺少有效身份 " + role);
+    remaining -= source->size();
+    inputs.push_back({file, tools::digest(*source), tools::digest(*meta)});
+    sources.push_back({ids->source, ids->entries.at(role).asset, std::move(*source), {}, kind});
+  };
+  capture(argv[1], "shader", tools::kind::shader);
   st::validation_tools validators{fs::absolute(argv[3]), fs::absolute(argv[4])};
-  std::vector<tools::captured> inputs{{argv[1], tools::digest(*source), tools::digest(*meta)}};
   tools::shader_modules modules;
   auto root = fs::canonical(argv[1]).parent_path();
-  std::size_t remaining = (128u << 20) - source->size();
   for (int i = package ? 7 : 5; i < argc; i += 2) {
     fs::path relative(argv[i + 1]);
+    if (package && std::string_view(argv[i]) == "--template") {
+      capture(relative, "material_template", tools::kind::render_template);
+      continue;
+    }
+    if (package && std::string_view(argv[i]) == "--material") {
+      capture(relative, "material", tools::kind::render_material);
+      continue;
+    }
     if (std::string_view(argv[i]) != "--module" || relative.empty() || relative.has_root_path() ||
         relative.generic_string().find_first_of(":\\") != std::string::npos ||
         relative.generic_string() != argv[i + 1] || relative.lexically_normal() != relative ||
@@ -85,12 +102,11 @@ int main(int argc, char** argv) try {
     if (!modules.emplace(relative.generic_string(), std::move(*text)).second)
       throw std::runtime_error("重复模块 " + relative.string());
   }
-  tools::source_input shader{ids->source, id, std::move(*source), {}, tools::kind::shader};
   auto prepare = [&](const tools::source_input& item) {
     return tools::plan_slang(item, modules, validators);
   };
   if (!package) {
-    auto plan = prepare(shader);
+    auto plan = prepare(sources.front());
     if (!plan)
       return 1;
     auto archive = plan->compile();
@@ -100,7 +116,7 @@ int main(int argc, char** argv) try {
     return 0;
   }
   tools::cooker cooker{gneiss::build_generation(), prepare};
-  auto built = cooker.cook({&shader, 1}, {}, revision);
+  auto built = cooker.cook(sources, {}, revision);
   if (!built || !tools::publish(argv[2], *built, inputs, 1))
     throw std::runtime_error("Shader 构建或分包发布失败，请检查输入与输出目录");
   return 0;

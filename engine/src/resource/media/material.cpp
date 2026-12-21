@@ -1,0 +1,212 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Gneiss contributors
+
+#include <caors/serialization/json.h>
+#include <caors/serialization/messagepack.h>
+#include <cmath>
+#include <gneiss/resource/media/material_io.h>
+#include <gneiss/resource/media/media.h>
+#include <set>
+
+namespace gneiss {
+namespace {
+using caors::value;
+namespace ser = caors::serialization;
+constexpr auto af05 = caors::stable_type_id::literal("507a9d4d-9917-4ae5-a437-77a203408590");
+constexpr auto af06 = caors::stable_type_id::literal("16929372-a038-4afd-84de-4d0eef3b4dd5");
+constexpr auto domain = caors::guid::literal("a53d4efa-e03c-4721-b829-0fb8708aad94");
+constexpr auto positional = caors::sequence_mode::positional;
+constexpr auto identified = caors::sequence_mode::identified;
+constexpr std::size_t maximum = 4096;
+const value& field(const value& v, std::string_view name) {
+  static const value empty;
+  auto* f = v.find_field(name);
+  return f ? f->content : empty;
+}
+bool record(const value& v, caors::guid type, std::size_t count) {
+  auto* r = v.as_record();
+  return r && r->type == type && r->fields.size() == count;
+}
+std::optional<std::string> text(const value& v) {
+  auto* s = v.as_string();
+  if (!s || s->empty() || s->find('\0') != s->npos)
+    return {};
+  return std::string(s->data(), s->size());
+}
+std::optional<value> pack(const material_value& v) {
+  if (auto f = std::get_if<float>(&v)) {
+    if (!std::isfinite(*f))
+      return {};
+    return *value::tagged(caors::scoped_tag{domain, 1}, value{*f});
+  }
+  const auto& vec = std::get<caors::vec4>(v);
+  caors::sequence_element elements[4]{};
+  for (int i = 0; i < 4; ++i) {
+    if (!std::isfinite(vec[i]))
+      return {};
+    elements[i].content = value{vec[i]};
+  }
+  return *value::tagged(caors::scoped_tag{domain, 2}, *value::sequence(positional, elements));
+}
+std::optional<material_value> unpack(const value& v) {
+  auto t = v.as_tagged();
+  if (!t)
+    return {};
+  auto tag = std::get_if<caors::scoped_tag>(&t->tag);
+  if (!tag || tag->domain != domain)
+    return {};
+  if (tag->id == 1) {
+    auto f = t->content.get_if<float>();
+    if (f && std::isfinite(*f))
+      return *f;
+    return {};
+  }
+  auto seq = t->content.as_sequence();
+  if (tag->id != 2 || !seq || seq->mode != positional || seq->elements.size() != 4)
+    return {};
+  caors::vec4 result{};
+  int i = 0;
+  for (auto& item : seq->elements) {
+    auto f = item.content.get_if<float>();
+    if (!f || !std::isfinite(*f))
+      return {};
+    result[i++] = *f;
+  }
+  return result;
+}
+}
+std::optional<material_template> decode_material_template(const value& root) {
+  auto shader = field(root, "shader").get_if<caors::guid>();
+  auto program = text(field(root, "program"));
+  auto params = field(root, "parameters").as_sequence();
+  if (!record(root, af05.value(), 3) || !shader || !*shader || !program || !params ||
+      params->mode != identified || params->elements.empty() || params->elements.size() > maximum)
+    return {};
+  material_template result{asset::ref<shader_archive>{*shader}, std::move(*program), {}};
+  std::set<std::string> names, fields;
+  for (auto& item : params->elements) {
+    auto& v = item.content;
+    std::optional<std::string> name;
+    if (auto f = v.find_field("name")) {
+      name = text(f->content);
+      if (!name || !names.insert(*name).second)
+        return {};
+    }
+    auto path = text(field(v, "field"));
+    auto initial = unpack(field(v, "initial"));
+    if (!record(v, {}, name ? 3u : 2u) || !path || !fields.insert(*path).second || !initial)
+      return {};
+    result.parameters.push_back({item.identity, std::move(name), std::move(*path), *initial});
+  }
+  return result;
+}
+std::optional<material> decode_material(const value& root) {
+  auto base = field(root, "template").get_if<caors::guid>();
+  auto overrides = field(root, "overrides").as_map();
+  if (!record(root, af06.value(), 2) || !base || !*base || !overrides ||
+      overrides->entries.size() > maximum)
+    return {};
+  material result{asset::ref<material_template>{*base}, {}};
+  for (auto& entry : overrides->entries) {
+    auto id = entry.key.get_if<caors::guid>();
+    auto v = unpack(entry.content);
+    if (!id || !*id || !v || !result.overrides.emplace(*id, *v).second)
+      return {};
+  }
+  return result;
+}
+std::optional<value> encode_material(const material_template& definition) {
+  auto program = value::text(definition.program);
+  if (!program || definition.parameters.size() > maximum)
+    return {};
+  std::vector<caors::sequence_element> params;
+  for (auto& p : definition.parameters) {
+    auto initial = pack(p.initial);
+    auto path = value::text(p.field);
+    if (!initial || !path)
+      return {};
+    std::vector<caors::record_field> fields{{"field", *path}, {"initial", *initial}};
+    if (p.name) {
+      auto name = value::text(*p.name);
+      if (!name)
+        return {};
+      fields.push_back({"name", *name});
+    }
+    params.push_back({p.id, *value::record({}, fields)});
+  }
+  auto sequence = value::sequence(identified, params);
+  if (!sequence)
+    return {};
+  caors::record_field fields[] = {
+      {"shader", value{definition.shader.id()}}, {"program", *program}, {"parameters", *sequence}};
+  auto root = value::record(af05.value(), fields);
+  if (!root || !decode_material_template(*root))
+    return {};
+  return *root;
+}
+std::optional<value> encode_material(const material& instance) {
+  if (instance.base.empty() || instance.overrides.size() > maximum)
+    return {};
+  std::vector<caors::map_entry> entries;
+  for (auto& [id, v] : instance.overrides) {
+    auto tagged = pack(v);
+    if (!id || !tagged)
+      return {};
+    entries.push_back({value{id}, *tagged});
+  }
+  auto map = value::map(entries);
+  if (!map)
+    return {};
+  caors::record_field fields[] = {{"template", value{instance.base.id()}}, {"overrides", *map}};
+  return *value::record(af06.value(), fields);
+}
+bool compatible_overrides(const material_template& definition, const material& instance) {
+  std::size_t count = 0;
+  for (auto& p : definition.parameters) {
+    auto item = instance.overrides.find(p.id);
+    if (item == instance.overrides.end())
+      continue;
+    if (item->second.index() != p.initial.index())
+      return false;
+    ++count;
+  }
+  return count == instance.overrides.size();
+}
+namespace {
+template <class T, auto Decode> struct codec {
+  static caors::result<T> construct(ser::reader_node input) {
+    auto root = input.materialize();
+    if (root)
+      if (auto value = Decode(*root))
+        return std::move(*value);
+    return caors::unexpected{caors::error{ser::errc::invalid_argument}};
+  }
+};
+template <class T, auto Decode>
+std::optional<T> load(const reflection_generation&, std::span<const std::byte> bytes,
+                      asset::encoding format) {
+  if (bytes.empty())
+    return {};
+  auto root = format == asset::encoding::json
+                  ? ser::json::decode(
+                        std::string_view{reinterpret_cast<const char*>(bytes.data()), bytes.size()})
+                  : ser::messagepack::decode(bytes);
+  if (!root)
+    return {};
+  return Decode(*root);
+}
+template <class T, auto Decode>
+bool add(caors::meta::registry_builder& types, caors::stable_type_id type) {
+  return !types.type<T>(type)
+              .capability(ser::cap::codec::of<T, codec<T, Decode>>())
+              .template capability<asset::loader>(
+                  {asset::loader_ops::document<T, load<T, Decode>>()})
+              .commit()
+              .failed();
+}
+}
+bool register_render_materials(caors::meta::registry_builder& types) {
+  return add<material_template, decode_material_template>(types, af05) &&
+         add<material, decode_material>(types, af06);
+}
+}

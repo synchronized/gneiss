@@ -6,6 +6,7 @@
 #include <array>
 #include <bitset>
 #include <gneiss/infrastructure/asset/manager.h>
+#include <gneiss/resource/media/material_io.h>
 #include <gneiss/resource/media/media.h>
 namespace gneiss::asset {
 
@@ -17,6 +18,27 @@ inline chunk_task load_shader_archive(manager& assets, ref<shader_archive> id,
   if (!version)
     co_return caors::unexpected{version.error()};
   co_return co_await assets.read_chunk_async(*version, 1);
+}
+
+/// 三份快照来自同一固定依赖链，程序库按 shader 快照读取块 1。
+struct material_residency {
+  snapshot<material> instance;
+  snapshot<material_template> definition;
+  snapshot<shader_archive> shader;
+};
+/// 在项目控制域中加载。缺少固定引用或覆盖不匹配时不交付部分结果。
+inline caors::task<result<material_residency>> load_material(manager& assets, ref<material> id,
+                                                             variant profile = 0) {
+  auto item = co_await assets.load_async(id, profile);
+  if (!item)
+    co_return caors::unexpected{item.error()};
+  auto base = item->pinned_dependency((*item)->base, profile);
+  if (!base || !compatible_overrides(**base, **item))
+    co_return caors::unexpected{error::decode};
+  auto shader = base->pinned_dependency((*base)->shader, profile);
+  if (!shader)
+    co_return caors::unexpected{error::decode};
+  co_return material_residency{*item, *base, *shader};
 }
 
 struct texture_residency {

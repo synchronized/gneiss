@@ -44,7 +44,7 @@ $scene = Join-Path $work.FullName "scene.json"
 
 [Shader 宿主工具](../guides/building.md#slang-归档与模块依赖)的 `--package` 模式接受一份带身份文件的
 Slang 源码，使用目标编号 0 和 MessagePack 描述符。它复用通用 Cooker 和输出目录发布逻辑，
-并生成 `assets.gnms`、`part-0.gnpk` 和清单末行的 `GNMS1` 记录。普通 `gneiss_assetc` 无需 Shader 工具链。
+每个资产生成一个从 0 编号的 `part-N.gnpk`，整组生成 `assets.gnms` 和清单末行的 `GNMS1` 记录。普通 `gneiss_assetc` 无需 Shader 工具链。
 
 在构建库中，用 `kind::shader` 标记根源码，在构造 Cooker 时传入生成计划的回调。
 [Slang 计划](../../tools/shader/program.cpp)以宿主提供的模块表为快照。每次查询缓存前重新分析，
@@ -53,7 +53,7 @@ Slang 源码，使用目标编号 0 和 MessagePack 描述符。它复用通用 
 
 复用同一 Cooker 才能跳过未变化的编译。独立 CLI 调用之间不共享缓存。宿主更换验证工具或策略时，
 须更新 `validation_tools::revision` 或重建 Cooker。未提供计划、依赖缺失、编译失败或返回空数据时整批失败。
-命令行发布前复核根源码、身份文件及全部声明模块；构建期间保持这些文件不变。
+命令行发布前复核根源码、材质和模板文档、身份文件及全部声明模块；构建期间保持这些文件不变。
 
 运行时通过 `asset::ref<shader_archive>` 获取描述符。块 1 是 `shader_library`，解码长度须等于描述符的
 `bytes`。媒体层的 `asset::load_shader_archive` 按该快照读取块。渲染层接收归档字节和资产 GUID，
@@ -72,9 +72,24 @@ Slang 源码，使用目标编号 0 和 MessagePack 描述符。它复用通用 
 当前只接受单个无变体图形程序、唯一的片元 Uniform 块和有限的 `float`、`caors::vec4`。
 两种目标都要精确匹配字段名、类型和形状。物理绑定位置由目标反射提供。
 
-[用例](../../tests/integration/rendering/material.cpp)使用内存中的 C++ 数据。
-尚未定义 AF05、AF06 的持久化编码或注册加载器，不能用 `gneiss_assetc` 导入这些材质。
-以下物理材质是独立领域。
+[材质编解码](../../engine/include/gneiss/resource/media/material_io.h)以 Caors 带类型的 JSON 为源文档，
+Cooker 可输出 JSON 或 MessagePack。当前单绘制项实现以根记录类型区分格式，尚未覆盖多绘制项、纹理、采样器或历史格式迁移。
+
+| 文档 | 根记录类型 | 字段 |
+| --- | --- | --- |
+| AF05 模板 | `507a9d4d-9917-4ae5-a437-77a203408590` | `shader` 资产 GUID、`program` 名称、`parameters` 带 GUID 的有序序列 |
+| AF06 材质 | `16929372-a038-4afd-84de-4d0eef3b4dd5` | `template` 资产 GUID、`overrides` 参数 GUID 到数值的映射 |
+
+模板有 1 至 4096 个参数，参数记录含 `field`、`initial` 和可选的 `name`。覆盖最多 4096 项。
+默认值和覆盖均使用标签域 `a53d4efa-e03c-4721-b829-0fb8708aad94`，标签 1 表示 float32，
+标签 2 表示按位置排列的四个 float32。未知标签、非有限值、重复字段路径或重复公开名均拒绝。
+
+`gneiss_shader_cook` 在分包模式下按引用扫描材质、模板和 Shader，自动建立同一目标上的必需固定依赖，
+发布前校验覆盖与模板及双目标反射。只改覆盖时，同一 Cooker 可复用模板和程序产物。
+[加载入口](../../engine/include/gneiss/resource/media/residency.h) `asset::load_material` 返回同一依赖链上的三份快照，
+从 Shader 快照读取块 1 获取程序库。参数 GUID 不产生资产依赖。
+[用例](../../tests/integration/rendering/material.cpp)展示如何生成源文档。
+`gneiss_assetc` 的物理材质入口保持独立。
 
 ## 在场景包中加入物理材质
 

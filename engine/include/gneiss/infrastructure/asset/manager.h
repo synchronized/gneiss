@@ -57,6 +57,7 @@ struct version {
   retention retained;
   loader_ops::payload value;
   std::shared_ptr<const stream_storage> storage{};
+  caors::type_id type;
 };
 using completion = caors::shared_operation<result<pinned>>;
 struct entry {
@@ -87,6 +88,7 @@ template <class T> class handle;
 template <class T> class snapshot {
   friend class manager;
   friend class handle<T>;
+  template <class> friend class snapshot;
   explicit snapshot(detail::pinned version) : version_(std::move(version)) {}
 
 public:
@@ -103,6 +105,16 @@ public:
   const T& operator*() const noexcept { return *get(); }
   [[nodiscard]] ref<T> reference() const noexcept {
     return version_ ? ref<T>{version_->id} : ref<T>{};
+  }
+  /// 只查该版本发布时固定的直接依赖。类型、身份或目标不符返回空，不追随新版本。
+  template <class U>
+  [[nodiscard]] std::optional<snapshot<U>> pinned_dependency(ref<U> id, variant target) const {
+    if (version_ && !id.empty())
+      for (auto& child : version_->retained.fixed)
+        if (child->id == id.id() && child->profile == target &&
+            child->type == caors::type_id_of<U>())
+          return snapshot<U>{child};
+    return {};
   }
   [[nodiscard]] std::uint64_t attempt() const noexcept { return version_ ? version_->attempt : 0; }
   [[nodiscard]] variant profile() const noexcept { return version_ ? version_->profile : 0; }

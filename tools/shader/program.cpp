@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "program.h"
+#include "material.h"
 #include <granit/shader_tools/library.h>
 #include <iostream>
 #include <stdexcept>
@@ -105,13 +106,29 @@ outcome<compiled_shader> compile_slang_program(const source_input& input,
 outcome<shader_plan> plan_slang(const source_input& input, const shader_modules& modules,
                                 st::validation_tools validators) try {
   auto owner = std::make_shared<prepared>(prepare(input, modules, validators));
-  return shader_plan{owner->plan.fingerprint(), [owner]() -> outcome<io::bytes> {
-                       try {
-                         return owner->compile().archive();
-                       } catch (const std::runtime_error& e) {
-                         std::cerr << e.what() << '\n';
-                         return caors::unexpected{problem::invalid_output};
-                       }
+  auto cached = std::make_shared<std::optional<compiled_shader>>();
+  auto get = [owner, cached]() -> const compiled_shader* {
+    try {
+      if (!*cached)
+        cached->emplace(owner->compile());
+      return &cached->value();
+    } catch (const std::runtime_error& e) {
+      std::cerr << e.what() << '\n';
+      return nullptr;
+    }
+  };
+  return shader_plan{owner->plan.fingerprint(),
+                     [get]() -> outcome<io::bytes> {
+                       if (auto* shader = get())
+                         return shader->archive();
+                       return caors::unexpected{problem::invalid_output};
+                     },
+                     [get](caors::guid id, const material_template& definition) {
+                       auto* shader = get();
+                       if (!shader)
+                         return false;
+                       material defaults{ref<material_template>{id}, {}};
+                       return bool(resolve_material(id, definition, defaults, *shader));
                      }};
 } catch (const std::runtime_error& e) {
   std::cerr << e.what() << '\n';

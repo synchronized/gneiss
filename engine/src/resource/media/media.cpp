@@ -99,8 +99,10 @@ bool pixels(const texture& t, std::span<stream_part> parts) {
   return true;
 }
 }
+bool register_render_materials(caors::meta::registry_builder& types);
 bool register_media(caors::meta::registry_builder& types) {
-  return !types
+  return register_render_materials(types) &&
+         !types
               .type<shader_archive>(
                   caors::stable_type_id::literal("259b1749-305d-4f63-b0c0-95f79766185b"))
               .property<&shader_archive::bytes>("bytes")(ser::field{.required = true})

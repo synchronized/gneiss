@@ -4,13 +4,25 @@
 #pragma once
 #include "pipeline.h"
 #include <gneiss/infrastructure/asset/artifact.h>
+#include <gneiss/resource/media/material_io.h>
 #include <gneiss/resource/physics/material_io.h>
 #include <gneiss/resource/scene/resolver.h>
 #include <gneiss/resource/scene/scene_record.h>
 #include <stop_token>
 
 namespace gneiss::asset::tools {
-enum class kind { scene, material, geometry, image, audio, scene_graph, prefab, shader };
+enum class kind {
+  scene,
+  material,
+  geometry,
+  image,
+  audio,
+  scene_graph,
+  prefab,
+  shader,
+  render_template,
+  render_material
+};
 struct source_input {
   caors::guid source_id, asset_id;
   std::string json; // 原始源文件字节，图像可含零字节。
@@ -61,6 +73,8 @@ struct package_set {
 struct shader_plan {
   caors::sha256_digest fingerprint;
   std::function<outcome<io::bytes>()> compile;
+  // 只在模板需要构建时校验其引用的真实目标反射。
+  std::function<bool(caors::guid, const material_template&)> validate_template{};
 };
 using shader_planner = std::function<outcome<shader_plan>(const source_input&)>;
 class cooker {

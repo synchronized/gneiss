@@ -26,6 +26,7 @@ add_library(gneiss_scene_data STATIC
   src/resource/scene/migration.cpp
   src/resource/scene/transforms.cpp
   src/resource/physics/material.cpp
+  src/resource/media/material.cpp
   src/resource/media/media.cpp)
 target_link_libraries(gneiss_scene_data PUBLIC gneiss_foundation PRIVATE caors::math_serialization)
 gneiss_compile_options(gneiss_scene_data)

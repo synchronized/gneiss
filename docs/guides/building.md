@@ -159,8 +159,10 @@ ctest --test-dir build/shader-host -R "gneiss_(shader_archive|shader_incremental
 分包样本使用内存文件，尚未覆盖磁盘或网络交付。
 
 独立的[材质联合校验](../reference/cooking.md#数值材质联合校验)用例在宿主上编译并检查另一个程序。
-绘制测试使用同一组 C++ 模板和覆盖数据，按目标反射创建 Granit 材质模板，
-用参数 GUID 修改实例并上传打包结果。材质文档尚未通过资产分包加载。
+在 `--package revision` 后可重复追加 `--template base.json` 和 `--material surface.json`，
+文件路径相对当前工作目录或使用绝对路径。相邻的 `.meta` 分别需要有效的 `material_template` 和 `material` 身份。
+绘制测试从三个分包读取材质、模板和 Shader，按目标反射创建 Granit 材质模板，
+用参数 GUID 应用实例覆盖并上传打包结果。
 
 #### 前端对照
 

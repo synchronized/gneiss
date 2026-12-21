@@ -21,8 +21,13 @@ struct shader_pair {
 class comparison {
   std::size_t index{};
   gpu::shader_program program;
-  std::optional<caors::join_handle<gpu::shader_program>> pending;
-  static caors::task<gpu::shader_program> open_asset(gneiss::application& app) {
+  struct cooked_assets {
+    gpu::shader_program blue_program, tinted_program;
+    gneiss::asset::material_residency surface;
+  };
+  std::optional<cooked_assets> cooked_data;
+  std::optional<caors::join_handle<cooked_assets>> pending;
+  static caors::task<cooked_assets> open_asset(gneiss::application& app) {
     using namespace gneiss;
     constexpr auto id = caors::guid::literal("c0aafdbb-3c3c-4da4-a26b-ef0714b5a2ba");
     constexpr auto source = caors::guid::literal("0b2767e8-e70b-42ce-808a-e33812b50ab9");
@@ -45,11 +50,35 @@ class comparison {
     std::vector<std::byte> copy(bytes.begin(), bytes.end());
     copy.back() ^= std::byte{1};
     CHECK(!rendering::load_graphics_program(copy, id));
-    co_return loaded;
+    std::vector<io::file_handle> parts;
+    for (std::span<const unsigned char> part :
+         {std::span<const unsigned char>{tinted_0}, std::span<const unsigned char>{tinted_1},
+          std::span<const unsigned char>{tinted_2}})
+      parts.push_back(
+          io::file_handle::memory(app.storage().state(), io::bytes::copy(std::as_bytes(part))));
+    auto set = co_await asset::package::open_set_async(
+        io::bytes::copy(std::as_bytes(std::span{tinted_manifest})), tinted_digest,
+        std::move(parts));
+    CHECK(set && assets.install_package(*set));
+    auto surface = co_await asset::load_material(assets, asset::ref<material>{tinted::surface});
+    CHECK(surface && surface->instance.revision() == 2 && surface->definition.revision() == 2 &&
+          surface->shader.revision() == 2);
+    CHECK(!surface->instance.pinned_dependency(asset::ref<shader_archive>{tinted::base}, 0));
+    CHECK(!surface->instance.pinned_dependency(surface->instance->base, 1));
+    CHECK(!surface->instance.pinned_dependency(surface->definition->shader, 0));
+    auto data = co_await assets.read_chunk_async(surface->shader, 1);
+    CHECK(data);
+    auto shader_id = surface->definition->shader.id();
+    CHECK(!rendering::load_graphics_program(data->view(), shader_id, "unknown"));
+    auto tinted_program =
+        rendering::load_graphics_program(data->view(), shader_id, surface->definition->program);
+    CHECK(tinted_program);
+    co_return cooked_assets{std::move(loaded), std::move(tinted_program), std::move(*surface)};
   }
 
   void load_asset(gpu::device& device) {
-    program = std::move(*pending).get();
+    cooked_data.emplace(std::move(*pending).get());
+    program = std::move(cooked_data->blue_program);
     pending.reset();
     CHECK(program);
     CHECK(program->vertex->reflection.entries().front().bindings.empty());
@@ -70,8 +99,8 @@ class comparison {
 
   caors::shared_byte_buffer pack_material() const {
     namespace render = granit::rendering;
-    auto definition = tinted::definition();
-    auto instance = tinted::instance();
+    const auto& definition = *cooked_data->surface.definition;
+    const auto& instance = *cooked_data->surface.instance;
     CHECK(instance.base.id() == tinted::base);
     std::vector<render::parameter_desc> parameters;
     auto convert = [](const gneiss::material_value& value) {
@@ -143,12 +172,7 @@ public:
                                    gpu::shader_stage::fragment, 48};
     if (!started) {
       if (overridden) {
-        auto definition = tinted::definition();
-        auto archive = std::as_bytes(std::span{tinted_bytes});
-        CHECK(
-            !gneiss::rendering::load_graphics_program(archive, definition.shader.id(), "unknown"));
-        program = gneiss::rendering::load_graphics_program(archive, definition.shader.id(),
-                                                           definition.program);
+        program = std::move(cooked_data->tinted_program);
         CHECK(program);
         vs_request = device.request_shader_module(program->vertex->code);
         fs_request = device.request_shader_module(program->fragment->code);
@@ -266,6 +290,8 @@ public:
     group_layout.reset();
     started = binding = compiling = false;
     program = {};
+    if (overridden)
+      cooked_data.reset();
     return ++index == std::size(pairs) + (std::size(blue) ? 2u : 0u);
   }
 };

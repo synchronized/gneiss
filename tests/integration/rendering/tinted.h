@@ -6,6 +6,7 @@
 namespace tinted {
 using namespace gneiss;
 inline constexpr auto shader = caors::guid::literal("11057bf1-4b66-43bd-90a2-7f001b161485");
+inline constexpr auto surface = caors::guid::literal("5ec87da0-dace-4af4-b65c-7fc3b87d7951");
 inline constexpr auto base = caors::guid::literal("209aa3b0-80ff-487a-ae3b-3004f051e279");
 inline constexpr auto tint = caors::guid::literal("10f78f5c-cab2-4d87-98f2-ccd38ad53ba9");
 inline constexpr auto mask = caors::guid::literal("2a322859-398e-489f-9df5-3e37107c7c1f");

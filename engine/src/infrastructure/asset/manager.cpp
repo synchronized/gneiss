@@ -550,7 +550,8 @@ caors::task<void> manager::produce(entry_ptr item, detail::operation_ptr operati
     }
     finish(std::make_shared<const detail::version>(
         generation_, std::move(charge), std::move(document_charge), id, target.revision,
-        target.profile, attempt, std::move(retained), std::move(*candidate), std::move(storage)));
+        target.profile, attempt, std::move(retained), std::move(*candidate), std::move(storage),
+        ops.type()));
 #if CAORS_HAS_EXCEPTIONS
   } catch (const caors::operation_cancelled&) {
     finish(caors::unexpected{error::cancelled});

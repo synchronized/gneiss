@@ -125,6 +125,10 @@ caors::stable_type_id resolve(const reflection_generation& generation, kind doma
     return scene::prefab_asset::type;
   case kind::geometry:
     return generation.registry.resolve<mesh>().stable_id();
+  case kind::render_template:
+    return generation.registry.resolve<material_template>().stable_id();
+  case kind::render_material:
+    return generation.registry.resolve<material>().stable_id();
   case kind::shader:
     return generation.registry.resolve<shader_archive>().stable_id();
   case kind::audio:
@@ -138,9 +142,48 @@ caors::stable_type_id resolve(const reflection_generation& generation, kind doma
   }
   return {};
 }
+// 只扫描有明确引用语义的字段。参数身份和数值标签不产生资产依赖。
+struct documents {
+  std::map<caors::guid, material_template> definitions;
+  std::map<caors::guid, material> instances;
+  std::vector<std::vector<dependency>> edges;
+};
+bool scan(const source_input& in, variant profile, const reflection_generation& generation,
+          documents& docs) {
+  auto& deps = docs.edges.emplace_back(in.dependencies);
+  if (in.domain != kind::render_template && in.domain != kind::render_material)
+    return true;
+  if (!deps.empty())
+    return false;
+  auto root = caors::serialization::json::decode(in.json);
+  if (!root)
+    return false;
+  auto pin = [&](caors::guid id, kind domain) {
+    deps.push_back({{id, profile},
+                    resolve(generation, domain),
+                    requirement::required,
+                    binding::pinned,
+                    stage::before_publish});
+  };
+  if (in.domain == kind::render_template) {
+    auto value = decode_material_template(*root);
+    if (!value)
+      return false;
+    pin(value->shader.id(), kind::shader);
+    docs.definitions.emplace(in.asset_id, std::move(*value));
+  } else {
+    auto value = decode_material(*root);
+    if (!value)
+      return false;
+    pin(value->base.id(), kind::render_template);
+    docs.instances.emplace(in.asset_id, std::move(*value));
+  }
+  return true;
+}
 // 仅必需等待关系必须在发布前形成无环闭包。普通逻辑引用可互指。
 outcome<std::vector<std::size_t>> validate(std::span<const source_input> inputs, variant profile,
-                                           const reflection_generation& generation) {
+                                           const reflection_generation& generation,
+                                           documents& docs) {
   std::set<caors::guid> sources;
   std::map<key, std::size_t> ids;
   std::vector<std::vector<std::size_t>> children(inputs.size());
@@ -156,9 +199,11 @@ outcome<std::vector<std::size_t>> validate(std::span<const source_input> inputs,
     if (in.json.size() > remaining || in.json.size() > (16u << 20))
       return caors::unexpected{problem::oversized};
     remaining -= in.json.size();
+    if (!scan(in, profile, generation, docs))
+      return caors::unexpected{problem::invalid_input};
   }
   for (std::size_t i = 0; i < inputs.size(); ++i) {
-    for (auto& dep : inputs[i].dependencies) {
+    for (auto& dep : docs.edges[i]) {
       auto found = ids.find(dep.target);
       if (found != ids.end() && dep.type != resolve(generation, inputs[found->second].domain))
         return caors::unexpected{problem::wrong_type};
@@ -199,9 +244,23 @@ outcome<bundle> cooker::cook(std::span<const source_input> inputs, recipe settin
       (settings.compiler.format != encoding::json &&
        settings.compiler.format != encoding::messagepack))
     return caors::unexpected{problem::invalid_input};
-  auto valid = validate(inputs, settings.target.id, *generation_);
+  documents docs;
+  auto valid = validate(inputs, settings.target.id, *generation_, docs);
   if (!valid)
     return caors::unexpected{valid.error()};
+  for (auto& [id, instance] : docs.instances) {
+    auto base = docs.definitions.find(instance.base.id());
+    if (base == docs.definitions.end() || !compatible_overrides(base->second, instance))
+      return caors::unexpected{problem::invalid_input};
+  }
+  // 最后一个模板处理完即释放对应的编译会话与反射。
+  struct program_use {
+    std::size_t remaining{};
+    decltype(shader_plan::validate_template) validate;
+  };
+  std::map<caors::guid, program_use> programs;
+  for (auto& [id, definition] : docs.definitions)
+    ++programs[definition.shader.id()].remaining;
   auto graphs = build_plan(import_graph);
   auto scenes = build_plan(import_scene);
   auto materials = build_plan(import_material);
@@ -216,7 +275,7 @@ outcome<bundle> cooker::cook(std::span<const source_input> inputs, recipe settin
     const auto& in = inputs[index];
     if (stop.stop_requested())
       return caors::unexpected{problem::cancelled};
-    auto deps = in.dependencies;
+    auto deps = std::move(docs.edges[index]);
     std::sort(deps.begin(), deps.end(), [](auto& a, auto& b) { return a.target < b.target; });
     auto type = resolve(*generation_, in.domain);
     // 按拓扑序合成固定依赖的传递指纹。身份引用和实时引用不固定目标内容。
@@ -242,17 +301,33 @@ outcome<bundle> cooker::cook(std::span<const source_input> inputs, recipe settin
     if (found != cache_.end())
       value = found->second;
     else {
-      auto& plan = (in.domain == kind::prefab || in.domain == kind::scene_graph) ? graphs
-                   : in.domain == kind::scene                                    ? scenes
-                   : in.domain == kind::material                                 ? materials
-                   : in.domain == kind::geometry                                 ? meshes
-                   : in.domain == kind::shader                                   ? shaders
-                   : in.domain == kind::audio                                    ? sounds
-                                                                                 : textures;
+      if (in.domain == kind::render_template) {
+        auto& definition = docs.definitions.at(in.asset_id);
+        auto& check = programs.at(definition.shader.id()).validate;
+        if (!check || !check(in.asset_id, definition))
+          return caors::unexpected{problem::invalid_input};
+      }
+      auto& plan = (in.domain == kind::prefab || in.domain == kind::scene_graph ||
+                    in.domain == kind::render_template || in.domain == kind::render_material)
+                       ? graphs
+                   : in.domain == kind::scene    ? scenes
+                   : in.domain == kind::material ? materials
+                   : in.domain == kind::geometry ? meshes
+                   : in.domain == kind::shader   ? shaders
+                   : in.domain == kind::audio    ? sounds
+                                                 : textures;
       auto result = plan->run({*generation_, in, settings, type, deps, signature, shader});
       if (!result)
         return caors::unexpected{result.error()};
       value = std::move(*result);
+    }
+    if (in.domain == kind::shader) {
+      if (auto it = programs.find(in.asset_id); it != programs.end())
+        it->second.validate = std::move(shader.validate_template);
+    } else if (in.domain == kind::render_template) {
+      auto id = docs.definitions.at(in.asset_id).shader.id();
+      if (--programs.at(id).remaining == 0)
+        programs.erase(id);
     }
   }
   // 命中和新产物都要经过同一份读取器校验。

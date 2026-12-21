@@ -2,9 +2,13 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "material.h"
+#include "identity.h"
 #include "tinted.h"
+#include <caors/serialization/json.h>
+#include <caors/serialization/messagepack.h>
 #include <cstdlib>
 #include <fstream>
+#include <gneiss/resource/media/material_io.h>
 #include <iostream>
 #include <limits>
 #include <source_location>
@@ -124,14 +128,89 @@ float4 fs() : SV_Target0 { return baseColor * maskColor * gainColor; }
   instance.overrides[tinted::gain] = 0.5f;
   auto adjusted = resolve_material(tinted::base, definition, instance, *scalar);
   check(adjusted && std::get<float>(adjusted->at(tinted::gain)) == 0.5f);
+  auto json = [](const auto& item) {
+    auto value = encode_material(item);
+    check(bool(value));
+    auto encoded = caors::serialization::json::encode(*value);
+    check(bool(encoded));
+    return std::string(encoded->data(), encoded->size());
+  };
+  check(decode_material(*encode_material(instance))->overrides == instance.overrides);
+  instance.overrides[tinted::gain] = std::numeric_limits<float>::quiet_NaN();
+  check(!encode_material(instance));
+  definition.parameters.front().id = tinted::gain;
+  check(!encode_material(definition));
+  definition = tinted::definition();
+  instance = tinted::instance();
+  source_input base{caors::guid::v5(tinted::base, "source"),
+                    tinted::base,
+                    json(definition),
+                    {},
+                    kind::render_template};
+  source_input surface{caors::guid::v5(tinted::surface, "source"),
+                       tinted::surface,
+                       json(instance),
+                       {},
+                       kind::render_material};
   if (argc == 4) {
-    auto archive = shader->archive();
-    check(bool(archive));
-    auto bytes = archive->view();
-    std::ofstream file(argv[3], std::ios::binary);
-    file.write(reinterpret_cast<const char*>(bytes.data()),
-               static_cast<std::streamsize>(bytes.size()));
-    file.close();
-    check(bool(file));
+    auto write = [&](const char* name, const char* role, const source_input& item, caors::guid id) {
+      auto path = std::filesystem::path(argv[3]) / name;
+      std::ofstream file(path, std::ios::binary);
+      file << item.json;
+      file.close();
+      path += ".meta";
+      std::ofstream meta(path, std::ios::binary);
+      meta << encode_identities({caors::guid::v5(id, "source"), 1, {{role, {id, false}}}});
+      meta.close();
+      check(file && meta);
+    };
+    write("tinted.slang", "shader", input, tinted::shader);
+    write("base.json", "material_template", base, tinted::base);
+    write("surface.json", "material", surface, tinted::surface);
+    return 0;
   }
+  cooker cook{gneiss::build_generation(),
+              [&](const source_input& item) { return plan_slang(item, {}, {argv[1], argv[2]}); }};
+  source_input sources[]{surface, base, input};
+  auto first = cook.cook(sources, {}, 1);
+  check(first && first->products.size() == 3);
+  instance.overrides[tinted::mask] = definition.parameters.front().initial;
+  auto explicit_value = encode_material(instance);
+  check(bool(explicit_value));
+  auto binary = caors::serialization::messagepack::encode(*explicit_value);
+  check(bool(binary));
+  auto decoded = caors::serialization::messagepack::decode(binary->view());
+  check(bool(decoded));
+  auto roundtrip = decode_material(*decoded);
+  check(roundtrip && roundtrip->overrides == instance.overrides);
+  roundtrip->overrides.erase(tinted::mask);
+  check(json(*roundtrip) == surface.json);
+  auto reject_tag = [&](caors::scoped_tag tag) {
+    using caors::value;
+    caors::map_entry entry{value{tinted::mask}, *value::tagged(tag, value{1.f})};
+    caors::record_field fields[] = {{"template", value{tinted::base}},
+                                    {"overrides", *value::map({&entry, 1})}};
+    auto invalid = value::record(explicit_value->as_record()->type, fields);
+    check(invalid && !decode_material(*invalid));
+  };
+  auto domain = caors::guid::literal("a53d4efa-e03c-4721-b829-0fb8708aad94");
+  reject_tag({tinted::mask, 1});
+  reject_tag({domain, 99});
+  reject_tag({domain, 2});
+  sources[0].json = json(instance);
+  auto second = cook.cook(sources, {}, 2);
+  check(bool(second));
+  check(second->products.at({tinted::surface, 0}) != first->products.at({tinted::surface, 0}));
+  for (auto id : {tinted::shader, tinted::base})
+    check(second->products.at({id, 0}) == first->products.at({id, 0}));
+  instance.overrides[tinted::mask] = 1.f;
+  sources[0].json = json(instance);
+  check(!cook.cook(sources, {}, 3));
+  sources[0] = surface;
+  definition.parameters.front().field = "missing";
+  sources[1].json = json(definition);
+  check(!cook.cook(sources, {}, 3));
+  sources[1] = base;
+  auto restored = cook.cook(sources, {}, 3);
+  check(restored && restored->products == first->products);
 }
