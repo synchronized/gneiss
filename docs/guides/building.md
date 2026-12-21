@@ -4,8 +4,8 @@
 # 构建与测试 Gneiss
 
 从仓库根目录运行。准备 CMake 3.23 以上、C 和 C++20 编译器。首次联网配置会引入
-[CaorsBuild v0.1.0](../../cmake/dependencies/bootstrap.cmake) 和
-[caors-core v0.19.0](../../cmake/dependencies/caors_pin.cmake)。两者独立版本化。
+[CaorsBuild v0.1.2](../../cmake/dependencies/bootstrap.cmake) 和
+[caors-core v0.19.1](../../cmake/dependencies/caors_pin.cmake)。两者独立版本化。
 [构建入口](../../cmake/dependencies/caors.cmake)通过 CaorsBuild 探测目标系统和 C++ 编译器。
 下例使用 PowerShell。Windows 安装 LLVM、Ninja、Visual Studio C++ 构建工具和 Windows SDK 后，
 可用[根工程预设](../../CMakePresets.json)构建 Debug 版本。确保 `clang`、`clang++` 和 `ninja` 在 PATH 中。
@@ -77,7 +77,7 @@ ctest --test-dir build/foundation -C Release --output-on-failure --no-tests=erro
 | CLIENT、EDITOR | Vulkan | Windows、Linux 原生目标 |
 | WEB | WebGPU | Emscripten 浏览器，需要 emdawnwebgpu Port，禁用原生音频设备 |
 
-[依赖声明](../../cmake/dependencies/granit.cmake)固定 Granit v0.77.1 预发布源码及摘要，沿用父工程的缓存、
+[依赖声明](../../cmake/dependencies/granit.cmake)固定 Granit v0.80.0 预发布源码及摘要，沿用父工程的缓存、
 Caors 0.19.x 与可选 Tracy 目标。选择源码是为了让 Clang 构建和 CPU 插桩共享同一运行库。
 静态 Caors 配静态 Granit。预编译 SDK 不包含 Tracy Client，本入口不额外加载 SDK。
 图形库只用于构建树，当前安装包仍提供无图形的基础接口。切换产品建议使用独立目录。
@@ -106,7 +106,10 @@ python tests/integration/rendering/check_browser.py build/web-gpu --chrome "$env
 宿主需要 Python 3、`spirv-val` 和 Tint。Granit 按 CaorsBuild 缓存和离线策略解析 Slang SDK 2026.24.1，
 也可用 `GRANIT_SLANG_ROOT` 指定匹配的 SDK。首次联网构建后，离线缓存需保留 Slang SDK 的 zip、
 Granit、SPIRV-Headers 和 SPIRV-Reflect 的源码归档。
-[Gneiss 宿主构建](../../tools/shader/CMakeLists.txt)直接接入 Granit 的 `src/shader_tools`，复用 `granit::shader_tools` 目标。
+[Gneiss 宿主构建](../../tools/shader/CMakeLists.txt)优先复用已有的 `granit::shader_tools`。
+Granit 0.80.0 只允许从根目录配置，作为子工程时固定开启运行库、关闭宿主工具。
+Gneiss 在私有构建目录复制宿主所需文件，只切换根入口的这两个选项，复用同一 Caors 目标。
+共享源码缓存保持原样。上游支持父工程直接选择宿主工具后即可移除这段适配。
 
 对比测试另需本机 `slangc` 和 `dxc`，两者齐备时注册 `gneiss_shader_cases`。
 将上述命令放入 PATH，或用 `GRANIT_SHADER_TOOLCHAIN_ROOT` 指向含 bin/tint 和 bin/dxc 的工具目录。
@@ -132,11 +135,11 @@ JSON 和生成头仅供实验，未接入正式资产格式。反射数组大小
   非负秒数 `CAORS_BUILD_LOCK_TIMEOUT` 和 `CAORS_BUILD_OFFLINE=ON`。
   联网配置一次后，将 `archives` 中以名称和 SHA-256 命名的 caors-build、caors、glm 归档
   复制到离线缓存的同名子目录。启用原生 IO 时还需 libuv。保留完整文件名。
-  core 使用 [Release 附件](https://github.com/synchronized/caors-core/releases/tag/v0.19.0)，
+  core 使用 [Release 附件](https://github.com/synchronized/caors-core/releases/tag/v0.19.1)，
   自动生成的源码归档不能通过该摘要。EnTT、miniaudio 和 miniz 仍按 Git 子模块固定，离线前按需初始化。
 - 已有安装包可分别指定 `CaorsBuild_DIR` 和 `caors_DIR`，两者均指向相应 Config 文件的目录。
   也可用 `CAORS_TOOLS_ARCHIVE` 指定固定工具归档的绝对路径。切换源码和安装包时使用新构建目录。
-- 父工程先加载兼容的 CaorsBuild 0.1.x，调用 `caors_configure_dependencies` 设置全局策略，
+- 父工程先加载兼容的 CaorsBuild 0.1.x（构建 Granit 0.80.0 时必须为 0.1.2），调用 `caors_configure_dependencies` 设置全局策略，
   再用 `caors_declare_dependency` 精确锁定 `caors` 和可选的 `libuv`。Gneiss 仅提供目录默认值，
   接受 0.19.x 的 core 和 1.52.1 至 2.0 之前的 libuv。相同版本须匹配摘要。
   多个子工程共享时建议由父工程先 `caors_add_dependency(caors ...)`，再 `add_subdirectory`。
