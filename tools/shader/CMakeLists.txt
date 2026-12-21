@@ -6,15 +6,28 @@ caors_cache_source(granit_source NAME granit MARKER src/shader_tools/validate.py
 find_program(GRANIT_TINT_EXECUTABLE tint HINTS "${GRANIT_SHADER_TOOLCHAIN_ROOT}/bin" REQUIRED)
 find_program(gneiss_validator spirv-val HINTS "$ENV{VULKAN_SDK}/Bin" REQUIRED)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
-add_executable(gneiss_shaderc main.cpp)
-target_link_libraries(gneiss_shaderc PRIVATE granit::shader_tools)
-gneiss_compile_options(gneiss_shaderc)
+function(gneiss_add_shader_tool target source)
+  add_executable(${target} ${source})
+  target_link_libraries(${target} PRIVATE granit::shader_tools ${ARGN})
+  gneiss_compile_options(${target})
+  if(WIN32)
+    add_custom_command(TARGET ${target} POST_BUILD COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+      $<TARGET_RUNTIME_DLLS:${target}> "$<TARGET_FILE_DIR:${target}>"
+      COMMAND_EXPAND_LISTS VERBATIM)
+  endif()
+endfunction()
+
+gneiss_add_shader_tool(gneiss_shaderc main.cpp)
 configure_file(cook.py cook.py COPYONLY)
 configure_file("${granit_source}/src/shader_tools/validate.py" validate.py COPYONLY)
-if(WIN32)
-  add_custom_command(TARGET gneiss_shaderc POST_BUILD COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-    $<TARGET_RUNTIME_DLLS:gneiss_shaderc> "$<TARGET_FILE_DIR:gneiss_shaderc>"
-    COMMAND_EXPAND_LISTS VERBATIM)
+if(TARGET gneiss_asset_tools)
+  gneiss_add_shader_tool(gneiss_shader_cook asset.cpp gneiss_asset_tools)
+  if(GNEISS_BUILD_TESTS)
+    add_test(NAME gneiss_shader_archive COMMAND "${Python3_EXECUTABLE}"
+      "${gneiss_SOURCE_DIR}/tests/tools/shader/check_archive.py"
+      "$<TARGET_FILE:gneiss_shader_cook>" "${gneiss_validator}" "${GRANIT_TINT_EXECUTABLE}")
+    set_tests_properties(gneiss_shader_archive PROPERTIES LABELS "asset;shader;integration" TIMEOUT 60)
+  endif()
 endif()
 
 if(GNEISS_BUILD_TESTS)
@@ -26,6 +39,9 @@ if(GNEISS_BUILD_TESTS)
         --compiler "$<TARGET_FILE:gneiss_shaderc>" --validator "${gneiss_validator}"
         --tint "${GRANIT_TINT_EXECUTABLE}" --slang "${gneiss_slang}" --dxc "${gneiss_dxc}"
         --output "${gneiss_BINARY_DIR}/shader-cases")
+    if(TARGET gneiss_shader_cook)
+      list(APPEND build_cases --asset "$<TARGET_FILE:gneiss_shader_cook>")
+    endif()
     add_custom_target(gneiss_shader_cases COMMAND ${build_cases} DEPENDS gneiss_shaderc VERBATIM)
     set_target_properties(gneiss_shader_cases PROPERTIES FOLDER Tests)
     add_test(NAME gneiss_shader_cases COMMAND ${build_cases})

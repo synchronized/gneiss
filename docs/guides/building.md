@@ -122,7 +122,30 @@ cmake --build build/shader-host --target gneiss_shader_cases
 ```
 
 将 `"-DGNEISS_SHADER_CASES=$PWD/build/shader-host/shader-cases"` 追加到上节 CLIENT 和 WEB 的配置命令，
-重新构建并运行对应测试。浏览器脚本追加 `--shaders` 检查六个用例的回读结果。修改样本后先重新生成，再构建消费端。
+重新构建并运行对应测试。浏览器脚本追加 `--shaders` 检查六个对照用例。宿主同时启用资产工具时，
+再追加 `--shader-asset` 核对第七个样本的蓝色像素回读。修改样本后先重新生成，再构建消费端。
+
+#### 单文件 Slang 归档
+
+同时启用 `GNEISS_BUILD_ASSET_TOOLS` 和 `GNEISS_BUILD_SHADER_TOOLS` 后，可以单独构建归档。
+这个命令和 `gneiss_shader_archive` 测试都无需 DXC、slangc 或 GPU。沿用上面的 Windows 目录。
+
+```powershell
+cmake --build build/shader-host --target gneiss_shader_cook
+& ./build/shader-host/tools/shader/gneiss_shader_cook.exe tests/tools/shader/blue.slang build/shader-host/blue.grshlib (Get-Command spirv-val).Source "$root/bin/tint.exe"
+ctest --test-dir build/shader-host -R gneiss_shader_archive --output-on-failure
+```
+
+输入是[单个源码](../../tests/tools/shader/blue.slang)和同名的
+[.slang.meta](../../tests/tools/shader/blue.slang.meta)。保留源 GUID 和有效的 `shader` 资产 GUID，
+后者用于运行时查询。当前只接受一个顶点入口和一个片元入口自动组成的 `default` 程序，
+不解析外部模块或项目变体。两个目标均编译验证成功后，工具才替换输出文件。
+
+归档使用 Granit GRSL，含 SPIR-V、WGSL 和目标反射。绘制测试把整份归档嵌入测试程序，
+按资产 GUID 和当前后端选择程序，检查 Uniform 数组布局、实际入口和读回颜色。
+目前只验证独立归档，尚未接入通用资产注册表、分包或材质模板。
+
+#### 前端对照
 
 [离线脚本](../../tools/shader/cook.py)只处理独立源码的 main 入口。显式选择 `dxc`（DXC 加 Tint）、
 `slang`（Granit 调用 Slang SDK 直接生成两个目标）或 `slang-glsl`（SPIR-V 经 GLSL，WGSL 直接生成）。

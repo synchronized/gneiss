@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 
-def run(directory, chrome, disabled, shaders=False):
+def run(directory, chrome, disabled, shaders=False, shader_asset=False):
     done = threading.Event()
     output = []
 
@@ -67,6 +67,8 @@ def run(directory, chrome, disabled, shaders=False):
                 process.terminate()
                 server.shutdown()
     print(output)
+    if shader_asset and output.count("SHADER_OK=blue-asset") != 1:
+        raise SystemExit("未完成 Shader 归档绘制")
     if shaders:
         for name in ("dxc", "slang", "slang-glsl", "material-dxc", "material-slang", "material-slang-glsl"):
             if output.count(f"SHADER_OK={name}") != 1:
@@ -81,6 +83,7 @@ if __name__ == "__main__":
     parser.add_argument("build", type=Path)
     parser.add_argument("--chrome", required=True)
     parser.add_argument("--shaders", action="store_true")
+    parser.add_argument("--shader-asset", action="store_true")
     args = parser.parse_args()
     for off in (False, True):
-        run(args.build / "tests/integration/rendering", args.chrome, off, args.shaders)
+        run(args.build / "tests/integration/rendering", args.chrome, off, args.shaders, args.shader_asset)

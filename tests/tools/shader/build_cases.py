@@ -62,10 +62,24 @@ def check_rejection(cooker, material):
         raise ValueError(f"未拒绝错误反射 {change}")
 
 
+def build_asset(args):
+    if not args.asset:
+        return "inline constexpr std::span<const unsigned char> blue{};\n"
+    output = args.output / "blue.grshlib"
+    source = here / "blue.slang"
+
+    subprocess.run([args.asset, source, output, args.validator, args.tint], check=True)
+    saved = output.read_bytes()
+    if not saved.startswith(b"GRSL"):
+        raise ValueError("未生成 GRSL 归档")
+    return "inline constexpr unsigned char blue[]{" + ",".join(map(str, saved)) + "};\n"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for flag in ("cooker", "compiler", "validator", "dxc", "slang", "tint", "output"):
         parser.add_argument("--" + flag, required=True, type=Path)
+    parser.add_argument("--asset", type=Path)
     args = parser.parse_args()
     args.output.mkdir(exist_ok=True, parents=True)
     frontends = ("dxc", "slang", "slang-glsl")
@@ -76,7 +90,7 @@ def main():
     check_rejection(args.cooker, materials[0])
     for frontend in ("slang", "dxc"):
         build(args, "material", frontend, fail=True)
-    lines, cases = [], []
+    lines, cases = [build_asset(args)], []
     for i, frontend in enumerate(frontends):
         for name in ("triangle", "red"):
             lines.append(emit(f"{name}_{i}", build(args, name, frontend)))

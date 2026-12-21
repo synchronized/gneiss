@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #pragma once
-#include <granit/gpu/shader_library.h>
+#include "shader.h"
+#include <vector>
 
 namespace shader_test {
 namespace gpu = granit::gpu;
@@ -16,6 +17,35 @@ struct shader_pair {
 // 每轮只推进已经完成的请求。读回之后才复用同一离屏目标。
 class comparison {
   std::size_t index{};
+  gpu::shader_program program;
+  void load_asset(gpu::device& device) {
+    using gneiss::rendering::load_graphics_program;
+    auto id = caors::guid::parse("c0aafdbb-3c3c-4da4-a26b-ef0714b5a2ba");
+    auto source = caors::guid::parse("0b2767e8-e70b-42ce-808a-e33812b50ab9");
+    CHECK(id && source);
+    auto bytes = std::as_bytes(std::span{blue});
+    std::vector<std::byte> copy(bytes.begin(), bytes.end());
+    CHECK(!load_graphics_program(copy, *source));
+    program = load_graphics_program(copy, *id);
+    CHECK(program);
+    CHECK(program->vertex->reflection.entries().front().bindings.empty());
+    auto& fs = program->fragment->reflection.entries().front();
+    CHECK(fs.bindings.size() == 1 && fs.members.size() == 2);
+    auto& binding_info = fs.bindings.front();
+    CHECK(binding_info.group == 0 && binding_info.binding == 0 &&
+          binding_info.kind == gpu::binding_kind::uniform_buffer &&
+          binding_info.visibility == gpu::shader_stage::fragment && binding_info.min_size == 48);
+    for (auto& member : fs.members) {
+      CHECK(member.group == 0 && member.binding == 0 && member.size == 16);
+      CHECK((member.offset == 0 && member.count == 1) ||
+            (member.offset == 16 && member.stride == 16 && member.count == 2));
+    }
+    copy.back() ^= std::byte{1};
+    CHECK(!load_graphics_program(copy, *id));
+    vs_request = device.request_shader_module(program->vertex->code);
+    fs_request = device.request_shader_module(program->fragment->code);
+  }
+
   gpu::pipeline_layout_request layout_request;
   gpu::shader_module_request vs_request, fs_request;
   gpu::graphics_pipeline_request pipeline_request;
@@ -44,32 +74,38 @@ class comparison {
 
 public:
   bool poll(gpu::device& device, gpu::texture_view_ref target) {
-    const auto& pair = pairs[index];
+    const bool asset = index == std::size(pairs);
+    const shader_pair cooked{"blue-asset", {}, {}, true};
+    const auto& pair = asset ? cooked : pairs[index];
     const gpu::shader_binding slot{0, 0, gpu::binding_kind::uniform_buffer,
                                    gpu::shader_stage::fragment, 48};
     if (!started) {
-      gpu::reflected_entry vs{"main", gpu::shader_stage::vertex, {}, {}};
-      gpu::reflected_entry fs{"main", gpu::shader_stage::fragment, {}, {}};
-      const gpu::shader_member members[] = {{"color", 0, 0, 0, 16, 16, 0, 1},
-                                            {"weights", 0, 0, 16, 16, 16, 16, 2}};
-      if (pair.material) {
-        fs.bindings = {&slot, 1};
-        fs.members = members;
+      if (asset) {
+        load_asset(device);
+      } else {
+        gpu::reflected_entry vs{"main", gpu::shader_stage::vertex, {}, {}};
+        gpu::reflected_entry fs{"main", gpu::shader_stage::fragment, {}, {}};
+        const gpu::shader_member members[] = {{"color", 0, 0, 0, 16, 16, 0, 1},
+                                              {"weights", 0, 0, 16, 16, 16, 16, 2}};
+        if (pair.material) {
+          fs.bindings = {&slot, 1};
+          fs.members = members;
+        }
+        auto a = gpu::shader_reflection::create({&vs, 1});
+        auto b = gpu::shader_reflection::create({&fs, 1});
+        CHECK(a.ok() && b.ok());
+        gpu::shader_artifact artifacts[] = {{"triangle", pair.vertex, a.value()},
+                                            {"red", pair.fragment, b.value()}};
+        auto library = gpu::shader_library::load(artifacts);
+        CHECK(library.ok());
+        auto request = [&](std::string_view name) {
+          auto* shader = library.value().find(name, gpu::target_shader_format());
+          CHECK(shader);
+          return device.request_shader_module(shader->code);
+        };
+        vs_request = request("triangle");
+        fs_request = request("red");
       }
-      auto a = gpu::shader_reflection::create({&vs, 1});
-      auto b = gpu::shader_reflection::create({&fs, 1});
-      CHECK(a.ok() && b.ok());
-      gpu::shader_artifact artifacts[] = {{"triangle", pair.vertex, a.value()},
-                                          {"red", pair.fragment, b.value()}};
-      auto library = gpu::shader_library::load(artifacts);
-      CHECK(library.ok());
-      auto request = [&](std::string_view name) {
-        auto* shader = library.value().find(name, gpu::target_shader_format());
-        CHECK(shader);
-        return device.request_shader_module(shader->code);
-      };
-      vs_request = request("triangle");
-      fs_request = request("red");
       if (pair.material) {
         gpu::binding_layout field{0, gpu::binding_kind::uniform_buffer, gpu::shader_stage::fragment,
                                   48};
@@ -88,7 +124,9 @@ public:
         auto ref = group_layout->ref();
         gpu::binding item{0, uniform->ref(), 0, 48};
         group_request = device.request_bind_group(ref, {&item, 1});
-        layout_request = device.request_pipeline_layout({&ref, 1}, {&slot, 1});
+        auto slots = program ? program->fragment->reflection.entries().front().bindings
+                             : std::span{&slot, 1};
+        layout_request = device.request_pipeline_layout({&ref, 1}, slots);
         binding = true;
       }
       if (!take(group_request, group))
@@ -99,6 +137,10 @@ public:
     if (!compiling) {
       gpu::graphics_pipeline_desc desc{
           layout->ref(), {vertex->ref(), "main"}, {fragment->ref(), "main"}};
+      if (program) {
+        desc.vertex.name = program->vertex->reflection.entries().front().name;
+        desc.fragment.name = program->fragment->reflection.entries().front().name;
+      }
       pipeline_request = device.request_graphics_pipeline(desc);
       compiling = true;
     }
@@ -109,8 +151,8 @@ public:
       CHECK(encoder.ok());
       auto& e = encoder.value();
       if (pair.material) {
-        // 只有正确读取第二个权重时才得到绿色。
-        const float values[]{1, 1, 1, 1, 0, 0, 1, 1, 0, 1, 0, 1};
+        // 第二个权重控制颜色，归档样本为蓝色，对照样本为绿色。
+        const float values[]{1, 1, 1, 1, 1, 0, 0, 1, 0, asset ? 0.f : 1.f, asset ? 1.f : 0.f, 1};
         CHECK(e.upload_buffer(uniform->ref(), 0, std::as_bytes(std::span{values})).ok());
       }
       CHECK(e.begin_render_pass(target, gpu::attachment_load::clear,
@@ -130,9 +172,10 @@ public:
     CHECK(bytes.size() == 64 * 64 * 4);
     std::size_t center = 4 * (32 * 64 + 32);
     CHECK(bytes[center] == (pair.material ? std::byte{} : std::byte{255}) &&
-          bytes[center + 1] == (pair.material ? std::byte{255} : std::byte{}) &&
-          bytes[center + 2] == std::byte{} && bytes[center + 3] == std::byte{255} &&
-          bytes.front() == std::byte{} && bytes[1] == std::byte{});
+          bytes[center + 1] == (pair.material && !asset ? std::byte{255} : std::byte{}) &&
+          bytes[center + 2] == (asset ? std::byte{255} : std::byte{}) &&
+          bytes[center + 3] == std::byte{255} && bytes.front() == std::byte{} &&
+          bytes[1] == std::byte{} && bytes[2] == std::byte{});
     std::printf("SHADER_OK=%s\n", pair.name);
     download.reset();
     pipeline.reset();
@@ -143,7 +186,8 @@ public:
     uniform.reset();
     group_layout.reset();
     started = binding = compiling = false;
-    return ++index == std::size(pairs);
+    program = {};
+    return ++index == std::size(pairs) + (std::size(blue) ? 1u : 0u);
   }
 };
 }

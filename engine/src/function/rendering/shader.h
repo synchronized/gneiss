@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Gneiss contributors
+
+#pragma once
+#include <caors/identity/guid.h>
+#include <granit/gpu/shader_library.h>
+
+namespace gneiss::rendering {
+// 输入仅借用到返回。仅接受宿主生成的无变体图形程序，失败返回空快照。
+[[nodiscard]] inline granit::gpu::shader_program
+load_graphics_program(std::span<const std::byte> archive, caors::guid shader) {
+  namespace gpu = granit::gpu;
+  if (!shader)
+    return {};
+  auto library = gpu::shader_library::load_archive(archive);
+  if (!library.ok())
+    return {};
+  auto program =
+      library.value().find_program({shader.string(), "default", gpu::target_shader_format()});
+  if (!program || !program->vertex || !program->fragment || program->compute)
+    return {};
+  auto valid = [](const gpu::shader_artifact& artifact, gpu::shader_stage stage) {
+    auto entries = artifact.reflection.entries();
+    return entries.size() == 1 && entries.front().stage == stage && !entries.front().name.empty();
+  };
+  if (!valid(*program->vertex, gpu::shader_stage::vertex) ||
+      !valid(*program->fragment, gpu::shader_stage::fragment))
+    return {};
+  return program;
+}
+}
