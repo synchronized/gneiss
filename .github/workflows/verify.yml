@@ -75,17 +75,17 @@ jobs:
         with:
           submodules: true
           persist-credentials: false
-      - uses: synchronized/caors-ci/actions/setup-gcc@dbec1077960e0b88f635217a708ad9dd69022ab8 # v0.1.0
+      - uses: synchronized/caors-ci/actions/setup-gcc@89d4ef9c7edc9283bf8ee56114045e1c01f93025 # v0.1.1
         if: matrix.compiler == 'gcc'
         with:
           version: '14'
           install-if-missing: 'true'
-      - uses: synchronized/caors-ci/actions/setup-llvm@dbec1077960e0b88f635217a708ad9dd69022ab8 # v0.1.0
+      - uses: synchronized/caors-ci/actions/setup-llvm@89d4ef9c7edc9283bf8ee56114045e1c01f93025 # v0.1.1
         if: matrix.compiler == 'clang'
         with:
           version: '19'
           install-if-missing: 'true'
-      - uses: synchronized/caors-ci/actions/setup-msvc@dbec1077960e0b88f635217a708ad9dd69022ab8 # v0.1.0
+      - uses: synchronized/caors-ci/actions/setup-msvc@89d4ef9c7edc9283bf8ee56114045e1c01f93025 # v0.1.1
         if: matrix.compiler == 'cl'
         with:
           version: '14.41'
@@ -173,7 +173,7 @@ jobs:
         with:
           submodules: true
           persist-credentials: false
-      - uses: synchronized/caors-ci/actions/setup-gcc@dbec1077960e0b88f635217a708ad9dd69022ab8 # v0.1.0
+      - uses: synchronized/caors-ci/actions/setup-gcc@89d4ef9c7edc9283bf8ee56114045e1c01f93025 # v0.1.1
         with:
           version: '14'
           install-if-missing: 'true'

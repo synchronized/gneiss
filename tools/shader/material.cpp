@@ -27,11 +27,11 @@ resolve_material(caors::guid template_id, const material_template& definition,
   namespace st = granit::shader_tools;
   namespace gpu = granit::gpu;
   using enum material_error;
-  const auto& program = shader.program.key.program;
-  auto fail = [&](material_error reason, caors::guid id = {}, std::string field = {},
+  const std::string_view program = shader.program.key.program;
+  auto fail = [&](material_error reason, caors::guid id = {}, std::string_view field = {},
                   std::optional<gpu::shader_format> format = {}) {
     return caors::unexpected{material_diagnostic{reason, template_id, definition.shader.id(), id,
-                                                 program, std::move(field), format}};
+                                                 std::string(program), std::string(field), format}};
   };
   if (std::ranges::any_of(definition.passes, [](const auto& pass) { return !pass.state.valid(); }))
     return fail(invalid_parameter);
@@ -72,7 +72,7 @@ resolve_material(caors::guid template_id, const material_template& definition,
     if (target == targets.end() || target->entries.size() != 2)
       return fail(incompatible_layout, {}, {}, format);
     const st::resource_layout* block = nullptr;
-    std::map<std::string, const st::resource_layout*> resources;
+    std::map<std::string_view, const st::resource_layout*> resources;
     std::set<std::uint32_t> slots;
     std::size_t images = 0, samplers = 0;
     bool vertex = false;
@@ -117,7 +117,8 @@ resolve_material(caors::guid template_id, const material_template& definition,
         resources.erase(it);
         continue;
       }
-      auto field = std::ranges::find(block->fields, p.field, &st::field_layout::name);
+      auto field =
+          std::ranges::find(block->fields, std::string_view(p.field), &st::field_layout::name);
       auto lanes = std::holds_alternative<float>(p.initial) ? 1u : 4u;
       if (field == block->fields.end() || field->scalar != st::scalar_kind::float32 ||
           field->matrix.dimension || field->count != 1 || field->stride || field->lanes != lanes ||

@@ -17,7 +17,8 @@ constexpr std::string_view roots[]{"source.slang"};
 
 template <class T> T require(st::build_result<T> result) {
   if (result.failed())
-    throw std::runtime_error(result.error().detail.location + " " + result.error().detail.message);
+    throw std::runtime_error(std::string(result.error().detail.location) + " " +
+                             std::string(result.error().detail.message));
   return std::move(result).value();
 }
 
@@ -32,11 +33,11 @@ st::build_session open(shader_modules sources, st::validation_tools validators) 
   }
   return require(st::build_session::open({hash.digest(),
                                           [files = std::move(sources)](std::string_view path)
-                                              -> st::build_result<std::optional<std::string>> {
+                                              -> st::build_result<std::optional<caors::string>> {
                                             auto found = files.find(path);
                                             if (found == files.end())
-                                              return std::optional<std::string>{};
-                                            return std::optional{found->second};
+                                              return std::optional<caors::string>{};
+                                            return std::optional<caors::string>{found->second};
                                           }},
                                          validators));
 }
@@ -72,10 +73,10 @@ static outcome<io::bytes> archive_programs(std::span<const compiled_shader> prog
   }
   auto archive = st::build_library(records, formats);
   if (archive.failed())
-    throw std::runtime_error(archive.error().message);
+    throw std::runtime_error(archive.error().message.c_str());
   auto encoded = st::encode_library(archive.value());
   if (encoded.failed())
-    throw std::runtime_error(encoded.error().message);
+    throw std::runtime_error(encoded.error().message.c_str());
   return io::bytes::copy(encoded.value());
 } catch (const std::runtime_error& e) {
   std::cerr << e.what() << '\n';
@@ -102,11 +103,11 @@ static prepared prepare(const source_input& input, const shader_modules& modules
   }
   std::vector<st::program_selection> selections;
   for (auto& [key, pair] : settings) {
-    st::program_selection item{key, {}};
+    st::program_selection item{caors::string(key), {}};
     auto add = [&](const std::string& name, st::stage stage) {
       auto count = item.entries.size();
       for (auto& entry : catalog.entries())
-        if (entry.function == name && entry.execution == stage)
+        if (entry.function == std::string_view(name) && entry.execution == stage)
           item.entries.push_back(entry);
       if (item.entries.size() != count + 1)
         throw std::runtime_error("阶段入口缺失或不唯一 " + name);
@@ -182,7 +183,7 @@ outcome<shader_plan> plan_slang(const source_input& input, const shader_modules&
                          return false;
                        auto& pass = definition.passes.front();
                        auto it = std::ranges::find_if(*shader, [&](auto& entry) {
-                         return entry.program.key.program == pass.program;
+                         return entry.program.key.program == std::string_view(pass.program);
                        });
                        return it != shader->end() &&
                               bool(resolve_material(id, definition, defaults, *it, &pass.bindings));

@@ -19,7 +19,7 @@
 | web | Emscripten、Node 和真实浏览器读取 |
 | full | 公共接口、安装、依赖、跨平台、高风险变更及发布。Linux GCC/Clang、Windows MSVC/Clang 分别测试静态和共享 Caors，验证安装消费及父工程。共享组合启用原生 IO、音频设备和 Deflate。另跑 Linux Clang ASan/UBSan 与 Web |
 
-[验证工作流](../../.github/workflows/verify.yml)按提交固定 caors-ci v0.1.0，选择 GCC 14、Linux LLVM 19 和 MSVC 14.41，缺失时允许安装。源码归档复验也使用 GCC 14。可在运行摘要中核对实际版本、来源和路径。Windows Clang 保留 `clang/clang++` 驱动，Web 继续核验 emsdk 的固定提交。
+[验证工作流](../../.github/workflows/verify.yml)按提交固定 caors-ci v0.1.1，选择 GCC 14、Linux LLVM 19 和 MSVC 14.41，缺失时允许安装。源码归档复验也使用 GCC 14。可在运行摘要中核对实际版本、来源和路径。Windows Clang 保留 `clang/clang++` 驱动，Web 继续核验 emsdk 的固定提交。
 
 本矩阵面向当前无窗口工程。发布前仍须复核[适用验收条件](../engineering/checklists/reconstruction.md)，逐项补足平台、硬件、性能、许可和人工验收证据。不得用一个绿色运行替代尚未执行的专项验证。
 
