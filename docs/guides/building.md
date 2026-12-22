@@ -77,8 +77,10 @@ ctest --test-dir build/foundation -C Release --output-on-failure --no-tests=erro
 | CLIENT、EDITOR | Vulkan | Windows、Linux 原生目标 |
 | WEB | WebGPU | Emscripten 浏览器，需要 emdawnwebgpu Port，禁用原生音频设备 |
 
-[依赖声明](../../cmake/dependencies/granit.cmake)固定 Granit v0.84.0 预发布源码及摘要，沿用父工程的缓存、
+[依赖声明](../../cmake/dependencies/granit.cmake)固定 Granit v0.85.0 预发布源码及摘要，沿用父工程的缓存、
 Caors 0.20.x 与可选 Tracy 目标。选择源码是为了让 Clang 构建和 CPU 插桩共享同一运行库。
+升级至 Granit 0.85.0 时同步重编宿主、插件与 Shader 工具，重新生成 Shader 归档和绘制样本。
+新版统一纹理绑定类型，Gneiss 材质仍只接收可过滤的二维浮点采样和普通采样器。
 静态 Caors 配静态 Granit。预编译 SDK 不包含 Tracy Client，本入口不额外加载 SDK。
 图形库只用于构建树，当前安装包仍提供无图形的基础接口。切换产品建议使用独立目录。
 
@@ -221,7 +223,7 @@ JSON 和生成头仅供实验，未接入正式资产格式。反射数组大小
   自动生成的源码归档不能通过该摘要。EnTT、miniaudio 和 miniz 仍按 Git 子模块固定，离线前按需初始化。
 - 已有安装包可分别指定 `CaorsBuild_DIR` 和 `caors_DIR`，两者均指向相应 Config 文件的目录。
   也可用 `CAORS_TOOLS_ARCHIVE` 指定固定工具归档的绝对路径。切换源码和安装包时使用新构建目录。
-- 父工程先加载兼容的 CaorsBuild 0.2.2 至 0.3 之前的版本（构建 Granit 0.84.0 时必须为 0.2.2），调用 `caors_configure_dependencies` 设置全局策略，
+- 父工程先加载兼容的 CaorsBuild 0.2.2 至 0.3 之前的版本（构建 Granit 0.85.0 时必须为 0.2.2），调用 `caors_configure_dependencies` 设置全局策略，
   再用 `caors_declare_dependency` 精确锁定 `caors` 和可选的 `libuv`。Gneiss 仅提供目录默认值，
   接受 0.20.x 的 core 和 1.52.1 至 2.0 之前的 libuv。相同版本须匹配摘要。
   多个子工程共享时建议由父工程先 `caors_add_dependency(caors ...)`，再 `add_subdirectory`。

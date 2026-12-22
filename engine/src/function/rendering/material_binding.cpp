@@ -163,10 +163,11 @@ render::material_result<material_request> service::prepare_material(const materi
   std::map<std::uint32_t, gpu::binding_kind> slots;
   auto bindings = input.program->fragment->reflection.entries().front().bindings;
   for (auto& slot : bindings) {
+    if (slot.sampling != gpu::sampling_layout{})
+      return caors::unexpected{issue::incompatible};
     if (slot.kind == gpu::binding_kind::uniform_buffer && !block)
       block = &slot;
-    else if ((slot.kind != gpu::binding_kind::texture_2d &&
-              slot.kind != gpu::binding_kind::sampler) ||
+    else if ((slot.kind != gpu::binding_kind::texture && slot.kind != gpu::binding_kind::sampler) ||
              !slots.emplace(slot.binding, slot.kind).second)
       return caors::unexpected{issue::incompatible};
   }
@@ -199,7 +200,7 @@ render::material_result<material_request> service::prepare_material(const materi
     auto ref = std::get_if<asset::ref<texture>>(value);
     auto filter = std::get_if<sampler_filter>(value);
     if (ref || filter) {
-      auto kind = ref ? gpu::binding_kind::texture_2d : gpu::binding_kind::sampler;
+      auto kind = ref ? gpu::binding_kind::texture : gpu::binding_kind::sampler;
       auto slot = slots.end();
       if (mapping.empty()) {
         slot = std::ranges::find_if(slots, [&](auto& pair) { return pair.second == kind; });

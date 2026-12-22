@@ -82,7 +82,8 @@ resolve_material(caors::guid template_id, const material_template& definition,
         return fail(incompatible_layout, {}, {}, format);
       const auto& layout = format == gpu::shader_format::wgsl ? *entry.paired_layout : entry.layout;
       for (auto& resource : layout.resources) {
-        if (entry.source.execution != st::stage::fragment)
+        if (entry.source.execution != st::stage::fragment ||
+            resource.sampling != gpu::sampling_layout{})
           return fail(incompatible_layout, {}, resource.name, format);
         if (!slots.insert(resource.binding).second)
           return fail(incompatible_layout, {}, resource.name, format);
@@ -90,7 +91,7 @@ resolve_material(caors::guid template_id, const material_template& definition,
           block = &resource;
           continue;
         }
-        if (resource.kind == gpu::binding_kind::texture_2d)
+        if (resource.kind == gpu::binding_kind::texture)
           ++images;
         else if (resource.kind == gpu::binding_kind::sampler)
           ++samplers;
@@ -107,7 +108,7 @@ resolve_material(caors::guid template_id, const material_template& definition,
       if (std::holds_alternative<ref<texture>>(p.initial) ||
           std::holds_alternative<sampler_filter>(p.initial)) {
         auto it = resources.find(p.field);
-        auto kind = std::holds_alternative<ref<texture>>(p.initial) ? gpu::binding_kind::texture_2d
+        auto kind = std::holds_alternative<ref<texture>>(p.initial) ? gpu::binding_kind::texture
                                                                     : gpu::binding_kind::sampler;
         if (it == resources.end() || it->second->kind != kind || it->second->group != block->group)
           return fail(incompatible_layout, p.id, p.field, format);

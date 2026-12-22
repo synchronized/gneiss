@@ -226,6 +226,22 @@ float4 fs() : SV_Target0 { return baseColor * maskColor * gainColor; }
   check(saved &&
         decode_material_template(*saved)->passes.front().bindings.at(tinted::detail_map).wgsl ==
             cooked.passes.front().bindings.at(tinted::detail_map).wgsl);
+  // 新版反射将纹理统一为一种绑定。相同槽号不能替代维度、采样类型和采样器类别检查。
+  auto reject_sampling = [&](std::string_view name, granit::gpu::sampling_layout sampling) {
+    auto incompatible = *probe;
+    for (auto& target : incompatible.program.targets)
+      if (target.profile.format == granit::gpu::shader_format::wgsl)
+        for (auto& entry : target.entries)
+          if (entry.paired_layout)
+            for (auto& resource : entry.paired_layout->resources)
+              if (resource.name == name)
+                resource.sampling = sampling;
+    check(!resolve_material(tinted::base, sampled, instance, incompatible));
+  };
+  reject_sampling("detailMap", {.dimension = granit::gpu::view_dimension::cube});
+  reject_sampling("detailMap", {.dimension = granit::gpu::view_dimension::d2_array});
+  reject_sampling("detailMap", {.sample_type = granit::gpu::texture_sample_type::depth});
+  reject_sampling("pointFilter", {.sampler = granit::gpu::sampler_kind::comparison});
   // 两端的绑定号允许不同，位置随参数 GUID 保存。
   auto remapped = *probe;
   for (auto& target : remapped.program.targets)

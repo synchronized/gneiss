@@ -11,7 +11,7 @@
   `tick` 在更新 World 前轮询已排队的工作。帧内新增的 World 与等待从下一帧起参与推进。
 
 - 重建根工程提供原生 C++20 接口。使用 `<gneiss/...>` 和 `gneiss::engine`，见[构建与接入](docs/guides/building.md)。旧 API、二进制接口及资产格式不承诺兼容。
-- 升级至 CaorsBuild 0.2.2、caors-core 0.20.1 和 Granit 0.84.0。移除宿主工具的源码复制和 CMake 改写，改由父工程选择 Granit 组件。宿主 Shader 编译改用 Granit 的 Slang SDK 接口，保留 DXC 和 Slang 经 GLSL 的对照路径。运行库、宿主和插件需要同步重编译。
+- 升级至 CaorsBuild 0.2.2、caors-core 0.20.1 和 Granit 0.85.0。移除宿主工具的源码复制和 CMake 改写，改由父工程选择 Granit 组件。宿主 Shader 编译改用 Granit 的 Slang SDK 接口，保留 DXC 和 Slang 经 GLSL 的对照路径。运行库、宿主和插件需要同步重编译。
 
 ## 历史查询
 
