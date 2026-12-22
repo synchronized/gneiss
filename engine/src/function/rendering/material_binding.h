@@ -21,9 +21,11 @@ struct published_material {
   granit::rendering::material binding;
   granit::gpu::depth_state depth;
   granit::gpu::blend_mode blend;
+  granit::gpu::raster_state raster;
   void configure(granit::gpu::graphics_pipeline_desc& pipeline) const {
     pipeline.depth = depth;
     pipeline.blend = blend;
+    pipeline.raster = raster;
   }
 };
 // 设备线程独占。设备必须比请求长寿，丢弃请求取消观察。只发布完整的绑定。

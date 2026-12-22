@@ -337,12 +337,22 @@ float4 fs() : SV_Target0 { return baseColor * maskColor * gainColor; }
   sampled.passes[3].state = {depth_compare::greater, false};
   auto rejected = sampled.passes[2];
   rejected.state = {depth_compare::less, false};
+  rejected.state.raster = {face_culling::none, front_winding::clockwise, 1, 1.f};
+  sampled.passes[2].state.raster = {face_culling::back, front_winding::counter_clockwise};
+  sampled.passes.back().state.raster = {face_culling::front, front_winding::clockwise};
   auto blended = sampled.passes[2];
   blended.program = "soft";
   blended.state = {depth_compare::equal, false, color_blend::source_over};
-  sampled.passes.back().state = {depth_compare::equal, false};
+  sampled.passes.back().state.depth = depth_compare::equal;
   sampled.passes.insert(sampled.passes.end() - 1, {rejected, blended});
   malformed = sampled;
+  for (auto raster : {material_raster{static_cast<face_culling>(3)},
+                      material_raster{face_culling::none, static_cast<front_winding>(2)},
+                      material_raster{.constant = 1},
+                      material_raster{.slope = std::numeric_limits<float>::infinity()}}) {
+    malformed.passes.front().state.raster = raster;
+    check(!encode_material(malformed));
+  }
   for (auto invalid : {material_state{depth_compare::disabled, true},
                        material_state{depth_compare::less, true, color_blend::source_over},
                        material_state{static_cast<depth_compare>(99), false},

@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "program.h"
+#include "builtin.h"
 #include "material.h"
 #include <algorithm>
 #include <granit/shader_tools/library.h>
@@ -46,10 +47,29 @@ struct prepared {
   st::build_session session;
   std::vector<st::program_plan> plans;
   caors::guid id;
-  std::vector<compiled_shader> compile() {
+  st::shader_definition definition;
+  std::vector<compiled_shader> compile(st::program_cache& cache) {
+    const st::target_profile targets[]{{formats[0], "portable"}, {formats[1], "portable"}};
+    std::vector<std::vector<st::feature_input>> choices;
+    std::vector<st::batch_request> requests;
+    for (auto& plan : plans) {
+      auto& inputs = choices.emplace_back();
+      for (auto& f : plan.key().features)
+        inputs.push_back({f.guid, st::feature_source::material, f.value, plan.key().program});
+      requests.push_back({{plan.key().program, inputs, targets}});
+    }
+    auto batch = require(cache.compile_batch(session, definition, requests, {.limit = 64}));
+    if (batch.size() != plans.size())
+      throw std::runtime_error("Shader 批量结果数量错误");
     std::vector<compiled_shader> result;
-    for (auto& plan : plans)
-      result.push_back({id, require(session.compile(plan))});
+    for (auto& item : batch) {
+      if (item.error)
+        throw std::runtime_error(item.error->detail.message.c_str());
+      if (!item.artifact || item.request != result.size() ||
+          item.artifact->key != plans[item.request].key())
+        throw std::runtime_error("Shader 批量结果与请求不符");
+      result.push_back({id, *item.artifact});
+    }
     return result;
   }
 };
@@ -92,10 +112,15 @@ static prepared prepare(const source_input& input, const shader_modules& modules
   if (!input.asset_id || input.domain != kind::shader ||
       !files.emplace(roots[0], input.json).second)
     throw std::runtime_error("无效 Shader 身份或根模块冲突");
+  if (!files.emplace("granit/standard/slang/effects.slangh", standard_effects).second ||
+      !files.emplace("gneiss/lighting.slangh", lighting_module).second)
+    throw std::runtime_error("内建光照模块路径冲突");
+  auto count = files.size();
   auto session = open(std::move(files), validators);
   auto catalog = require(session.analyze(roots));
   // Granit 的计划包含快照修订。剔除未读取的候选模块，避免无关文件变化使计划失效。
-  if (catalog.dependencies().size() != modules.size() + 1) {
+  // 含条件宏时，其他变体还可能读取新路径，保留完整快照交给 Granit 复核。
+  if (settings.features.empty() && catalog.dependencies().size() != count) {
     shader_modules used;
     for (auto& dep : catalog.dependencies())
       used.emplace(dep.path, dep.text);
@@ -202,7 +227,7 @@ static prepared prepare(const source_input& input, const shader_modules& modules
   }
   if (plans.empty())
     throw std::runtime_error("没有图形程序");
-  return {std::move(session), std::move(plans), input.asset_id};
+  return {std::move(session), std::move(plans), input.asset_id, std::move(definition)};
 }
 
 outcome<compiled_shader> compile_slang_program(const source_input& input,
@@ -219,7 +244,8 @@ outcome<compiled_shader> compile_slang_program(const source_input& input,
 
 outcome<shader_plan> plan_slang(const source_input& input, const shader_modules& modules,
                                 st::validation_tools validators, const identities& settings,
-                                const shader_requests& requests) try {
+                                const shader_requests& requests,
+                                std::shared_ptr<st::program_cache> cache) try {
   auto metadata = encode_identities(settings);
   if (settings != identities{} &&
       (settings.entries.find("shader") == settings.entries.end() ||
@@ -236,10 +262,12 @@ outcome<shader_plan> plan_slang(const source_input& input, const shader_modules&
       return caors::unexpected{problem::invalid_input};
   }
   auto cached = std::make_shared<std::optional<std::vector<compiled_shader>>>();
-  auto get = [owner, cached]() -> const std::vector<compiled_shader>* {
+  if (!cache)
+    cache = std::make_shared<st::program_cache>(0);
+  auto get = [owner, cached, cache]() -> const std::vector<compiled_shader>* {
     try {
       if (!*cached)
-        cached->emplace(owner->compile());
+        cached->emplace(owner->compile(*cache));
       return &cached->value();
     } catch (const std::runtime_error& e) {
       std::cerr << e.what() << '\n';

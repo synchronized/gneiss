@@ -70,6 +70,7 @@ resolve_material(caors::guid template_id, const material_template& definition,
         std::ranges::find_if(targets, [&](auto& t) { return t.profile.format == format; });
     if (target == targets.end() || target->entries.size() != 2)
       return fail(incompatible_layout, {}, {}, format);
+    const st::portable_interface* fragment = nullptr;
     const st::resource_layout* block = nullptr;
     std::map<std::string_view, const st::resource_layout*> resources;
     std::set<std::uint32_t> slots;
@@ -81,6 +82,8 @@ resolve_material(caors::guid template_id, const material_template& definition,
       if (format == gpu::shader_format::wgsl && !entry.paired_layout)
         return fail(incompatible_layout, {}, {}, format);
       const auto& layout = format == gpu::shader_format::wgsl ? *entry.paired_layout : entry.layout;
+      if (entry.source.execution == st::stage::fragment)
+        fragment = &layout;
       for (auto& resource : layout.resources) {
         if (entry.source.execution != st::stage::fragment ||
             resource.sampling != gpu::sampling_layout{})
@@ -101,10 +104,13 @@ resolve_material(caors::guid template_id, const material_template& definition,
           return fail(incompatible_layout, {}, resource.name, format);
       }
     }
-    if (!vertex || !block || bool(images) != bool(samplers) || images > 16 || samplers > 16 ||
-        block->fields.size() + resources.size() != values.size())
+    if (!vertex || !fragment || !block || bool(images) != bool(samplers) || images > 16 ||
+        samplers > 16 || block->fields.size() + resources.size() != values.size())
       return fail(incompatible_layout, {}, {}, format);
+    std::vector<granit::rendering::parameter_desc> parameters;
+    std::vector<granit::rendering::resource_parameter_desc> slots_by_id;
     for (auto& p : definition.parameters) {
+      auto name = p.name ? std::string_view(*p.name) : std::string_view{};
       if (std::holds_alternative<ref<texture>>(p.initial) ||
           std::holds_alternative<sampler_filter>(p.initial)) {
         auto it = resources.find(p.field);
@@ -114,17 +120,24 @@ resolve_material(caors::guid template_id, const material_template& definition,
           return fail(incompatible_layout, p.id, p.field, format);
         auto& pair = mapped[p.id];
         (format == gpu::shader_format::spirv ? pair.spirv : pair.wgsl) = it->second->binding;
+        slots_by_id.push_back({p.id, name, kind, {it->second->binding}});
         resources.erase(it);
         continue;
       }
-      auto field =
-          std::ranges::find(block->fields, std::string_view(p.field), &st::field_layout::name);
-      auto lanes = std::holds_alternative<float>(p.initial) ? 1u : 4u;
-      if (field == block->fields.end() || field->scalar != st::scalar_kind::float32 ||
-          field->matrix.dimension || field->count != 1 || field->stride || field->lanes != lanes ||
-          field->size != 4 * lanes)
-        return fail(incompatible_layout, p.id, p.field, format);
+      if (auto number = std::get_if<float>(&p.initial))
+        parameters.push_back({p.id, name, p.field, *number});
+      else
+        parameters.push_back({p.id, name, p.field, std::get<caors::vec4>(p.initial)});
     }
+    auto family = template_id.string();
+    auto resolved = st::resolve_material_layout(format, *fragment,
+                                                {.family = family,
+                                                 .parameters = parameters,
+                                                 .resources = slots_by_id,
+                                                 .group = block->group,
+                                                 .binding = block->binding});
+    if (!resolved)
+      return fail(incompatible_layout, resolved.error().id, resolved.error().field, format);
     if (!resources.empty())
       return fail(incompatible_layout, {}, {}, format);
   }

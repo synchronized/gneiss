@@ -119,8 +119,10 @@ int main(int argc, char** argv) try {
     if (!modules.emplace(relative.generic_string(), std::move(*text)).second)
       throw std::runtime_error("重复模块 " + relative.string());
   }
+  auto cache = std::make_shared<st::program_cache>(64);
   auto prepare = [&](const tools::source_input& item, const tools::shader_requests& requests) {
-    return tools::plan_slang(item, modules, validators, settings.at(item.asset_id), requests);
+    return tools::plan_slang(item, modules, validators, settings.at(item.asset_id), requests,
+                             cache);
   };
   if (!package) {
     auto plan = prepare(sources.front(), {});

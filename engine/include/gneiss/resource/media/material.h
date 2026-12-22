@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <gneiss/infrastructure/asset/ref.h>
 #include <gneiss/resource/media/layout.h>
+#include <limits>
 #include <map>
 #include <optional>
 #include <string>
@@ -43,13 +44,31 @@ enum class depth_compare : std::uint32_t {
   always = 8
 };
 enum class color_blend : std::uint32_t { replace = 0, source_over = 1, premultiplied_over = 2 };
+/// 按画面中的正面绕序判断剔除，镜像变换由调用方选择对应绘制项。
+enum class face_culling : std::uint32_t { none, front, back };
+enum class front_winding : std::uint32_t { counter_clockwise, clockwise };
+/// 光栅偏移要求深度比较。非零钳制还要求设备支持。
+struct material_raster {
+  face_culling cull{};
+  front_winding front{};
+  std::int32_t constant{};
+  float slope{}, clamp{};
+  bool operator==(const material_raster&) const = default;
+};
 /// 单个颜色绘制项的固定状态。混合绘制只读深度，预乘模式由程序输出预乘颜色。
 struct material_state {
   depth_compare depth{};
   bool write_depth{};
   color_blend blend{};
+  material_raster raster{};
   [[nodiscard]] constexpr bool valid() const noexcept {
-    return depth <= depth_compare::always && blend <= color_blend::premultiplied_over &&
+    constexpr auto max = std::numeric_limits<float>::max();
+    return raster.cull <= face_culling::back && raster.front <= front_winding::clockwise &&
+           raster.slope >= -max && raster.slope <= max && raster.clamp >= -max &&
+           raster.clamp <= max &&
+           (depth != depth_compare::disabled ||
+            (raster.constant == 0 && raster.slope == 0 && raster.clamp == 0)) &&
+           depth <= depth_compare::always && blend <= color_blend::premultiplied_over &&
            (!write_depth || (depth != depth_compare::disabled && blend == color_blend::replace));
   }
   bool operator==(const material_state&) const = default;

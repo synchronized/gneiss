@@ -170,6 +170,114 @@ class comparison {
     return true;
   }
 
+  gpu::texture_request light_images[3];
+  std::optional<gpu::texture> light_textures[3];
+  std::optional<gneiss::rendering::lighting_request> light_request;
+  std::optional<gneiss::rendering::lighting_binding> light_group;
+  bool poll_lighting(gneiss::rendering::service& renderer, gpu::device& device,
+                     gpu::texture_view_ref target) {
+    using usage = gpu::texture_usage;
+    using format = gpu::texture_format;
+    if (!started) {
+      constexpr auto id = caors::guid::literal("8b44234a-e967-4d8c-b35c-e9371961d4ca");
+      program = gneiss::rendering::load_graphics_program(std::as_bytes(std::span{lighting}), id);
+      CHECK(program);
+      const gpu::texture_desc images[]{
+          {1, 1, 2, 1, format::rgba8_unorm, usage::sampled | usage::copy_dst},
+          {1, 1, 6, 1, format::rgba8_unorm, usage::sampled | usage::copy_dst, true},
+          {1, 1, 1, 1, format::depth32_float, usage::render_attachment | usage::sampled}};
+      for (unsigned i = 0; i < 3; ++i) {
+        CHECK(device.check_texture(images[i]));
+        light_images[i] = device.request_texture(images[i]);
+      }
+      vs_request = device.request_shader_module(program->vertex->code);
+      fs_request = device.request_shader_module(program->fragment->code);
+      started = true;
+    }
+    for (unsigned i = 0; i < 3; ++i)
+      if (!take(light_images[i], light_textures[i]))
+        return false;
+    if (!light_request) {
+      auto upload = device.create_upload_batch();
+      CHECK(upload);
+      for (unsigned i = 0; i < 8; ++i) {
+        unsigned char value = i == 6 ? 128 : 0;
+        const unsigned char color[]{static_cast<unsigned char>(i == 0 ? 255 : value),
+                                    static_cast<unsigned char>(i == 1 ? 255 : value), 0, 255};
+        CHECK(upload->upload_texture(light_textures[i < 2 ? 0 : 1]->ref(),
+                                     {0, i < 2 ? i : i - 2, 0, 0, 1, 1}, {},
+                                     std::as_bytes(std::span{color})));
+      }
+      auto commands = std::move(*upload).finish();
+      CHECK(commands &&
+            device.default_queue().submit(*commands).status == gpu::submit_status::accepted);
+      auto request = renderer.prepare_lighting(program, light_textures[0]->ref(),
+                                               light_textures[1]->ref(), light_textures[2]->ref());
+      CHECK(request);
+      light_request.emplace(std::move(*request));
+    }
+    if (!light_group) {
+      auto result = light_request->poll();
+      if (!result)
+        return false;
+      CHECK(*result && light_request->poll()->failed());
+      light_group.emplace(std::move(**result));
+      gpu::bind_group_layout_ref groups[]{light_group->layout.ref()};
+      layout_request = device.request_pipeline_layout(groups);
+    }
+    if (!take(layout_request, layout) || !take(vs_request, vertex) || !take(fs_request, fragment))
+      return false;
+    if (!compiling) {
+      pipeline_request = device.request_graphics_pipeline(
+          {layout->ref(),
+           {vertex->ref(), program->vertex->reflection.entries().front().name},
+           {fragment->ref(), program->fragment->reflection.entries().front().name}});
+      compiling = true;
+    }
+    if (!take(pipeline_request, pipeline))
+      return false;
+    if (!download) {
+      auto encoder = device.create_command_encoder();
+      CHECK(encoder && encoder->begin_depth_pass({light_group->views[2].ref(), {}, 0.5f}));
+      CHECK(encoder->end_pass() &&
+            encoder->begin_render_pass(target, {}, light_group->group.ref()));
+      CHECK(encoder->draw(pipeline->ref(), 3) && encoder->end_pass() &&
+            encoder->read_texture(target));
+      auto draw = std::move(*encoder).finish();
+      CHECK(draw);
+      download = device.default_queue().submit(*draw).download;
+      CHECK(download);
+    }
+    auto result = download->status();
+    if (!result)
+      return false;
+    CHECK(result->ok());
+    auto bytes = result->value().bytes.view();
+    CHECK(bytes.size() == 64 * 64 * 4);
+    // 左右选择不同数组层。+Z 环境面贡献 128，阴影测试通过时正入射高光再增加约 20。
+    for (unsigned y : {16u, 48u})
+      for (unsigned x : {16u, 48u}) {
+        auto p = (64 * y + x) * 4;
+        auto lit = std::to_integer<int>(bytes[p + (x < 32 ? 0 : 1)]);
+        auto expected = y < 32 ? 148 : 128;
+        CHECK(lit >= expected - 1 && lit <= expected + 1);
+        CHECK(bytes[p + (x < 32 ? 1 : 0)] == std::byte{} && bytes[p + 2] == std::byte{} &&
+              bytes[p + 3] == std::byte{255});
+      }
+    download.reset();
+    pipeline.reset();
+    vertex.reset();
+    fragment.reset();
+    layout.reset();
+    light_group.reset();
+    light_request.reset();
+    for (auto& image : light_textures)
+      image.reset();
+    program = {};
+    std::puts("SHADER_OK=lighting");
+    return true;
+  }
+
 public:
   void start(gneiss::application& app, gneiss::world_runtime& world) {
     if (std::size(blue)) {
@@ -180,6 +288,8 @@ public:
   }
   bool poll(gneiss::rendering::service& renderer, gpu::device& device,
             gpu::texture_view_ref target) {
+    if (index == std::size(pairs) + 9)
+      return poll_lighting(renderer, device, target);
     const bool asset = index == std::size(pairs);
     const bool inherited = index == std::size(pairs) + 1;
     const bool shared = index == std::size(pairs) + 2;
@@ -402,7 +512,7 @@ public:
     group_layout.reset();
     started = binding = compiling = false;
     program = {};
-    return ++index == std::size(pairs) + (std::size(blue) ? 9u : 0u);
+    return ++index == std::size(pairs) && !std::size(blue);
   }
 };
 }

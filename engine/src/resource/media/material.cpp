@@ -179,10 +179,25 @@ std::optional<material_template> decode_material_template(const value& root) {
         auto depth = field(state, "depth").get_if<std::uint64_t>();
         auto write = field(state, "writeDepth").get_if<bool>();
         auto blend = field(state, "blend").get_if<std::uint64_t>();
-        if (!record(state, {}, 3) || !depth || !write || !blend || *depth > UINT32_MAX ||
-            *blend > UINT32_MAX)
+        auto raster = state.find_field("raster");
+        if (!record(state, {}, raster ? 4 : 3) || !depth || !write || !blend ||
+            *depth > UINT32_MAX || *blend > UINT32_MAX)
           return {};
         pass.state = {static_cast<depth_compare>(*depth), *write, static_cast<color_blend>(*blend)};
+        if (raster) {
+          auto& r = raster->content;
+          auto cull = field(r, "cull").get_if<std::uint64_t>();
+          auto front = field(r, "front").get_if<std::uint64_t>();
+          auto constant = field(r, "constant").get_if<std::int64_t>();
+          auto slope = field(r, "slope").get_if<float>();
+          auto clamp = field(r, "clamp").get_if<float>();
+          if (!record(r, {}, 5) || !cull || !front || !constant || !slope || !clamp ||
+              *cull > UINT32_MAX || *front > UINT32_MAX || *constant < INT32_MIN ||
+              *constant > INT32_MAX)
+            return {};
+          pass.state.raster = {static_cast<face_culling>(*cull), static_cast<front_winding>(*front),
+                               static_cast<std::int32_t>(*constant), *slope, *clamp};
+        }
         if (!pass.state.valid())
           return {};
         ++count;
@@ -337,10 +352,19 @@ std::optional<value> encode_material(const material_template& definition) {
     if (!pass.state.valid())
       return {};
     if (pass.state != material_state{}) {
-      caors::record_field state[] = {
+      std::vector<caors::record_field> state = {
           {"depth", value{static_cast<std::uint64_t>(pass.state.depth)}},
           {"writeDepth", value{pass.state.write_depth}},
           {"blend", value{static_cast<std::uint64_t>(pass.state.blend)}}};
+      auto& r = pass.state.raster;
+      if (r != material_raster{}) {
+        caors::record_field raster[] = {{"cull", value{static_cast<std::uint64_t>(r.cull)}},
+                                        {"front", value{static_cast<std::uint64_t>(r.front)}},
+                                        {"constant", value{std::int64_t{r.constant}}},
+                                        {"slope", value{r.slope}},
+                                        {"clamp", value{r.clamp}}};
+        state.push_back({"raster", *value::record({}, raster)});
+      }
       fields.push_back({"state", *value::record({}, state)});
     }
     if (!pass.shader.empty())

@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Gneiss contributors
+
+#ifndef GNEISS_LIGHTING_SLANGH
+#define GNEISS_LIGHTING_SLANGH
+#include "../granit/standard/slang/effects.slangh"
+
+[[vk::binding(0, 0)]] Texture2DArray<float4> gneissLayers;
+[[vk::binding(1, 0)]] TextureCube<float4> gneissEnvironment;
+[[vk::binding(2, 0)]] DepthTexture2D gneissShadow;
+[[vk::binding(3, 0)]] SamplerState gneissFilter;
+[[vk::binding(4, 0)]] SamplerComparisonState gneissCompare;
+
+// 直射光受比较阴影影响，间接光由调用方提供辐照度和分裂求和系数。输入输出均为线性颜色。
+float3 gneiss_lighting(float3 uvLayer, float3 normal, float3 eye, float3 light,
+                       float3 incident, float3 shadowCoord, float metallic, float roughness,
+                       float3 irradiance, float2 brdfLut, float mip) {
+  float3 base = gneissLayers.SampleLevel(gneissFilter, uvLayer, 0).rgb;
+  GranitBrdf surface = granit_brdf(base, metallic, roughness);
+  float visible = gneissShadow.SampleCmpLevelZero(gneissCompare, shadowCoord.xy, shadowCoord.z);
+  float3 env = gneissEnvironment.SampleLevel(gneissFilter, reflect(-eye, normal), mip).rgb;
+  return granit_direct_light(surface, normal, eye, light, incident * visible)
+       + granit_indirect_light(surface, irradiance, env, brdfLut, 1);
+}
+#endif

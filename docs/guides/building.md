@@ -125,7 +125,10 @@ cmake --build build/shader-host --target gneiss_shader_cases
 
 将 `"-DGNEISS_SHADER_CASES=$PWD/build/shader-host/shader-cases"` 追加到上节 CLIENT 和 WEB 的配置命令，
 重新构建并运行对应测试。浏览器脚本追加 `--shaders` 检查六个对照用例。宿主同时启用资产工具时，
-再追加 `--shader-asset` 核对 Shader 分包的蓝色和材质覆盖的洋红色像素回读。修改样本后先重新生成，再构建消费端。
+再追加 `--shader-asset` 核对 Shader 分包的蓝色和材质覆盖的洋红色像素回读。
+[光照样例](../../tests/tools/shader/lighting.slang)还检查四个区域，左右切换红绿数组层，
+上下分别通过和未通过深度比较，主通道应约为 148 和 128，其中 128 来自 Cube 环境贴图。
+修改样本后先重新生成，再构建消费端。
 
 #### Slang 归档与模块依赖
 

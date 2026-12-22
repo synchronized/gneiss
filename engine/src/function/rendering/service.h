@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #pragma once
+#include "lighting.h"
 #include "material_binding.h"
 #include <array>
 #include <gneiss/function/world/world_runtime.h>
@@ -22,6 +23,10 @@ public:
   prepare_material(const material_input& input);
   // 释放缓存持有的引用，已开始的请求和已发布的绑定继续有效。
   void clear_material_cache();
+  // 在设备线程准备光照组。调用方保活三张输入纹理直到最后一次绘制提交。
+  granit::rendering::material_result<lighting_request>
+  prepare_lighting(const granit::gpu::shader_program& program, granit::gpu::texture_ref layers,
+                   granit::gpu::texture_ref environment, granit::gpu::texture_ref shadow);
   struct resource_counts {
     std::uint64_t textures{}, samplers{};
   };

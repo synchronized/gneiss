@@ -5,6 +5,7 @@
 #include "cook.h"
 #include "identity.h"
 #include <granit/shader_tools/artifact.h>
+#include <granit/shader_tools/cache.h>
 
 namespace gneiss::asset::tools {
 using shader_modules = std::map<std::string, std::string, std::less<>>;
@@ -33,5 +34,6 @@ outcome<compiled_shader> compile_slang_program(const source_input& input,
 outcome<shader_plan> plan_slang(const source_input& input, const shader_modules& modules,
                                 granit::shader_tools::validation_tools validators,
                                 const identities& settings = {},
-                                const shader_requests& requests = {});
+                                const shader_requests& requests = {},
+                                std::shared_ptr<granit::shader_tools::program_cache> cache = {});
 }

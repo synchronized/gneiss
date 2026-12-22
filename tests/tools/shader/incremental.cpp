@@ -67,6 +67,19 @@ public float4 shade() { return color(); }
   auto plan = [&] { return plan_slang(shader, modules, tools, settings); };
   auto original = plan();
   check(bool(original));
+  auto conditional = shader;
+  conditional.json =
+      "#ifdef MODE\n#if MODE == 9\n#include \"extra.slangh\"\n#endif\n#endif\n" + shader.json;
+  auto cache = std::make_shared<granit::shader_tools::program_cache>(4);
+  auto variants = [&] { return plan_slang(conditional, modules, tools, settings, {}, cache); };
+  check(!variants());
+  modules["extra.slangh"] = "static const int extra = 1;";
+  auto variant = variants();
+  check(variant && variant->compile());
+  auto warm = variants();
+  check(warm && warm->compile());
+  modules.erase("extra.slangh");
+  check(!variants());
   settings.features.at(mode).fallback = 1;
   auto modified = plan();
   check(modified && original->fingerprint != modified->fingerprint);

@@ -175,6 +175,8 @@ render::material_result<material_request> service::prepare_material(const materi
       std::ranges::any_of(bindings, [&](auto& slot) { return slot.group != block->group; }))
     return caors::unexpected{issue::incompatible};
   auto& pass = surface.definition->passes[input.pass];
+  if (pass.state.raster.clamp != 0 && !device_.pipeline_limits().depth_bias_clamp)
+    return caors::unexpected{issue::incompatible};
   if (!pass.state.valid())
     return caors::unexpected{issue::invalid_definition};
   auto& mapping = pass.bindings;
@@ -245,6 +247,16 @@ render::material_result<material_request> service::prepare_material(const materi
       modes.size() > 16 || image_count != surface.textures.size() ||
       image_count != input.pixels.size())
     return caors::unexpected{issue::invalid_resource};
+  if (image_count) {
+    auto caps = device_.query_format(gpu::texture_format::rgba8_unorm);
+    if (!caps || !caps->filterable)
+      return caors::unexpected{issue::incompatible};
+    for (auto& [id, version] : surface.textures)
+      if (!device_.check_texture({version->width, version->height, 1, 1,
+                                  gpu::texture_format::rgba8_unorm,
+                                  gpu::texture_usage::sampled | gpu::texture_usage::copy_dst}))
+        return caors::unexpected{issue::incompatible};
+  }
   auto family = surface.instance->base.id().string();
   auto layout = render::material_template::create(input.program, {.family = family,
                                                                   .binding = block->binding,
@@ -345,8 +357,16 @@ std::optional<render::material_result<published_material>> material_request::pol
                             compare::equal,     compare::less_equal,    compare::greater,
                             compare::not_equal, compare::greater_equal, compare::always};
   constexpr blend blends[]{blend::replace, blend::source_over, blend::premultiplied_over};
+  constexpr gpu::cull_mode culling[]{gpu::cull_mode::none, gpu::cull_mode::front,
+                                     gpu::cull_mode::back};
+  auto& r = state_.raster;
+  gpu::raster_state raster{culling[static_cast<std::size_t>(r.cull)],
+                           r.front == front_winding::clockwise ? gpu::front_face::clockwise
+                                                               : gpu::front_face::counter_clockwise,
+                           {r.constant, r.slope, r.clamp}};
   return published_material{std::move(**result),
                             {modes[static_cast<std::size_t>(state_.depth)], state_.write_depth},
-                            blends[static_cast<std::size_t>(state_.blend)]};
+                            blends[static_cast<std::size_t>(state_.blend)],
+                            raster};
 }
 }

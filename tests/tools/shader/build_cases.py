@@ -80,10 +80,13 @@ def emit_package(output, prefix, names):
 
 def build_asset(args):
     if not args.asset:
-        return ("inline constexpr std::span<const unsigned char> blue{}, blue_manifest{}, tinted_manifest{}, tinted_0{}, tinted_1{}, tinted_2{}, tinted_3{}, tinted_4{}, tinted_5{}, tinted_6{}, tinted_7{};\n"
+        return ("inline constexpr std::span<const unsigned char> lighting{}, blue{}, blue_manifest{}, tinted_manifest{}, tinted_0{}, tinted_1{}, tinted_2{}, tinted_3{}, tinted_4{}, tinted_5{}, tinted_6{}, tinted_7{};\n"
                 "inline constexpr caors::sha256_digest blue_digest{}, tinted_digest{};\n")
     source = here / "blue.slang"
     with tempfile.TemporaryDirectory(dir=args.output) as directory:
+        light = Path(directory) / "lighting.grshlib"
+        subprocess.run([args.asset, here / "lighting.slang", light, args.validator, args.tint],
+                       check=True)
         output = Path(directory) / "package"
         subprocess.run([args.asset, source, output, args.validator, args.tint,
                         "--package", "1", "--module", "palette.slang",
@@ -118,7 +121,8 @@ def build_asset(args):
                 raise ValueError("非法程序、Feature 或未解析的绘制项不应发布")
         meta.write_bytes(settings)
         subprocess.run(command, check=True)
-        return (emit_package(output, "blue", ["blue"]) +
+        return ("inline constexpr unsigned char lighting[]{" + ",".join(map(str, light.read_bytes()))
+                + "};\n" + emit_package(output, "blue", ["blue"]) +
                 emit_package(tinted, "tinted", [f"tinted_{i}" for i in range(8)]))
 
 
