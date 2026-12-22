@@ -9,6 +9,7 @@ namespace gneiss::rendering {
 // 控制域按固定版本读取，跨线程只交付自持有的快照和字节。
 struct material_input {
   asset::material_residency surface;
+  std::size_t pass;
   granit::gpu::shader_program program;
   std::map<caors::guid, asset::chunk> pixels;
 };

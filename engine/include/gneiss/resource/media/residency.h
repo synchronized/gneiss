@@ -24,7 +24,7 @@ inline chunk_task load_shader_archive(manager& assets, ref<shader_archive> id,
 struct material_residency {
   snapshot<material> instance;
   snapshot<material_template> definition;
-  snapshot<shader_archive> shader;
+  std::map<caors::guid, snapshot<shader_archive>> shaders;
   /// 以参数 GUID 索引最终选中的纹理快照，像素按需读取。
   std::map<caors::guid, snapshot<texture>> textures;
   /// 从固定快照取显式覆盖或模板默认值。未知参数返回空，结果独立持有。
@@ -49,10 +49,16 @@ inline caors::task<result<material_residency>> load_material(manager& assets, re
   auto base = item->pinned_dependency((*item)->base, profile);
   if (!base || !compatible_overrides(**base, **item))
     co_return caors::unexpected{error::decode};
-  auto shader = base->pinned_dependency((*base)->shader, profile);
-  if (!shader)
-    co_return caors::unexpected{error::decode};
-  material_residency result{*item, *base, *shader, {}};
+  material_residency result{*item, *base, {}, {}};
+  for (auto& pass : (*base)->passes) {
+    auto id = (*base)->shader_for(pass);
+    if (result.shaders.contains(id.id()))
+      continue;
+    auto shader = base->pinned_dependency(id, profile);
+    if (!shader)
+      co_return caors::unexpected{error::decode};
+    result.shaders.emplace(id.id(), *shader);
+  }
   for (auto& p : (*base)->parameters) {
     auto it = (*item)->overrides.find(p.id);
     bool inherited = it == (*item)->overrides.end();

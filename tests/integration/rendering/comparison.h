@@ -57,7 +57,7 @@ class comparison {
          {std::span<const unsigned char>{tinted_0}, std::span<const unsigned char>{tinted_1},
           std::span<const unsigned char>{tinted_2}, std::span<const unsigned char>{tinted_3},
           std::span<const unsigned char>{tinted_4}, std::span<const unsigned char>{tinted_5},
-          std::span<const unsigned char>{tinted_6}})
+          std::span<const unsigned char>{tinted_6}, std::span<const unsigned char>{tinted_7}})
       parts.push_back(
           io::file_handle::memory(app.storage().state(), io::bytes::copy(std::as_bytes(part))));
     auto set = co_await asset::package::open_set_async(
@@ -70,11 +70,12 @@ class comparison {
     CHECK(!inherited->value(tinted::green));
     auto surface = co_await asset::load_material(assets, asset::ref<material>{tinted::surface});
     CHECK(surface && surface->instance.revision() == 2 && surface->definition.revision() == 2 &&
-          surface->shader.revision() == 2);
+          surface->shaders.size() == 2 &&
+          surface->shaders.at(tinted::other_shader).revision() == 2);
     CHECK(!surface->instance.pinned_dependency(asset::ref<shader_archive>{tinted::base}, 0));
     CHECK(!surface->instance.pinned_dependency(surface->instance->base, 1));
     CHECK(!surface->instance.pinned_dependency(surface->definition->shader, 0));
-    auto data = co_await assets.read_chunk_async(surface->shader, 1);
+    auto data = co_await assets.read_chunk_async(surface->shaders.at(tinted::shader), 1);
     CHECK(data);
     auto shader_id = surface->definition->shader.id();
     CHECK(!rendering::load_graphics_program(data->view(), shader_id, "unknown"));
@@ -84,7 +85,7 @@ class comparison {
     auto single = surface->definition->select("surface");
     CHECK(single.size() == 1 && surface->definition->select("sequence").empty());
     auto ordered = surface->definition->select("sequence", pass_selection::ordered);
-    CHECK(ordered.size() == 3);
+    CHECK(ordered.size() == 4);
     auto invalid =
         co_await rendering::read_material(assets, *surface, surface->definition->passes.size());
     CHECK(!invalid);
@@ -170,9 +171,11 @@ public:
     const bool shared = index == std::size(pairs) + 2;
     const bool green = inherited || shared;
     const bool swapped = index == std::size(pairs) + 4;
-    const bool last_pass = index == std::size(pairs) + 5;
-    const bool sampled = green || index == std::size(pairs) + 3 || swapped || last_pass;
-    const shader_pair cooked{swapped     ? "material-swap"
+    const bool cross = index == std::size(pairs) + 5;
+    const bool last_pass = index == std::size(pairs) + 6;
+    const bool sampled = green || index == std::size(pairs) + 3 || swapped || cross || last_pass;
+    const shader_pair cooked{cross       ? "material-cross"
+                             : swapped   ? "material-swap"
                              : last_pass ? "material-repeat"
                              : shared    ? "material-shared"
                              : inherited ? "material-inherited"
@@ -191,7 +194,8 @@ public:
                                   : cooked_data->sequence.at(index - std::size(pairs) - 3);
         program = input.program;
         auto invalid = input;
-        invalid.pixels.erase(tinted::detail_map);
+        invalid.pixels.erase(tinted::albedo);
+        CHECK(input.pixels.size() == (cross ? 1u : 2u));
         CHECK(!renderer.prepare_material(invalid));
         auto request = renderer.prepare_material(input);
         CHECK(request);
@@ -327,8 +331,9 @@ public:
     auto bytes = status->value().bytes.view();
     CHECK(bytes.size() == 64 * 64 * 4);
     std::size_t center = 4 * (32 * 64 + 32);
-    CHECK(bytes[center] == (pair.material && (!sampled || green) ? std::byte{} : std::byte{255}) &&
-          bytes[center + 1] == (pair.material && !asset && (!sampled || green || swapped)
+    CHECK(bytes[center] ==
+              (pair.material && (!sampled || green || cross) ? std::byte{} : std::byte{255}) &&
+          bytes[center + 1] == (pair.material && !asset && (!sampled || green || swapped || cross)
                                     ? std::byte{255}
                                     : std::byte{}) &&
           bytes[center + 2] ==
@@ -347,7 +352,7 @@ public:
     group_layout.reset();
     started = binding = compiling = false;
     program = {};
-    return ++index == std::size(pairs) + (std::size(blue) ? 6u : 0u);
+    return ++index == std::size(pairs) + (std::size(blue) ? 7u : 0u);
   }
 };
 }

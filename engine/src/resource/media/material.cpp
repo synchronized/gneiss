@@ -106,9 +106,51 @@ std::optional<material_template> decode_material_template(const value& root) {
     for (auto& item : list->elements) {
       auto usage = text(field(item.content, "usage"));
       auto program = text(field(item.content, "program"));
-      if (!record(item.content, {}, 2) || !usage || !program)
+      if (!usage || !program)
         return {};
-      passes.push_back({std::move(*usage), std::move(*program)});
+      material_pass pass{std::move(*usage), std::move(*program)};
+      std::size_t count = 2;
+      if (auto f = item.content.find_field("shader")) {
+        auto id = f->content.get_if<caors::guid>();
+        if (!id || !*id)
+          return {};
+        pass.shader = asset::ref<shader_archive>{*id};
+        ++count;
+      }
+      if (auto f = item.content.find_field("fields")) {
+        auto entries = f->content.as_map();
+        if (!entries || entries->entries.size() > maximum)
+          return {};
+        for (auto& entry : entries->entries) {
+          auto id = entry.key.get_if<caors::guid>();
+          auto path = text(entry.content);
+          if (!id || !path || !pass.fields.emplace(*id, std::move(*path)).second)
+            return {};
+        }
+        ++count;
+      }
+      if (auto f = item.content.find_field("bindings")) {
+        auto entries = f->content.as_map();
+        if (!entries || entries->entries.size() > 32)
+          return {};
+        std::set<std::uint64_t> a, b;
+        for (auto& entry : entries->entries) {
+          auto id = entry.key.get_if<caors::guid>();
+          auto native = field(entry.content, "spirv").get_if<std::uint64_t>();
+          auto web = field(entry.content, "wgsl").get_if<std::uint64_t>();
+          if (!id || !record(entry.content, {}, 2) || !native || !web || *native > UINT32_MAX ||
+              *web > UINT32_MAX || !a.insert(*native).second || !b.insert(*web).second ||
+              !pass.bindings
+                   .emplace(*id, material_binding{static_cast<std::uint32_t>(*native),
+                                                  static_cast<std::uint32_t>(*web)})
+                   .second)
+            return {};
+        }
+        ++count;
+      }
+      if (!record(item.content, {}, count))
+        return {};
+      passes.push_back(std::move(pass));
     }
   } else if (auto legacy = text(field(root, "program")))
     passes.push_back({"default", std::move(*legacy)});
@@ -119,7 +161,7 @@ std::optional<material_template> decode_material_template(const value& root) {
   material_template result{asset::ref<shader_archive>{*shader}, std::move(passes), {}};
   std::set<std::string> names, fields;
   std::set<std::uint64_t> native, web;
-  std::size_t resources = 0;
+  std::map<caors::guid, material_binding> legacy_bindings;
   for (auto& item : params->elements) {
     auto& v = item.content;
     std::optional<std::string> name;
@@ -132,8 +174,7 @@ std::optional<material_template> decode_material_template(const value& root) {
     auto initial = unpack(field(v, "initial"));
     bool resource = initial && (std::holds_alternative<asset::ref<texture>>(*initial) ||
                                 std::holds_alternative<sampler_filter>(*initial));
-    if (resource)
-      ++resources;
+
     auto mapped = v.find_field("spirv") || v.find_field("wgsl");
     if (mapped) {
       auto a = field(v, "spirv").get_if<std::uint64_t>();
@@ -141,15 +182,45 @@ std::optional<material_template> decode_material_template(const value& root) {
       if (!resource || !a || !b || *a > UINT32_MAX || *b > UINT32_MAX ||
           !native.insert(*a).second || !web.insert(*b).second)
         return {};
-      result.bindings.emplace(item.identity, material_binding{static_cast<std::uint32_t>(*a),
+      legacy_bindings.emplace(item.identity, material_binding{static_cast<std::uint32_t>(*a),
                                                               static_cast<std::uint32_t>(*b)});
     }
-    if (!record(v, {}, (name ? 3u : 2u) + (mapped ? 2u : 0u)) || !path ||
-        !fields.insert(*path).second || !initial)
+    bool shared = v.find_field("field") != nullptr;
+    if (!record(v, {}, 1u + unsigned(shared) + unsigned(name.has_value()) + (mapped ? 2u : 0u)) ||
+        (shared && (!path || !fields.insert(*path).second)) || !initial)
       return {};
-    result.parameters.push_back({item.identity, std::move(name), std::move(*path), *initial});
+    result.parameters.push_back({item.identity, std::move(name), path.value_or(""), *initial});
   }
-  if (!result.bindings.empty() && result.bindings.size() != resources)
+  std::set<caors::guid> used;
+  for (auto& pass : result.passes) {
+    if (!legacy_bindings.empty()) {
+      if (!pass.bindings.empty() || !pass.fields.empty() || !pass.shader.empty())
+        return {};
+      pass.bindings = legacy_bindings;
+    }
+    std::set<std::string_view> destinations;
+    std::size_t local = 0, resources = 0;
+    for (auto& p : result.parameters) {
+      auto path = pass.path(p);
+      if (path.empty())
+        continue;
+      if (!destinations.insert(path).second)
+        return {};
+      if (p.field.empty())
+        ++local;
+      used.insert(p.id);
+      if (std::holds_alternative<asset::ref<texture>>(p.initial) ||
+          std::holds_alternative<sampler_filter>(p.initial)) {
+        if (!pass.bindings.empty() && !pass.bindings.contains(p.id))
+          return {};
+        ++resources;
+      }
+    }
+    if (destinations.empty() || local != pass.fields.size() ||
+        (!pass.bindings.empty() && pass.bindings.size() != resources))
+      return {};
+  }
+  if (used.size() != result.parameters.size())
     return {};
   return result;
 }
@@ -178,7 +249,28 @@ std::optional<value> encode_material(const material_template& definition) {
     auto program = value::text(pass.program);
     if (!usage || !program)
       return {};
-    caors::record_field fields[] = {{"usage", *usage}, {"program", *program}};
+    std::vector<caors::record_field> fields{{"usage", *usage}, {"program", *program}};
+    if (!pass.shader.empty())
+      fields.push_back({"shader", value{pass.shader.id()}});
+    if (!pass.fields.empty()) {
+      std::vector<caors::map_entry> entries;
+      for (auto& [id, path] : pass.fields) {
+        auto name = value::text(path);
+        if (!name)
+          return {};
+        entries.push_back({value{id}, *name});
+      }
+      fields.push_back({"fields", *value::map(entries)});
+    }
+    if (!pass.bindings.empty()) {
+      std::vector<caors::map_entry> entries;
+      for (auto& [id, pair] : pass.bindings) {
+        caors::record_field slots[] = {{"spirv", value{std::uint64_t{pair.spirv}}},
+                                       {"wgsl", value{std::uint64_t{pair.wgsl}}}};
+        entries.push_back({value{id}, *value::record({}, slots)});
+      }
+      fields.push_back({"bindings", *value::map(entries)});
+    }
     passes.push_back({{}, *value::record({}, fields)});
   }
   std::vector<caors::sequence_element> params;
@@ -187,16 +279,14 @@ std::optional<value> encode_material(const material_template& definition) {
     auto path = value::text(p.field);
     if (!initial || !path)
       return {};
-    std::vector<caors::record_field> fields{{"field", *path}, {"initial", *initial}};
+    std::vector<caors::record_field> fields{{"initial", *initial}};
+    if (!p.field.empty())
+      fields.push_back({"field", *path});
     if (p.name) {
       auto name = value::text(*p.name);
       if (!name)
         return {};
       fields.push_back({"name", *name});
-    }
-    if (auto it = definition.bindings.find(p.id); it != definition.bindings.end()) {
-      fields.push_back({"spirv", value{std::uint64_t{it->second.spirv}}});
-      fields.push_back({"wgsl", value{std::uint64_t{it->second.wgsl}}});
     }
     params.push_back({p.id, *value::record({}, fields)});
   }
@@ -208,7 +298,7 @@ std::optional<value> encode_material(const material_template& definition) {
                                   {"parameters", *sequence}};
   auto root = value::record(af05.value(), fields);
   auto decoded = root ? decode_material_template(*root) : std::nullopt;
-  if (!decoded || decoded->bindings.size() != definition.bindings.size())
+  if (!decoded)
     return {};
   return *root;
 }

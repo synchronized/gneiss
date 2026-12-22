@@ -40,7 +40,8 @@ int main(int argc, char** argv) try {
   if ((argc < 5 || argc % 2 == 0) || fs::path(argv[1]).extension() != ".slang" ||
       (!package && fs::path(argv[2]).extension() != ".grshlib")) {
     std::cerr << "gneiss_shader_cook input.slang output.grshlib|directory spirv-val tint "
-                 "[--package revision [--template file]... [--material file]... [--texture "
+                 "[--package revision [--shader file]... [--template file]... [--material file]... "
+                 "[--texture "
                  "file]...] [--module "
                  "relative-path]...\n";
     return 2;
@@ -56,7 +57,7 @@ int main(int argc, char** argv) try {
   std::vector<tools::captured> inputs;
   std::vector<tools::source_input> sources;
   std::size_t remaining = 128u << 20;
-  tools::program_settings settings;
+  std::map<caors::guid, tools::program_settings> settings;
   auto capture = [&](const fs::path& file, const std::string& role, tools::kind kind) {
     auto path = file;
     path += ".meta";
@@ -73,7 +74,7 @@ int main(int argc, char** argv) try {
     remaining -= source->size();
     inputs.push_back({file, tools::digest(*source), tools::digest(*meta)});
     if (kind == tools::kind::shader)
-      settings = ids->programs;
+      settings.emplace(ids->entries.at(role).asset, ids->programs);
     sources.push_back({ids->source, ids->entries.at(role).asset, std::move(*source), {}, kind});
   };
   capture(argv[1], "shader", tools::kind::shader);
@@ -82,6 +83,12 @@ int main(int argc, char** argv) try {
   auto root = fs::canonical(argv[1]).parent_path();
   for (int i = package ? 7 : 5; i < argc; i += 2) {
     fs::path relative(argv[i + 1]);
+    if (package && std::string_view(argv[i]) == "--shader") {
+      if (relative.extension() != ".slang" || fs::canonical(relative).parent_path() != root)
+        throw std::runtime_error("其他 Shader 必须位于根源码目录");
+      capture(relative, "shader", tools::kind::shader);
+      continue;
+    }
     if (package && std::string_view(argv[i]) == "--texture") {
       capture(relative, "texture", tools::kind::image);
       continue;
@@ -112,7 +119,7 @@ int main(int argc, char** argv) try {
       throw std::runtime_error("重复模块 " + relative.string());
   }
   auto prepare = [&](const tools::source_input& item) {
-    return tools::plan_slang(item, modules, validators, settings);
+    return tools::plan_slang(item, modules, validators, settings.at(item.asset_id));
   };
   if (!package) {
     auto plan = prepare(sources.front());

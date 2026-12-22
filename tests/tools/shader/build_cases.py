@@ -80,7 +80,7 @@ def emit_package(output, prefix, names):
 
 def build_asset(args):
     if not args.asset:
-        return ("inline constexpr std::span<const unsigned char> blue{}, blue_manifest{}, tinted_manifest{}, tinted_0{}, tinted_1{}, tinted_2{}, tinted_3{}, tinted_4{}, tinted_5{}, tinted_6{};\n"
+        return ("inline constexpr std::span<const unsigned char> blue{}, blue_manifest{}, tinted_manifest{}, tinted_0{}, tinted_1{}, tinted_2{}, tinted_3{}, tinted_4{}, tinted_5{}, tinted_6{}, tinted_7{};\n"
                 "inline constexpr caors::sha256_digest blue_digest{}, tinted_digest{};\n")
     source = here / "blue.slang"
     with tempfile.TemporaryDirectory(dir=args.output) as directory:
@@ -100,6 +100,9 @@ def build_asset(args):
         if subprocess.run(command, capture_output=True).returncode == 0 or tinted.exists():
             raise ValueError("缺失覆盖纹理时不应发布")
         command += ["--texture", root / "pink.ppm"]
+        if subprocess.run(command, capture_output=True).returncode == 0 or tinted.exists():
+            raise ValueError("缺少绘制项引用的 Shader 时不应发布")
+        command += ["--shader", root / "other.slang"]
         meta = root / "tinted.slang.meta"
         settings = meta.read_bytes()
         for invalid in (settings + b"P swap vs alternate\n",
@@ -111,7 +114,7 @@ def build_asset(args):
         meta.write_bytes(settings)
         subprocess.run(command, check=True)
         return (emit_package(output, "blue", ["blue"]) +
-                emit_package(tinted, "tinted", [f"tinted_{i}" for i in range(7)]))
+                emit_package(tinted, "tinted", [f"tinted_{i}" for i in range(8)]))
 
 
 def main():

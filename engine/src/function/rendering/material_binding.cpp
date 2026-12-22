@@ -11,15 +11,25 @@ using issue = render::material_issue;
 
 caors::task<asset::result<material_input>>
 read_material(asset::manager& assets, asset::material_residency surface, std::size_t pass) {
-  if (!surface.definition || pass >= surface.definition->passes.size() || !surface.instance ||
-      !surface.shader || surface.textures.size() > 16)
+  if (!surface.definition || pass >= surface.definition->passes.size() || !surface.instance)
     co_return caors::unexpected{asset::error::decode};
-  auto data = co_await assets.read_chunk_async(surface.shader, 1);
+  auto& selected = surface.definition->passes[pass];
+  auto shader = surface.definition->shader_for(selected);
+  auto it = surface.shaders.find(shader.id());
+  if (it == surface.shaders.end() || it->second.reference() != shader)
+    co_return caors::unexpected{asset::error::decode};
+  auto data = co_await assets.read_chunk_async(it->second, 1);
   if (!data)
     co_return caors::unexpected{data.error()};
-  auto program = load_graphics_program(data->view(), surface.definition->shader.id(),
-                                       surface.definition->passes[pass].program);
+  auto program = load_graphics_program(data->view(), shader.id(), selected.program);
   if (!program)
+    co_return caors::unexpected{asset::error::decode};
+  std::erase_if(surface.textures, [&](const auto& item) {
+    auto param =
+        std::ranges::find(surface.definition->parameters, item.first, &material_parameter::id);
+    return param == surface.definition->parameters.end() || selected.path(*param).empty();
+  });
+  if (surface.textures.size() > 16)
     co_return caors::unexpected{asset::error::decode};
   std::map<caors::guid, asset::chunk> pixels;
   for (auto& [id, version] : surface.textures) {
@@ -37,7 +47,7 @@ read_material(asset::manager& assets, asset::material_residency surface, std::si
       co_return caors::unexpected{block.error()};
     pixels.emplace(id, std::move(*block));
   }
-  co_return material_input{std::move(surface), std::move(program), std::move(pixels)};
+  co_return material_input{std::move(surface), pass, std::move(program), std::move(pixels)};
 }
 
 // 快照本身保活描述符，同一资产重新加载即使 GUID 相同也不能命中旧表示。
@@ -133,9 +143,8 @@ void service::clear_material_cache() {
 
 render::material_result<material_request> service::prepare_material(const material_input& input) {
   auto& surface = input.surface;
-  if (!surface.definition || !surface.instance || !surface.shader ||
-      surface.definition.reference() != surface.instance->base ||
-      surface.shader.reference() != surface.definition->shader || !input.program ||
+  if (!surface.definition || !surface.instance || input.pass >= surface.definition->passes.size() ||
+      surface.definition.reference() != surface.instance->base || !input.program ||
       !input.program->fragment || input.program->fragment->reflection.entries().size() != 1)
     return caors::unexpected{issue::invalid_definition};
   const gpu::shader_binding* block = nullptr;
@@ -152,7 +161,8 @@ render::material_result<material_request> service::prepare_material(const materi
   if (!block || slots.contains(block->binding) ||
       std::ranges::any_of(bindings, [&](auto& slot) { return slot.group != block->group; }))
     return caors::unexpected{issue::incompatible};
-  auto& mapping = surface.definition->bindings;
+  auto& pass = surface.definition->passes[input.pass];
+  auto& mapping = pass.bindings;
   // 旧产物缺少映射时，仅接受每类唯一的绑定。
   if (mapping.empty() && slots.size() > 2)
     return caors::unexpected{issue::incompatible};
@@ -164,6 +174,9 @@ render::material_result<material_request> service::prepare_material(const materi
   std::map<caors::guid, gpu::filter_mode> modes;
   std::size_t image_count = 0;
   for (auto& p : surface.definition->parameters) {
+    auto path = pass.path(p);
+    if (path.empty())
+      continue;
     auto name = p.name ? std::string_view(*p.name) : std::string_view{};
     auto it = surface.instance->overrides.find(p.id);
     auto value = it == surface.instance->overrides.end() ? &p.initial : &it->second;
@@ -208,7 +221,7 @@ render::material_result<material_request> service::prepare_material(const materi
           return *f;
         return std::get<caors::vec4>(v);
       };
-      parameters.push_back({p.id, name, p.field, numeric(p.initial)});
+      parameters.push_back({p.id, name, path, numeric(p.initial)});
       if (it != surface.instance->overrides.end())
         edits.push_back({p.id, numeric(*value)});
     }

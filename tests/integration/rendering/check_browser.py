@@ -69,7 +69,7 @@ def run(directory, chrome, disabled, shaders=False, shader_asset=False):
     print(output)
     if shader_asset:
         for name in ("blue-asset", "material-inherited", "material-shared", "material-override",
-                     "material-swap", "material-repeat"):
+                     "material-swap", "material-cross", "material-repeat"):
             if output.count(f"SHADER_OK={name}") != 1:
                 raise SystemExit(f"未完成 Shader 资产绘制 {name}")
     if shaders:

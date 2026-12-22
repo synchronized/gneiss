@@ -179,9 +179,16 @@ bool scan(const source_input& in, variant profile, const reflection_generation& 
   };
   if (in.domain == kind::render_template) {
     auto value = decode_material_template(*root);
-    if (!value || !value->bindings.empty())
+    if (!value)
       return false;
-    pin(value->shader.id(), kind::shader);
+    std::set<caors::guid> shaders;
+    for (auto& pass : value->passes) {
+      if (!pass.bindings.empty())
+        return false;
+      auto shader = value->shader_for(pass).id();
+      if (shaders.insert(shader).second)
+        pin(shader, kind::shader);
+    }
     for (auto& p : value->parameters)
       image(p.initial);
     docs.definitions.emplace(in.asset_id, std::move(*value));
@@ -276,7 +283,8 @@ outcome<bundle> cooker::cook(std::span<const source_input> inputs, recipe settin
   };
   std::map<caors::guid, program_use> programs;
   for (auto& [id, definition] : docs.definitions)
-    ++programs[definition.shader.id()].remaining;
+    for (auto& pass : definition.passes)
+      ++programs[definition.shader_for(pass).id()].remaining;
   auto graphs = build_plan(import_graph);
   auto scenes = build_plan(import_scene);
   auto materials = build_plan(import_material);
@@ -321,9 +329,19 @@ outcome<bundle> cooker::cook(std::span<const source_input> inputs, recipe settin
       if (in.domain == kind::render_template) {
         auto& definition = docs.definitions.at(in.asset_id);
         compiled = &definition;
-        auto& check = programs.at(definition.shader.id()).validate;
-        if (!check || !check(in.asset_id, definition))
-          return caors::unexpected{problem::invalid_input};
+        for (auto& pass : definition.passes) {
+          auto shader = definition.shader_for(pass);
+          auto& check = programs.at(shader.id()).validate;
+          material_template projected{shader, {{pass.usage, pass.program}}, {}};
+          for (auto& p : definition.parameters) {
+            auto path = pass.path(p);
+            if (!path.empty())
+              projected.parameters.push_back({p.id, p.name, std::string(path), p.initial});
+          }
+          if (!check || !check(in.asset_id, projected))
+            return caors::unexpected{problem::invalid_input};
+          pass.bindings = std::move(projected.passes.front().bindings);
+        }
       }
       auto& plan = (in.domain == kind::prefab || in.domain == kind::scene_graph ||
                     in.domain == kind::render_template || in.domain == kind::render_material)
@@ -344,9 +362,12 @@ outcome<bundle> cooker::cook(std::span<const source_input> inputs, recipe settin
       if (auto it = programs.find(in.asset_id); it != programs.end())
         it->second.validate = std::move(shader.compile_template);
     } else if (in.domain == kind::render_template) {
-      auto id = docs.definitions.at(in.asset_id).shader.id();
-      if (--programs.at(id).remaining == 0)
-        programs.erase(id);
+      auto& definition = docs.definitions.at(in.asset_id);
+      for (auto& pass : definition.passes) {
+        auto id = definition.shader_for(pass).id();
+        if (--programs.at(id).remaining == 0)
+          programs.erase(id);
+      }
     }
   }
   // 命中和新产物都要经过同一份读取器校验。

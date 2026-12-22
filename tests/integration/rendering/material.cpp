@@ -178,12 +178,14 @@ float4 fs() : SV_Target0 { return baseColor * maskColor * gainColor; }
   override_image.overrides[tinted::albedo] = asset::ref<texture>{tinted::pink};
   override_image.overrides[tinted::filter] = sampler_filter::nearest;
   auto cooked = sampled;
-  auto selected = resolve_material(tinted::base, sampled, override_image, *probe, &cooked.bindings);
-  check(cooked.bindings.size() == 4);
-  check(cooked.bindings.at(tinted::detail_map).spirv == 4);
+  auto selected = resolve_material(tinted::base, sampled, override_image, *probe,
+                                   &cooked.passes.front().bindings);
+  check(cooked.passes.front().bindings.size() == 4);
+  check(cooked.passes.front().bindings.at(tinted::detail_map).spirv == 4);
   auto saved = encode_material(cooked);
-  check(saved && decode_material_template(*saved)->bindings.at(tinted::detail_map).wgsl ==
-                     cooked.bindings.at(tinted::detail_map).wgsl);
+  check(saved &&
+        decode_material_template(*saved)->passes.front().bindings.at(tinted::detail_map).wgsl ==
+            cooked.passes.front().bindings.at(tinted::detail_map).wgsl);
   // 两端的绑定号允许不同，位置随参数 GUID 保存。
   auto remapped = *probe;
   for (auto& target : remapped.program.targets)
@@ -193,13 +195,15 @@ float4 fs() : SV_Target0 { return baseColor * maskColor * gainColor; }
           for (auto& resource : entry.paired_layout->resources)
             if (resource.name == "detailMap")
               resource.binding = 9;
-  check(bool(resolve_material(tinted::base, sampled, instance, remapped, &cooked.bindings)));
-  check(cooked.bindings.at(tinted::detail_map).wgsl == 9 &&
-        cooked.bindings.at(tinted::detail_map).spirv == 4);
-  cooked.bindings.at(tinted::detail_map).wgsl = cooked.bindings.at(tinted::albedo).wgsl;
+  check(bool(resolve_material(tinted::base, sampled, instance, remapped,
+                              &cooked.passes.front().bindings)));
+  check(cooked.passes.front().bindings.at(tinted::detail_map).wgsl == 9 &&
+        cooked.passes.front().bindings.at(tinted::detail_map).spirv == 4);
+  cooked.passes.front().bindings.at(tinted::detail_map).wgsl =
+      cooked.passes.front().bindings.at(tinted::albedo).wgsl;
   check(!encode_material(cooked));
-  cooked.bindings.at(tinted::detail_map).wgsl = 9;
-  cooked.bindings.erase(tinted::filter);
+  cooked.passes.front().bindings.at(tinted::detail_map).wgsl = 9;
+  cooked.passes.front().bindings.erase(tinted::filter);
   check(!encode_material(cooked));
   check(selected &&
         std::get<asset::ref<texture>>(selected->at(tinted::albedo)).id() == tinted::pink);
@@ -223,6 +227,28 @@ float4 fs() : SV_Target0 { return baseColor * maskColor * gainColor; }
   check(upgraded && upgraded->passes == sampled.passes);
   auto rewritten = encode_material(*upgraded);
   check(rewritten && rewritten->find_field("passes") && !rewritten->find_field("program"));
+  // 旧版将物理绑定附在公共参数记录。读取后应迁移到绘制项。
+  auto previous = decode_material_template(*saved);
+  check(bool(previous));
+  auto old_params = current->find_field("parameters")->content.as_sequence();
+  std::vector<caors::sequence_element> old_entries;
+  for (auto& element : old_params->elements) {
+    auto& mappings = previous->passes.front().bindings;
+    auto mapping = mappings.find(element.identity);
+    if (mapping == mappings.end()) {
+      old_entries.push_back(element);
+      continue;
+    }
+    auto& original = element.content.as_record()->fields;
+    std::vector<caors::record_field> fields(original.begin(), original.end());
+    fields.push_back({"spirv", caors::value{std::uint64_t{mapping->second.spirv}}});
+    fields.push_back({"wgsl", caors::value{std::uint64_t{mapping->second.wgsl}}});
+    old_entries.push_back({element.identity, *caors::value::record({}, fields)});
+  }
+  legacy_fields[2].content = *caors::value::sequence(caors::sequence_mode::identified, old_entries);
+  auto old_bound = caors::value::record(current->as_record()->type, legacy_fields);
+  auto migrated = decode_material_template(*old_bound);
+  check(migrated && migrated->passes == previous->passes);
   sampled.passes = {{"surface", "default"},
                     {"sequence", "default"},
                     {"sequence", "swap"},
@@ -233,6 +259,29 @@ float4 fs() : SV_Target0 { return baseColor * maskColor * gainColor; }
   check(sampled.select("sequence", pass_selection::ordered) == std::vector<std::size_t>{1, 2, 3});
   auto malformed = sampled;
   malformed.passes.front().usage.clear();
+  check(!encode_material(malformed));
+  malformed = sampled;
+  malformed.passes[0].fields.emplace(tinted::tint, "duplicate");
+  check(!encode_material(malformed));
+  for (auto& p : sampled.parameters) {
+    for (auto& pass : sampled.passes)
+      pass.fields.emplace(p.id, p.field);
+    p.field.clear();
+  }
+  sampled.passes.insert(sampled.passes.begin() + 3,
+                        material_pass{"sequence",
+                                      "default",
+                                      asset::ref<shader_archive>{tinted::other_shader},
+                                      {{tinted::tint, "color"},
+                                       {tinted::albedo, "imageMap"},
+                                       {tinted::filter, "imageFilter"}}});
+  auto multi = encode_material(sampled);
+  check(multi && decode_material_template(*multi)->passes == sampled.passes);
+  malformed = sampled;
+  malformed.passes[3].fields[tinted::albedo] = "color";
+  check(!encode_material(malformed));
+  malformed = sampled;
+  malformed.passes[3].fields[tinted::green] = "unknown";
   check(!encode_material(malformed));
   if (argc == 4) {
     auto fragment = textured.json.find("[shader(\"fragment");
@@ -260,6 +309,18 @@ float4 fs() : SV_Target0 { return baseColor * maskColor * gainColor; }
       check(file && meta);
     };
     write("tinted.slang", "shader", textured, tinted::shader);
+    auto other = input;
+    other.json.resize(other.json.find("[[vk::binding"));
+    other.json += R"(
+[[vk::binding(0,0)]] cbuffer Other { float4 color; };
+[[vk::binding(5,0)]] Texture2D<float4> imageMap;
+[[vk::binding(6,0)]] SamplerState imageFilter;
+[shader("fragment")]
+float4 fs() : SV_Target0 {
+  return (color * imageMap.Sample(imageFilter,float2(0.375,0.5))).gbra;
+}
+)";
+    write("other.slang", "shader", other, tinted::other_shader);
     source_input pixels{{}, {}, std::string("P6\n2 1\n255\n", 11), {}, kind::image};
     pixels.json.append("\0\xff\0\0\xff\0", 6);
     write("green.ppm", "texture", pixels, tinted::green);

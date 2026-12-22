@@ -6,7 +6,6 @@
 #include <algorithm>
 #include <granit/shader_tools/library.h>
 #include <iostream>
-#include <set>
 #include <stdexcept>
 
 namespace gneiss::asset::tools {
@@ -179,23 +178,14 @@ outcome<shader_plan> plan_slang(const source_input& input, const shader_modules&
                        if (!shader)
                          return false;
                        material defaults{ref<material_template>{id}, {}};
-                       std::set<std::string> checked;
-                       for (auto& pass : definition.passes) {
-                         if (!checked.insert(pass.program).second)
-                           continue;
-                         auto it = std::ranges::find_if(*shader, [&](auto& entry) {
-                           return entry.program.key.program == pass.program;
-                         });
-                         std::map<caors::guid, material_binding> mapping;
-                         if (it == shader->end() ||
-                             !resolve_material(id, definition, defaults, *it, &mapping))
-                           return false;
-                         if (checked.size() == 1)
-                           definition.bindings = std::move(mapping);
-                         else if (mapping != definition.bindings)
-                           return false;
-                       }
-                       return !checked.empty();
+                       if (definition.passes.size() != 1)
+                         return false;
+                       auto& pass = definition.passes.front();
+                       auto it = std::ranges::find_if(*shader, [&](auto& entry) {
+                         return entry.program.key.program == pass.program;
+                       });
+                       return it != shader->end() &&
+                              bool(resolve_material(id, definition, defaults, *it, &pass.bindings));
                      }};
 } catch (const std::runtime_error& e) {
   std::cerr << e.what() << '\n';

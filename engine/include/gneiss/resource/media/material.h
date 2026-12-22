@@ -32,16 +32,28 @@ struct material_binding {
 /// 绘制项按值保存，程序键仅在所属 Shader 内有效。
 struct material_pass {
   std::string usage, program;
+  /// 空引用继承模板 Shader。局部字段只关联没有公共字段的参数。
+  asset::ref<shader_archive> shader{};
+  std::map<caors::guid, std::string> fields{};
+  /// 仅由 Cooker 写入该绘制项的目标绑定。
+  std::map<caors::guid, material_binding> bindings{};
+  [[nodiscard]] std::string_view path(const material_parameter& parameter) const {
+    if (!parameter.field.empty())
+      return parameter.field;
+    auto it = fields.find(parameter.id);
+    return it == fields.end() ? std::string_view{} : std::string_view{it->second};
+  }
   bool operator==(const material_pass&) const = default;
 };
 enum class pass_selection { unique, ordered };
-/// 绘制项共享同一个 Shader 和参数布局。所有字符串和值均自持有。
+/// 绘制项共享逻辑参数。所有字符串和值均自持有。
 struct material_template {
   asset::ref<shader_archive> shader;
   std::vector<material_pass> passes;
   std::vector<material_parameter> parameters;
-  /// 仅构建产物使用。作者源文件不指定物理绑定。
-  std::map<caors::guid, material_binding> bindings{};
+  [[nodiscard]] asset::ref<shader_archive> shader_for(const material_pass& pass) const {
+    return pass.shader.empty() ? shader : pass.shader;
+  }
   /// 位置仅适用于当前模板版本。缺项或默认模式下有歧义时返回空。
   [[nodiscard]] std::vector<std::size_t>
   select(std::string_view usage, pass_selection mode = pass_selection::unique) const {
