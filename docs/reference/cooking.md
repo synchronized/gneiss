@@ -57,7 +57,7 @@ Slang 源码，使用目标编号 0 和 MessagePack 描述符。它复用通用 
 
 运行时通过 `asset::ref<shader_archive>` 获取描述符。块 1 是 `shader_library`，解码长度须等于描述符的
 `bytes`。媒体层的 `asset::load_shader_archive` 按该快照读取块。渲染层接收归档字节和资产 GUID，
-核验归档并查询当前后端的 `default` 程序。普通资产加载只检查描述布局
+核验归档并按 Shader 身份和局部 Program 键查询当前后端的程序，省略键时使用 `default`。普通资产加载只检查描述布局
 和块完整性，成功取得描述符不代表已创建 GPU 管线。
 
 ## 材质联合校验
@@ -69,7 +69,7 @@ Slang 源码，使用目标编号 0 和 MessagePack 描述符。它复用通用 
 宿主通过 `compile_slang_program` 取得带双目标反射的程序，再调用
 [`resolve_material`](../../tools/shader/material.h) 检查模板身份、程序、参数及覆盖。
 同一编译结果可检查多个候选，返回完整有效值或诊断，不修改原始输入。
-当前只接受单个无变体图形程序、唯一的片元 Uniform 块和有限的 `float`、`caors::vec4`。
+每个绘制项选择同一 Shader 内的一个无变体图形程序，使用唯一的片元 Uniform 块和有限的 `float`、`caors::vec4`。
 同一片元组还可绑定最多 16 张二维纹理和 16 个非比较采样器，实际数量受目标布局限制。它们各有独立参数 GUID，
 `field` 指向目标反射中的资源名，两个目标都必须匹配名称和资源类别。
 两种目标都要精确匹配字段名、类型和形状。多张纹理可在 Shader 中使用同一个采样器。
@@ -80,12 +80,18 @@ Slang 源码，使用目标编号 0 和 MessagePack 描述符。它复用通用 
 旧读取器不能读取含新字段的产物，升级时应同步更新客户端和 Cooker。
 
 [材质编解码](../../engine/include/gneiss/resource/media/material_io.h)以 Caors 带类型的 JSON 为源文档，
-Cooker 可输出 JSON 或 MessagePack。当前单绘制项实现以根记录类型区分格式，尚未覆盖多绘制项、跨绑定组采样资源或历史格式迁移。
+Cooker 可输出 JSON 或 MessagePack。当前实现以根记录类型区分格式，尚未覆盖跨 Shader 绘制项、逐项独立布局和渲染状态。
 
 | 文档 | 根记录类型 | 字段 |
 | --- | --- | --- |
-| AF05 模板 | `507a9d4d-9917-4ae5-a437-77a203408590` | `shader` 资产 GUID、`program` 名称、`parameters` 带 GUID 的有序序列 |
+| AF05 模板 | `507a9d4d-9917-4ae5-a437-77a203408590` | `shader` 资产 GUID、`passes` 位置序列、`parameters` 带 GUID 的有序序列 |
 | AF06 材质 | `16929372-a038-4afd-84de-4d0eef3b4dd5` | `template` 资产 GUID、`overrides` 参数 GUID 到数值的映射 |
+
+`passes` 包含 1 至 256 个绘制项，每项记录非空的 `usage` 和 `program`，共用模板参数和目标资源映射。
+同一程序可以重复出现。旧版根字段 `program` 读作用途为 `default` 的单项，新写入统一使用 `passes`。
+`select(usage)` 仅在唯一匹配时返回位置，`select(usage, pass_selection::ordered)` 保留所有匹配位置与顺序。
+位置只在该模板快照中有效。调用方按所选位置逐项调用 `read_material`，不同用途由调用方调度。
+所有被引用程序都必须通过两个目标的参数检查，资源绑定映射不同会拒绝构建。
 
 模板有 1 至 4096 个参数，参数记录含 `field`、`initial` 和可选的 `name`。覆盖最多 4096 项。
 默认值和覆盖均使用标签域 `a53d4efa-e03c-4721-b829-0fb8708aad94`，标签 1 表示 float32，

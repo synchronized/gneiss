@@ -3,8 +3,10 @@
 
 #include "program.h"
 #include "material.h"
+#include <algorithm>
 #include <granit/shader_tools/library.h>
 #include <iostream>
+#include <set>
 #include <stdexcept>
 
 namespace gneiss::asset::tools {
@@ -42,25 +44,34 @@ st::build_session open(shader_modules sources, st::validation_tools validators) 
 
 struct prepared {
   st::build_session session;
-  st::program_plan plan;
+  std::vector<st::program_plan> plans;
   caors::guid id;
-  compiled_shader compile() { return {id, require(session.compile(plan))}; }
+  std::vector<compiled_shader> compile() {
+    std::vector<compiled_shader> result;
+    for (auto& plan : plans)
+      result.push_back({id, require(session.compile(plan))});
+    return result;
+  }
 };
 }
 
-outcome<io::bytes> compiled_shader::archive() const try {
-  auto shader = id.string();
-  for (auto& target : program.targets) {
-    bool vertex = false, fragment = false;
-    for (auto& entry : target.entries) {
-      vertex |= entry.source.execution == st::stage::vertex;
-      fragment |= entry.source.execution == st::stage::fragment;
+static outcome<io::bytes> archive_programs(std::span<const compiled_shader> programs) try {
+  auto shader = programs.front().id.string();
+  std::vector<st::library_input> records;
+  for (auto& compiled : programs) {
+    auto& program = compiled.program;
+    for (auto& target : program.targets) {
+      bool vertex = false, fragment = false;
+      for (auto& entry : target.entries) {
+        vertex |= entry.source.execution == st::stage::vertex;
+        fragment |= entry.source.execution == st::stage::fragment;
+      }
+      if (!vertex || !fragment || target.entries.size() != 2)
+        throw std::runtime_error("需要唯一的顶点和片元入口");
     }
-    if (!vertex || !fragment || target.entries.size() != 2)
-      throw std::runtime_error("需要唯一的顶点和片元入口");
+    records.push_back({shader, program});
   }
-  st::library_input record{shader, program};
-  auto archive = st::build_library({&record, 1}, formats);
+  auto archive = st::build_library(records, formats);
   if (archive.failed())
     throw std::runtime_error(archive.error().message);
   auto encoded = st::encode_library(archive.value());
@@ -72,8 +83,10 @@ outcome<io::bytes> compiled_shader::archive() const try {
   return caors::unexpected{problem::invalid_output};
 }
 
+outcome<io::bytes> compiled_shader::archive() const { return archive_programs({this, 1}); }
+
 static prepared prepare(const source_input& input, const shader_modules& modules,
-                        st::validation_tools validators) {
+                        st::validation_tools validators, const program_settings& settings = {}) {
   auto files = modules;
   if (!input.asset_id || input.domain != kind::shader ||
       !files.emplace(roots[0], input.json).second)
@@ -88,26 +101,64 @@ static prepared prepare(const source_input& input, const shader_modules& modules
     session = open(std::move(used), validators);
     catalog = require(session.analyze(roots));
   }
-  auto definition = require(session.resolve(catalog, {}));
+  std::vector<st::program_selection> selections;
+  for (auto& [key, pair] : settings) {
+    st::program_selection item{key, {}};
+    auto add = [&](const std::string& name, st::stage stage) {
+      auto count = item.entries.size();
+      for (auto& entry : catalog.entries())
+        if (entry.function == name && entry.execution == stage)
+          item.entries.push_back(entry);
+      if (item.entries.size() != count + 1)
+        throw std::runtime_error("阶段入口缺失或不唯一 " + name);
+    };
+    add(pair.vertex, st::stage::vertex);
+    add(pair.fragment, st::stage::fragment);
+    selections.push_back(std::move(item));
+  }
+  std::vector<st::program_definition> rules;
+  for (auto& choice : selections)
+    rules.push_back({{choice.key, {}}, {}, st::feature_scope::exact});
+  st::import_request request{};
+  request.rules.programs = rules;
+  if (!selections.empty()) {
+    request.authority = st::pairing_source::settings;
+    request.settings = selections;
+  }
+  auto definition = require(session.resolve(catalog, request));
   st::target_profile targets[]{{formats[0], "portable"}, {formats[1], "portable"}};
-  auto plan = require(session.plan(definition, {"default", {}, targets}));
-  return {std::move(session), std::move(plan), input.asset_id};
+  std::vector<st::program_plan> plans;
+  for (auto& program : definition.programs())
+    plans.push_back(require(session.plan(definition, {program.key, {}, targets})));
+  if (plans.empty())
+    throw std::runtime_error("没有图形程序");
+  return {std::move(session), std::move(plans), input.asset_id};
 }
 
 outcome<compiled_shader> compile_slang_program(const source_input& input,
                                                const shader_modules& modules,
                                                st::validation_tools validators) try {
-  return prepare(input, modules, validators).compile();
+  auto owner = prepare(input, modules, validators);
+  if (owner.plans.size() != 1)
+    return caors::unexpected{problem::invalid_input};
+  return compiled_shader{input.asset_id, require(owner.session.compile(owner.plans.front()))};
 } catch (const std::runtime_error& e) {
   std::cerr << e.what() << '\n';
   return caors::unexpected{problem::invalid_input};
 }
 
 outcome<shader_plan> plan_slang(const source_input& input, const shader_modules& modules,
-                                st::validation_tools validators) try {
-  auto owner = std::make_shared<prepared>(prepare(input, modules, validators));
-  auto cached = std::make_shared<std::optional<compiled_shader>>();
-  auto get = [owner, cached]() -> const compiled_shader* {
+                                st::validation_tools validators,
+                                const program_settings& settings) try {
+  auto owner = std::make_shared<prepared>(prepare(input, modules, validators, settings));
+  caors::sha256_hasher hash;
+  for (auto& plan : owner->plans) {
+    auto digest = plan.fingerprint();
+    if (!hash.update(digest).ok())
+      return caors::unexpected{problem::invalid_input};
+  }
+  auto cached = std::make_shared<std::optional<std::vector<compiled_shader>>>();
+  auto get = [owner, cached]() -> const std::vector<compiled_shader>* {
     try {
       if (!*cached)
         cached->emplace(owner->compile());
@@ -117,20 +168,35 @@ outcome<shader_plan> plan_slang(const source_input& input, const shader_modules&
       return nullptr;
     }
   };
-  return shader_plan{
-      owner->plan.fingerprint(),
-      [get]() -> outcome<io::bytes> {
-        if (auto* shader = get())
-          return shader->archive();
-        return caors::unexpected{problem::invalid_output};
-      },
-      [get](caors::guid id, material_template& definition) {
-        auto* shader = get();
-        if (!shader)
-          return false;
-        material defaults{ref<material_template>{id}, {}};
-        return bool(resolve_material(id, definition, defaults, *shader, &definition.bindings));
-      }};
+  return shader_plan{hash.digest(),
+                     [get]() -> outcome<io::bytes> {
+                       if (auto* shader = get())
+                         return archive_programs(*shader);
+                       return caors::unexpected{problem::invalid_output};
+                     },
+                     [get](caors::guid id, material_template& definition) {
+                       auto* shader = get();
+                       if (!shader)
+                         return false;
+                       material defaults{ref<material_template>{id}, {}};
+                       std::set<std::string> checked;
+                       for (auto& pass : definition.passes) {
+                         if (!checked.insert(pass.program).second)
+                           continue;
+                         auto it = std::ranges::find_if(*shader, [&](auto& entry) {
+                           return entry.program.key.program == pass.program;
+                         });
+                         std::map<caors::guid, material_binding> mapping;
+                         if (it == shader->end() ||
+                             !resolve_material(id, definition, defaults, *it, &mapping))
+                           return false;
+                         if (checked.size() == 1)
+                           definition.bindings = std::move(mapping);
+                         else if (mapping != definition.bindings)
+                           return false;
+                       }
+                       return !checked.empty();
+                     }};
 } catch (const std::runtime_error& e) {
   std::cerr << e.what() << '\n';
   return caors::unexpected{problem::invalid_input};

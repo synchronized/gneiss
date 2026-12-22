@@ -56,6 +56,7 @@ int main(int argc, char** argv) try {
   std::vector<tools::captured> inputs;
   std::vector<tools::source_input> sources;
   std::size_t remaining = 128u << 20;
+  tools::program_settings settings;
   auto capture = [&](const fs::path& file, const std::string& role, tools::kind kind) {
     auto path = file;
     path += ".meta";
@@ -71,6 +72,8 @@ int main(int argc, char** argv) try {
       throw std::runtime_error("缺少有效身份 " + role);
     remaining -= source->size();
     inputs.push_back({file, tools::digest(*source), tools::digest(*meta)});
+    if (kind == tools::kind::shader)
+      settings = ids->programs;
     sources.push_back({ids->source, ids->entries.at(role).asset, std::move(*source), {}, kind});
   };
   capture(argv[1], "shader", tools::kind::shader);
@@ -109,7 +112,7 @@ int main(int argc, char** argv) try {
       throw std::runtime_error("重复模块 " + relative.string());
   }
   auto prepare = [&](const tools::source_input& item) {
-    return tools::plan_slang(item, modules, validators);
+    return tools::plan_slang(item, modules, validators, settings);
   };
   if (!package) {
     auto plan = prepare(sources.front());

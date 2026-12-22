@@ -27,15 +27,18 @@ resolve_material(caors::guid template_id, const material_template& definition,
   namespace st = granit::shader_tools;
   namespace gpu = granit::gpu;
   using enum material_error;
+  const auto& program = shader.program.key.program;
   auto fail = [&](material_error reason, caors::guid id = {}, std::string field = {},
                   std::optional<gpu::shader_format> format = {}) {
     return caors::unexpected{material_diagnostic{reason, template_id, definition.shader.id(), id,
-                                                 definition.program, std::move(field), format}};
+                                                 program, std::move(field), format}};
   };
   if (!template_id || instance.base.id() != template_id)
     return fail(wrong_template);
-  if (!shader.id || definition.shader.id() != shader.id || definition.program.empty() ||
-      definition.program != shader.program.key.program || !shader.program.key.features.empty())
+  if (!shader.id || definition.shader.id() != shader.id || program.empty() ||
+      std::ranges::none_of(definition.passes,
+                           [&](auto& pass) { return pass.program == program; }) ||
+      !shader.program.key.features.empty())
     return fail(wrong_program);
   material_values values;
   std::set<std::string> names, fields;

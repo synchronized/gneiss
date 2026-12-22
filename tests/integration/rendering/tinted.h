@@ -21,7 +21,7 @@ inline constexpr auto mask = caors::guid::literal("2a322859-398e-489f-9df5-3e371
 inline constexpr auto gain = caors::guid::literal("2090614a-9996-44a9-8293-4fe6df506067");
 inline material_template definition() {
   return {asset::ref<shader_archive>{shader},
-          "default",
+          {{"default", "default"}},
           {{mask, "Mask", "maskColor", caors::vec4{1, 0, 1, 1}},
            {gain, "Gain", "gainColor", caors::vec4{1, 1, 1, 1}},
            {tint, "Tint", "baseColor", caors::vec4{0, 1, 0, 1}}}};

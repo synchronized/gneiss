@@ -99,12 +99,24 @@ std::optional<material_value> unpack(const value& v) {
 }
 std::optional<material_template> decode_material_template(const value& root) {
   auto shader = field(root, "shader").get_if<caors::guid>();
-  auto program = text(field(root, "program"));
+  std::vector<material_pass> passes;
+  if (auto list = field(root, "passes").as_sequence()) {
+    if (list->mode != positional || list->elements.empty() || list->elements.size() > 256)
+      return {};
+    for (auto& item : list->elements) {
+      auto usage = text(field(item.content, "usage"));
+      auto program = text(field(item.content, "program"));
+      if (!record(item.content, {}, 2) || !usage || !program)
+        return {};
+      passes.push_back({std::move(*usage), std::move(*program)});
+    }
+  } else if (auto legacy = text(field(root, "program")))
+    passes.push_back({"default", std::move(*legacy)});
   auto params = field(root, "parameters").as_sequence();
-  if (!record(root, af05.value(), 3) || !shader || !*shader || !program || !params ||
+  if (!record(root, af05.value(), 3) || !shader || !*shader || passes.empty() || !params ||
       params->mode != identified || params->elements.empty() || params->elements.size() > maximum)
     return {};
-  material_template result{asset::ref<shader_archive>{*shader}, std::move(*program), {}};
+  material_template result{asset::ref<shader_archive>{*shader}, std::move(passes), {}};
   std::set<std::string> names, fields;
   std::set<std::uint64_t> native, web;
   std::size_t resources = 0;
@@ -157,9 +169,18 @@ std::optional<material> decode_material(const value& root) {
   return result;
 }
 std::optional<value> encode_material(const material_template& definition) {
-  auto program = value::text(definition.program);
-  if (!program || definition.parameters.size() > maximum)
+  if (definition.passes.empty() || definition.passes.size() > 256 ||
+      definition.parameters.size() > maximum)
     return {};
+  std::vector<caors::sequence_element> passes;
+  for (auto& pass : definition.passes) {
+    auto usage = value::text(pass.usage);
+    auto program = value::text(pass.program);
+    if (!usage || !program)
+      return {};
+    caors::record_field fields[] = {{"usage", *usage}, {"program", *program}};
+    passes.push_back({{}, *value::record({}, fields)});
+  }
   std::vector<caors::sequence_element> params;
   for (auto& p : definition.parameters) {
     auto initial = pack(p.initial);
@@ -182,8 +203,9 @@ std::optional<value> encode_material(const material_template& definition) {
   auto sequence = value::sequence(identified, params);
   if (!sequence)
     return {};
-  caors::record_field fields[] = {
-      {"shader", value{definition.shader.id()}}, {"program", *program}, {"parameters", *sequence}};
+  caors::record_field fields[] = {{"shader", value{definition.shader.id()}},
+                                  {"passes", *value::sequence(positional, passes)},
+                                  {"parameters", *sequence}};
   auto root = value::record(af05.value(), fields);
   auto decoded = root ? decode_material_template(*root) : std::nullopt;
   if (!decoded || decoded->bindings.size() != definition.bindings.size())

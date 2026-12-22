@@ -24,7 +24,8 @@ class comparison {
   gpu::shader_program program;
   struct cooked_assets {
     gpu::shader_program blue_program;
-    gneiss::rendering::material_input inherited, shared, input;
+    gneiss::rendering::material_input inherited, shared;
+    std::vector<gneiss::rendering::material_input> sequence;
   };
   std::optional<cooked_assets> cooked_data;
   std::optional<caors::join_handle<cooked_assets>> pending;
@@ -80,16 +81,28 @@ class comparison {
     auto& selected = surface->textures.at(tinted::albedo);
     CHECK(selected.reference().id() == tinted::pink && selected.revision() == 2);
     CHECK(surface->definition.pinned_dependency(asset::ref<texture>{tinted::green}, 0));
-    auto input = co_await rendering::read_material(assets, std::move(*surface));
-    CHECK(input);
-    auto defaults = co_await rendering::read_material(assets, std::move(*inherited));
+    auto single = surface->definition->select("surface");
+    CHECK(single.size() == 1 && surface->definition->select("sequence").empty());
+    auto ordered = surface->definition->select("sequence", pass_selection::ordered);
+    CHECK(ordered.size() == 3);
+    auto invalid =
+        co_await rendering::read_material(assets, *surface, surface->definition->passes.size());
+    CHECK(!invalid);
+    std::vector<rendering::material_input> sequence;
+    for (auto index : ordered) {
+      auto input = co_await rendering::read_material(assets, *surface, index);
+      CHECK(input);
+      sequence.push_back(std::move(*input));
+    }
+    auto defaults =
+        co_await rendering::read_material(assets, std::move(*inherited), single.front());
     CHECK(defaults);
     auto other = co_await asset::load_material(assets, asset::ref<material>{tinted::shared});
     CHECK(other);
-    auto shared = co_await rendering::read_material(assets, std::move(*other));
+    auto shared = co_await rendering::read_material(assets, std::move(*other), single.front());
     CHECK(shared);
     co_return cooked_assets{std::move(loaded), std::move(*defaults), std::move(*shared),
-                            std::move(*input)};
+                            std::move(sequence)};
   }
 
   void load_asset(gpu::device& device) {
@@ -156,8 +169,12 @@ public:
     const bool inherited = index == std::size(pairs) + 1;
     const bool shared = index == std::size(pairs) + 2;
     const bool green = inherited || shared;
-    const bool sampled = green || index == std::size(pairs) + 3;
-    const shader_pair cooked{shared      ? "material-shared"
+    const bool swapped = index == std::size(pairs) + 4;
+    const bool last_pass = index == std::size(pairs) + 5;
+    const bool sampled = green || index == std::size(pairs) + 3 || swapped || last_pass;
+    const shader_pair cooked{swapped     ? "material-swap"
+                             : last_pass ? "material-repeat"
+                             : shared    ? "material-shared"
                              : inherited ? "material-inherited"
                              : sampled   ? "material-override"
                                          : "blue-asset",
@@ -171,7 +188,7 @@ public:
       if (sampled) {
         auto& input = shared      ? cooked_data->shared
                       : inherited ? cooked_data->inherited
-                                  : cooked_data->input;
+                                  : cooked_data->sequence.at(index - std::size(pairs) - 3);
         program = input.program;
         auto invalid = input;
         invalid.pixels.erase(tinted::detail_map);
@@ -240,10 +257,10 @@ public:
       CHECK(repeated && !*repeated &&
             repeated->error() == granit::rendering::material_issue::stale);
       preparing.reset();
-      if (!green) {
+      if (last_pass) {
         // 清空后重新申请应产生新资源，旧发布结果仍须独立完成绘制。
         renderer.clear_material_cache();
-        CHECK(renderer.prepare_material(cooked_data->input));
+        CHECK(renderer.prepare_material(cooked_data->sequence.back()));
         auto counts = renderer.material_allocations();
         CHECK(counts.textures == 3 && counts.samplers == 4);
         renderer.clear_material_cache();
@@ -311,9 +328,11 @@ public:
     CHECK(bytes.size() == 64 * 64 * 4);
     std::size_t center = 4 * (32 * 64 + 32);
     CHECK(bytes[center] == (pair.material && (!sampled || green) ? std::byte{} : std::byte{255}) &&
-          bytes[center + 1] ==
-              (pair.material && !asset && (!sampled || green) ? std::byte{255} : std::byte{}) &&
-          bytes[center + 2] == (asset || (sampled && !green) ? std::byte{255} : std::byte{}) &&
+          bytes[center + 1] == (pair.material && !asset && (!sampled || green || swapped)
+                                    ? std::byte{255}
+                                    : std::byte{}) &&
+          bytes[center + 2] ==
+              (asset || (sampled && !green && !swapped) ? std::byte{255} : std::byte{}) &&
           bytes[center + 3] == std::byte{255} && bytes.front() == std::byte{} &&
           bytes[1] == std::byte{} && bytes[2] == std::byte{});
     std::printf("SHADER_OK=%s\n", pair.name);
@@ -328,7 +347,7 @@ public:
     group_layout.reset();
     started = binding = compiling = false;
     program = {};
-    return ++index == std::size(pairs) + (std::size(blue) ? 4u : 0u);
+    return ++index == std::size(pairs) + (std::size(blue) ? 6u : 0u);
   }
 };
 }

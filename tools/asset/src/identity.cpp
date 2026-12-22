@@ -18,6 +18,11 @@ bool valid_key(std::string_view s) {
 bool valid(const identities& value) {
   if (!value.source || !value.revision || value.entries.size() > 4096)
     return false;
+  if (!value.programs.empty() && (!value.entries.contains("shader") || value.programs.size() > 64))
+    return false;
+  for (auto& [key, pair] : value.programs)
+    if (!valid_key(key) || !valid_key(pair.vertex) || !valid_key(pair.fragment))
+      return false;
   std::set<caors::guid> used{value.source};
   for (auto& [k, v] : value.entries)
     if (!valid_key(k) || !v.asset || !used.insert(v.asset).second)
@@ -84,6 +89,8 @@ std::string encode_identities(const identities& value) {
   auto text = "GNMETA1 " + value.source.string() + " " + std::to_string(value.revision) + "\n";
   for (auto& [k, v] : value.entries)
     text += (v.removed ? "- " : "+ ") + k + " " + v.asset.string() + "\n";
+  for (auto& [key, pair] : value.programs)
+    text += "P " + key + " " + pair.vertex + " " + pair.fragment + "\n";
   return text;
 }
 std::optional<identities> parse_identities(std::string_view text) {
@@ -99,6 +106,24 @@ std::optional<identities> parse_identities(std::string_view text) {
     return {};
   auto rest = text.substr(end + 1);
   while (!rest.empty()) {
+    if (rest.starts_with("P ")) {
+      auto nl = rest.find('\n');
+      if (nl == rest.npos)
+        return {};
+      auto line = rest.substr(2, nl - 2);
+      auto a = line.find(' ');
+      if (a == line.npos)
+        return {};
+      auto b = line.find(' ', a + 1);
+      if (b == line.npos || !value.programs
+                                 .emplace(std::string(line.substr(0, a)),
+                                          program_pair{std::string(line.substr(a + 1, b - a - 1)),
+                                                       std::string(line.substr(b + 1))})
+                                 .second)
+        return {};
+      rest.remove_prefix(nl + 1);
+      continue;
+    }
     auto sep = rest.find(' ', 2);
     if (rest.size() < 40 || (rest[0] != '-' && rest[0] != '+') || rest[1] != ' ' ||
         sep == rest.npos || sep + 38 > rest.size() || rest[sep + 37] != '\n')

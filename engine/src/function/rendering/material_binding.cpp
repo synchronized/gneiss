@@ -9,15 +9,16 @@ namespace gpu = granit::gpu;
 namespace render = granit::rendering;
 using issue = render::material_issue;
 
-caors::task<asset::result<material_input>> read_material(asset::manager& assets,
-                                                         asset::material_residency surface) {
-  if (!surface.definition || !surface.instance || !surface.shader || surface.textures.size() > 16)
+caors::task<asset::result<material_input>>
+read_material(asset::manager& assets, asset::material_residency surface, std::size_t pass) {
+  if (!surface.definition || pass >= surface.definition->passes.size() || !surface.instance ||
+      !surface.shader || surface.textures.size() > 16)
     co_return caors::unexpected{asset::error::decode};
   auto data = co_await assets.read_chunk_async(surface.shader, 1);
   if (!data)
     co_return caors::unexpected{data.error()};
   auto program = load_graphics_program(data->view(), surface.definition->shader.id(),
-                                       surface.definition->program);
+                                       surface.definition->passes[pass].program);
   if (!program)
     co_return caors::unexpected{asset::error::decode};
   std::map<caors::guid, asset::chunk> pixels;

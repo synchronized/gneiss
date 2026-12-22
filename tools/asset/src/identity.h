@@ -14,10 +14,16 @@ struct mapping {
   bool removed{};
   bool operator==(const mapping&) const = default;
 };
+struct program_pair {
+  std::string vertex, fragment;
+  bool operator==(const program_pair&) const = default;
+};
+using program_settings = std::map<std::string, program_pair>;
 struct identities {
   caors::guid source;
   std::uint64_t revision{};
   std::map<std::string, mapping> entries;
+  program_settings programs{};
   bool operator==(const identities&) const = default;
 };
 // 仅接受提供方保证稳定的局部键。消失的键留墓碑，再出现须由上层显式处理。

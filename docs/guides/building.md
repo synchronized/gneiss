@@ -138,8 +138,17 @@ ctest --test-dir build/shader-host -R "gneiss_(shader_archive|shader_incremental
 
 输入是[根源码](../../tests/tools/shader/blue.slang)和同名的
 [.slang.meta](../../tests/tools/shader/blue.slang.meta)。保留源 GUID 和有效的 `shader` 资产 GUID，
-后者用于运行时查询。当前只接受一个顶点入口和一个片元入口自动组成的 `default` 程序，
-不展开项目变体。两个目标均编译验证成功且输入复核通过后，工具才替换输出文件。
+后者用于运行时查询。默认由唯一顶点入口和片元入口自动组成 `default` 程序。
+需要多程序时，在 Shader 的 `GNMETA1` 身份行之后按键排序写入全部配对，每行依次为
+`P`、局部 Program 键、顶点函数名和片元函数名。例如两个程序共用 `vs` 时可写为
+
+```text
+P default vs fs
+P swap vs alternate
+```
+
+显式配置最多 64 项，不再隐式追加程序。按阶段匹配唯一入口，缺失或重载歧义会阻止构建。
+当前不展开项目变体。所有程序的两个目标均验证成功且输入复核通过后，工具才替换输出文件。
 
 每个外部源码用一个 `--module` 显式提供。样本通过 `import palette` 加载
 [palette.slang](../../tests/tools/shader/palette.slang)，它又通过 `#include` 读取

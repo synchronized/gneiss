@@ -12,8 +12,8 @@ struct material_input {
   granit::gpu::shader_program program;
   std::map<caors::guid, asset::chunk> pixels;
 };
-caors::task<asset::result<material_input>> read_material(asset::manager& assets,
-                                                         asset::material_residency surface);
+caors::task<asset::result<material_input>>
+read_material(asset::manager& assets, asset::material_residency surface, std::size_t pass);
 
 // 设备线程独占。设备必须比请求长寿，丢弃请求取消观察。只发布完整的绑定。
 class material_request {

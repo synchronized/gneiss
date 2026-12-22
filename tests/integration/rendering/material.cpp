@@ -85,7 +85,7 @@ float4 fs() : SV_Target0 { return baseColor * maskColor * gainColor; }
   check(*resolve() != *values);
   instance.base = asset::ref<material_template>{tinted::shader};
   reject(material_error::wrong_template);
-  definition.program = "missing";
+  definition.passes.front().program = "missing";
   reject(material_error::wrong_program);
   definition.shader = {};
   reject(material_error::wrong_program);
@@ -211,7 +211,35 @@ float4 fs() : SV_Target0 { return baseColor * maskColor * gainColor; }
   check(!encode_material(bad_layout));
   bad_layout.parameters.back().initial = asset::ref<texture>{};
   check(!encode_material(bad_layout));
+  auto current = encode_material(sampled);
+  check(bool(current));
+  caors::record_field legacy_fields[] = {
+      {"shader", caors::value{tinted::shader}},
+      {"program", *caors::value::text("default")},
+      {"parameters", current->find_field("parameters")->content}};
+  auto legacy = caors::value::record(current->as_record()->type, legacy_fields);
+  check(bool(legacy));
+  auto upgraded = decode_material_template(*legacy);
+  check(upgraded && upgraded->passes == sampled.passes);
+  auto rewritten = encode_material(*upgraded);
+  check(rewritten && rewritten->find_field("passes") && !rewritten->find_field("program"));
+  sampled.passes = {{"surface", "default"},
+                    {"sequence", "default"},
+                    {"sequence", "swap"},
+                    {"sequence", "default"}};
+  check(sampled.select("sequence").empty() && sampled.select("missing").empty());
+  auto persisted = encode_material(sampled);
+  check(persisted && decode_material_template(*persisted)->passes == sampled.passes);
+  check(sampled.select("sequence", pass_selection::ordered) == std::vector<std::size_t>{1, 2, 3});
+  auto malformed = sampled;
+  malformed.passes.front().usage.clear();
+  check(!encode_material(malformed));
   if (argc == 4) {
+    auto fragment = textured.json.find("[shader(\"fragment");
+    auto expression = textured.json.find("return ", fragment) + 7;
+    auto end = textured.json.find(';', expression);
+    textured.json += "\n[shader(\"fragment\")] float4 alternate() : SV_Target0 { return (" +
+                     textured.json.substr(expression, end - expression) + ").rbga; }\n";
     std::reverse(sampled.parameters.begin(), sampled.parameters.end());
     base.json = json(sampled);
     surface.json = json(override_image);
@@ -222,7 +250,12 @@ float4 fs() : SV_Target0 { return baseColor * maskColor * gainColor; }
       file.close();
       path += ".meta";
       std::ofstream meta(path, std::ios::binary);
-      meta << encode_identities({caors::guid::v5(id, "source"), 1, {{role, {id, false}}}});
+      identities ids{caors::guid::v5(id, "source"), 1, {{role, {id, false}}}};
+      if (id == tinted::shader)
+        ids.programs = {{"default", {"vs", "fs"}}, {"swap", {"vs", "alternate"}}};
+      auto encoded = encode_identities(ids);
+      check(!encoded.empty() && parse_identities(encoded) == ids);
+      meta << encoded;
       meta.close();
       check(file && meta);
     };

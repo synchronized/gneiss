@@ -8,6 +8,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -26,14 +27,33 @@ struct material_parameter {
 /// Cooker 生成的同组资源绑定号，分别对应两种目标反射。
 struct material_binding {
   std::uint32_t spirv{}, wgsl{};
+  bool operator==(const material_binding&) const = default;
 };
-/// 单绘制项的逻辑模板，字段相对于唯一的片元 Uniform 块。所有字符串和值均自持有。
+/// 绘制项按值保存，程序键仅在所属 Shader 内有效。
+struct material_pass {
+  std::string usage, program;
+  bool operator==(const material_pass&) const = default;
+};
+enum class pass_selection { unique, ordered };
+/// 绘制项共享同一个 Shader 和参数布局。所有字符串和值均自持有。
 struct material_template {
   asset::ref<shader_archive> shader;
-  std::string program;
+  std::vector<material_pass> passes;
   std::vector<material_parameter> parameters;
   /// 仅构建产物使用。作者源文件不指定物理绑定。
   std::map<caors::guid, material_binding> bindings{};
+  /// 位置仅适用于当前模板版本。缺项或默认模式下有歧义时返回空。
+  [[nodiscard]] std::vector<std::size_t>
+  select(std::string_view usage, pass_selection mode = pass_selection::unique) const {
+    std::vector<std::size_t> result;
+    for (std::size_t i = 0; i < passes.size(); ++i)
+      if (passes[i].usage == usage) {
+        if (mode == pass_selection::unique && !result.empty())
+          return {};
+        result.push_back(i);
+      }
+    return result;
+  }
 };
 /// 仅存显式覆盖。删除对应键恢复继承，写入与默认值相同的值仍是覆盖。
 struct material {
