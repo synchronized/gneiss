@@ -110,6 +110,19 @@ std::optional<material_template> decode_material_template(const value& root) {
         return {};
       material_pass pass{std::move(*usage), std::move(*program)};
       std::size_t count = 2;
+      if (auto f = item.content.find_field("state")) {
+        auto& state = f->content;
+        auto depth = field(state, "depth").get_if<std::uint64_t>();
+        auto write = field(state, "writeDepth").get_if<bool>();
+        auto blend = field(state, "blend").get_if<std::uint64_t>();
+        if (!record(state, {}, 3) || !depth || !write || !blend || *depth > UINT32_MAX ||
+            *blend > UINT32_MAX)
+          return {};
+        pass.state = {static_cast<depth_compare>(*depth), *write, static_cast<color_blend>(*blend)};
+        if (!pass.state.valid())
+          return {};
+        ++count;
+      }
       if (auto f = item.content.find_field("shader")) {
         auto id = f->content.get_if<caors::guid>();
         if (!id || !*id)
@@ -250,6 +263,15 @@ std::optional<value> encode_material(const material_template& definition) {
     if (!usage || !program)
       return {};
     std::vector<caors::record_field> fields{{"usage", *usage}, {"program", *program}};
+    if (!pass.state.valid())
+      return {};
+    if (pass.state != material_state{}) {
+      caors::record_field state[] = {
+          {"depth", value{static_cast<std::uint64_t>(pass.state.depth)}},
+          {"writeDepth", value{pass.state.write_depth}},
+          {"blend", value{static_cast<std::uint64_t>(pass.state.blend)}}};
+      fields.push_back({"state", *value::record({}, state)});
+    }
     if (!pass.shader.empty())
       fields.push_back({"shader", value{pass.shader.id()}});
     if (!pass.fields.empty()) {

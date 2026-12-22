@@ -85,7 +85,7 @@ class comparison {
     auto single = surface->definition->select("surface");
     CHECK(single.size() == 1 && surface->definition->select("sequence").empty());
     auto ordered = surface->definition->select("sequence", pass_selection::ordered);
-    CHECK(ordered.size() == 4);
+    CHECK(ordered.size() == 6);
     auto invalid =
         co_await rendering::read_material(assets, *surface, surface->definition->passes.size());
     CHECK(!invalid);
@@ -128,7 +128,11 @@ class comparison {
   }
 
   std::optional<gneiss::rendering::material_request> preparing;
-  std::optional<granit::rendering::material> published;
+  std::optional<gneiss::rendering::published_material> published;
+  gpu::texture_request depth_request;
+  gpu::texture_view_request depth_view_request;
+  std::optional<gpu::texture> depth;
+  std::optional<gpu::texture_view> depth_view;
 
   gpu::pipeline_layout_request layout_request;
   gpu::shader_module_request vs_request, fs_request;
@@ -172,9 +176,14 @@ public:
     const bool green = inherited || shared;
     const bool swapped = index == std::size(pairs) + 4;
     const bool cross = index == std::size(pairs) + 5;
-    const bool last_pass = index == std::size(pairs) + 6;
-    const bool sampled = green || index == std::size(pairs) + 3 || swapped || cross || last_pass;
-    const shader_pair cooked{cross       ? "material-cross"
+    const bool rejected = index == std::size(pairs) + 6;
+    const bool blended = index == std::size(pairs) + 7;
+    const bool last_pass = index == std::size(pairs) + 8;
+    const bool first_depth = index == std::size(pairs) + 3;
+    const bool sampled = index > std::size(pairs);
+    const shader_pair cooked{rejected    ? "material-depth-rejected"
+                             : blended   ? "material-alpha"
+                             : cross     ? "material-cross"
                              : swapped   ? "material-swap"
                              : last_pass ? "material-repeat"
                              : shared    ? "material-shared"
@@ -270,7 +279,10 @@ public:
         renderer.clear_material_cache();
         cooked_data.reset();
       }
-      auto ref = published->layout();
+      if (first_depth)
+        depth_request = device.request_texture({64, 64, 1, 1, gpu::texture_format::depth32_float,
+                                                gpu::texture_usage::render_attachment});
+      auto ref = published->binding.layout();
       layout_request = device.request_pipeline_layout(
           {&ref, 1}, program->fragment->reflection.entries().front().bindings);
     }
@@ -291,6 +303,16 @@ public:
     }
     if (!take(vs_request, vertex) || !take(fs_request, fragment) || !take(layout_request, layout))
       return false;
+    if (published && published->depth.compare != gpu::compare_mode::disabled) {
+      if (!depth) {
+        CHECK(first_depth);
+        if (!take(depth_request, depth))
+          return false;
+        depth_view_request = device.request_texture_view(depth->ref());
+      }
+      if (!take(depth_view_request, depth_view))
+        return false;
+    }
     if (!compiling) {
       gpu::graphics_pipeline_desc desc{
           layout->ref(), {vertex->ref(), "main"}, {fragment->ref(), "main"}};
@@ -298,6 +320,8 @@ public:
         desc.vertex.name = program->vertex->reflection.entries().front().name;
         desc.fragment.name = program->fragment->reflection.entries().front().name;
       }
+      if (published)
+        published->configure(desc);
       pipeline_request = device.request_graphics_pipeline(desc);
       compiling = true;
     }
@@ -312,11 +336,16 @@ public:
         const float values[]{1, 1, 1, 1, 1, 0, 0, 1, 0, asset ? 0.f : 1.f, asset ? 1.f : 0.f, 1};
         CHECK(e.upload_buffer(uniform->ref(), 0, std::as_bytes(std::span{values})).ok());
       }
-      CHECK(e.begin_render_pass(target, gpu::attachment_load::clear,
-                                published ? published->group()
+      gpu::depth_attachment attachment{};
+      if (depth_view)
+        attachment = {depth_view->ref(),
+                      first_depth ? gpu::attachment_load::clear : gpu::attachment_load::load, 1.f};
+      auto load = (rejected || blended) ? gpu::attachment_load::load : gpu::attachment_load::clear;
+      CHECK(e.begin_render_pass(target, load,
+                                published ? published->binding.group()
                                 : group   ? group->ref()
                                           : gpu::bind_group_ref{},
-                                {}, "Gneiss.Triangle")
+                                attachment, "Gneiss.Triangle")
                 .ok());
       CHECK(e.draw(pipeline->ref(), 3).ok() && e.end_pass().ok() && e.read_texture(target).ok());
       auto commands = std::move(e).finish();
@@ -331,14 +360,21 @@ public:
     auto bytes = status->value().bytes.view();
     CHECK(bytes.size() == 64 * 64 * 4);
     std::size_t center = 4 * (32 * 64 + 32);
-    CHECK(bytes[center] ==
-              (pair.material && (!sampled || green || cross) ? std::byte{} : std::byte{255}) &&
-          bytes[center + 1] == (pair.material && !asset && (!sampled || green || swapped || cross)
-                                    ? std::byte{255}
-                                    : std::byte{}) &&
-          bytes[center + 2] ==
-              (asset || (sampled && !green && !swapped) ? std::byte{255} : std::byte{}) &&
-          bytes[center + 3] == std::byte{255} && bytes.front() == std::byte{} &&
+    if (blended) {
+      // 半透明黄叠到保留的青色上。UNORM 舍入允许一个量化单位。
+      auto half = [](std::byte b) { return b == std::byte{127} || b == std::byte{128}; };
+      CHECK(half(bytes[center]) && bytes[center + 1] == std::byte{255} && half(bytes[center + 2]));
+    } else {
+      const bool cyan = cross || rejected;
+      CHECK(bytes[center] ==
+                (pair.material && (!sampled || green || cyan) ? std::byte{} : std::byte{255}) &&
+            bytes[center + 1] == (pair.material && !asset && (!sampled || green || swapped || cyan)
+                                      ? std::byte{255}
+                                      : std::byte{}) &&
+            bytes[center + 2] ==
+                (asset || (sampled && !green && !swapped) ? std::byte{255} : std::byte{}));
+    }
+    CHECK(bytes[center + 3] == std::byte{255} && bytes.front() == std::byte{} &&
           bytes[1] == std::byte{} && bytes[2] == std::byte{});
     std::printf("SHADER_OK=%s\n", pair.name);
     download.reset();
@@ -348,11 +384,15 @@ public:
     layout.reset();
     group.reset();
     published.reset();
+    if (last_pass) {
+      depth_view.reset();
+      depth.reset();
+    }
     uniform.reset();
     group_layout.reset();
     started = binding = compiling = false;
     program = {};
-    return ++index == std::size(pairs) + (std::size(blue) ? 7u : 0u);
+    return ++index == std::size(pairs) + (std::size(blue) ? 9u : 0u);
   }
 };
 }

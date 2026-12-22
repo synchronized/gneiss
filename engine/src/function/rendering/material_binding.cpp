@@ -162,6 +162,8 @@ render::material_result<material_request> service::prepare_material(const materi
       std::ranges::any_of(bindings, [&](auto& slot) { return slot.group != block->group; }))
     return caors::unexpected{issue::incompatible};
   auto& pass = surface.definition->passes[input.pass];
+  if (!pass.state.valid())
+    return caors::unexpected{issue::invalid_definition};
   auto& mapping = pass.bindings;
   // 旧产物缺少映射时，仅接受每类唯一的绑定。
   if (mapping.empty() && slots.size() > 2)
@@ -239,6 +241,7 @@ render::material_result<material_request> service::prepare_material(const materi
   if (!layout)
     return caors::unexpected{layout.error()};
   material_request result(device_, std::move(*layout));
+  result.state_ = pass.state;
   auto edited = result.instance_.edit(edits);
   if (!edited)
     return caors::unexpected{edited.error()};
@@ -281,10 +284,10 @@ render::material_result<material_request> service::prepare_material(const materi
   return result;
 }
 
-std::optional<render::material_result<render::material>> material_request::poll() {
+std::optional<render::material_result<published_material>> material_request::poll() {
   if (finished_)
     return caors::unexpected{issue::stale};
-  auto fail = [&](issue error) -> render::material_result<render::material> {
+  auto fail = [&](issue error) -> render::material_result<published_material> {
     finished_ = true;
     return caors::unexpected{error};
   };
@@ -317,7 +320,20 @@ std::optional<render::material_result<render::material>> material_request::poll(
     pending_.emplace(std::move(*next));
   }
   auto result = instance_.try_publish(device_, *pending_);
-  finished_ = result.has_value();
-  return result;
+  if (!result)
+    return {};
+  if (!*result)
+    return fail(result->error());
+  finished_ = true;
+  // 以 AF05 的稳定编号索引，避免依赖后端枚举的数值。
+  using compare = gpu::compare_mode;
+  using blend = gpu::blend_mode;
+  constexpr compare modes[]{compare::disabled,  compare::never,         compare::less,
+                            compare::equal,     compare::less_equal,    compare::greater,
+                            compare::not_equal, compare::greater_equal, compare::always};
+  constexpr blend blends[]{blend::replace, blend::source_over, blend::premultiplied_over};
+  return published_material{std::move(**result),
+                            {modes[static_cast<std::size_t>(state_.depth)], state_.write_depth},
+                            blends[static_cast<std::size_t>(state_.blend)]};
 }
 }

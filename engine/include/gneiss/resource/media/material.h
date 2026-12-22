@@ -29,6 +29,30 @@ struct material_binding {
   std::uint32_t spirv{}, wgsl{};
   bool operator==(const material_binding&) const = default;
 };
+/// 深度比较已启用时需要深度附件。枚举值用于 AF05 存档。
+enum class depth_compare : std::uint32_t {
+  disabled = 0,
+  never = 1,
+  less = 2,
+  equal = 3,
+  less_equal = 4,
+  greater = 5,
+  not_equal = 6,
+  greater_equal = 7,
+  always = 8
+};
+enum class color_blend : std::uint32_t { replace = 0, source_over = 1, premultiplied_over = 2 };
+/// 单个颜色绘制项的固定状态。混合绘制只读深度，预乘模式由程序输出预乘颜色。
+struct material_state {
+  depth_compare depth{};
+  bool write_depth{};
+  color_blend blend{};
+  [[nodiscard]] constexpr bool valid() const noexcept {
+    return depth <= depth_compare::always && blend <= color_blend::premultiplied_over &&
+           (!write_depth || (depth != depth_compare::disabled && blend == color_blend::replace));
+  }
+  bool operator==(const material_state&) const = default;
+};
 /// 绘制项按值保存，程序键仅在所属 Shader 内有效。
 struct material_pass {
   std::string usage, program;
@@ -37,6 +61,7 @@ struct material_pass {
   std::map<caors::guid, std::string> fields{};
   /// 仅由 Cooker 写入该绘制项的目标绑定。
   std::map<caors::guid, material_binding> bindings{};
+  material_state state{};
   [[nodiscard]] std::string_view path(const material_parameter& parameter) const {
     if (!parameter.field.empty())
       return parameter.field;

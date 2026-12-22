@@ -33,6 +33,8 @@ resolve_material(caors::guid template_id, const material_template& definition,
     return caors::unexpected{material_diagnostic{reason, template_id, definition.shader.id(), id,
                                                  program, std::move(field), format}};
   };
+  if (std::ranges::any_of(definition.passes, [](const auto& pass) { return !pass.state.valid(); }))
+    return fail(invalid_parameter);
   if (!template_id || instance.base.id() != template_id)
     return fail(wrong_template);
   if (!shader.id || definition.shader.id() != shader.id || program.empty() ||

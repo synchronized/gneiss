@@ -333,6 +333,7 @@ outcome<bundle> cooker::cook(std::span<const source_input> inputs, recipe settin
           auto shader = definition.shader_for(pass);
           auto& check = programs.at(shader.id()).validate;
           material_template projected{shader, {{pass.usage, pass.program}}, {}};
+          projected.passes.front().state = pass.state;
           for (auto& p : definition.parameters) {
             auto path = pass.path(p);
             if (!path.empty())

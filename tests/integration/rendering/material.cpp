@@ -275,6 +275,28 @@ float4 fs() : SV_Target0 { return baseColor * maskColor * gainColor; }
                                       {{tinted::tint, "color"},
                                        {tinted::albedo, "imageMap"},
                                        {tinted::filter, "imageFilter"}}});
+  // 同一程序在不同绘制项使用不同状态，不能按程序合并。
+  sampled.passes[1].state = {depth_compare::less, true};
+  sampled.passes[2].state = {depth_compare::equal, false};
+  sampled.passes[3].state = {depth_compare::greater, false};
+  auto rejected = sampled.passes[2];
+  rejected.state = {depth_compare::less, false};
+  auto blended = sampled.passes[2];
+  blended.program = "soft";
+  blended.state = {depth_compare::equal, false, color_blend::source_over};
+  sampled.passes.back().state = {depth_compare::equal, false};
+  sampled.passes.insert(sampled.passes.end() - 1, {rejected, blended});
+  malformed = sampled;
+  for (auto invalid : {material_state{depth_compare::disabled, true},
+                       material_state{depth_compare::less, true, color_blend::source_over},
+                       material_state{static_cast<depth_compare>(99), false},
+                       material_state{depth_compare::equal, false, static_cast<color_blend>(99)}}) {
+    malformed.passes.front().state = invalid;
+    check(!encode_material(malformed));
+  }
+  malformed.passes.front().state = {depth_compare::always, false, color_blend::premultiplied_over};
+  auto premultiplied = encode_material(malformed);
+  check(premultiplied && decode_material_template(*premultiplied)->passes == malformed.passes);
   auto multi = encode_material(sampled);
   check(multi && decode_material_template(*multi)->passes == sampled.passes);
   malformed = sampled;
@@ -289,6 +311,9 @@ float4 fs() : SV_Target0 { return baseColor * maskColor * gainColor; }
     auto end = textured.json.find(';', expression);
     textured.json += "\n[shader(\"fragment\")] float4 alternate() : SV_Target0 { return (" +
                      textured.json.substr(expression, end - expression) + ").rbga; }\n";
+    textured.json += "\n[shader(\"fragment\")] float4 softFs() : SV_Target0 { float4 c = (" +
+                     textured.json.substr(expression, end - expression) +
+                     ").rbga; return float4(c.rgb,0.5); }\n";
     std::reverse(sampled.parameters.begin(), sampled.parameters.end());
     base.json = json(sampled);
     surface.json = json(override_image);
@@ -301,7 +326,8 @@ float4 fs() : SV_Target0 { return baseColor * maskColor * gainColor; }
       std::ofstream meta(path, std::ios::binary);
       identities ids{caors::guid::v5(id, "source"), 1, {{role, {id, false}}}};
       if (id == tinted::shader)
-        ids.programs = {{"default", {"vs", "fs"}}, {"swap", {"vs", "alternate"}}};
+        ids.programs = {
+            {"default", {"vs", "fs"}}, {"swap", {"vs", "alternate"}}, {"soft", {"vs", "softFs"}}};
       auto encoded = encode_identities(ids);
       check(!encoded.empty() && parse_identities(encoded) == ids);
       meta << encoded;
@@ -310,6 +336,9 @@ float4 fs() : SV_Target0 { return baseColor * maskColor * gainColor; }
     };
     write("tinted.slang", "shader", textured, tinted::shader);
     auto other = input;
+    auto z = other.json.find("float4(p, 0, 1)");
+    check(z != std::string::npos);
+    other.json.replace(z, 15, "float4(p, 0.5, 1)");
     other.json.resize(other.json.find("[[vk::binding"));
     other.json += R"(
 [[vk::binding(0,0)]] cbuffer Other { float4 color; };
