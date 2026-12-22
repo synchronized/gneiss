@@ -3,6 +3,7 @@
 
 #include "service.h"
 #include "shader.h"
+#include <gneiss/resource/media/material_io.h>
 
 namespace gneiss::rendering {
 namespace gpu = granit::gpu;
@@ -21,10 +22,18 @@ read_material(asset::manager& assets, asset::material_residency surface, std::si
   auto data = co_await assets.read_chunk_async(it->second, 1);
   if (!data)
     co_return caors::unexpected{data.error()};
-  if (selected.features.empty() != selected.selection.empty())
+  std::span<const std::byte> key = selected.selection;
+  if (!selected.feature_parameters.empty()) {
+    auto tuple = feature_tuple(*surface.definition, selected, surface.instance.get());
+    if (!tuple)
+      co_return caors::unexpected{asset::error::decode};
+    auto found = selected.selections.find(*tuple);
+    if (found == selected.selections.end())
+      co_return caors::unexpected{asset::error::decode};
+    key = found->second;
+  } else if (selected.features.empty() != key.empty())
     co_return caors::unexpected{asset::error::decode};
-  auto program =
-      load_graphics_program(data->view(), shader.id(), selected.program, selected.selection);
+  auto program = load_graphics_program(data->view(), shader.id(), selected.program, key);
   if (!program)
     co_return caors::unexpected{asset::error::decode};
   std::erase_if(surface.textures, [&](const auto& item) {

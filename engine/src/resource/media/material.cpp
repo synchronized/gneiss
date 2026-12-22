@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
+#include <algorithm>
 #include <caors/serialization/json.h>
 #include <caors/serialization/messagepack.h>
 #include <cmath>
@@ -123,7 +124,50 @@ std::optional<material_template> decode_material_template(const value& root) {
         }
         ++count;
       }
+      if (auto f = item.content.find_field("featureParameters")) {
+        auto entries = f->content.as_map();
+        if (!entries || entries->entries.empty() ||
+            entries->entries.size() + pass.features.size() > 64)
+          return {};
+        for (auto& entry : entries->entries) {
+          auto id = entry.key.get_if<caors::guid>();
+          auto param = entry.content.get_if<caors::guid>();
+          if (!id || !*id || !param || !*param || pass.features.contains(*id) ||
+              !pass.feature_parameters.emplace(*id, *param).second)
+            return {};
+        }
+        ++count;
+      }
+      if (auto f = item.content.find_field("selections")) {
+        auto rows = f->content.as_sequence();
+        if (!rows || rows->mode != positional || rows->elements.empty() ||
+            rows->elements.size() > 64 || pass.feature_parameters.empty())
+          return {};
+        for (auto& row : rows->elements) {
+          auto values = field(row.content, "values").as_sequence();
+          auto key = field(row.content, "key").get_if<caors::shared_byte_buffer>();
+          if (!record(row.content, {}, 2) || !values || values->mode != positional ||
+              values->elements.size() != pass.feature_parameters.size() || !key ||
+              key->view().empty() || key->view().size() > 4096)
+            return {};
+          std::vector<std::uint32_t> tuple;
+          for (auto& element : values->elements) {
+            auto v = element.content.get_if<std::uint64_t>();
+            if (!v || *v > UINT32_MAX)
+              return {};
+            tuple.push_back(static_cast<std::uint32_t>(*v));
+          }
+          if (!pass.selections
+                   .emplace(std::move(tuple),
+                            std::vector<std::byte>(key->view().begin(), key->view().end()))
+                   .second)
+            return {};
+        }
+        ++count;
+      }
       if (auto f = item.content.find_field("selection")) {
+        if (!pass.feature_parameters.empty())
+          return {};
         auto bytes = f->content.get_if<caors::shared_byte_buffer>();
         if (!bytes || bytes->view().empty() || bytes->view().size() > 4096 || pass.features.empty())
           return {};
@@ -231,6 +275,13 @@ std::optional<material_template> decode_material_template(const value& root) {
         return {};
       pass.bindings = legacy_bindings;
     }
+    if (!pass.feature_parameters.empty()) {
+      auto defaults = feature_tuple(result, pass);
+      if (!defaults || (!pass.selections.empty() && !pass.selections.contains(*defaults)))
+        return {};
+      for (auto& [id, parameter] : pass.feature_parameters)
+        used.insert(parameter);
+    }
     std::set<std::string_view> destinations;
     std::size_t local = 0, resources = 0;
     for (auto& p : result.parameters) {
@@ -300,6 +351,24 @@ std::optional<value> encode_material(const material_template& definition) {
         entries.push_back({value{id}, value{std::uint64_t{number}}});
       fields.push_back({"features", *value::map(entries)});
     }
+    if (!pass.feature_parameters.empty()) {
+      std::vector<caors::map_entry> entries;
+      for (auto [id, parameter] : pass.feature_parameters)
+        entries.push_back({value{id}, value{parameter}});
+      fields.push_back({"featureParameters", *value::map(entries)});
+    }
+    if (!pass.selections.empty()) {
+      std::vector<caors::sequence_element> rows;
+      for (auto& [tuple, key] : pass.selections) {
+        std::vector<caors::sequence_element> values;
+        for (auto v : tuple)
+          values.push_back({{}, value{std::uint64_t{v}}});
+        caors::record_field row[] = {{"values", *value::sequence(positional, values)},
+                                     {"key", value{caors::shared_byte_buffer::copy(key)}}};
+        rows.push_back({{}, *value::record({}, row)});
+      }
+      fields.push_back({"selections", *value::sequence(positional, rows)});
+    }
     if (!pass.selection.empty())
       fields.push_back({"selection", value{caors::shared_byte_buffer::copy(pass.selection)}});
     if (!pass.fields.empty()) {
@@ -367,6 +436,28 @@ std::optional<value> encode_material(const material& instance) {
     return {};
   caors::record_field fields[] = {{"template", value{instance.base.id()}}, {"overrides", *map}};
   return *value::record(af06.value(), fields);
+}
+std::optional<std::vector<std::uint32_t>> feature_tuple(const material_template& definition,
+                                                        const material_pass& pass,
+                                                        const material* instance) {
+  std::vector<std::uint32_t> values;
+  for (auto& [feature, id] : pass.feature_parameters) {
+    auto it = std::ranges::find(definition.parameters, id, &material_parameter::id);
+    if (it == definition.parameters.end())
+      return {};
+    auto* input = &it->initial;
+    if (instance) {
+      auto override_value = instance->overrides.find(id);
+      if (override_value != instance->overrides.end())
+        input = &override_value->second;
+    }
+    auto v = std::get_if<float>(input);
+    if (!v || !std::isfinite(*v) || *v < 0 || static_cast<double>(*v) > UINT32_MAX ||
+        std::trunc(*v) != *v)
+      return {};
+    values.push_back(static_cast<std::uint32_t>(*v));
+  }
+  return values;
 }
 bool compatible_overrides(const material_template& definition, const material& instance) {
   std::size_t count = 0;

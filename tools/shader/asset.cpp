@@ -119,11 +119,11 @@ int main(int argc, char** argv) try {
     if (!modules.emplace(relative.generic_string(), std::move(*text)).second)
       throw std::runtime_error("重复模块 " + relative.string());
   }
-  auto prepare = [&](const tools::source_input& item) {
-    return tools::plan_slang(item, modules, validators, settings.at(item.asset_id));
+  auto prepare = [&](const tools::source_input& item, const tools::shader_requests& requests) {
+    return tools::plan_slang(item, modules, validators, settings.at(item.asset_id), requests);
   };
   if (!package) {
-    auto plan = prepare(sources.front());
+    auto plan = prepare(sources.front(), {});
     if (!plan)
       return 1;
     auto archive = plan->compile();

@@ -9,8 +9,10 @@
 #include <cstdlib>
 #include <fstream>
 #include <gneiss/resource/media/material_io.h>
+#include <granit/shader_tools/library.h>
 #include <iostream>
 #include <limits>
+#include <set>
 #include <source_location>
 
 namespace {
@@ -21,6 +23,42 @@ void check(bool ok, std::source_location at = std::source_location::current()) {
     std::cerr << "材质校验失败 " << at.line() << std::endl;
     std::exit(EXIT_FAILURE);
   }
+}
+void check_retention(const source_input& shader, granit::shader_tools::validation_tools tools) {
+  auto id = shader.asset_id;
+  identities settings{shader.source_id, 1, {{"shader", {id}}}, {{"lit", {"vs", "fs"}}}};
+  auto mode = caors::guid::v5(id, "mode");
+  auto second = caors::guid::v5(id, "second");
+  settings.features[mode] = {"Mode", "MODE", 0, {{0, 0}, {1, 9}}, {"lit"}};
+  settings.features[second] = {"Other", "OTHER", 0, {}, {"lit"}};
+  for (std::uint32_t i = 0; i <= 32; ++i)
+    settings.features.at(second).domain.emplace(i, i);
+  settings.programs.at("lit").material_only = true;
+  check(!plan_slang(shader, {}, tools, settings));
+  shader_requests needed{{"lit", {{{mode, 0}, {second, 0}}, {{mode, 1}, {second, 32}}}}};
+  auto demand = [&] { return plan_slang(shader, {}, tools, settings, needed); };
+  auto subset = demand();
+  check(bool(subset));
+  auto bytes = subset->compile();
+  check(bool(bytes));
+  auto entries = granit::shader_tools::inspect_library(bytes->view());
+  // 2 × 33 种可能组合中只交付两组，两个目标各保留两项。
+  check(entries.ok() && entries.value().size() == 4);
+  for (auto format : {granit::gpu::shader_format::spirv, granit::gpu::shader_format::wgsl}) {
+    std::set<caors::vector<std::byte>> keys;
+    for (auto& entry : entries.value())
+      if (entry.format == format)
+        keys.insert(entry.selection);
+    check(keys.size() == 2);
+  }
+  needed["lit"].insert(feature_values{});
+  auto same = demand();
+  check(same && same->fingerprint == subset->fingerprint);
+  needed["lit"].insert({{mode, 0}, {second, 32}});
+  auto extra = demand();
+  check(extra && extra->fingerprint != subset->fingerprint);
+  needed["lit"].insert({{mode, 2}});
+  check(!demand());
 }
 }
 int main(int argc, char** argv) {
@@ -43,6 +81,8 @@ float4 fs() : SV_Target0 { return baseColor * maskColor * gainColor; }
 )",
                      {},
                      kind::shader};
+  if (argc == 3)
+    check_retention(input, {argv[1], argv[2]});
   auto textured = input;
   textured.json.insert(textured.json.find("[shader(\"fragment"), R"(
 [[vk::binding(1,0)]] Texture2D<float4> albedo;
@@ -307,7 +347,16 @@ float4 fs() : SV_Target0 { return baseColor * maskColor * gainColor; }
   check(!encode_material(malformed));
   if (argc == 4) {
     auto mode = caors::guid::v5(tinted::shader, "mode");
-    sampled.passes[2].features.emplace(mode, 1);
+    auto param = caors::guid::v5(tinted::base, "switch");
+    sampled.parameters.push_back({param, "Mode", "", 0.f});
+    sampled.passes[2].feature_parameters.emplace(mode, param);
+    override_image.overrides[param] = 1.f;
+    auto invalid = sampled;
+    invalid.passes[2].features.emplace(mode, 0);
+    check(!encode_material(invalid));
+    invalid = sampled;
+    invalid.parameters.back().initial = 0.5f;
+    check(!encode_material(invalid));
     auto fragment = textured.json.find("[shader(\"fragment");
     auto expression = textured.json.find("return ", fragment) + 7;
     auto end = textured.json.find(';', expression);
@@ -332,6 +381,7 @@ float4 fs() : SV_Target0 { return baseColor * maskColor * gainColor; }
       if (id == tinted::shader) {
         ids.programs = {
             {"default", {"vs", "fs"}}, {"swap", {"vs", "alternate"}}, {"soft", {"vs", "softFs"}}};
+        ids.programs.at("swap").material_only = true;
         ids.features[mode] = {"Mode", "COLOR_MODE", 0, {{0, 0}, {1, 9}}, {"swap"}};
       }
       auto encoded = encode_identities(ids);
@@ -373,7 +423,9 @@ float4 fs() : SV_Target0 {
     return 0;
   }
   cooker cook{gneiss::build_generation(),
-              [&](const source_input& item) { return plan_slang(item, {}, {argv[1], argv[2]}); }};
+              [&](const source_input& item, const shader_requests& requests) {
+                return plan_slang(item, {}, {argv[1], argv[2]}, {}, requests);
+              }};
   source_input sources[]{surface, base, input};
   auto first = cook.cook(sources, {}, 1);
   check(first && first->products.size() == 3);

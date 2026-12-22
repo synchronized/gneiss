@@ -8,6 +8,7 @@
 #include <gneiss/resource/physics/material_io.h>
 #include <gneiss/resource/scene/resolver.h>
 #include <gneiss/resource/scene/scene_record.h>
+#include <set>
 #include <stop_token>
 
 namespace gneiss::asset::tools {
@@ -76,7 +77,11 @@ struct shader_plan {
   // 只在模板需要构建时校验其引用的真实目标反射。
   std::function<bool(caors::guid, material_template&)> compile_template{};
 };
-using shader_planner = std::function<outcome<shader_plan>(const source_input&)>;
+// 每个程序保留完整请求，不拆散实例中关联的维度。只借用到规划返回。
+using feature_values = std::map<caors::guid, std::uint32_t>;
+using shader_requests = std::map<std::string, std::set<feature_values>>;
+using shader_planner =
+    std::function<outcome<shader_plan>(const source_input&, const shader_requests&)>;
 class cooker {
   shader_planner plan_shader_;
   generation_ptr generation_;

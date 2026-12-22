@@ -86,7 +86,8 @@ static outcome<io::bytes> archive_programs(std::span<const compiled_shader> prog
 outcome<io::bytes> compiled_shader::archive() const { return archive_programs({this, 1}); }
 
 static prepared prepare(const source_input& input, const shader_modules& modules,
-                        st::validation_tools validators, const identities& settings = {}) {
+                        st::validation_tools validators, const identities& settings = {},
+                        const shader_requests& requests = {}) {
   auto files = modules;
   if (!input.asset_id || input.domain != kind::shader ||
       !files.emplace(roots[0], input.json).second)
@@ -147,9 +148,42 @@ static prepared prepare(const source_input& input, const shader_modules& modules
   // 只展开当前 Program 显式消费的维度。先检查上限，避免无界笛卡尔积。
   constexpr std::size_t limit = 64;
   for (auto& program : definition.programs()) {
+    auto name = std::string(program.key);
+    if (auto pair = settings.programs.find(name);
+        pair != settings.programs.end() && pair->second.material_only) {
+      auto uses = requests.find(name);
+      if (uses == requests.end() || uses->second.empty())
+        throw std::runtime_error("缺少按需程序的材质请求 " + name);
+      std::set<feature_values> normalized;
+      for (auto values : uses->second) {
+        for (auto [id, value] : values) {
+          auto feature = settings.features.find(id);
+          if (feature == settings.features.end() || !feature->second.programs.contains(name) ||
+              !feature->second.domain.contains(value))
+            throw std::runtime_error("程序未消费该 Feature 或值越界 " + name);
+        }
+        for (auto& [id, feature] : settings.features) {
+          if (!feature.programs.contains(name) || values.contains(id))
+            continue;
+          if (!feature.fallback)
+            throw std::runtime_error("缺少必填 Feature " + feature.name);
+          values.emplace(id, *feature.fallback);
+        }
+        normalized.insert(std::move(values));
+        if (normalized.size() > limit - plans.size())
+          throw std::runtime_error("Shader 变体数量超限");
+      }
+      for (auto& values : normalized) {
+        std::vector<st::feature_input> inputs;
+        for (auto [id, value] : values)
+          inputs.push_back({id, st::feature_source::material, value, name});
+        plans.push_back(require(session.plan(definition, {program.key, inputs, targets})));
+      }
+      continue;
+    }
     std::vector<std::vector<st::feature_input>> combinations(1);
     for (auto& [id, f] : settings.features) {
-      if (!f.programs.contains(std::string(program.key)))
+      if (!f.programs.contains(name))
         continue;
       if (f.domain.empty() || combinations.size() > (limit - plans.size()) / f.domain.size())
         throw std::runtime_error("Shader 变体数量超限");
@@ -184,13 +218,14 @@ outcome<compiled_shader> compile_slang_program(const source_input& input,
 }
 
 outcome<shader_plan> plan_slang(const source_input& input, const shader_modules& modules,
-                                st::validation_tools validators, const identities& settings) try {
+                                st::validation_tools validators, const identities& settings,
+                                const shader_requests& requests) try {
   auto metadata = encode_identities(settings);
   if (settings != identities{} &&
       (settings.entries.find("shader") == settings.entries.end() ||
        settings.entries.at("shader").asset != input.asset_id || metadata.empty()))
     return caors::unexpected{problem::invalid_input};
-  auto owner = std::make_shared<prepared>(prepare(input, modules, validators, settings));
+  auto owner = std::make_shared<prepared>(prepare(input, modules, validators, settings, requests));
   caors::sha256_hasher hash;
   // 默认值也影响引用该程序的材质，即使编译出的所有阶段均未变化。
   if (!settings.features.empty() && !hash.update(std::as_bytes(std::span(metadata))).ok())

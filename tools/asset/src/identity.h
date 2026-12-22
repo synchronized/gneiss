@@ -18,6 +18,7 @@ struct mapping {
 };
 struct program_pair {
   std::string vertex, fragment;
+  bool material_only{};
   bool operator==(const program_pair&) const = default;
 };
 using program_settings = std::map<std::string, program_pair>;

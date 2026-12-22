@@ -81,11 +81,12 @@ class comparison {
     CHECK(!rendering::load_graphics_program(data->view(), shader_id, "unknown"));
     auto& variant = surface->definition->passes[2];
     auto& fallback = surface->definition->passes[4];
-    CHECK(variant.features.size() == 1 && variant.features.begin()->second == 1);
+    CHECK(variant.feature_parameters.size() == 1 && variant.selections.size() == 2);
+    CHECK(variant.selections.at({0}) == fallback.selection);
     CHECK(fallback.features.size() == 1 && fallback.features.begin()->second == 0);
-    CHECK(!variant.selection.empty() && variant.selection != fallback.selection);
+    CHECK(!variant.selections.at({1}).empty() && variant.selections.at({1}) != fallback.selection);
     CHECK(!rendering::load_graphics_program(data->view(), shader_id, "swap"));
-    auto corrupt = variant.selection;
+    auto corrupt = variant.selections.at({1});
     corrupt.pop_back();
     CHECK(!rendering::load_graphics_program(data->view(), shader_id, "swap", corrupt));
     auto& selected = surface->textures.at(tinted::albedo);

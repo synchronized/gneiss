@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "media_import.h"
+#include "publish.h"
 #include <algorithm>
 #include <caors/serialization/json.h>
 #include <caors/serialization/messagepack.h>
@@ -183,7 +184,7 @@ bool scan(const source_input& in, variant profile, const reflection_generation& 
       return false;
     std::set<caors::guid> shaders;
     for (auto& pass : value->passes) {
-      if (!pass.bindings.empty() || !pass.selection.empty())
+      if (!pass.bindings.empty() || !pass.selection.empty() || !pass.selections.empty())
         return false;
       auto shader = value->shader_for(pass).id();
       if (shaders.insert(shader).second)
@@ -271,7 +272,9 @@ outcome<bundle> cooker::cook(std::span<const source_input> inputs, recipe settin
   auto valid = validate(inputs, settings.target.id, *generation_, docs);
   if (!valid)
     return caors::unexpected{valid.error()};
+  std::map<caors::guid, std::vector<const material*>> instances;
   for (auto& [id, instance] : docs.instances) {
+    instances[instance.base.id()].push_back(&instance);
     auto base = docs.definitions.find(instance.base.id());
     if (base == docs.definitions.end() || !compatible_overrides(base->second, instance))
       return caors::unexpected{problem::invalid_input};
@@ -282,9 +285,45 @@ outcome<bundle> cooker::cook(std::span<const source_input> inputs, recipe settin
     decltype(shader_plan::compile_template) validate;
   };
   std::map<caors::guid, program_use> programs;
-  for (auto& [id, definition] : docs.definitions)
-    for (auto& pass : definition.passes)
-      ++programs[definition.shader_for(pass).id()].remaining;
+  std::map<caors::guid, shader_requests> requests;
+  std::map<caors::guid, caors::sha256_digest> tuple_signatures;
+  for (auto& [id, definition] : docs.definitions) {
+    std::string signature;
+    for (auto& pass : definition.passes) {
+      auto shader = definition.shader_for(pass).id();
+      ++programs[shader].remaining;
+      auto& needed = requests[shader][pass.program];
+      if (pass.feature_parameters.empty()) {
+        needed.insert(pass.features);
+        continue;
+      }
+      auto collect = [&](const material* instance) {
+        auto tuple = feature_tuple(definition, pass, instance);
+        if (!tuple)
+          return false;
+        pass.selections.try_emplace(std::move(*tuple));
+        return pass.selections.size() <= 64;
+      };
+      if (!collect(nullptr))
+        return caors::unexpected{problem::invalid_input};
+      for (auto* instance : instances[id])
+        if (!collect(instance))
+          return caors::unexpected{problem::invalid_input};
+      // 两个模板可能共享归档，即使归档的并集不变，各模板的选择表也要单独失效。
+      for (auto& [tuple, key] : pass.selections) {
+        auto values = pass.features;
+        auto it = tuple.begin();
+        for (auto& [feature, param] : pass.feature_parameters) {
+          values.emplace(feature, *it);
+          signature += std::to_string(*it++) + ",";
+        }
+        needed.insert(std::move(values));
+      }
+      signature += "|";
+    }
+    if (!signature.empty())
+      tuple_signatures.emplace(id, digest(signature));
+  }
   auto graphs = build_plan(import_graph);
   auto scenes = build_plan(import_scene);
   auto materials = build_plan(import_material);
@@ -307,11 +346,13 @@ outcome<bundle> cooker::cook(std::span<const source_input> inputs, recipe settin
     for (auto& dep : deps)
       if (dep.need == requirement::required && dep.ownership == binding::pinned)
         pinned.push_back(candidates.at(dep.target)->fingerprint);
+    if (auto it = tuple_signatures.find(in.asset_id); it != tuple_signatures.end())
+      pinned.push_back(it->second);
     shader_plan shader{};
     if (in.domain == kind::shader) {
       if (!plan_shader_ || in.json.empty() || in.json.find('\0') != std::string::npos)
         return caors::unexpected{problem::invalid_input};
-      auto planned = plan_shader_(in);
+      auto planned = plan_shader_(in, requests[in.asset_id]);
       if (!planned)
         return caors::unexpected{planned.error()};
       shader = std::move(*planned);
@@ -339,6 +380,25 @@ outcome<bundle> cooker::cook(std::span<const source_input> inputs, recipe settin
             auto path = pass.path(p);
             if (!path.empty())
               projected.parameters.push_back({p.id, p.name, std::string(path), p.initial});
+          }
+          if (!pass.feature_parameters.empty()) {
+            bool first = true;
+            for (auto& [tuple, selection] : pass.selections) {
+              auto& item = projected.passes.front();
+              item.features = pass.features;
+              auto it = tuple.begin();
+              for (auto& [feature, param] : pass.feature_parameters)
+                item.features.emplace(feature, *it++);
+              item.selection.clear();
+              item.bindings.clear();
+              if (!check || !check(in.asset_id, projected) || item.selection.empty() ||
+                  (!first && item.bindings != pass.bindings))
+                return caors::unexpected{problem::invalid_input};
+              first = false;
+              selection = std::move(item.selection);
+              pass.bindings = std::move(item.bindings);
+            }
+            continue;
           }
           if (!check || !check(in.asset_id, projected))
             return caors::unexpected{problem::invalid_input};

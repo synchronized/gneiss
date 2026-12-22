@@ -36,8 +36,9 @@ public float4 shade() { return color(); }
 )"},
                          {"color.slangh", "float4 color() { return float4(1,0,0,1); }"}};
   granit::shader_tools::validation_tools tools{argv[1], argv[2]};
-  cooker session{build_generation(),
-                 [&](const source_input& in) { return plan_slang(in, modules, tools); }};
+  cooker session{build_generation(), [&](const source_input& in, const shader_requests& requests) {
+                   return plan_slang(in, modules, tools, {}, requests);
+                 }};
   auto build = [&](std::uint64_t revision) { return session.cook({&shader, 1}, {}, revision); };
   auto first = build(1);
   check(bool(first));

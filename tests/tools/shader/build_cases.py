@@ -105,7 +105,8 @@ def build_asset(args):
         command += ["--shader", root / "other.slang"]
         meta = root / "tinted.slang.meta"
         settings = meta.read_bytes()
-        for invalid in (settings + b"P swap vs alternate\n",
+        for invalid in (settings.replace(b"R swap", b"R absent"),
+                        settings + b"P swap vs alternate\n",
                         settings.replace(b"vs alternate", b"vs absent"),
                         settings.replace(b"P swap ", b"P unused "),
                         settings.replace(b"COLOR_MODE 0 ", b"COLOR_MODE - "),

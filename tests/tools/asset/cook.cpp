@@ -501,7 +501,8 @@ void shader_packages() {
   // 编译器替身仅检查通用管线的缓存和事务，真实 GRSL 由绘制测试覆盖。
   int calls = 0;
   caors::sha256_digest revision{};
-  cooker tool{generation, [&](const source_input& in) -> outcome<shader_plan> {
+  cooker tool{generation,
+              [&](const source_input& in, const shader_requests&) -> outcome<shader_plan> {
                 return shader_plan{in.asset_id == a ? revision : caors::sha256_digest{},
                                    [&]() -> outcome<io::bytes> {
                                      ++calls;

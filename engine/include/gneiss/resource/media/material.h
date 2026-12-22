@@ -67,6 +67,10 @@ struct material_pass {
   std::map<caors::guid, std::uint32_t> features{};
   /// Cook 生成的精确选择键，随绘制项持有。源材质不得提供。
   std::vector<std::byte> selection{};
+  /// 离线 Feature GUID 到标量参数 GUID 的显式关联，不能同时提供固定值。
+  std::map<caors::guid, caors::guid> feature_parameters{};
+  /// Cook 按关联中的 Feature GUID 顺序记录完整参数组合及对应的选择键。
+  std::map<std::vector<std::uint32_t>, std::vector<std::byte>> selections{};
   [[nodiscard]] std::string_view path(const material_parameter& parameter) const {
     if (!parameter.field.empty())
       return parameter.field;

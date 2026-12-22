@@ -104,6 +104,9 @@ std::string encode_identities(const identities& value) {
     text += (v.removed ? "- " : "+ ") + k + " " + v.asset.string() + "\n";
   for (auto& [key, pair] : value.programs)
     text += "P " + key + " " + pair.vertex + " " + pair.fragment + "\n";
+  for (auto& [key, pair] : value.programs)
+    if (pair.material_only)
+      text += "R " + key + "\n";
   for (auto& [id, f] : value.features) {
     text += "F " + id.string() + " " + f.name + " " + f.macro + " " +
             (f.fallback ? std::to_string(*f.fallback) : "-") + " " +
@@ -129,6 +132,17 @@ std::optional<identities> parse_identities(std::string_view text) {
     return {};
   auto rest = text.substr(end + 1);
   while (!rest.empty()) {
+    if (rest.starts_with("R ")) {
+      auto nl = rest.find('\n');
+      if (nl == rest.npos)
+        return {};
+      auto it = value.programs.find(std::string(rest.substr(2, nl - 2)));
+      if (it == value.programs.end() || it->second.material_only)
+        return {};
+      it->second.material_only = true;
+      rest.remove_prefix(nl + 1);
+      continue;
+    }
     if (rest.starts_with("F ")) {
       auto nl = rest.find('\n');
       if (nl == rest.npos)

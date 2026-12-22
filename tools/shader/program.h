@@ -32,5 +32,6 @@ outcome<compiled_shader> compile_slang_program(const source_input& input,
 // 共享模块只在分析期间借用。返回的编译闭包拥有会话，限创建线程同步执行。
 outcome<shader_plan> plan_slang(const source_input& input, const shader_modules& modules,
                                 granit::shader_tools::validation_tools validators,
-                                const identities& settings = {});
+                                const identities& settings = {},
+                                const shader_requests& requests = {});
 }
