@@ -39,8 +39,7 @@ resolve_material(caors::guid template_id, const material_template& definition,
     return fail(wrong_template);
   if (!shader.id || definition.shader.id() != shader.id || program.empty() ||
       std::ranges::none_of(definition.passes,
-                           [&](auto& pass) { return pass.program == program; }) ||
-      !shader.program.key.features.empty())
+                           [&](auto& pass) { return matches_variant(pass, shader.program.key); }))
     return fail(wrong_program);
   material_values values;
   std::set<std::string> names, fields;

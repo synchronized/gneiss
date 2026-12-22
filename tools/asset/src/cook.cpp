@@ -183,7 +183,7 @@ bool scan(const source_input& in, variant profile, const reflection_generation& 
       return false;
     std::set<caors::guid> shaders;
     for (auto& pass : value->passes) {
-      if (!pass.bindings.empty())
+      if (!pass.bindings.empty() || !pass.selection.empty())
         return false;
       auto shader = value->shader_for(pass).id();
       if (shaders.insert(shader).second)
@@ -334,6 +334,7 @@ outcome<bundle> cooker::cook(std::span<const source_input> inputs, recipe settin
           auto& check = programs.at(shader.id()).validate;
           material_template projected{shader, {{pass.usage, pass.program}}, {}};
           projected.passes.front().state = pass.state;
+          projected.passes.front().features = pass.features;
           for (auto& p : definition.parameters) {
             auto path = pass.path(p);
             if (!path.empty())
@@ -341,6 +342,8 @@ outcome<bundle> cooker::cook(std::span<const source_input> inputs, recipe settin
           }
           if (!check || !check(in.asset_id, projected))
             return caors::unexpected{problem::invalid_input};
+          pass.features = std::move(projected.passes.front().features);
+          pass.selection = std::move(projected.passes.front().selection);
           pass.bindings = std::move(projected.passes.front().bindings);
         }
       }

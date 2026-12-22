@@ -57,7 +57,7 @@ Slang 源码，使用目标编号 0 和 MessagePack 描述符。它复用通用 
 
 运行时通过 `asset::ref<shader_archive>` 获取描述符。块 1 是 `shader_library`，解码长度须等于描述符的
 `bytes`。媒体层的 `asset::load_shader_archive` 按该快照读取块。渲染层接收归档字节和资产 GUID，
-核验归档并按 Shader 身份和局部 Program 键查询当前后端的程序，省略键时使用 `default`。普通资产加载只检查描述布局
+核验归档并按 Shader 身份、局部 Program 键与变体选择字节精确查询当前后端的程序，省略键时使用 `default`。普通资产加载只检查描述布局
 和块完整性，成功取得描述符不代表已创建 GPU 管线。
 
 ## 材质联合校验
@@ -69,7 +69,7 @@ Slang 源码，使用目标编号 0 和 MessagePack 描述符。它复用通用 
 宿主通过 `compile_slang_program` 取得带双目标反射的程序，再调用
 [`resolve_material`](../../tools/shader/material.h) 检查模板身份、程序、参数及覆盖。
 同一编译结果可检查多个候选，返回完整有效值或诊断，不修改原始输入。
-每个绘制项选择一个 Shader 及其中的无变体图形程序，使用唯一的片元 Uniform 块和有限的 `float`、`caors::vec4`。
+每个绘制项选择一个 Shader 及其中的图形程序变体，使用唯一的片元 Uniform 块和有限的 `float`、`caors::vec4`。
 同一片元组还可绑定最多 16 张二维纹理和 16 个非比较采样器，实际数量受目标布局限制。它们各有独立参数 GUID，
 `field` 指向目标反射中的资源名，两个目标都必须匹配名称和资源类别。
 两种目标都要精确匹配字段名、类型和形状。多张纹理可在 Shader 中使用同一个采样器。
@@ -88,6 +88,12 @@ Cooker 可输出 JSON 或 MessagePack。当前实现以根记录类型区分格�
 | AF06 材质 | `16929372-a038-4afd-84de-4d0eef3b4dd5` | `template` 资产 GUID、`overrides` 参数 GUID 到数值的映射 |
 
 `passes` 包含 1 至 256 个绘制项，每项记录非空的 `usage` 和 `program`，可用 `shader` 指定另一个 Shader，省略时引用模板默认 Shader。
+绘制项可用 `features` 映射提供材质离线选择，键为 Feature GUID，值为 32 位无符号逻辑整数。
+[Shader 导入设置](../guides/building.md)声明允许值、默认值和消费程序。Cook 补齐默认值，拒绝缺少必填值、
+未消费的维度和域外值，按选中程序的双目标反射校验材质。声明变化参与 Shader 构建指纹，并通过固定依赖使模板重新校验。
+`selection` 只由 Cook 从 Granit 生成，随绘制项保存。运行时使用它查归档，未命中直接失败。
+无维度绘制项省略两个字段。当前选择固定在模板绘制项上，材质实例覆盖不会改变程序变体。
+
 同一程序可以重复出现。旧版根字段 `program` 读作用途为 `default` 的单项，新写入统一使用 `passes`。
 `select(usage)` 仅在唯一匹配时返回位置，`select(usage, pass_selection::ordered)` 保留所有匹配位置与顺序。
 位置只在该模板快照中有效。调用方按所选位置逐项调用 `read_material`，不同用途由调用方调度。

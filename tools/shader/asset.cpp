@@ -57,7 +57,7 @@ int main(int argc, char** argv) try {
   std::vector<tools::captured> inputs;
   std::vector<tools::source_input> sources;
   std::size_t remaining = 128u << 20;
-  std::map<caors::guid, tools::program_settings> settings;
+  std::map<caors::guid, tools::identities> settings;
   auto capture = [&](const fs::path& file, const std::string& role, tools::kind kind) {
     auto path = file;
     path += ".meta";
@@ -73,9 +73,10 @@ int main(int argc, char** argv) try {
       throw std::runtime_error("缺少有效身份 " + role);
     remaining -= source->size();
     inputs.push_back({file, tools::digest(*source), tools::digest(*meta)});
+    auto asset = ids->entries.at(role).asset;
+    sources.push_back({ids->source, asset, std::move(*source), {}, kind});
     if (kind == tools::kind::shader)
-      settings.emplace(ids->entries.at(role).asset, ids->programs);
-    sources.push_back({ids->source, ids->entries.at(role).asset, std::move(*source), {}, kind});
+      settings.emplace(asset, std::move(*ids));
   };
   capture(argv[1], "shader", tools::kind::shader);
   st::validation_tools validators{fs::absolute(argv[3]), fs::absolute(argv[4])};

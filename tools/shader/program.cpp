@@ -86,7 +86,7 @@ static outcome<io::bytes> archive_programs(std::span<const compiled_shader> prog
 outcome<io::bytes> compiled_shader::archive() const { return archive_programs({this, 1}); }
 
 static prepared prepare(const source_input& input, const shader_modules& modules,
-                        st::validation_tools validators, const program_settings& settings = {}) {
+                        st::validation_tools validators, const identities& settings = {}) {
   auto files = modules;
   if (!input.asset_id || input.domain != kind::shader ||
       !files.emplace(roots[0], input.json).second)
@@ -102,7 +102,7 @@ static prepared prepare(const source_input& input, const shader_modules& modules
     catalog = require(session.analyze(roots));
   }
   std::vector<st::program_selection> selections;
-  for (auto& [key, pair] : settings) {
+  for (auto& [key, pair] : settings.programs) {
     st::program_selection item{caors::string(key), {}};
     auto add = [&](const std::string& name, st::stage stage) {
       auto count = item.entries.size();
@@ -117,10 +117,26 @@ static prepared prepare(const source_input& input, const shader_modules& modules
     selections.push_back(std::move(item));
   }
   std::vector<st::program_definition> rules;
-  for (auto& choice : selections)
-    rules.push_back({{choice.key, {}}, {}, st::feature_scope::exact});
+  std::vector<st::feature_definition> features;
+  std::vector<std::vector<st::feature_encoding>> domains;
+  for (auto& [id, f] : settings.features) {
+    auto& domain = domains.emplace_back();
+    for (auto [logical, encoded] : f.domain)
+      domain.push_back({logical, encoded});
+    features.push_back(
+        {{f.name, f.name}, id, st::feature_source::material, f.macro, domain, f.fallback});
+  }
+  std::vector<std::vector<st::symbol>> uses;
+  for (auto& choice : selections) {
+    auto& consumed = uses.emplace_back();
+    for (auto& [id, f] : settings.features)
+      if (f.programs.contains(std::string(choice.key)))
+        consumed.push_back({f.name, f.name});
+    rules.push_back({{choice.key, {}}, consumed, st::feature_scope::exact});
+  }
   st::import_request request{};
   request.rules.programs = rules;
+  request.rules.features = features;
   if (!selections.empty()) {
     request.authority = st::pairing_source::settings;
     request.settings = selections;
@@ -128,8 +144,28 @@ static prepared prepare(const source_input& input, const shader_modules& modules
   auto definition = require(session.resolve(catalog, request));
   st::target_profile targets[]{{formats[0], "portable"}, {formats[1], "portable"}};
   std::vector<st::program_plan> plans;
-  for (auto& program : definition.programs())
-    plans.push_back(require(session.plan(definition, {program.key, {}, targets})));
+  // 只展开当前 Program 显式消费的维度。先检查上限，避免无界笛卡尔积。
+  constexpr std::size_t limit = 64;
+  for (auto& program : definition.programs()) {
+    std::vector<std::vector<st::feature_input>> combinations(1);
+    for (auto& [id, f] : settings.features) {
+      if (!f.programs.contains(std::string(program.key)))
+        continue;
+      if (f.domain.empty() || combinations.size() > (limit - plans.size()) / f.domain.size())
+        throw std::runtime_error("Shader 变体数量超限");
+      std::vector<std::vector<st::feature_input>> next;
+      for (auto& prefix : combinations)
+        for (auto& item : f.domain) {
+          auto& inputs = next.emplace_back(prefix);
+          inputs.push_back({id, st::feature_source::material, item.first, f.name});
+        }
+      combinations = std::move(next);
+    }
+    if (combinations.size() > limit - plans.size())
+      throw std::runtime_error("Shader 变体数量超限");
+    for (auto& inputs : combinations)
+      plans.push_back(require(session.plan(definition, {program.key, inputs, targets})));
+  }
   if (plans.empty())
     throw std::runtime_error("没有图形程序");
   return {std::move(session), std::move(plans), input.asset_id};
@@ -148,10 +184,17 @@ outcome<compiled_shader> compile_slang_program(const source_input& input,
 }
 
 outcome<shader_plan> plan_slang(const source_input& input, const shader_modules& modules,
-                                st::validation_tools validators,
-                                const program_settings& settings) try {
+                                st::validation_tools validators, const identities& settings) try {
+  auto metadata = encode_identities(settings);
+  if (settings != identities{} &&
+      (settings.entries.find("shader") == settings.entries.end() ||
+       settings.entries.at("shader").asset != input.asset_id || metadata.empty()))
+    return caors::unexpected{problem::invalid_input};
   auto owner = std::make_shared<prepared>(prepare(input, modules, validators, settings));
   caors::sha256_hasher hash;
+  // 默认值也影响引用该程序的材质，即使编译出的所有阶段均未变化。
+  if (!settings.features.empty() && !hash.update(std::as_bytes(std::span(metadata))).ok())
+    return caors::unexpected{problem::invalid_input};
   for (auto& plan : owner->plans) {
     auto digest = plan.fingerprint();
     if (!hash.update(digest).ok())
@@ -168,26 +211,36 @@ outcome<shader_plan> plan_slang(const source_input& input, const shader_modules&
       return nullptr;
     }
   };
-  return shader_plan{hash.digest(),
-                     [get]() -> outcome<io::bytes> {
-                       if (auto* shader = get())
-                         return archive_programs(*shader);
-                       return caors::unexpected{problem::invalid_output};
-                     },
-                     [get](caors::guid id, material_template& definition) {
-                       auto* shader = get();
-                       if (!shader)
-                         return false;
-                       material defaults{ref<material_template>{id}, {}};
-                       if (definition.passes.size() != 1)
-                         return false;
-                       auto& pass = definition.passes.front();
-                       auto it = std::ranges::find_if(*shader, [&](auto& entry) {
-                         return entry.program.key.program == std::string_view(pass.program);
-                       });
-                       return it != shader->end() &&
-                              bool(resolve_material(id, definition, defaults, *it, &pass.bindings));
-                     }};
+  return shader_plan{
+      hash.digest(),
+      [get]() -> outcome<io::bytes> {
+        if (auto* shader = get())
+          return archive_programs(*shader);
+        return caors::unexpected{problem::invalid_output};
+      },
+      [get, features = settings.features](caors::guid id, material_template& definition) {
+        auto* shader = get();
+        if (!shader)
+          return false;
+        material defaults{ref<material_template>{id}, {}};
+        if (definition.passes.size() != 1)
+          return false;
+        auto& pass = definition.passes.front();
+        for (auto& [guid, feature] : features)
+          if (feature.programs.contains(pass.program) && feature.fallback)
+            pass.features.try_emplace(guid, *feature.fallback);
+        auto it = std::ranges::find_if(
+            *shader, [&](auto& entry) { return matches_variant(pass, entry.program.key); });
+        if (it == shader->end() || !resolve_material(id, definition, defaults, *it, &pass.bindings))
+          return false;
+        if (!pass.features.empty()) {
+          auto key = st::selection_key(it->program);
+          if (key.failed())
+            return false;
+          pass.selection.assign(key.value().begin(), key.value().end());
+        }
+        return true;
+      }};
 } catch (const std::runtime_error& e) {
   std::cerr << e.what() << '\n';
   return caors::unexpected{problem::invalid_input};

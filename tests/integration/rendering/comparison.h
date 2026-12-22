@@ -79,6 +79,15 @@ class comparison {
     CHECK(data);
     auto shader_id = surface->definition->shader.id();
     CHECK(!rendering::load_graphics_program(data->view(), shader_id, "unknown"));
+    auto& variant = surface->definition->passes[2];
+    auto& fallback = surface->definition->passes[4];
+    CHECK(variant.features.size() == 1 && variant.features.begin()->second == 1);
+    CHECK(fallback.features.size() == 1 && fallback.features.begin()->second == 0);
+    CHECK(!variant.selection.empty() && variant.selection != fallback.selection);
+    CHECK(!rendering::load_graphics_program(data->view(), shader_id, "swap"));
+    auto corrupt = variant.selection;
+    corrupt.pop_back();
+    CHECK(!rendering::load_graphics_program(data->view(), shader_id, "swap", corrupt));
     auto& selected = surface->textures.at(tinted::albedo);
     CHECK(selected.reference().id() == tinted::pink && selected.revision() == 2);
     CHECK(surface->definition.pinned_dependency(asset::ref<texture>{tinted::green}, 0));

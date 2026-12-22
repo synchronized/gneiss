@@ -3,6 +3,7 @@
 
 #pragma once
 #include <caors/math/types.h>
+#include <cstddef>
 #include <gneiss/infrastructure/asset/ref.h>
 #include <gneiss/resource/media/layout.h>
 #include <map>
@@ -62,6 +63,10 @@ struct material_pass {
   /// 仅由 Cooker 写入该绘制项的目标绑定。
   std::map<caors::guid, material_binding> bindings{};
   material_state state{};
+  /// 材质提供的离线逻辑值，按 Feature GUID 索引。缺省值由 Cook 补齐。
+  std::map<caors::guid, std::uint32_t> features{};
+  /// Cook 生成的精确选择键，随绘制项持有。源材质不得提供。
+  std::vector<std::byte> selection{};
   [[nodiscard]] std::string_view path(const material_parameter& parameter) const {
     if (!parameter.field.empty())
       return parameter.field;

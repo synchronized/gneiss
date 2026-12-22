@@ -306,11 +306,15 @@ float4 fs() : SV_Target0 { return baseColor * maskColor * gainColor; }
   malformed.passes[3].fields[tinted::green] = "unknown";
   check(!encode_material(malformed));
   if (argc == 4) {
+    auto mode = caors::guid::v5(tinted::shader, "mode");
+    sampled.passes[2].features.emplace(mode, 1);
     auto fragment = textured.json.find("[shader(\"fragment");
     auto expression = textured.json.find("return ", fragment) + 7;
     auto end = textured.json.find(';', expression);
     textured.json += "\n[shader(\"fragment\")] float4 alternate() : SV_Target0 { return (" +
-                     textured.json.substr(expression, end - expression) + ").rbga; }\n";
+                     textured.json.substr(expression, end - expression) +
+                     ")\n#ifndef COLOR_MODE\n#define COLOR_MODE 0\n#endif\n#if COLOR_MODE == "
+                     "9\n.rbga\n#endif\n; }\n";
     textured.json += "\n[shader(\"fragment\")] float4 softFs() : SV_Target0 { float4 c = (" +
                      textured.json.substr(expression, end - expression) +
                      ").rbga; return float4(c.rgb,0.5); }\n";
@@ -325,9 +329,11 @@ float4 fs() : SV_Target0 { return baseColor * maskColor * gainColor; }
       path += ".meta";
       std::ofstream meta(path, std::ios::binary);
       identities ids{caors::guid::v5(id, "source"), 1, {{role, {id, false}}}};
-      if (id == tinted::shader)
+      if (id == tinted::shader) {
         ids.programs = {
             {"default", {"vs", "fs"}}, {"swap", {"vs", "alternate"}}, {"soft", {"vs", "softFs"}}};
+        ids.features[mode] = {"Mode", "COLOR_MODE", 0, {{0, 0}, {1, 9}}, {"swap"}};
+      }
       auto encoded = encode_identities(ids);
       check(!encoded.empty() && parse_identities(encoded) == ids);
       meta << encoded;

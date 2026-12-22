@@ -60,6 +60,25 @@ public float4 shade() { return color(); }
   auto restored = build(4);
   check(restored && restored->products == first->products);
   tools.revision = *caors::sha256(std::as_bytes(std::span{red}));
+  identities settings{shader.source_id, 1, {{"shader", {id}}}, {{"lit", {"vs", "fs"}}}};
+  auto mode = caors::guid::v5(id, "mode");
+  settings.features[mode] = {"Mode", "MODE", 0, {{0, 0}, {1, 9}}, {"lit"}};
+  auto plan = [&] { return plan_slang(shader, modules, tools, settings); };
+  auto original = plan();
+  check(bool(original));
+  settings.features.at(mode).fallback = 1;
+  auto modified = plan();
+  check(modified && original->fingerprint != modified->fingerprint);
+  settings.features.at(mode).fallback = 2;
+  check(!plan());
+  settings.features.at(mode).fallback = 0;
+  auto second = caors::guid::v5(id, "second");
+  settings.features[second] = {"Other", "OTHER", 0, {{0, 0}, {1, 1}}, {"lit"}};
+  auto both = plan();
+  check(both && both->fingerprint != original->fingerprint);
+  for (std::uint32_t i = 2; i <= 32; ++i)
+    settings.features.at(second).domain.emplace(i, i);
+  check(!plan());
   auto upgraded = build(5);
   check(upgraded &&
         upgraded->products.at({id, 0})->fingerprint != first->products.at({id, 0})->fingerprint);

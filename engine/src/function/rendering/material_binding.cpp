@@ -21,7 +21,10 @@ read_material(asset::manager& assets, asset::material_residency surface, std::si
   auto data = co_await assets.read_chunk_async(it->second, 1);
   if (!data)
     co_return caors::unexpected{data.error()};
-  auto program = load_graphics_program(data->view(), shader.id(), selected.program);
+  if (selected.features.empty() != selected.selection.empty())
+    co_return caors::unexpected{asset::error::decode};
+  auto program =
+      load_graphics_program(data->view(), shader.id(), selected.program, selected.selection);
   if (!program)
     co_return caors::unexpected{asset::error::decode};
   std::erase_if(surface.textures, [&](const auto& item) {

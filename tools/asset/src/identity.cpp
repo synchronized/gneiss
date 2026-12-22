@@ -5,6 +5,7 @@
 #include "journal.h"
 #include <charconv>
 #include <set>
+#include <sstream>
 
 namespace gneiss::asset::tools {
 namespace {
@@ -23,6 +24,18 @@ bool valid(const identities& value) {
   for (auto& [key, pair] : value.programs)
     if (!valid_key(key) || !valid_key(pair.vertex) || !valid_key(pair.fragment))
       return false;
+  if (value.features.size() > 64)
+    return false;
+  std::set<std::string> names, macros;
+  for (auto& [id, f] : value.features) {
+    if (!id || !valid_key(f.name) || !valid_key(f.macro) || !names.insert(f.name).second ||
+        !macros.insert(f.macro).second || f.domain.empty() || f.domain.size() > 64 ||
+        (f.fallback && !f.domain.contains(*f.fallback)) || f.programs.empty())
+      return false;
+    for (auto& program : f.programs)
+      if (!value.programs.contains(program))
+        return false;
+  }
   std::set<caors::guid> used{value.source};
   for (auto& [k, v] : value.entries)
     if (!valid_key(k) || !v.asset || !used.insert(v.asset).second)
@@ -91,6 +104,16 @@ std::string encode_identities(const identities& value) {
     text += (v.removed ? "- " : "+ ") + k + " " + v.asset.string() + "\n";
   for (auto& [key, pair] : value.programs)
     text += "P " + key + " " + pair.vertex + " " + pair.fragment + "\n";
+  for (auto& [id, f] : value.features) {
+    text += "F " + id.string() + " " + f.name + " " + f.macro + " " +
+            (f.fallback ? std::to_string(*f.fallback) : "-") + " " +
+            std::to_string(f.domain.size());
+    for (auto [logical, encoded] : f.domain)
+      text += " " + std::to_string(logical) + " " + std::to_string(encoded);
+    for (auto& program : f.programs)
+      text += " " + program;
+    text += "\n";
+  }
   return text;
 }
 std::optional<identities> parse_identities(std::string_view text) {
@@ -106,6 +129,39 @@ std::optional<identities> parse_identities(std::string_view text) {
     return {};
   auto rest = text.substr(end + 1);
   while (!rest.empty()) {
+    if (rest.starts_with("F ")) {
+      auto nl = rest.find('\n');
+      if (nl == rest.npos)
+        return {};
+      std::istringstream input{std::string(rest.substr(2, nl - 2))};
+      input.imbue(std::locale::classic());
+      shader_feature f;
+      std::string key, fallback, program;
+      std::uint32_t count;
+      if (!(input >> key >> f.name >> f.macro >> fallback >> count) || count > 64)
+        return {};
+      auto guid = caors::guid::parse(key);
+      if (!guid || value.features.size() >= 64)
+        return {};
+      if (fallback != "-") {
+        auto end = fallback.data() + fallback.size();
+        auto [last, error] = std::from_chars(fallback.data(), end, f.fallback.emplace());
+        if (error != std::errc{} || last != end)
+          return {};
+      }
+      for (std::uint32_t i = 0; i < count; ++i) {
+        std::uint32_t logical, encoded;
+        if (!(input >> logical >> encoded) || !f.domain.emplace(logical, encoded).second)
+          return {};
+      }
+      while (input >> program)
+        if (f.programs.size() >= 64 || !f.programs.insert(program).second)
+          return {};
+      if (!value.features.emplace(*guid, std::move(f)).second)
+        return {};
+      rest.remove_prefix(nl + 1);
+      continue;
+    }
     if (rest.starts_with("P ")) {
       auto nl = rest.find('\n');
       if (nl == rest.npos)

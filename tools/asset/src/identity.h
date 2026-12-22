@@ -6,6 +6,8 @@
 #include <caors/identity/guid.h>
 #include <filesystem>
 #include <map>
+#include <optional>
+#include <set>
 #include <string>
 
 namespace gneiss::asset::tools {
@@ -19,11 +21,20 @@ struct program_pair {
   bool operator==(const program_pair&) const = default;
 };
 using program_settings = std::map<std::string, program_pair>;
+// 材质提供的离线整数维度。逻辑值与预处理宏编码分别保存。
+struct shader_feature {
+  std::string name, macro;
+  std::optional<std::uint32_t> fallback;
+  std::map<std::uint32_t, std::uint32_t> domain;
+  std::set<std::string> programs;
+  bool operator==(const shader_feature&) const = default;
+};
 struct identities {
   caors::guid source;
   std::uint64_t revision{};
   std::map<std::string, mapping> entries;
   program_settings programs{};
+  std::map<caors::guid, shader_feature> features{};
   bool operator==(const identities&) const = default;
 };
 // 仅接受提供方保证稳定的局部键。消失的键留墓碑，再出现须由上层显式处理。

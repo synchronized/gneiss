@@ -107,10 +107,14 @@ def build_asset(args):
         settings = meta.read_bytes()
         for invalid in (settings + b"P swap vs alternate\n",
                         settings.replace(b"vs alternate", b"vs absent"),
-                        settings.replace(b"P swap ", b"P unused ")):
+                        settings.replace(b"P swap ", b"P unused "),
+                        settings.replace(b"COLOR_MODE 0 ", b"COLOR_MODE - "),
+                        settings.replace(b"COLOR_MODE 0 ", b"COLOR_MODE 2 "),
+                        settings.replace(b"1 9 swap", b"2 9 swap"),
+                        settings.replace(b"1 9 swap", b"1 9 soft")):
             meta.write_bytes(invalid)
             if subprocess.run(command, capture_output=True).returncode == 0 or tinted.exists():
-                raise ValueError("重复键、缺失入口或未解析的绘制项不应发布")
+                raise ValueError("非法程序、Feature 或未解析的绘制项不应发布")
         meta.write_bytes(settings)
         subprocess.run(command, check=True)
         return (emit_package(output, "blue", ["blue"]) +

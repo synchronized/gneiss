@@ -110,6 +110,26 @@ std::optional<material_template> decode_material_template(const value& root) {
         return {};
       material_pass pass{std::move(*usage), std::move(*program)};
       std::size_t count = 2;
+      if (auto f = item.content.find_field("features")) {
+        auto entries = f->content.as_map();
+        if (!entries || entries->entries.empty() || entries->entries.size() > 64)
+          return {};
+        for (auto& entry : entries->entries) {
+          auto id = entry.key.get_if<caors::guid>();
+          auto number = entry.content.get_if<std::uint64_t>();
+          if (!id || !*id || !number || *number > UINT32_MAX ||
+              !pass.features.emplace(*id, static_cast<std::uint32_t>(*number)).second)
+            return {};
+        }
+        ++count;
+      }
+      if (auto f = item.content.find_field("selection")) {
+        auto bytes = f->content.get_if<caors::shared_byte_buffer>();
+        if (!bytes || bytes->view().empty() || bytes->view().size() > 4096 || pass.features.empty())
+          return {};
+        pass.selection.assign(bytes->view().begin(), bytes->view().end());
+        ++count;
+      }
       if (auto f = item.content.find_field("state")) {
         auto& state = f->content;
         auto depth = field(state, "depth").get_if<std::uint64_t>();
@@ -274,6 +294,14 @@ std::optional<value> encode_material(const material_template& definition) {
     }
     if (!pass.shader.empty())
       fields.push_back({"shader", value{pass.shader.id()}});
+    if (!pass.features.empty()) {
+      std::vector<caors::map_entry> entries;
+      for (auto [id, number] : pass.features)
+        entries.push_back({value{id}, value{std::uint64_t{number}}});
+      fields.push_back({"features", *value::map(entries)});
+    }
+    if (!pass.selection.empty())
+      fields.push_back({"selection", value{caors::shared_byte_buffer::copy(pass.selection)}});
     if (!pass.fields.empty()) {
       std::vector<caors::map_entry> entries;
       for (auto& [id, path] : pass.fields) {
