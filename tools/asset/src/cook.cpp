@@ -31,8 +31,15 @@ struct request {
   const std::vector<dependency>& ordered;
   caors::sha256_digest signature;
   const shader_plan& shader;
+  const material_template* compiled;
 };
 outcome<caors::value> import_graph(const request& ctx) {
+  if (ctx.compiled) {
+    auto value = encode_material(*ctx.compiled);
+    if (!value)
+      return caors::unexpected{problem::invalid_input};
+    return std::move(*value);
+  }
   auto* descriptor = ctx.generation.loaders.find(ctx.type);
   if (!descriptor || !descriptor->ops.build()(
                          ctx.generation, std::as_bytes(std::span{ctx.input.json}), encoding::json))
@@ -172,7 +179,7 @@ bool scan(const source_input& in, variant profile, const reflection_generation& 
   };
   if (in.domain == kind::render_template) {
     auto value = decode_material_template(*root);
-    if (!value)
+    if (!value || !value->bindings.empty())
       return false;
     pin(value->shader.id(), kind::shader);
     for (auto& p : value->parameters)
@@ -265,7 +272,7 @@ outcome<bundle> cooker::cook(std::span<const source_input> inputs, recipe settin
   // 最后一个模板处理完即释放对应的编译会话与反射。
   struct program_use {
     std::size_t remaining{};
-    decltype(shader_plan::validate_template) validate;
+    decltype(shader_plan::compile_template) validate;
   };
   std::map<caors::guid, program_use> programs;
   for (auto& [id, definition] : docs.definitions)
@@ -310,8 +317,10 @@ outcome<bundle> cooker::cook(std::span<const source_input> inputs, recipe settin
     if (found != cache_.end())
       value = found->second;
     else {
+      const material_template* compiled = nullptr;
       if (in.domain == kind::render_template) {
         auto& definition = docs.definitions.at(in.asset_id);
+        compiled = &definition;
         auto& check = programs.at(definition.shader.id()).validate;
         if (!check || !check(in.asset_id, definition))
           return caors::unexpected{problem::invalid_input};
@@ -325,14 +334,15 @@ outcome<bundle> cooker::cook(std::span<const source_input> inputs, recipe settin
                    : in.domain == kind::shader   ? shaders
                    : in.domain == kind::audio    ? sounds
                                                  : textures;
-      auto result = plan->run({*generation_, in, settings, type, deps, signature, shader});
+      auto result =
+          plan->run({*generation_, in, settings, type, deps, signature, shader, compiled});
       if (!result)
         return caors::unexpected{result.error()};
       value = std::move(*result);
     }
     if (in.domain == kind::shader) {
       if (auto it = programs.find(in.asset_id); it != programs.end())
-        it->second.validate = std::move(shader.validate_template);
+        it->second.validate = std::move(shader.compile_template);
     } else if (in.domain == kind::render_template) {
       auto id = docs.definitions.at(in.asset_id).shader.id();
       if (--programs.at(id).remaining == 0)

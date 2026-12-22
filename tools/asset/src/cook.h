@@ -74,7 +74,7 @@ struct shader_plan {
   caors::sha256_digest fingerprint;
   std::function<outcome<io::bytes>()> compile;
   // 只在模板需要构建时校验其引用的真实目标反射。
-  std::function<bool(caors::guid, const material_template&)> validate_template{};
+  std::function<bool(caors::guid, material_template&)> compile_template{};
 };
 using shader_planner = std::function<outcome<shader_plan>(const source_input&)>;
 class cooker {

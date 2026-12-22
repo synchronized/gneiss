@@ -22,7 +22,8 @@ bool valid_value(const material_value& value) {
 
 caors::result<material_values, material_diagnostic>
 resolve_material(caors::guid template_id, const material_template& definition,
-                 const material& instance, const compiled_shader& shader) {
+                 const material& instance, const compiled_shader& shader,
+                 std::map<caors::guid, material_binding>* bindings) {
   namespace st = granit::shader_tools;
   namespace gpu = granit::gpu;
   using enum material_error;
@@ -56,6 +57,7 @@ resolve_material(caors::guid template_id, const material_template& definition,
     }
     found->second = value;
   }
+  std::map<caors::guid, material_binding> mapped;
   auto& targets = shader.program.targets;
   if (targets.size() != 2)
     return fail(incompatible_layout);
@@ -65,7 +67,9 @@ resolve_material(caors::guid template_id, const material_template& definition,
     if (target == targets.end() || target->entries.size() != 2)
       return fail(incompatible_layout, {}, {}, format);
     const st::resource_layout* block = nullptr;
-    const st::resource_layout *image = nullptr, *sampler = nullptr;
+    std::map<std::string, const st::resource_layout*> resources;
+    std::set<std::uint32_t> slots;
+    std::size_t images = 0, samplers = 0;
     bool vertex = false;
     for (auto& entry : target->entries) {
       if (entry.source.execution == st::stage::vertex)
@@ -76,28 +80,36 @@ resolve_material(caors::guid template_id, const material_template& definition,
       for (auto& resource : layout.resources) {
         if (entry.source.execution != st::stage::fragment)
           return fail(incompatible_layout, {}, resource.name, format);
-        if (resource.kind == gpu::binding_kind::uniform_buffer && !block)
+        if (!slots.insert(resource.binding).second)
+          return fail(incompatible_layout, {}, resource.name, format);
+        if (resource.kind == gpu::binding_kind::uniform_buffer && !block) {
           block = &resource;
-        else if (resource.kind == gpu::binding_kind::texture_2d && !image)
-          image = &resource;
-        else if (resource.kind == gpu::binding_kind::sampler && !sampler)
-          sampler = &resource;
+          continue;
+        }
+        if (resource.kind == gpu::binding_kind::texture_2d)
+          ++images;
+        else if (resource.kind == gpu::binding_kind::sampler)
+          ++samplers;
         else
+          return fail(incompatible_layout, {}, resource.name, format);
+        if (resource.name.empty() || !resources.emplace(resource.name, &resource).second)
           return fail(incompatible_layout, {}, resource.name, format);
       }
     }
-    if (!vertex || !block || bool(image) != bool(sampler) ||
-        (image && (image->group != block->group || sampler->group != block->group ||
-                   image->binding == sampler->binding || image->binding == block->binding ||
-                   sampler->binding == block->binding)) ||
-        block->fields.size() + (image ? 2u : 0u) != values.size())
+    if (!vertex || !block || bool(images) != bool(samplers) || images > 16 || samplers > 16 ||
+        block->fields.size() + resources.size() != values.size())
       return fail(incompatible_layout, {}, {}, format);
     for (auto& p : definition.parameters) {
       if (std::holds_alternative<ref<texture>>(p.initial) ||
           std::holds_alternative<sampler_filter>(p.initial)) {
-        auto resource = std::holds_alternative<ref<texture>>(p.initial) ? image : sampler;
-        if (!resource || resource->name != p.field)
+        auto it = resources.find(p.field);
+        auto kind = std::holds_alternative<ref<texture>>(p.initial) ? gpu::binding_kind::texture_2d
+                                                                    : gpu::binding_kind::sampler;
+        if (it == resources.end() || it->second->kind != kind || it->second->group != block->group)
           return fail(incompatible_layout, p.id, p.field, format);
+        auto& pair = mapped[p.id];
+        (format == gpu::shader_format::spirv ? pair.spirv : pair.wgsl) = it->second->binding;
+        resources.erase(it);
         continue;
       }
       auto field = std::ranges::find(block->fields, p.field, &st::field_layout::name);
@@ -107,7 +119,11 @@ resolve_material(caors::guid template_id, const material_template& definition,
           field->size != 4 * lanes)
         return fail(incompatible_layout, p.id, p.field, format);
     }
+    if (!resources.empty())
+      return fail(incompatible_layout, {}, {}, format);
   }
+  if (bindings)
+    *bindings = std::move(mapped);
   return values;
 }
 }

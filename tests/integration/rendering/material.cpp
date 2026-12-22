@@ -47,9 +47,14 @@ float4 fs() : SV_Target0 { return baseColor * maskColor * gainColor; }
   textured.json.insert(textured.json.find("[shader(\"fragment"), R"(
 [[vk::binding(1,0)]] Texture2D<float4> albedo;
 [[vk::binding(2,0)]] SamplerState pointFilter;
+[[vk::binding(4,0)]] Texture2D<float4> detailMap;
+[[vk::binding(3,0)]] SamplerState smoothFilter;
 )");
-  textured.json.insert(textured.json.find("baseColor *"),
-                       "albedo.Sample(pointFilter, float2(0.375, 0.5)) * ");
+  textured.json.insert(
+      textured.json.find("baseColor *"),
+      "albedo.Sample(pointFilter, float2(0.375, 0.5)) * "
+      "detailMap.Sample(pointFilter, float2(0.25, 0.5)).r * "
+      "(detailMap.Sample(smoothFilter, float2(0.375, 0.5)).r < 0.9 ? 1.0 : 0.0) * ");
   auto probe = compile_slang_program(textured, {}, {argv[1], argv[2]});
   check(bool(probe));
   auto shader = compile_slang_program(input, {}, {argv[1], argv[2]});
@@ -166,10 +171,36 @@ float4 fs() : SV_Target0 { return baseColor * maskColor * gainColor; }
   sampled.parameters.push_back(
       {tinted::albedo, "Albedo", "albedo", asset::ref<texture>{tinted::green}});
   sampled.parameters.push_back({tinted::filter, "Filter", "pointFilter", sampler_filter::linear});
+  sampled.parameters.push_back(
+      {tinted::detail_map, "Detail", "detailMap", asset::ref<texture>{tinted::pink}});
+  sampled.parameters.push_back({tinted::smooth, "Smooth", "smoothFilter", sampler_filter::linear});
   auto override_image = instance;
   override_image.overrides[tinted::albedo] = asset::ref<texture>{tinted::pink};
   override_image.overrides[tinted::filter] = sampler_filter::nearest;
-  auto selected = resolve_material(tinted::base, sampled, override_image, *probe);
+  auto cooked = sampled;
+  auto selected = resolve_material(tinted::base, sampled, override_image, *probe, &cooked.bindings);
+  check(cooked.bindings.size() == 4);
+  check(cooked.bindings.at(tinted::detail_map).spirv == 4);
+  auto saved = encode_material(cooked);
+  check(saved && decode_material_template(*saved)->bindings.at(tinted::detail_map).wgsl ==
+                     cooked.bindings.at(tinted::detail_map).wgsl);
+  // 两端的绑定号允许不同，位置随参数 GUID 保存。
+  auto remapped = *probe;
+  for (auto& target : remapped.program.targets)
+    if (target.profile.format == granit::gpu::shader_format::wgsl)
+      for (auto& entry : target.entries)
+        if (entry.paired_layout)
+          for (auto& resource : entry.paired_layout->resources)
+            if (resource.name == "detailMap")
+              resource.binding = 9;
+  check(bool(resolve_material(tinted::base, sampled, instance, remapped, &cooked.bindings)));
+  check(cooked.bindings.at(tinted::detail_map).wgsl == 9 &&
+        cooked.bindings.at(tinted::detail_map).spirv == 4);
+  cooked.bindings.at(tinted::detail_map).wgsl = cooked.bindings.at(tinted::albedo).wgsl;
+  check(!encode_material(cooked));
+  cooked.bindings.at(tinted::detail_map).wgsl = 9;
+  cooked.bindings.erase(tinted::filter);
+  check(!encode_material(cooked));
   check(selected &&
         std::get<asset::ref<texture>>(selected->at(tinted::albedo)).id() == tinted::pink);
   check(!resolve_material(tinted::base, sampled, instance, *shader));
@@ -181,6 +212,7 @@ float4 fs() : SV_Target0 { return baseColor * maskColor * gainColor; }
   bad_layout.parameters.back().initial = asset::ref<texture>{};
   check(!encode_material(bad_layout));
   if (argc == 4) {
+    std::reverse(sampled.parameters.begin(), sampled.parameters.end());
     base.json = json(sampled);
     surface.json = json(override_image);
     auto write = [&](const char* name, const char* role, const source_input& item, caors::guid id) {

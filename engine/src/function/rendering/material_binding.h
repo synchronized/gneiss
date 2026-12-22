@@ -10,7 +10,7 @@ namespace gneiss::rendering {
 struct material_input {
   asset::material_residency surface;
   granit::gpu::shader_program program;
-  std::optional<asset::chunk> pixels;
+  std::map<caors::guid, asset::chunk> pixels;
 };
 caors::task<asset::result<material_input>> read_material(asset::manager& assets,
                                                          asset::material_residency surface);
@@ -31,9 +31,8 @@ private:
   granit::gpu::device& device_;
   granit::rendering::material_instance instance_;
   std::optional<granit::rendering::prepared_material> pending_;
-  caors::guid image_id_, sampler_id_;
-  std::shared_ptr<image_entry> image_;
-  std::shared_ptr<sampler_entry> sampler_;
+  std::map<caors::guid, std::shared_ptr<image_entry>> images_;
+  std::map<caors::guid, std::shared_ptr<sampler_entry>> samplers_;
   bool finished_{};
 };
 }

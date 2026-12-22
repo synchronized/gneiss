@@ -11,7 +11,7 @@ using issue = render::material_issue;
 
 caors::task<asset::result<material_input>> read_material(asset::manager& assets,
                                                          asset::material_residency surface) {
-  if (!surface.definition || !surface.instance || !surface.shader || surface.textures.size() > 1)
+  if (!surface.definition || !surface.instance || !surface.shader || surface.textures.size() > 16)
     co_return caors::unexpected{asset::error::decode};
   auto data = co_await assets.read_chunk_async(surface.shader, 1);
   if (!data)
@@ -20,12 +20,21 @@ caors::task<asset::result<material_input>> read_material(asset::manager& assets,
                                        surface.definition->program);
   if (!program)
     co_return caors::unexpected{asset::error::decode};
-  std::optional<asset::chunk> pixels;
-  if (!surface.textures.empty()) {
-    auto block = co_await assets.read_chunk_async(surface.textures.begin()->second, 1);
+  std::map<caors::guid, asset::chunk> pixels;
+  for (auto& [id, version] : surface.textures) {
+    if (!version)
+      co_return caors::unexpected{asset::error::decode};
+    auto same = std::ranges::find_if(pixels, [&](const auto& pair) {
+      return surface.textures.at(pair.first).get() == version.get();
+    });
+    if (same != pixels.end()) {
+      pixels.emplace(id, same->second);
+      continue;
+    }
+    auto block = co_await assets.read_chunk_async(version, 1);
     if (!block)
       co_return caors::unexpected{block.error()};
-    pixels.emplace(std::move(*block));
+    pixels.emplace(id, std::move(*block));
   }
   co_return material_input{std::move(surface), std::move(program), std::move(pixels)};
 }
@@ -128,46 +137,70 @@ render::material_result<material_request> service::prepare_material(const materi
       surface.shader.reference() != surface.definition->shader || !input.program ||
       !input.program->fragment || input.program->fragment->reflection.entries().size() != 1)
     return caors::unexpected{issue::invalid_definition};
-  const gpu::shader_binding *block = nullptr, *image = nullptr, *sampler = nullptr;
-  for (auto& slot : input.program->fragment->reflection.entries().front().bindings) {
+  const gpu::shader_binding* block = nullptr;
+  std::map<std::uint32_t, gpu::binding_kind> slots;
+  auto bindings = input.program->fragment->reflection.entries().front().bindings;
+  for (auto& slot : bindings) {
     if (slot.kind == gpu::binding_kind::uniform_buffer && !block)
       block = &slot;
-    else if (slot.kind == gpu::binding_kind::texture_2d && !image)
-      image = &slot;
-    else if (slot.kind == gpu::binding_kind::sampler && !sampler)
-      sampler = &slot;
-    else
+    else if ((slot.kind != gpu::binding_kind::texture_2d &&
+              slot.kind != gpu::binding_kind::sampler) ||
+             !slots.emplace(slot.binding, slot.kind).second)
       return caors::unexpected{issue::incompatible};
   }
-  if (!block || bool(image) != bool(sampler) ||
-      (image && (image->group != block->group || sampler->group != block->group)))
+  if (!block || slots.contains(block->binding) ||
+      std::ranges::any_of(bindings, [&](auto& slot) { return slot.group != block->group; }))
+    return caors::unexpected{issue::incompatible};
+  auto& mapping = surface.definition->bindings;
+  // 旧产物缺少映射时，仅接受每类唯一的绑定。
+  if (mapping.empty() && slots.size() > 2)
+    return caors::unexpected{issue::incompatible};
+  if (!mapping.empty() && mapping.size() != slots.size())
     return caors::unexpected{issue::incompatible};
   std::vector<render::parameter_desc> parameters;
   std::vector<render::resource_parameter_desc> resources;
   std::vector<render::parameter_edit> edits;
-  caors::guid image_id{}, sampler_id{};
-  gpu::filter_mode mode{};
+  std::map<caors::guid, gpu::filter_mode> modes;
+  std::size_t image_count = 0;
   for (auto& p : surface.definition->parameters) {
     auto name = p.name ? std::string_view(*p.name) : std::string_view{};
     auto it = surface.instance->overrides.find(p.id);
     auto value = it == surface.instance->overrides.end() ? &p.initial : &it->second;
     if (value->index() != p.initial.index())
       return caors::unexpected{issue::invalid_parameter};
-    if (auto ref = std::get_if<asset::ref<texture>>(value)) {
-      auto it = surface.textures.find(p.id);
-      if (!image || image_id || it == surface.textures.end() || !it->second ||
-          it->second.reference() != *ref)
-        return caors::unexpected{issue::invalid_resource};
-      image_id = p.id;
-      resources.push_back({p.id, name, image->kind, {image->binding}});
-    } else if (auto filter = std::get_if<sampler_filter>(value)) {
-      if (!sampler || sampler_id ||
-          (*filter != sampler_filter::nearest && *filter != sampler_filter::linear))
-        return caors::unexpected{issue::invalid_resource};
-      sampler_id = p.id;
-      mode =
-          *filter == sampler_filter::nearest ? gpu::filter_mode::nearest : gpu::filter_mode::linear;
-      resources.push_back({p.id, name, sampler->kind, {sampler->binding}});
+    auto ref = std::get_if<asset::ref<texture>>(value);
+    auto filter = std::get_if<sampler_filter>(value);
+    if (ref || filter) {
+      auto kind = ref ? gpu::binding_kind::texture_2d : gpu::binding_kind::sampler;
+      auto slot = slots.end();
+      if (mapping.empty()) {
+        slot = std::ranges::find_if(slots, [&](auto& pair) { return pair.second == kind; });
+      } else if (auto found = mapping.find(p.id); found != mapping.end()) {
+        auto& pair = found->second;
+        slot = slots.find(gpu::target_shader_format() == gpu::shader_format::spirv ? pair.spirv
+                                                                                   : pair.wgsl);
+      }
+      if (slot == slots.end() || slot->second != kind)
+        return caors::unexpected{issue::incompatible};
+      resources.push_back({p.id, name, kind, {slot->first}});
+      slots.erase(slot);
+      if (ref) {
+        auto image = surface.textures.find(p.id);
+        auto pixels = input.pixels.find(p.id);
+        if (image == surface.textures.end() || !image->second ||
+            image->second.reference() != *ref || pixels == input.pixels.end())
+          return caors::unexpected{issue::invalid_resource};
+        auto& desc = *image->second;
+        if (!desc.width || !desc.height || desc.width > 4096 || desc.height > 4096 ||
+            pixels->second.view().size() != 4ull * desc.width * desc.height)
+          return caors::unexpected{issue::invalid_resource};
+        ++image_count;
+      } else {
+        if (*filter != sampler_filter::nearest && *filter != sampler_filter::linear)
+          return caors::unexpected{issue::invalid_resource};
+        modes.emplace(p.id, *filter == sampler_filter::nearest ? gpu::filter_mode::nearest
+                                                               : gpu::filter_mode::linear);
+      }
     } else {
       auto numeric = [](const material_value& v) -> render::parameter_value {
         if (auto f = std::get_if<float>(&v))
@@ -179,8 +212,9 @@ render::material_result<material_request> service::prepare_material(const materi
         edits.push_back({p.id, numeric(*value)});
     }
   }
-  if (bool(image) != bool(image_id) || bool(sampler) != bool(sampler_id) ||
-      bool(image) != bool(input.pixels) || surface.textures.size() != (image ? 1u : 0u))
+  if (!slots.empty() || (image_count == 0) != modes.empty() || image_count > 16 ||
+      modes.size() > 16 || image_count != surface.textures.size() ||
+      image_count != input.pixels.size())
     return caors::unexpected{issue::invalid_resource};
   auto family = surface.instance->base.id().string();
   auto layout = render::material_template::create(input.program, {.family = family,
@@ -194,14 +228,9 @@ render::material_result<material_request> service::prepare_material(const materi
   auto edited = result.instance_.edit(edits);
   if (!edited)
     return caors::unexpected{edited.error()};
-  if (image) {
-    auto& desc = *surface.textures.at(image_id);
-    if (!desc.width || !desc.height || desc.width > 4096 || desc.height > 4096 ||
-        input.pixels->view().size() != 4ull * desc.width * desc.height)
-      return caors::unexpected{issue::invalid_resource};
-    result.image_id_ = image_id;
-    result.sampler_id_ = sampler_id;
-    const auto& version = surface.textures.at(image_id);
+  for (auto& [id, version] : surface.textures) {
+    auto& pixels = input.pixels.at(id);
+    auto& selected = result.images_[id];
     std::erase_if(images_, [](auto& entry) { return entry->failure.has_value(); });
     auto found = std::ranges::find_if(images_, [&](auto& entry) {
       return entry->version.get() == version.get() &&
@@ -211,28 +240,29 @@ render::material_result<material_request> service::prepare_material(const materi
              entry->version.attempt() == version.attempt();
     });
     if (found != images_.end()) {
-      result.image_ = *found;
+      selected = *found;
       images_.erase(found);
     } else {
       // 只限制缓存持有的引用。淘汰不会撤回正在使用的请求或绑定。
-      auto used = input.pixels->view().size();
+      auto used = pixels.view().size();
       for (auto& entry : images_)
         used += entry->bytes();
       while (!images_.empty() && (images_.size() >= 64 || used > (64u << 20))) {
         used -= images_.front()->bytes();
         images_.erase(images_.begin());
       }
-      result.image_ =
-          std::make_shared<material_request::image_entry>(device_, version, *input.pixels);
+      selected = std::make_shared<material_request::image_entry>(device_, version, pixels);
       ++allocations_.textures;
     }
-    images_.push_back(result.image_);
+    images_.push_back(selected);
+  }
+  for (auto& [id, mode] : modes) {
     auto& sampler_slot = samplers_[mode];
     if (!sampler_slot || sampler_slot->failed) {
       sampler_slot = std::make_shared<material_request::sampler_entry>(device_, mode);
       ++allocations_.samplers;
     }
-    result.sampler_ = sampler_slot;
+    result.samplers_.emplace(id, sampler_slot);
   }
   return result;
 }
@@ -245,19 +275,24 @@ std::optional<render::material_result<render::material>> material_request::poll(
     return caors::unexpected{error};
   };
   if (!pending_) {
-    if (image_) {
-      auto ready = image_->poll(device_);
-      if (!ready)
-        return fail(ready.error());
-      if (!*ready)
-        return {};
-      ready = sampler_->poll();
-      if (!ready)
-        return fail(ready.error());
-      if (!*ready)
-        return {};
-      render::material_resources resources[] = {{image_id_, image_->view->ref()},
-                                                {sampler_id_, sampler_->sampler->ref()}};
+    if (!images_.empty()) {
+      std::vector<render::material_resources> resources;
+      for (auto& [id, image] : images_) {
+        auto ready = image->poll(device_);
+        if (!ready)
+          return fail(ready.error());
+        if (!*ready)
+          return {};
+        resources.push_back({id, image->view->ref()});
+      }
+      for (auto& [id, sampler] : samplers_) {
+        auto ready = sampler->poll();
+        if (!ready)
+          return fail(ready.error());
+        if (!*ready)
+          return {};
+        resources.push_back({id, sampler->sampler->ref()});
+      }
       auto edited = instance_.edit(device_, resources);
       if (!edited)
         return fail(edited.error());

@@ -23,5 +23,6 @@ using material_values = std::map<caors::guid, material_value>;
 // 按身份合成完整候选，不改写模板或原覆盖。两个目标的片元接口均须通过。
 [[nodiscard]] caors::result<material_values, material_diagnostic>
 resolve_material(caors::guid template_id, const material_template& definition,
-                 const material& instance, const compiled_shader& shader);
+                 const material& instance, const compiled_shader& shader,
+                 std::map<caors::guid, material_binding>* bindings = nullptr);
 }

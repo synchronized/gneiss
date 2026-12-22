@@ -174,7 +174,7 @@ public:
                                   : cooked_data->input;
         program = input.program;
         auto invalid = input;
-        invalid.pixels.reset();
+        invalid.pixels.erase(tinted::detail_map);
         CHECK(!renderer.prepare_material(invalid));
         auto request = renderer.prepare_material(input);
         CHECK(request);
@@ -185,7 +185,7 @@ public:
         auto early = sibling->poll();
         CHECK(!early || *early);
         auto counts = renderer.material_allocations();
-        CHECK(counts.textures == (green ? 1u : 2u) && counts.samplers == (inherited ? 1u : 2u));
+        CHECK(counts.textures == 2 && counts.samplers == (inherited ? 1u : 2u));
 
         CHECK(program);
         vs_request = device.request_shader_module(program->vertex->code);
@@ -245,7 +245,7 @@ public:
         renderer.clear_material_cache();
         CHECK(renderer.prepare_material(cooked_data->input));
         auto counts = renderer.material_allocations();
-        CHECK(counts.textures == 3 && counts.samplers == 3);
+        CHECK(counts.textures == 3 && counts.samplers == 4);
         renderer.clear_material_cache();
         cooked_data.reset();
       }

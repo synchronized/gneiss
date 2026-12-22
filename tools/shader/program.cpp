@@ -117,19 +117,20 @@ outcome<shader_plan> plan_slang(const source_input& input, const shader_modules&
       return nullptr;
     }
   };
-  return shader_plan{owner->plan.fingerprint(),
-                     [get]() -> outcome<io::bytes> {
-                       if (auto* shader = get())
-                         return shader->archive();
-                       return caors::unexpected{problem::invalid_output};
-                     },
-                     [get](caors::guid id, const material_template& definition) {
-                       auto* shader = get();
-                       if (!shader)
-                         return false;
-                       material defaults{ref<material_template>{id}, {}};
-                       return bool(resolve_material(id, definition, defaults, *shader));
-                     }};
+  return shader_plan{
+      owner->plan.fingerprint(),
+      [get]() -> outcome<io::bytes> {
+        if (auto* shader = get())
+          return shader->archive();
+        return caors::unexpected{problem::invalid_output};
+      },
+      [get](caors::guid id, material_template& definition) {
+        auto* shader = get();
+        if (!shader)
+          return false;
+        material defaults{ref<material_template>{id}, {}};
+        return bool(resolve_material(id, definition, defaults, *shader, &definition.bindings));
+      }};
 } catch (const std::runtime_error& e) {
   std::cerr << e.what() << '\n';
   return caors::unexpected{problem::invalid_input};

@@ -106,6 +106,8 @@ std::optional<material_template> decode_material_template(const value& root) {
     return {};
   material_template result{asset::ref<shader_archive>{*shader}, std::move(*program), {}};
   std::set<std::string> names, fields;
+  std::set<std::uint64_t> native, web;
+  std::size_t resources = 0;
   for (auto& item : params->elements) {
     auto& v = item.content;
     std::optional<std::string> name;
@@ -116,10 +118,27 @@ std::optional<material_template> decode_material_template(const value& root) {
     }
     auto path = text(field(v, "field"));
     auto initial = unpack(field(v, "initial"));
-    if (!record(v, {}, name ? 3u : 2u) || !path || !fields.insert(*path).second || !initial)
+    bool resource = initial && (std::holds_alternative<asset::ref<texture>>(*initial) ||
+                                std::holds_alternative<sampler_filter>(*initial));
+    if (resource)
+      ++resources;
+    auto mapped = v.find_field("spirv") || v.find_field("wgsl");
+    if (mapped) {
+      auto a = field(v, "spirv").get_if<std::uint64_t>();
+      auto b = field(v, "wgsl").get_if<std::uint64_t>();
+      if (!resource || !a || !b || *a > UINT32_MAX || *b > UINT32_MAX ||
+          !native.insert(*a).second || !web.insert(*b).second)
+        return {};
+      result.bindings.emplace(item.identity, material_binding{static_cast<std::uint32_t>(*a),
+                                                              static_cast<std::uint32_t>(*b)});
+    }
+    if (!record(v, {}, (name ? 3u : 2u) + (mapped ? 2u : 0u)) || !path ||
+        !fields.insert(*path).second || !initial)
       return {};
     result.parameters.push_back({item.identity, std::move(name), std::move(*path), *initial});
   }
+  if (!result.bindings.empty() && result.bindings.size() != resources)
+    return {};
   return result;
 }
 std::optional<material> decode_material(const value& root) {
@@ -154,6 +173,10 @@ std::optional<value> encode_material(const material_template& definition) {
         return {};
       fields.push_back({"name", *name});
     }
+    if (auto it = definition.bindings.find(p.id); it != definition.bindings.end()) {
+      fields.push_back({"spirv", value{std::uint64_t{it->second.spirv}}});
+      fields.push_back({"wgsl", value{std::uint64_t{it->second.wgsl}}});
+    }
     params.push_back({p.id, *value::record({}, fields)});
   }
   auto sequence = value::sequence(identified, params);
@@ -162,7 +185,8 @@ std::optional<value> encode_material(const material_template& definition) {
   caors::record_field fields[] = {
       {"shader", value{definition.shader.id()}}, {"program", *program}, {"parameters", *sequence}};
   auto root = value::record(af05.value(), fields);
-  if (!root || !decode_material_template(*root))
+  auto decoded = root ? decode_material_template(*root) : std::nullopt;
+  if (!decoded || decoded->bindings.size() != definition.bindings.size())
     return {};
   return *root;
 }
