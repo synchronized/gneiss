@@ -164,10 +164,10 @@ std::optional<diagnostic> erase_entries(object_graph& graph, guid owner,
 }
 }
 // 只对候选文档操作。所有来源统一检查后才返回可整体替换的快照。
-std::optional<diagnostic> detail::validate_snapshot(const author_documents& docs,
-                                                    const reflection_generation& generation,
-                                                    guid owner, const override_entry* expected,
-                                                    graph* resolved) {
+std::optional<diagnostic>
+detail::validate_snapshot(const author_documents& docs, const reflection_generation& generation,
+                          guid owner, const override_entry* expected, graph* resolved,
+                          const std::function<bool(guid, const graph&)>& verify) {
   prefab_library library;
   for (auto& [id, doc] : docs) {
     if (!id)
@@ -198,6 +198,8 @@ std::optional<diagnostic> detail::validate_snapshot(const author_documents& docs
         return prefab.error();
       nodes = std::move(prefab->objects);
     }
+    if (verify && !verify(id, nodes))
+      return diagnostic{conflict::scope_violation, id};
     if (resolved && id == owner)
       *resolved = nodes;
     if (!expected || id != owner)

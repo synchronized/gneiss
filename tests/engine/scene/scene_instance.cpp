@@ -629,11 +629,89 @@ void edit_instances(application& app, world& world, const prefab_asset& prefab) 
     check(hit.address.instance_path.empty() && hit.role != address_role::instance_anchor);
   auto independent = resolve_scene(flat.contents, {});
   check(independent && independent->objects.size() == 5 && *encode(docs.at(component)) == *prior);
-  // 解除来源模板里的内层实例会使上层场景仍引用旧路径，必须回滚整个候选。
+  // 同一模板经过 Variant 和两个放置点，地址变化必须逐个传播。
   auto nested_before = encode(docs.at(right));
-  auto broken = unpack_instance(docs, right, left, generation);
-  check(!broken && *encode(docs.at(right)) == *nested_before &&
+  auto consumers = copy->documents;
+  auto variant_id = guid::v5(component, "variant");
+  auto variant = capture_document(document_kind::prefab, {}, generation, ref{right});
+  check(bool(variant));
+  consumers.emplace(variant_id, *variant);
+  consumers.at(component).contents.prefab_instances.back().source = ref{variant_id};
+  auto propagated = unpack_instance(consumers, right, left, generation);
+  check(propagated && *encode(docs.at(right)) == *nested_before &&
         *encode(docs.at(component)) == *prior);
+  auto& remaps = propagated->dependent_remaps;
+  auto new_leaf = propagated->remap.at({{left}, child});
+  check(remaps.at(variant_id).at({{left}, child}) == new_leaf &&
+        remaps.at(component).at(leaf) == object_address{{left}, new_leaf.object_id} &&
+        remaps.at(component).at(copy->remap.at(leaf)) ==
+            object_address{{right}, new_leaf.object_id});
+  auto migrated = persisted(propagated->documents.at(component));
+  check(migrated.contents.objects.front().links.at(left).object == remaps.at(component).at(leaf) &&
+        migrated.contents.overrides.front().target == remaps.at(component).at(leaf) &&
+        migrated.contents.prefab_instances.front().overrides.front().target ==
+            propagated->remap.at({{left}, root}));
+  // 提取共享模板中的本地根，两个使用点的内部路径都应增加一层。
+  auto lifted = extract_prefab(consumers, right, root, child, right, generation);
+  check(lifted &&
+        lifted->dependent_remaps.at(component).at(leaf) ==
+            object_address{{left, right, left}, child} &&
+        lifted->dependent_remaps.at(component).at(copy->remap.at(leaf)) ==
+            object_address{{right, right, left}, child});
+  // 来源与外层重复使用操作 ID，保留嵌套实例时要为导入的操作重分配身份。
+  auto decorated = docs;
+  auto& inner_ops = decorated.at(right).contents.prefab_instances.front().overrides;
+  inner_ops.push_back(
+      {root, {{}, root}, bind_reference{child, {{{}, root}, {}}, reference_origin::document}});
+  auto retained = unpack_instance(decorated, component, left, generation, unpack_mode::keep_nested);
+  check(bool(retained));
+  auto retained_doc = persisted(retained->documents.at(component));
+  auto& imported = retained_doc.contents.prefab_instances.front().overrides.front();
+  check(imported.id != root && std::get<bind_reference>(imported.action).target.object ==
+                                   retained->remap.at({{left}, root}));
+  auto kept = unpack_instance(docs, component, left, generation, unpack_mode::keep_nested);
+  check(bool(kept));
+  auto kept_scene = persisted(kept->documents.at(component));
+  auto& instances = kept_scene.contents.prefab_instances;
+  check(instances.size() == 1 && instances.front().source.id() == left &&
+        kept->remap.at(leaf) == object_address{{instances.front().instance_id}, child});
+  auto kept_result = resolve_scene(kept_scene.contents, {{left, {{}, base->contents}}});
+  check(kept_result && kept_result->objects.size() == 5);
+  auto extracted =
+      extract_prefab(kept->documents, component, kept->remap.at({{left}, root}).object_id,
+                     variant_id, right, generation);
+  check(bool(extracted));
+  auto asset = persisted(extracted->documents.at(variant_id));
+  auto replacement = persisted(extracted->documents.at(component));
+  check(asset.kind == document_kind::prefab && asset.contents.prefab_instances.size() == 1 &&
+        replacement.contents.prefab_instances.size() == 1 &&
+        replacement.contents.prefab_instances.front().source.id() == variant_id);
+  auto final_library = migrate_library({{left, *base}, {variant_id, asset}}, generation);
+  check(bool(final_library));
+  auto final_scene = resolve_scene(replacement.contents, *final_library);
+  check(bool(final_scene));
+  auto loaded = prepared::prepare(host, world, *final_scene);
+  check(loaded && loaded->commit(data));
+  auto final_view = loaded->view();
+  auto link = final_view.bound(data, external, left);
+  check(link && link->entity == final_view.find(data, extracted->remap.at(kept->remap.at(leaf))) &&
+        data.inspect<weight>(link->entity, [](auto& v) { check(v.amount == 18); }) &&
+        final_view.unload(data));
+  auto duplicate_asset = extract_prefab(docs, component, child, left, right, generation);
+  check(!duplicate_asset && duplicate_asset.error().reason == conflict::identity);
+  // 外向链接保留在原文档，新模板可独立加载。
+  auto outward = extract_prefab(docs, component, child, variant_id, right, generation);
+  check(outward && outward->documents.at(variant_id).contents.objects.front().links.empty());
+  auto isolated = resolve_prefab(ref{variant_id},
+                                 {{variant_id, {{}, outward->documents.at(variant_id).contents}}});
+  check(isolated && isolated->objects.size() == 1);
+  auto blocked = docs;
+  blocked.at(component).contents.prefab_instances.front().overrides.clear();
+  blocked.at(component).contents.overrides = {{root, {{left}, left}, remove_prefab_instance{}}};
+  blocked.at(component).contents.objects = {object(child)};
+  auto unrepresentable = unpack_instance(blocked, right, left, generation);
+  check(!unrepresentable && unrepresentable.error().reason == conflict::scope_violation &&
+        *encode(blocked.at(right)) == *nested_before);
   auto unavailable = docs;
   unavailable.erase(left);
   check(!unpack_instance(unavailable, component, left, generation) &&

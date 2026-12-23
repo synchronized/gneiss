@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #pragma once
+#include <functional>
 #include <gneiss/resource/scene/document.h>
 #include <ranges>
 
@@ -31,9 +32,10 @@ std::optional<document_issue> visit_components(auto& doc, auto visit) {
 // 仅查询端可以观察当前层独立操作成功后的候选图。来源层仍须完整合成。
 caors::result<graph, diagnostic> inspect_graph(const author_document&, guid, const prefab_library&,
                                                replay_report&);
-std::optional<diagnostic> validate_snapshot(const author_documents&, const reflection_generation&,
-                                            guid, const override_entry* expected = nullptr,
-                                            graph* resolved = nullptr);
+std::optional<diagnostic>
+validate_snapshot(const author_documents&, const reflection_generation&, guid,
+                  const override_entry* expected = nullptr, graph* resolved = nullptr,
+                  const std::function<bool(guid, const graph&)>& verify = {});
 caors::result<graph, diagnostic> expand_for_unpack(guid, const prefab_library&,
                                                    std::map<std::vector<guid>, object_address>&);
 void qualify_override(override_entry&, guid);

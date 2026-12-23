@@ -93,14 +93,23 @@ struct author_reference {
 struct instance_edit {
   author_documents documents;
   std::map<object_address, object_address> remap;
+  /// 调用方提供的上层文档中，按每个放置点展开的对象地址变化。
+  std::map<guid, std::map<object_address, object_address>> dependent_remaps{};
 };
 /// 复制直接声明的实例及所属覆盖，copy 由调用方分配。输入不变。
 [[nodiscard]] caors::result<instance_edit, diagnostic>
 duplicate_instance(const author_documents&, guid owner, guid instance, guid copy,
                    const reflection_generation&);
-/// 将直接声明的实例递归展开成本地对象，保留文档层的可重放覆盖。失败不交付部分结果。
+enum class unpack_mode { recursive, keep_nested };
+/// 解除直接声明的实例，按选项保留嵌套模板来源。失败不交付部分结果。
 [[nodiscard]] caors::result<instance_edit, diagnostic>
-unpack_instance(const author_documents&, guid owner, guid instance, const reflection_generation&);
+unpack_instance(const author_documents&, guid owner, guid instance, const reflection_generation&,
+                unpack_mode mode = unpack_mode::recursive);
+/// 将本地对象子树提取到新模板，在原文档中以指定实例替换。只返回内存快照。
+[[nodiscard]] caors::result<instance_edit, diagnostic> extract_prefab(const author_documents&,
+                                                                      guid owner, guid root,
+                                                                      guid asset_id, guid instance,
+                                                                      const reflection_generation&);
 struct migration_route {
   std::vector<caors::serialization::data_schema> intermediate{};
   std::vector<caors::serialization::record_revision> revisions{};
