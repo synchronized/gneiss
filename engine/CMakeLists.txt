@@ -88,6 +88,9 @@ target_link_libraries(gneiss_scene_runtime PUBLIC gneiss_assets gneiss_scene_dat
 gneiss_compile_options(gneiss_scene_runtime)
 
 add_library(gneiss_application STATIC src/application/application.cpp)
+if(NOT gneiss_backend STREQUAL "NONE")
+  target_sources(gneiss_application PRIVATE src/application/render_extract.cpp)
+endif()
 foreach(domain IN ITEMS application world assets io)
   target_link_libraries(gneiss_${domain} PRIVATE caors::profiling)
 endforeach()

@@ -2,7 +2,9 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #pragma once
+#include "render_extract.h"
 #include "service.h"
+#include <gneiss/function/ecs/scheduler.h>
 #include <granit/standard/material/surface.h>
 
 namespace shader_test {
@@ -38,13 +40,27 @@ class forward_case {
   service::observation view{
       1,
       {64, 64},
-      {.eye = {0, 0, 2}, .far_distance = 10, .orthographic_height = 2},
-      {.lux = 5},
+      {},
+      {},
       {.resolution = 256, .cascade_count = 1, .distance = 3, .depth_bias = 0.004f},
       {}};
   static constexpr float triangle[]{-0.75f, -0.75f, 0, 0, 0,     1, 0.75f, -0.75f, 0,
                                     0,      0,      1, 0, 0.75f, 0, 0,     0,      1};
   render::change caster;
+  gneiss::ecs::entity_id observer, light, blocker;
+  void sample(gneiss::world_runtime& world) {
+    auto frame_data = gneiss::extract::read(world, observer, light, {});
+    CHECK(frame_data);
+    auto& s = *frame_data;
+    view.camera = {s.eye,
+                   s.forward,
+                   s.up,
+                   s.projection.near_distance,
+                   s.projection.far_distance,
+                   s.projection.vertical_fov,
+                   s.projection.orthographic_height};
+    view.sun = {s.direction, s.light.lux, s.light.color};
+  }
   int frame{}, bright{}, shadowed{};
 
 public:
@@ -96,6 +112,8 @@ public:
       CHECK(*result);
       material.emplace(**result);
     }
+    auto& ecs = world.entities();
+    using namespace gneiss::extract;
     if (!frame) {
       auto v = vertices.try_take();
       if (!v)
@@ -116,6 +134,25 @@ public:
       render::primitive parts[]{{*shape, 0, 3, 0}};
       auto mesh = render::mesh::create(device, parts, 1);
       CHECK(mesh);
+      observer = ecs.create();
+      light = ecs.create();
+      blocker = ecs.create();
+      caors::transform camera_pose;
+      camera_pose.translation.z = 2;
+      caors::transform pose;
+      pose.scale = {0.45f, 0.45f, 1};
+      pose.translation = {-0.55f, 0, 0.55f};
+      CHECK(ecs.install(observer, camera_pose) && ecs.install(observer, camera{0.1f, 10, 1, 2}) &&
+            ecs.install(light, sun{5}) && ecs.install(blocker, pose));
+      CHECK(!read(world, observer, light, {&blocker, 1}));
+      CHECK(ecs.propagate());
+      sample(world);
+      auto frozen = read(world, observer, light, {&blocker, 1});
+      CHECK(frozen && frozen->meshes.front().source == blocker);
+      gneiss::ecs::entity_id repeated[]{blocker, blocker};
+      CHECK(!read(world, observer, light, repeated));
+      CHECK(
+          ecs.inspect<sun>(light, [&](const auto&) { CHECK(!read(world, observer, light, {})); }));
       render::change add{};
       add.value.bounds = caors::math::sphere{{0, 0, 0}, 1.1f};
       add.value.levels.push_back({0, *mesh});
@@ -130,10 +167,10 @@ public:
       // 斜射时小三角在中央投影，相机仍能直接看到后方接收面。
       caster = add;
       auto& model = caster.value.world;
-      model[0][0] = model[1][1] = 0.45f;
-      model[3][0] = -0.55f;
-      model[3][2] = 0.55f;
-      caster.value.bounds = caors::math::sphere{{-0.55f, 0, 0.55f}, 0.5f};
+      for (int c = 0; c < 4; ++c)
+        for (int r = 0; r < 4; ++r)
+          model[c][r] = frozen->meshes.front().world[c][r];
+      caster.value.bounds = caors::math::sphere{{model[3][0], 0, model[3][2]}, 0.5f};
       auto wrong = view;
       wrong.camera.forward = {};
       CHECK(!host.begin_forward(world, wrong, *renderer));
@@ -178,15 +215,21 @@ public:
     if (frame == 1) {
       bright = pixel(32, 0);
       CHECK(bright > pixel(32, 1) + 30 && pixel(2, 1) > 0);
-      view.sun.lux = 0.01f;
+      CHECK(ecs.replace(*ecs.version<sun>(light), sun{0.01f}));
     } else if (frame == 2) {
       CHECK(pixel(32, 0) + 20 < bright);
-      view.camera.eye.x = 0.75f;
-      view.sun.lux = 5;
+      caors::transform moved;
+      moved.translation = {0.75f, 0, 2};
+      CHECK(ecs.replace(*ecs.version<caors::transform>(observer), moved));
+      CHECK(!read(world, observer, light, {}));
+      CHECK(ecs.replace(*ecs.version<sun>(light), sun{5}));
     } else if (frame == 3) {
       CHECK(pixel(32, 0) == pixel(32, 1) && pixel(8, 0) > pixel(8, 1) + 30);
-      view.camera.eye.x = 0;
-      view.sun.direction = {0.70710678f, 0, -0.70710678f};
+      caors::transform moved, tilted;
+      moved.translation.z = 2;
+      tilted.rotation = glm::angleAxis(-0.78539816f, caors::vec3{0, 1, 0});
+      CHECK(ecs.replace(*ecs.version<caors::transform>(observer), moved) &&
+            ecs.install(light, tilted));
       auto point = *host.applied(world);
       ++point.sequence;
       auto ids = host.apply(world, point, {&caster, 1});
@@ -194,6 +237,10 @@ public:
       caster = {render::operation::remove, ids->front(), {}};
     } else if (frame == 4) {
       shadowed = pixel(32, 0);
+      auto snapshot = read(world, observer, light, {&blocker, 1});
+      CHECK(snapshot && ecs.destroy(blocker));
+      CHECK(!read(world, observer, light, {&blocker, 1}) &&
+            snapshot->meshes.front().world[3].z == 0.55f);
       auto point = *host.applied(world);
       ++point.sequence;
       CHECK(host.apply(world, point, {&caster, 1}));
@@ -208,6 +255,8 @@ public:
     download.reset();
     graph.reset();
     ++frame;
+    CHECK(ecs.propagate());
+    sample(world);
     CHECK(host.begin_forward(world, view, *renderer));
     return false;
   }

@@ -8,8 +8,11 @@
 运行时使用同一套 Caors 对象和类型身份。应用退出需等待在途工作排空，关闭路径可对照[宿主用例](../../tests/engine/headers/consumer.cpp)与[World 测试](../../tests/engine/scene/world_shutdown.cpp)。[渲染服务](../../engine/src/function/rendering/service.h)在设备线程为每个已绑定的 World 维护一份
 Granit 场景。宿主按基线和连续序号提交渲染对象变更，每个视图从当前快照准备标准 Forward 配方，
 独立保存阴影缓存。宿主取得配方后追加输出并提交渲染图，解绑世界时撤销尚未取出的准备结果。
-[离屏用例](../guides/building.md#宿主-shader-工具与跨后端绘制验证)由宿主显式提供网格、材质、相机和光源，
-尚未从 ECS 自动提取。完整渲染与设备协作见[目标设计](../design/README.md)。
+[应用层提取](../../engine/src/application/render_extract.h)在 Game 线程读取宿主指定的相机、方向光与网格实体。
+它只在 ECS 结构边界复制已传播的世界矩阵和组件值。实体失效、同一网格实体重复出现或姿态尚未传播时整批失败。
+相机和光源沿本地负 Z 轴朝前，相机上方为正 Y 轴。快照不借用组件，也不包含设备对象。
+[离屏用例](../guides/building.md#宿主-shader-工具与跨后端绘制验证)仍由宿主选择实体、提供网格和材质并提交增删变更。
+完整渲染与设备协作见[目标设计](../design/README.md)。
 
 ## 执行域
 

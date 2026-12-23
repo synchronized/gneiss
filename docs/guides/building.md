@@ -133,7 +133,7 @@ cmake --build build/shader-host --target gneiss_shader_cases
 宿主还用同一版本的 `granit_shader_compiler` 生成 Vulkan 和 WebGPU 共用的 `standard.grshlib`，
 嵌入测试头。[Forward 用例](../../tests/integration/rendering/forward.h)向已绑定的 World 提交网格和标准材质，
 使用上传后的环境贴图、正交相机和方向光，读取色调映射后的离屏颜色。检查日志中的 `SHADER_OK=forward`。
-五帧分别检查天空和网格颜色、降低光强、横移相机、加入投影物和移除投影物。最后两帧使用相同的斜射光，
+相机、方向光和投影物姿态从 ECS 提取。五帧分别检查天空和网格颜色、降低光强、横移相机、加入投影物和移除投影物。最后两帧使用相同的斜射光，
 移除投影物后接收面中心应变亮。
 
 #### Slang 归档与模块依赖
