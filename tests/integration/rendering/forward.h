@@ -6,6 +6,7 @@
 #include "service.h"
 #include "tinted.h"
 #include <gneiss/function/ecs/entity_store.h>
+#include <granit/gpu/shader_library.h>
 #include <granit/standard/material/surface.h>
 
 namespace shader_test {

@@ -6,7 +6,7 @@ project(gneiss_host LANGUAGES C CXX)
 enable_testing()
 
 # 本夹具模拟独立宿主。父工程锁定来源和缓存，子工程既不能联网，也不应替换已有目标。
-find_package(CaorsBuild 0.2.2...<0.3 CONFIG REQUIRED)
+find_package(CaorsBuild 0.3.0...<0.4 CONFIG REQUIRED)
 get_property(origin GLOBAL PROPERTY CAORS_BUILD_MODULE_ORIGIN)
 if(caors_DIR)
   find_package(caors 0.20 CONFIG REQUIRED)

@@ -187,9 +187,10 @@ def main():
     check_rejection(args.cooker, materials[0])
     for frontend in ("slang", "dxc"):
         build(args, "material", frontend, fail=True)
-    subprocess.run([args.standard, "build-library", "--target", "all", args.headers,
-                    args.output, args.validator, args.tint], check=True)
-    library = (args.output / "standard.grshlib").read_bytes()
+    archive = args.output / "standard.grshlib"
+    subprocess.run([args.standard, "standard", "--target", "both", args.headers,
+                    archive, args.validator, args.tint], check=True)
+    library = archive.read_bytes()
     lines, cases = [build_asset(args), "inline constexpr unsigned char standard_library[]{\n"], []
     for offset in range(0, len(library), 32):
         lines.append(",".join(map(str, library[offset:offset + 32])) + ",\n")

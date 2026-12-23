@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #pragma once
-#include "../function/rendering/mesh_input.h"
+#include "mesh_input.h"
 #include <optional>
 #include <span>
 #include <vector>

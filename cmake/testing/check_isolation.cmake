@@ -48,6 +48,11 @@ function(check_include path line)
   string(REPLACE "engine/include/gneiss/" "engine/src/" relative "${relative}")
   if(relative MATCHES "^engine/src/((infrastructure|resource|function)/[^/]+)/")
     set(owner "${CMAKE_MATCH_1}")
+    # 网格提取记录只传递实体身份和资产引用，渲染层不直接访问存储或资产管理器。
+    if(relative STREQUAL "engine/src/function/rendering/mesh_input.h" AND
+       header MATCHES "^(function/ecs/entity|infrastructure/asset/ref)[.]h$")
+      return()
+    endif()
     string(REPLACE "/" "_" key "${owner}")
     if(NOT owner STREQUAL domain AND NOT domain IN_LIST edges_${key})
       message(FATAL_ERROR "禁止的领域依赖 ${relative} -> ${header}")

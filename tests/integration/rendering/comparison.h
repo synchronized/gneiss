@@ -6,6 +6,7 @@
 #include "shader.h"
 #include "tinted.h"
 #include <gneiss/resource/media/residency.h>
+#include <granit/gpu/shader_library.h>
 #include <granit/rendering/material.h>
 #include <vector>
 
