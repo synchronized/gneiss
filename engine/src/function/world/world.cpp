@@ -8,6 +8,7 @@ world::world(caors::scope& project, caors::executor_ref game, simulation_config 
     : clock_(config), game_(game), tasks_(project.make_child()), fixed_(config.fixed_delta.count()),
       ecs_(new ecs::scheduler(tasks_.get_stop_token())) {}
 world::~world() = default;
+ecs::entity_store& world::entities() noexcept { return *ecs_; }
 bool world::stopped() const noexcept {
   return stopping() && tasks_.empty() && !requesting_stop_ && !advancing_ && !ecs_->busy();
 }

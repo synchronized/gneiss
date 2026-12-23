@@ -3,7 +3,7 @@
 
 #pragma once
 #include <concepts>
-#include <gneiss/function/ecs/scheduler.h>
+#include <gneiss/function/ecs/entity_store.h>
 #include <gneiss/function/scene/preparation.h>
 #include <gneiss/function/world/world.h>
 #include <gneiss/infrastructure/asset/manager.h>
@@ -61,7 +61,7 @@ class instance {
     };
     std::map<std::pair<object_address, guid>, link> links;
   };
-  std::optional<ecs::stamp> current(const ecs::scheduler&, ecs::entity_id, index::binding) const;
+  std::optional<ecs::stamp> current(const ecs::entity_store&, ecs::entity_id, index::binding) const;
   std::shared_ptr<const index> index_;
   ecs::endpoint owner_;
   ecs::ticket result_;
@@ -74,21 +74,21 @@ public:
   [[nodiscard]] guid id() const {
     return status() == ecs::outcome::committed ? index_->id : guid{};
   }
-  [[nodiscard]] ecs::entity_id find(const ecs::scheduler&, const object_address&) const;
-  [[nodiscard]] ecs::entity_id resolve(const ecs::scheduler&, const object_address& declaring,
+  [[nodiscard]] ecs::entity_id find(const ecs::entity_store&, const object_address&) const;
+  [[nodiscard]] ecs::entity_id resolve(const ecs::entity_store&, const object_address& declaring,
                                        origin base, object_address reference) const;
-  [[nodiscard]] std::optional<ecs::stamp> find(const ecs::scheduler&,
+  [[nodiscard]] std::optional<ecs::stamp> find(const ecs::entity_store&,
                                                const component_address&) const;
-  [[nodiscard]] std::vector<ecs::entity_id> authored_roots(const ecs::scheduler&) const;
+  [[nodiscard]] std::vector<ecs::entity_id> authored_roots(const ecs::entity_store&) const;
   struct bound_target {
     ecs::entity_id entity;
     std::optional<ecs::stamp> component;
   };
-  [[nodiscard]] std::optional<bound_target> bound(const ecs::scheduler&, const object_address&,
+  [[nodiscard]] std::optional<bound_target> bound(const ecs::entity_store&, const object_address&,
                                                   guid slot) const;
-  [[nodiscard]] std::optional<activity> admit(const ecs::scheduler&) const;
-  [[nodiscard]] unload_status try_unload(ecs::scheduler&) const;
-  bool unload(ecs::scheduler& data) const { return try_unload(data) == unload_status::released; }
+  [[nodiscard]] std::optional<activity> admit(const ecs::entity_store&) const;
+  [[nodiscard]] unload_status try_unload(ecs::entity_store&) const;
+  bool unload(ecs::entity_store& data) const { return try_unload(data) == unload_status::released; }
 };
 // 单次使用。队列满时保留整批，成功移交后不可再投递。
 class prepared {
@@ -156,7 +156,7 @@ class prepared {
 public:
   [[nodiscard]] instance view() const { return view_; }
   [[nodiscard]] ecs::admission submit();
-  [[nodiscard]] bool commit(ecs::scheduler&);
+  [[nodiscard]] bool commit(ecs::entity_store&);
   template <class T>
     requires(std::is_same_v<T, scene_asset> || std::is_same_v<T, prefab_asset>)
   static caors::result<prepared, failure> prepare(scene_project auto& project, world& world,

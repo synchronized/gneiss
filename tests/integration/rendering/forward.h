@@ -4,7 +4,7 @@
 #pragma once
 #include "render_extract.h"
 #include "service.h"
-#include <gneiss/function/ecs/scheduler.h>
+#include <gneiss/function/ecs/entity_store.h>
 #include <granit/standard/material/surface.h>
 
 namespace shader_test {

@@ -20,11 +20,19 @@ void check(bool ok, std::source_location loc = std::source_location::current()) 
     std::abort();
   }
 }
+template <typename T>
+concept creates_entities = requires(T& api) { api.create(); };
+template <typename T>
+concept configures_systems = requires(T& api) { api.template provide<int>(); };
+static_assert(creates_entities<entity_store> && !creates_entities<scheduler>);
+static_assert(configures_systems<scheduler> && !configures_systems<entity_store>);
 struct fixture {
   application app;
-  scheduler& open() {
+  world* active{};
+  entity_store& open() {
     check(app.start() == start_result::ready);
-    return app.project()->create_world()->entities();
+    active = app.project()->create_world();
+    return active->entities();
   }
   ~fixture() {
     app.request_stop();
@@ -186,8 +194,9 @@ void lifecycle() {
   auto generation = f.app.project()->reflection();
   auto* entry = generation->components.find(caors::type_id_of<voice>());
   check(entry && entry->description.same_context_type(generation->registry.resolve<number>()));
-  auto& data = f.app.project()->create_world()->entities();
-  check(data.add<listen>({}, seen));
+  auto& owner = *f.app.project()->create_world();
+  auto& data = owner.entities();
+  check(owner.systems().add<listen>({}, seen));
   command_buffer commands;
   auto install = [&](transaction& tx, int n) {
     const number d{n};
@@ -267,8 +276,8 @@ void publication_failure() {
   auto committed = commands.submit(std::move(tx));
   check(state.commit(commands) && committed.status() == outcome::committed &&
         payload.use_count() == 2);
-  check(state.add<fail_update>() && !f.app.tick(0ms));
-  check(state.unpublished_events() == 2 && payload.use_count() == 1 &&
+  check(f.active->systems().add<fail_update>() && !f.app.tick(0ms));
+  check(f.active->systems().unpublished_events() == 2 && payload.use_count() == 1 &&
         committed.status() == outcome::committed && state.alive(committed.created()));
 }
 void post_commit_failure() {
@@ -283,8 +292,8 @@ void post_commit_failure() {
   command_buffer commands;
   auto created = commands.submit(std::move(tx));
   check(state.requests().submit(std::move(commands)) == admission::accepted);
-  check(!f.app.tick(0ms) && state.last_failure() == failure::transform);
-  check(state.unpublished_events() == 1 && created.status() == outcome::committed &&
+  check(!f.app.tick(0ms) && f.active->systems().last_failure() == failure::transform);
+  check(f.active->systems().unpublished_events() == 1 && created.status() == outcome::committed &&
         state.alive(created.created(1)));
 }
 void lifetime() {
@@ -388,7 +397,7 @@ struct increment {
 struct observe {
   std::vector<int>& events;
   std::optional<query<const number>>& escaped;
-  scheduler& state;
+  entity_store& state;
   bool update(query<const number> q, reader<int> input, service<int> counter) {
     escaped = q;
     input.each([&](int value) { events.push_back(value); });
@@ -412,17 +421,19 @@ std::vector<int> schedule(bool parallel) {
   fixture f;
   auto& s = f.open();
   auto pool = std::make_shared<workers>(parallel ? 2 : 0);
-  check(s.use_workers(pool) && s.attach(count) && s.provide<config>(10));
+  check(f.active->systems().use_workers(pool) && f.active->systems().attach(count) &&
+        f.active->systems().provide<config>(10));
   auto id = s.create();
   check(s.install(id, number{0}));
   for (int i = 1; i < 64; ++i)
     check(s.install(s.create(), number{i}));
   auto old = *s.version<number>(id);
-  check(s.add<observe>({}, events, escaped, s));
-  check(s.add<increment>({phase::update, affinity::worker, false, 4}, worker,
-                         std::this_thread::get_id()));
-  check(s.after<observe, increment>() && s.add<fixed_count>({phase::fixed}, steps) &&
-        !s.add<fixed_count>({}, steps));
+  check(f.active->systems().add<observe>({}, events, escaped, s));
+  check(f.active->systems().add<increment>({phase::update, affinity::worker, false, 4}, worker,
+                                           std::this_thread::get_id()));
+  check(f.active->systems().after<observe, increment>() &&
+        f.active->systems().add<fixed_count>({phase::fixed}, steps) &&
+        !f.active->systems().add<fixed_count>({}, steps));
   f.app.poll();
   check(count == 0);
   check(f.app.tick(20ms) && count == 64 && steps == 1 && events.empty());
@@ -460,14 +471,16 @@ void authorization() {
   fixture f;
   auto& s = f.open();
   auto id = s.create();
-  check(s.install(id, number{7}) && s.add<read_context>({}, id, borrowed) && f.app.tick(0ms));
+  check(s.install(id, number{7}) && f.active->systems().add<read_context>({}, id, borrowed) &&
+        f.app.tick(0ms));
   check(!borrowed->visit([](entity_id, const number&) {}));
-  check(s.install(id, caors::transform{}) && s.add<invalid_pose>() && !f.app.tick(0ms));
+  check(s.install(id, caors::transform{}) && f.active->systems().add<invalid_pose>() &&
+        !f.app.tick(0ms));
   check(s.inspect<caors::transform>(id, [](auto& pose) { check(pose.rotation.w == 1); }));
   fixture missing;
-  auto& state = missing.open();
-  check(state.add<need_resource>() && !missing.app.tick(1ms) &&
-        state.last_failure() == failure::missing_binding);
+  missing.open();
+  check(missing.active->systems().add<need_resource>() && !missing.app.tick(1ms) &&
+        missing.active->systems().last_failure() == failure::missing_binding);
 }
 struct follower {
   int& calls;
@@ -497,10 +510,12 @@ void drain() {
   auto* world = f.app.project()->create_world();
   auto& s = world->entities();
   auto* other = f.app.project()->create_world();
-  check(other->entities().add<fixed_count>({phase::fixed}, other_steps));
-  check(s.use_workers(std::make_shared<workers>(2)) &&
-        s.add<failed_shard>({phase::update, affinity::worker, false, 1}, ended, tickets));
-  check(s.add<follower>({}, calls) && s.after<follower, failed_shard>());
+  check(other->systems().add<fixed_count>({phase::fixed}, other_steps));
+  check(world->systems().use_workers(std::make_shared<workers>(2)) &&
+        world->systems().add<failed_shard>({phase::update, affinity::worker, false, 1}, ended,
+                                           tickets));
+  check(world->systems().add<follower>({}, calls) &&
+        world->systems().after<follower, failed_shard>());
   check(f.app.tick(1ms) && calls == 1 && ended == 0);
   for (int i = 0; i < 8; ++i)
     check(s.install(s.create(), number{i}));
@@ -594,7 +609,7 @@ void stop_during_commit() {
   check(f.app.start() == start_result::ready);
   auto& world = *f.app.project()->create_world();
   auto& state = world.entities();
-  check(state.add<follower>({}, calls) && state.emplace<pinned>(state.create(), live));
+  check(world.systems().add<follower>({}, calls) && state.emplace<pinned>(state.create(), live));
   command_buffer batch;
   auto stop = std::shared_ptr<int>(new int, [&](int* p) {
     delete p;
@@ -639,7 +654,7 @@ void mailbox() {
     auto& s = f.open();
     auto id = s.create();
     old = s.requests();
-    check(s.add<produce>({}, id, local, seen));
+    check(f.active->systems().add<produce>({}, id, local, seen));
     command_buffer batch;
     auto collision = batch.install(id, number{42});
     auto independent = batch.install(id, 7);
@@ -730,16 +745,19 @@ void failures() {
     auto& s = f.open();
     auto id = s.create();
     check(s.install(id, number{0}));
-    check(s.add<reject>({}, result) && s.add<follower>({}, calls) && s.after<follower, reject>());
-    check(!f.app.tick(1ms) && s.last_failure() == failure::system && calls == 0);
+    check(f.active->systems().add<reject>({}, result) &&
+          f.active->systems().add<follower>({}, calls) &&
+          f.active->systems().after<follower, reject>());
+    check(!f.app.tick(1ms) && f.active->systems().last_failure() == failure::system && calls == 0);
     check(result.status() == outcome::cancelled &&
           s.inspect<number>(id, [](auto& n) { check(n.value == 1); }));
   }
   check(calls == -1);
   fixture f;
-  auto& s = f.open();
-  check(s.add<follower>({}, calls) && s.after<follower, follower>());
-  check(!f.app.tick(1ms) && s.last_failure() == failure::dependency);
+  f.open();
+  check(f.active->systems().add<follower>({}, calls) &&
+        f.active->systems().after<follower, follower>());
+  check(!f.app.tick(1ms) && f.active->systems().last_failure() == failure::dependency);
 }
 }
 int main() {

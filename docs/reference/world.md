@@ -24,7 +24,18 @@ World 和已登记的等待。更新中创建的 World 从下一帧开始推进�
 ## 实体与系统
 
 [World](../../engine/include/gneiss/function/world/world.h) 使用固定的 EnTT 3.15.0 子模块。
-包含 [scheduler.h](../../engine/include/gneiss/function/ecs/scheduler.h) 后，通过 `world.entities()` 在 Game 域配置。
+在 Game 域按用途借用同一 World 的两个入口。两者共用实体身份、命令回放边界和停止流程，均不得在 World 销毁后继续访问。
+
+| 入口 | 包含文件 | 适用操作 |
+| --- | --- | --- |
+| `world.entities()` | [entity_store.h](../../engine/include/gneiss/function/ecs/entity_store.h) | 创建和销毁实体、访问组件、重挂、提交结构事务、取得跨线程请求端点 |
+| `world.systems()` | [scheduler.h](../../engine/include/gneiss/function/ecs/scheduler.h) | 注册系统、配置执行依赖、绑定服务和资源、选择工作池、查询失败原因 |
+
+调用方迁移时，将原来通过 `entities()` 调用的 `add`、`after`、`provide`、`attach`、`use_workers`、
+`last_failure` 和 `unpublished_events` 移至 `systems()`。场景查询、事务提交和层级读取继续传入
+`entities()`。系统执行由 World 推进，系统内部通过声明的查询和命令访问数据。
+
+
 [集成用例](../../tests/engine/scene/ecs.cpp) 可用以下命令单独复核。
 
 ```powershell
@@ -48,7 +59,7 @@ ctest --test-dir build/foundation -C Release -R gneiss_ecs_test --output-on-fail
    同一个已有实例在一笔事务中只能修改一次。任一目标版本过期会撤销所有候选。
    事件在同类阶段的下一轮可见。
    `propagate` 成功后读取世界矩阵，脏节点及其后代在传播前读不到旧缓存。
-5. 系统失败时检查 `world.faulted()` 和 `world.entities().last_failure()`。
+5. 系统失败时检查 `world.faulted()` 和 `world.systems().last_failure()`。
    已执行的普通组件写入保留，未提交命令取消，故障 World 不自动重试。其他 World 继续运行。
    关闭时调度器按注册逆序调用系统的 `shutdown() noexcept`，随后释放组件和资源。
 6. 在 Game 域调用 `world.request_stop()` 后，请求入口停止接纳，排队中的请求取消。
@@ -100,7 +111,7 @@ ctest --test-dir build/foundation -C Release -R gneiss_ecs_test --output-on-fail
 ## 层级与姿态
 
 包含 [hierarchy.h](../../engine/include/gneiss/function/transform/hierarchy.h) 和
-[scheduler.h](../../engine/include/gneiss/function/ecs/scheduler.h)。
+[entity_store.h](../../engine/include/gneiss/function/ecs/entity_store.h)。
 `gneiss::local_transform` 沿用 `caors::transform` 的组件和反射身份。
 `gneiss::world_transform` 是完整的 `caors::mat4`，由父矩阵与局部姿态相乘得到。
 把矩阵当成独立组件安装不会更新层级缓存。

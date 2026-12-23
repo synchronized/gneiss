@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #pragma once
-#include <gneiss/function/ecs/scheduler.h>
+#include <gneiss/function/ecs/entity_store.h>
 #include <gneiss/function/world/world.h>
 #include <gneiss/infrastructure/asset/manager.h>
 

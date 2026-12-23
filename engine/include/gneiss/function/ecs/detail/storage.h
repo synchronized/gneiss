@@ -29,6 +29,7 @@ class storage {
   friend class transaction;
   friend class command_buffer;
   friend class scheduler;
+  friend class entity_store;
   template <class...> friend class query;
   struct node {
     caors::guid group;

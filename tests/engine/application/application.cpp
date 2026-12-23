@@ -158,7 +158,7 @@ void frame_boundary() {
   auto& project = *host.project();
   auto& first = *project.create_world();
   auto& second = *project.create_world();
-  check(first.entities().add<frame_probe>({}, project, first, second, waits));
+  check(first.systems().add<frame_probe>({}, project, first, second, waits));
   auto before = second.next_frame();
   check(host.tick(20ms) && before->ready() && waits.size() == 6);
   host.poll();
@@ -223,8 +223,8 @@ void background() {
   std::atomic_int calls{};
   for (int i = 0; i < 2; ++i) {
     auto* world = project.create_world();
-    check(world && world->entities().add<worker_probe>({ecs::phase::update, ecs::affinity::worker},
-                                                       std::this_thread::get_id(), calls));
+    check(world && world->systems().add<worker_probe>({ecs::phase::update, ecs::affinity::worker},
+                                                      std::this_thread::get_id(), calls));
   }
   auto scene = project.load_scene(R"({"revision":17})");
   check(scene && host.tick(20ms) && calls == 2);

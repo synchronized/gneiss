@@ -5,6 +5,7 @@
 #include <gneiss/application/status.h>
 #include <gneiss/function/audio/voice.h>
 #include <gneiss/function/ecs/entity.h>
+#include <gneiss/function/ecs/entity_store.h>
 #include <gneiss/function/ecs/scheduler.h>
 #include <gneiss/function/scene/scene_instance.h>
 #include <gneiss/function/transform/hierarchy.h>
@@ -26,6 +27,14 @@
 #if defined(GNEISS_NATIVE_IO) || defined(GNEISS_AUDIO_DEVICE) || defined(GNEISS_OFFLINE_AUDIO)
 #error "默认装配目标泄漏了内部构建选项"
 #endif
+
+namespace {
+struct move_parent {
+  void update(gneiss::ecs::query<gneiss::local_transform> poses) {
+    poses.each([](gneiss::ecs::entity_id, auto& pose) { pose.translation.x += 1; });
+  }
+};
+}
 
 int main() {
   gneiss::simulation_config config;
@@ -49,9 +58,9 @@ int main() {
     auto& data = world->entities();
     auto parent = data.create(), child = data.create();
     gneiss::local_transform pose;
-    pose.translation.x = 2;
+    pose.translation.x = 1;
     if (!data.install(parent, pose) || !data.reparent(child, parent) ||
-        !app.tick(std::chrono::milliseconds(16)))
+        !world->systems().add<move_parent>() || !app.tick(std::chrono::milliseconds(16)))
       return false;
     auto snapshot = gneiss::hierarchy::read(data, child);
     return snapshot && snapshot->parent() == parent && snapshot->matrix()[3].x == 2;

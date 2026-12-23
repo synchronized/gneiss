@@ -10,7 +10,7 @@
 
 namespace gneiss {
 namespace ecs {
-class scheduler;
+class entity_store;
 }
 /// 局部姿态沿用 Caors TRS 的组件和反射身份。
 using local_transform = caors::transform;
@@ -23,11 +23,11 @@ class hierarchy {
   std::vector<ecs::entity_id> children_;
   world_transform matrix_;
   std::uint64_t revision_;
-  hierarchy(const ecs::scheduler&, ecs::entity_id, const world_transform&);
+  hierarchy(const ecs::entity_store&, ecs::entity_id, const world_transform&);
 
 public:
   /// 在 Game 线程结构边界读取。实体无效、正在借用或姿态未传播时返回空，不隐式更新。
-  [[nodiscard]] static std::optional<hierarchy> read(const ecs::scheduler&, ecs::entity_id);
+  [[nodiscard]] static std::optional<hierarchy> read(const ecs::entity_store&, ecs::entity_id);
   [[nodiscard]] ecs::entity_id parent() const noexcept { return parent_; }
   /// 按兄弟顺序借用，至本快照移动、赋值或销毁时失效。
   [[nodiscard]] std::span<const ecs::entity_id> children() const& noexcept { return children_; }

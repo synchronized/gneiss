@@ -2,14 +2,14 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include <algorithm>
-#include <gneiss/function/ecs/scheduler.h>
+#include <gneiss/function/ecs/entity_store.h>
 #include <gneiss/function/transform/hierarchy.h>
 
 namespace gneiss {
-hierarchy::hierarchy(const ecs::scheduler& data, ecs::entity_id id, const world_transform& pose)
+hierarchy::hierarchy(const ecs::entity_store& data, ecs::entity_id id, const world_transform& pose)
     : parent_(data.parent(id)), children_(data.children(id)), matrix_(pose),
       revision_(data.pose_revision(id)) {}
-std::optional<hierarchy> hierarchy::read(const ecs::scheduler& data, ecs::entity_id id) {
+std::optional<hierarchy> hierarchy::read(const ecs::entity_store& data, ecs::entity_id id) {
   if (!data.at_structural_boundary())
     return {};
   auto pose = data.matrix(id);

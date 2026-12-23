@@ -77,7 +77,7 @@ world* project_host::create_world(simulation_config config) {
   if (stopping_ || !config.valid() || project_.get_stop_token().stop_requested())
     return nullptr;
   auto& world = worlds_.emplace_back(project_, game_, config);
-  if (workers_ && !world.entities().use_workers(workers_)) {
+  if (workers_ && !world.systems().use_workers(workers_)) {
     world.request_stop();
     worlds_.pop_back();
     return nullptr;

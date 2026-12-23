@@ -3,7 +3,7 @@
 
 #pragma once
 #include <caors/execution/executor_lane.h>
-#include <gneiss/function/ecs/endpoint.h>
+#include <gneiss/function/ecs/entity_store.h>
 #include <stop_token>
 
 namespace gneiss {
@@ -23,8 +23,7 @@ public:
   ~workers();
   [[nodiscard]] bool enabled() const;
 };
-enum class failure { none, dependency, missing_binding, submission, system, transform, stopped };
-class scheduler final : public storage {
+class scheduler final : private entity_store {
   friend class gneiss::world;
   friend struct storage::guard;
   struct system {
@@ -35,15 +34,11 @@ class scheduler final : public storage {
     std::function<bool(detail::invocation&)> update;
     std::function<void()> shutdown;
   };
-  std::stop_token stop_;
-  endpoint requests_{std::make_shared<endpoint::inbox>()};
-  std::stop_callback<endpoint::shutdown> cancel_{stop_, endpoint::shutdown{requests_.state_}};
-  guard* playing_{};
   bool busy() const noexcept { return running_ || editing_ || playing_; }
   detail::bindings objects_;
   std::shared_ptr<workers> workers_;
   std::map<phase, detail::mailbox> messages_;
-  detail::publications fixed_events_, update_events_;
+  detail::publications fixed_events_;
   std::size_t unpublished_{};
   void discard_events() noexcept {
     detail::publications dropped;
@@ -61,11 +56,7 @@ class scheduler final : public storage {
   };
   std::vector<wave> plan_;
   bool changed_{true};
-  failure error_{};
-  explicit scheduler(std::stop_token stop) : stop_(stop) {}
-  bool ready() const {
-    return at_structural_boundary() && error_ == failure::none && !stop_.stop_requested();
-  }
+  explicit scheduler(std::stop_token stop) : entity_store(stop) {}
   bool fail(failure reason) {
     error_ = reason;
     endpoint::shutdown{requests_.state_}();
@@ -156,19 +147,9 @@ class scheduler final : public storage {
   }
 
 public:
-  /// 当前是否可在系统执行、组件借用及命令回放之外修改结构。查询不预留窗口。
-  [[nodiscard]] bool at_structural_boundary() const noexcept { return idle() && !playing_; }
-  [[nodiscard]] endpoint requests() const { return requests_; }
   ~scheduler() { close(); }
   [[nodiscard]] failure last_failure() const { return error_; }
   [[nodiscard]] std::size_t unpublished_events() const { return unpublished_; }
-  bool commit(command_buffer& buffer) {
-    if (!ready())
-      return false;
-    guard playback(playing_);
-    buffer.flush(*this, stop_, update_events_);
-    return propagate();
-  }
   bool use_workers(std::shared_ptr<workers> pool) {
     if (!ready())
       return false;

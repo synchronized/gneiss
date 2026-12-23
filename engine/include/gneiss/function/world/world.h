@@ -14,6 +14,7 @@
 
 namespace gneiss {
 namespace ecs {
+class entity_store;
 class scheduler;
 }
 
@@ -25,8 +26,10 @@ public:
   ~world();
   world(const world&) = delete;
   world& operator=(const world&) = delete;
-  /// 借用本世界唯一的 ECS 调度器，生命周期止于世界销毁。
-  ecs::scheduler& entities() noexcept { return *ecs_; }
+  /// 在 Game 线程借用本世界的实体存储，停止后拒绝新操作。借用止于世界销毁。
+  ecs::entity_store& entities() noexcept;
+  /// 在 Game 线程注册系统、配置执行依赖和查询调度诊断。借用止于世界销毁。
+  ecs::scheduler& systems() noexcept { return *ecs_; }
 
   void set_paused(bool paused) noexcept { clock_.set_paused(paused); }
 

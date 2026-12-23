@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <gneiss/application/application.h>
+#include <gneiss/function/ecs/scheduler.h>
 #include <gneiss/function/scene/scene_instance.h>
 #include <gneiss/resource/scene/document.h>
 #include <iostream>
@@ -71,7 +72,7 @@ int main(int argc, char** argv) {
     std::this_thread::sleep_for(1s);
     return 0;
   }
-  check(a->entities().add<counter>({}, updates));
+  check(a->systems().add<counter>({}, updates));
   scene_asset source{{object_record{{{}, root}, {}, 0, "节点", true, {}}}};
   auto text = caors::serialization::json::encode(*encode(source));
   check(bool(text));

@@ -280,6 +280,7 @@ public:
 class command_buffer {
   friend class endpoint;
   friend class scheduler;
+  friend class entity_store;
   struct command {
     std::shared_ptr<ticket::state> result;
     caors::unique_function<bool(storage&)> apply;

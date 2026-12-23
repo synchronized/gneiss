@@ -12,6 +12,7 @@ enum class admission { accepted, full, closed, empty };
 // 仅持有邮箱。即使最后一个 World 借用已释放，旧入口也可安全拒绝新请求。
 class endpoint {
   friend class scheduler;
+  friend class entity_store;
   struct queues {
     std::list<command_buffer> commands;
     std::list<detail::mailbox> events;

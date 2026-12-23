@@ -11,7 +11,7 @@ std::optional<scene> read(world& world, ecs::entity_id observer, ecs::entity_id 
                           std::span<const ecs::entity_id> meshes) {
   auto& data = world.entities();
   if (!data.at_structural_boundary() || world.stopping() || world.faulted() ||
-      data.last_failure() != ecs::failure::none)
+      world.systems().last_failure() != ecs::failure::none)
     return {};
   auto eye = data.matrix(observer);
   auto lamp = data.matrix(light);

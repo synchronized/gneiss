@@ -4,7 +4,7 @@
 #include <gneiss/function/scene/scene_instance.h>
 
 namespace gneiss::scene {
-ecs::entity_id instance::find(const ecs::scheduler& data, const object_address& address) const {
+ecs::entity_id instance::find(const ecs::entity_store& data, const object_address& address) const {
   if (!id() || data.requests() != owner_)
     return {};
   auto it = index_->objects.find(address);
@@ -13,7 +13,7 @@ ecs::entity_id instance::find(const ecs::scheduler& data, const object_address& 
   auto entity = result_.created(it->second);
   return data.group(entity) == id() ? entity : ecs::entity_id{};
 }
-ecs::entity_id instance::resolve(const ecs::scheduler& data, const object_address& declaring,
+ecs::entity_id instance::resolve(const ecs::entity_store& data, const object_address& declaring,
                                  origin base, object_address reference) const {
   if (!find(data, declaring))
     return {};
@@ -22,7 +22,7 @@ ecs::entity_id instance::resolve(const ecs::scheduler& data, const object_addres
                                    declaring.instance_path.end());
   return find(data, reference);
 }
-std::optional<ecs::stamp> instance::find(const ecs::scheduler& data,
+std::optional<ecs::stamp> instance::find(const ecs::entity_store& data,
                                          const component_address& address) const {
   auto entity = find(data, address.object);
   if (!entity)
@@ -32,7 +32,7 @@ std::optional<ecs::stamp> instance::find(const ecs::scheduler& data,
     return {};
   return current(data, entity, it->second);
 }
-std::optional<ecs::stamp> instance::current(const ecs::scheduler& data, ecs::entity_id entity,
+std::optional<ecs::stamp> instance::current(const ecs::entity_store& data, ecs::entity_id entity,
                                             index::binding part) const {
   auto installed = result_.installed(part.ordinal);
   auto generation = index_->generation.lock();
@@ -46,7 +46,7 @@ std::optional<ecs::stamp> instance::current(const ecs::scheduler& data, ecs::ent
     return {};
   return now;
 }
-std::vector<ecs::entity_id> instance::authored_roots(const ecs::scheduler& data) const {
+std::vector<ecs::entity_id> instance::authored_roots(const ecs::entity_store& data) const {
   std::vector<ecs::entity_id> roots;
   if (id() && owner_ == data.requests())
     for (auto index : index_->roots) {
@@ -56,7 +56,7 @@ std::vector<ecs::entity_id> instance::authored_roots(const ecs::scheduler& data)
     }
   return roots;
 }
-std::optional<instance::bound_target> instance::bound(const ecs::scheduler& data,
+std::optional<instance::bound_target> instance::bound(const ecs::entity_store& data,
                                                       const object_address& from, guid slot) const {
   if (!find(data, from))
     return {};
@@ -74,7 +74,7 @@ std::optional<instance::bound_target> instance::bound(const ecs::scheduler& data
     return {};
   return bound_target{target, part};
 }
-std::optional<activity> instance::admit(const ecs::scheduler& data) const {
+std::optional<activity> instance::admit(const ecs::entity_store& data) const {
   if (!data.at_structural_boundary() || !id() || owner_ != data.requests() || index_->closing)
     return {};
   for (auto& entry : index_->objects) {
@@ -89,7 +89,7 @@ std::optional<activity> instance::admit(const ecs::scheduler& data) const {
   }
   return {};
 }
-unload_status instance::try_unload(ecs::scheduler& data) const {
+unload_status instance::try_unload(ecs::entity_store& data) const {
   if (!data.at_structural_boundary() || !id() || owner_ != data.requests())
     return unload_status::invalid;
   index_->closing = true;
@@ -175,7 +175,7 @@ ecs::admission prepared::submit() {
   }
   return status;
 }
-bool prepared::commit(ecs::scheduler& data) {
+bool prepared::commit(ecs::entity_store& data) {
   if (!commands_ || view_.owner_ != data.requests())
     return false;
   auto ok = data.commit(*commands_);
