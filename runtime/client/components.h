@@ -6,7 +6,15 @@
 #include <caors/meta/registry_builder.h>
 
 namespace gneiss::client_scene {
-// 客户端项目的作者数据。每个模型有一份内嵌标准表面，设备对象由渲染服务持有。
+struct mesh_instance {
+  asset::ref<mesh> geometry;
+  asset::ref<material> surface;
+  float spin;
+};
+struct environment {
+  asset::ref<texture> faces;
+};
+// 兼容先前使用内嵌表面的模型。
 struct model {
   asset::ref<mesh> geometry;
   caors::vec3 color;

@@ -2,7 +2,10 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #pragma once
-#include <gneiss/resource/scene/scene_record.h>
+#include "cook.h"
+#include "identity.h"
 namespace gneiss::asset::tools {
-int command(int argc, char** argv, register_project extend);
+using shader_importer = std::function<outcome<shader_plan>(
+    const source_input&, const shader_requests&, const identities&)>;
+int command(int argc, char** argv, register_project extend, shader_importer importer = {});
 }

@@ -41,6 +41,27 @@ bool register_types(caors::meta::registry_builder& types) {
           .commit()
           .failed())
     return false;
+  if (types
+          .type<mesh_instance>(
+              caors::stable_type_id::literal("bd12bbb6-3cd5-4bfe-a61f-bb69cb89f196"))
+          .property<&mesh_instance::geometry>("geometry")(field{.required = true})
+          .property<&mesh_instance::surface>("surface")(field{.required = true})
+          .property<&mesh_instance::spin>("spin")(field{.required = true})
+          .capability<ecs::component>({ecs::component_adapter::describe<mesh_instance>(
+              ecs::component_role::authoring, true)})
+          .metadata(record{})
+          .commit()
+          .failed())
+    return false;
+  if (types
+          .type<environment>(caors::stable_type_id::literal("9b9411d3-edbd-4818-9103-002a75f6e83a"))
+          .property<&environment::faces>("faces")(field{.required = true})
+          .capability<ecs::component>(
+              {ecs::component_adapter::describe<environment>(ecs::component_role::authoring, true)})
+          .metadata(record{})
+          .commit()
+          .failed())
+    return false;
   return true;
 }
 }

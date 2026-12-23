@@ -116,24 +116,32 @@ ctest --test-dir build/window -R "^gneiss_client_" --output-on-failure
 
 [客户端](../../runtime/client/CMakeLists.txt)通过 Granit 的 SDL3 解析规则复用已有目标或安装包，源码回退使用 SDL 3.4.10。
 离线源码构建还需缓存该归档。窗口与事件由 SDL3 处理，Surface、交换链和呈现由 Granit 处理。
-构建时嵌入标准 Shader 库，使用 `gneiss_client_assetc` 将[示例场景和网格](../../runtime/client/sample)打包到程序旁的 `scene` 目录。
+构建时嵌入标准 Shader 库，使用 `gneiss_client_assetc` 将[示例场景和渲染资产](../../runtime/client/sample)打包到程序旁的 `scene` 目录。
 
-启动后可看到三颗旋转的晶体，它们共享网格，各自使用场景里的表面参数和转速。调整窗口大小会重配交换链，最小化暂停绘制，按 Esc 或关闭窗口退出。
+启动后可看到三颗旋转的晶体，它们共享网格，各自引用独立材质，转速由场景指定。调整窗口大小会重配交换链，最小化暂停绘制，按 Esc 或关闭窗口退出。
 传入 `--smoke preview.png` 可保存首帧的 sRGB 读回图，检查示例中三个位置在缩放前后的颜色并自动退出。
-测试还会验证清单损坏和场景缺少方向光时的错误退出路径。
+测试还会验证清单损坏、缺少方向光、缺少材质实例和缺少环境纹理时的错误退出路径。
 
 也可传入两个参数 `分包目录 场景GUID`。当前只读取目标 1 的单分包，目录中须有 `manifest.txt`、
 `assets.gnms` 和 `part-0.gnpk`。清单与分包一起读取，只检查一致性。分包整包读入内存，上限 64 MiB。
 入口使用 `scene_graph`。客户端用场景事务恢复对象层级和组件，选择一个启用的透视相机、一个启用的方向光及至少一个启用的模型。
-这些对象都需要变换组件。模型引用单级网格，内嵌标准表面颜色、金属度、粗糙度及绕局部 Y 轴的转速（弧度每秒）。
-旧版 `scene_record` 单网格包仍可用默认相机、方向光和表面预览。
+这些对象都需要变换组件。模型引用单级网格和材质实例，并指定绕局部 Y 轴的转速（弧度每秒）。
+客户端按固定版本读取材质、模板和 Shader 归档，选择唯一的 `surface` 绘制遍，验证并发布标准表面的三个向量。
+Forward 使用 Granit 标准光照程序，只接受默认绘制状态和标准常量布局。自定义片元程序和模型表面贴图不在这条路径内。
+同一场景的模型按 GUID 共享已上传的网格和已发布的材质。既有内嵌表面和 `scene_record` 单网格包仍可预览。
+
+可选的环境组件引用一张 2×12 的线性 RGB 纹理。按 +X、−X、+Y、−Y、+Z、−Z 从上到下排列六个 2×2 面。
+客户端在启动时读取第 0 级像素，生成并上传环境光。省略组件时使用默认光照，显式引用失效时启动失败。
 
 `gneiss_client_assetc` 与通用 `gneiss_assetc` 共用命令和打包逻辑，额外注册[客户端组件](../../runtime/client/components.cpp)。
-例如，在前述 Windows 构建下，可用以下命令将示例另存到新目录。修改入口资产身份后需传入对应 GUID。
+使用 `--slang` 后可在同一批输入中提供 Shader、模板和材质，标准表面头来自锁定的 Granit 源码。
+在前述 Windows 构建下，确保 spirv-val 和 Tint 在 PATH 中，或将下列命令中的工具参数换成可执行文件路径。
+输出目录须为新目录。修改入口资产身份后需传入对应 GUID。
 
 ```powershell
 $sample = "runtime/client/sample"
-& ./build/window/runtime/client/gneiss_client_assetc.exe --split 2 1 1 msgpack build/window/demo "$sample/scene.json" "$sample/crystal.obj"
+$files = "scene.json", "crystal.obj", "sky.ppm", "surface.slang", "surface.json", "azure.json", "amber.json", "rose.json" | ForEach-Object { "$sample/$_" }
+& ./build/window/runtime/client/gneiss_client_assetc.exe --slang (Get-Command spirv-val).Source (Get-Command tint).Source --split 8 1 1 msgpack build/window/demo @files
 & ./build/window/runtime/client/RelWithDebInfo/gneiss_client.exe build/window/demo 6a45e7c2-648e-45a2-aef7-d3e22a3b84d9
 ```
 

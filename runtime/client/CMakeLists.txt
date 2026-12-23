@@ -33,7 +33,17 @@ target_include_directories(gneiss_client_components PUBLIC "${CMAKE_CURRENT_SOUR
 target_link_libraries(gneiss_client_components PUBLIC gneiss_scene_data gneiss_world)
 gneiss_compile_options(gneiss_client_components)
 add_executable(gneiss_client_assetc assetc.cpp)
-target_link_libraries(gneiss_client_assetc PRIVATE gneiss_asset_command gneiss_client_components)
+set(surface "${headers}/granit/standard/slang/surface.slangh")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${surface}")
+file(READ "${surface}" surface_module)
+configure_file(surface_module.h.in surface_module.h @ONLY)
+target_include_directories(gneiss_client_assetc PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+target_link_libraries(gneiss_client_assetc PRIVATE gneiss_asset_command gneiss_client_components gneiss_shader_program)
+if(WIN32)
+  add_custom_command(TARGET gneiss_client_assetc POST_BUILD COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+    $<TARGET_RUNTIME_DLLS:gneiss_client_assetc> "$<TARGET_FILE_DIR:gneiss_client_assetc>"
+    COMMAND_EXPAND_LISTS VERBATIM)
+endif()
 gneiss_compile_options(gneiss_client_assetc)
 
 add_executable(gneiss_client main.cpp)
@@ -53,11 +63,16 @@ endif()
 
 set(sample "${CMAKE_CURRENT_SOURCE_DIR}/sample")
 set(data "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/scene")
+set(inputs)
+foreach(file IN ITEMS scene.json crystal.obj surface.slang surface.json azure.json amber.json rose.json sky.ppm)
+  list(APPEND inputs "${sample}/${file}")
+endforeach()
+set(metadata ${inputs})
+list(TRANSFORM metadata APPEND ".meta")
 add_custom_command(OUTPUT "${data}/assets.gnms" "${data}/part-0.gnpk" "${data}/manifest.txt"
-  COMMAND "${CMAKE_COMMAND}" "-Dtool=$<TARGET_FILE:gneiss_client_assetc>" "-Dsample=${sample}"
-    "-Ddata=${data}" -P "${CMAKE_CURRENT_SOURCE_DIR}/cook.cmake"
-  DEPENDS gneiss_client_assetc cook.cmake sample/scene.json sample/scene.json.meta
-    sample/crystal.obj sample/crystal.obj.meta VERBATIM)
+  COMMAND "${CMAKE_COMMAND}" "-Dtool=$<TARGET_FILE:gneiss_client_assetc>" "-Dinputs=${inputs}"
+    "-Dvalidator=${gneiss_validator}" "-Dtint=${GRANIT_TINT_EXECUTABLE}" "-Ddata=${data}" -P "${CMAKE_CURRENT_SOURCE_DIR}/cook.cmake"
+  DEPENDS gneiss_client_assetc cook.cmake ${inputs} ${metadata} "${gneiss_validator}" "${GRANIT_TINT_EXECUTABLE}" VERBATIM)
 add_custom_target(gneiss_client_scene DEPENDS "${data}/assets.gnms" "${data}/part-0.gnpk" "${data}/manifest.txt")
 add_dependencies(gneiss_client gneiss_client_scene)
 set_target_properties(gneiss_client PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>")
@@ -66,6 +81,7 @@ if(GNEISS_BUILD_TESTS)
   add_test(NAME gneiss_client_invalid_scene COMMAND "${CMAKE_COMMAND}"
     "-Dclient=$<TARGET_FILE:gneiss_client>" "-Dscene=${data}"
     "-Dtool=$<TARGET_FILE:gneiss_client_assetc>" "-Dsample=${sample}"
+    "-Dinputs=${inputs}" "-Dvalidator=${gneiss_validator}" "-Dtint=${GRANIT_TINT_EXECUTABLE}"
     -P "${gneiss_SOURCE_DIR}/tests/integration/rendering/check_client_failure.cmake")
   set_tests_properties(gneiss_client_present gneiss_client_invalid_scene PROPERTIES LABELS "gpu;window;integration"
     TIMEOUT 60)

@@ -131,6 +131,28 @@
                         }
                       }
                     }
+                  },
+                  {
+                    "$id": "044c129e-6ffd-4558-baa5-3aa3b37c62b7",
+                    "$value": {
+                      "$kind": "record",
+                      "$value": {
+                        "type": {
+                          "$kind": "guid",
+                          "$value": "9b9411d3-edbd-4818-9103-002a75f6e83a"
+                        },
+                        "data": {
+                          "$kind": "record",
+                          "$type": "9b9411d3-edbd-4818-9103-002a75f6e83a",
+                          "$value": {
+                            "faces": {
+                              "$kind": "guid",
+                              "$value": "503bb44e-1715-459b-8c7a-c36818f2ca57"
+                            }
+                          }
+                        }
+                      }
+                    }
                   }
                 ]
               },
@@ -407,53 +429,31 @@
                     }
                   },
                   {
-                    "$id": "316da0e5-f45a-4667-a267-1cb311d09da3",
+                    "$id": "f2b03ac8-be1d-4c40-bcc0-2a8411e6b30f",
                     "$value": {
                       "$kind": "record",
                       "$value": {
+                        "type": {
+                          "$kind": "guid",
+                          "$value": "bd12bbb6-3cd5-4bfe-a61f-bb69cb89f196"
+                        },
                         "data": {
                           "$kind": "record",
-                          "$type": "8c7e61c1-74c3-4c88-a3fe-b59010dd5509",
+                          "$type": "bd12bbb6-3cd5-4bfe-a61f-bb69cb89f196",
                           "$value": {
-                            "color": {
-                              "$kind": "record",
-                              "$type": "aeade0ca-3df1-4b81-b8d6-85a1f0d92a56",
-                              "$value": {
-                                "x": {
-                                  "$kind": "f32",
-                                  "$value": 0.08
-                                },
-                                "y": {
-                                  "$kind": "f32",
-                                  "$value": 0.65
-                                },
-                                "z": {
-                                  "$kind": "f32",
-                                  "$value": 0.82
-                                }
-                              }
-                            },
                             "geometry": {
                               "$kind": "guid",
                               "$value": "cffd9813-9b88-4785-b96c-6fe813d46ef6"
                             },
-                            "metallic": {
-                              "$kind": "f32",
-                              "$value": 0.18
-                            },
-                            "roughness": {
-                              "$kind": "f32",
-                              "$value": 0.32
+                            "surface": {
+                              "$kind": "guid",
+                              "$value": "548e0eb3-2ef2-4370-adb4-7501b24e142d"
                             },
                             "spin": {
                               "$kind": "f32",
                               "$value": 0.6
                             }
                           }
-                        },
-                        "type": {
-                          "$kind": "guid",
-                          "$value": "8c7e61c1-74c3-4c88-a3fe-b59010dd5509"
                         }
                       }
                     }
@@ -576,53 +576,31 @@
                     }
                   },
                   {
-                    "$id": "416da0e5-f45a-4667-a267-1cb311d09da3",
+                    "$id": "f62ef0b0-1fc6-4688-9408-b1fa60687805",
                     "$value": {
                       "$kind": "record",
                       "$value": {
+                        "type": {
+                          "$kind": "guid",
+                          "$value": "bd12bbb6-3cd5-4bfe-a61f-bb69cb89f196"
+                        },
                         "data": {
                           "$kind": "record",
-                          "$type": "8c7e61c1-74c3-4c88-a3fe-b59010dd5509",
+                          "$type": "bd12bbb6-3cd5-4bfe-a61f-bb69cb89f196",
                           "$value": {
-                            "color": {
-                              "$kind": "record",
-                              "$type": "aeade0ca-3df1-4b81-b8d6-85a1f0d92a56",
-                              "$value": {
-                                "x": {
-                                  "$kind": "f32",
-                                  "$value": 1
-                                },
-                                "y": {
-                                  "$kind": "f32",
-                                  "$value": 0.38
-                                },
-                                "z": {
-                                  "$kind": "f32",
-                                  "$value": 0.06
-                                }
-                              }
-                            },
                             "geometry": {
                               "$kind": "guid",
                               "$value": "cffd9813-9b88-4785-b96c-6fe813d46ef6"
                             },
-                            "metallic": {
-                              "$kind": "f32",
-                              "$value": 0.3
-                            },
-                            "roughness": {
-                              "$kind": "f32",
-                              "$value": 0.45
+                            "surface": {
+                              "$kind": "guid",
+                              "$value": "25fa0fc1-b0be-407d-b8f6-33f82a44d578"
                             },
                             "spin": {
                               "$kind": "f32",
                               "$value": -0.8
                             }
                           }
-                        },
-                        "type": {
-                          "$kind": "guid",
-                          "$value": "8c7e61c1-74c3-4c88-a3fe-b59010dd5509"
                         }
                       }
                     }
@@ -745,53 +723,31 @@
                     }
                   },
                   {
-                    "$id": "616da0e5-f45a-4667-a267-1cb311d09da3",
+                    "$id": "1ffc9b2b-da0e-4cd3-8abe-7cf8f37b641a",
                     "$value": {
                       "$kind": "record",
                       "$value": {
+                        "type": {
+                          "$kind": "guid",
+                          "$value": "bd12bbb6-3cd5-4bfe-a61f-bb69cb89f196"
+                        },
                         "data": {
                           "$kind": "record",
-                          "$type": "8c7e61c1-74c3-4c88-a3fe-b59010dd5509",
+                          "$type": "bd12bbb6-3cd5-4bfe-a61f-bb69cb89f196",
                           "$value": {
-                            "color": {
-                              "$kind": "record",
-                              "$type": "aeade0ca-3df1-4b81-b8d6-85a1f0d92a56",
-                              "$value": {
-                                "x": {
-                                  "$kind": "f32",
-                                  "$value": 0.93
-                                },
-                                "y": {
-                                  "$kind": "f32",
-                                  "$value": 0.12
-                                },
-                                "z": {
-                                  "$kind": "f32",
-                                  "$value": 0.36
-                                }
-                              }
-                            },
                             "geometry": {
                               "$kind": "guid",
                               "$value": "cffd9813-9b88-4785-b96c-6fe813d46ef6"
                             },
-                            "metallic": {
-                              "$kind": "f32",
-                              "$value": 0.12
-                            },
-                            "roughness": {
-                              "$kind": "f32",
-                              "$value": 0.3
+                            "surface": {
+                              "$kind": "guid",
+                              "$value": "b6e25031-f5a9-4c6e-9784-6e97766613a8"
                             },
                             "spin": {
                               "$kind": "f32",
                               "$value": 0.8
                             }
                           }
-                        },
-                        "type": {
-                          "$kind": "guid",
-                          "$value": "8c7e61c1-74c3-4c88-a3fe-b59010dd5509"
                         }
                       }
                     }

@@ -139,6 +139,7 @@ struct selection {
   std::optional<scene::instance> instance;
   ecs::entity_id observer{}, light{};
   std::vector<ecs::entity_id> models;
+  asset::ref<texture> sky;
 };
 selection load_scene(host& h, world& owner, const fs::path& folder, caors::guid entry) {
   auto& manager = h.app.project()->assets();
@@ -193,7 +194,17 @@ selection load_scene(host& h, world& owner, const fs::path& folder, caors::guid 
       require(!result.light, "场景有多个方向光");
       result.light = id;
     }
-    if (entities.version<client_scene::model>(id))
+    if (entities.version<client_scene::environment>(id)) {
+      require(result.sky.empty() &&
+                  entities.inspect<client_scene::environment>(
+                      id, [&](const auto& v) { result.sky = v.faces; }) &&
+                  !result.sky.empty(),
+              "场景环境纹理无效或重复");
+    }
+    bool embedded = bool(entities.version<client_scene::model>(id));
+    bool linked = bool(entities.version<client_scene::mesh_instance>(id));
+    require(!(embedded && linked), "模型重复声明表面");
+    if (embedded || linked)
       result.models.push_back(id);
   }
   require(result.observer && result.light && !result.models.empty(), "场景缺少相机、方向光或模型");
@@ -206,9 +217,24 @@ rd::post_filter filter(host& h, gpu::device& d, const gpu::shader_library& libra
   return h.wait([&] { return pending.try_take(d); }, "后处理管线准备失败");
 }
 
-rd::forward_renderer renderer(host& h, gpu::device& d, const gpu::shader_library& library) {
+rd::forward_renderer renderer(host& h, gpu::device& d, const gpu::shader_library& library,
+                              world& owner, asset::ref<texture> sky) {
   std::array<caors::vec3, 24> faces;
-  faces.fill({0.03f, 0.055f, 0.105f});
+  if (sky.empty()) {
+    faces.fill({0.03f, 0.055f, 0.105f});
+  } else {
+    auto& manager = h.app.project()->assets();
+    auto version = take(h.await_asset(owner, manager.load_async(sky, 1)), "环境纹理加载失败");
+    require(version->width == 2 && version->height == 12, "环境纹理需要 2×12 的六面条带");
+    auto mip =
+        take(h.await_asset(owner, manager.read_chunk_async(version, 1)), "环境纹理像素读取失败");
+    auto rgba = mip.view();
+    require(rgba.size() == faces.size() * 4, "环境纹理数据大小不符");
+    for (std::size_t i = 0; i < faces.size(); ++i) {
+      for (int channel = 0; channel < 3; ++channel)
+        faces[i][channel] = std::to_integer<unsigned>(rgba[i * 4 + channel]) / 255.0f;
+    }
+  }
   auto baked = take(rd::environment_asset::bake(2, faces, 16), "环境光生成失败");
   rd::environment_request request(d, baked);
   auto map = h.wait([&] { return request.try_take(d); }, "环境光上传失败");
@@ -317,6 +343,25 @@ bool present(host& h, gpu::device& d, gpu::swapchain& chain,
   return true;
 }
 
+rd::material load_surface(host& h, world& owner, service& graphics, asset::ref<material> ref) {
+  auto& manager = h.app.project()->assets();
+  auto source =
+      take(h.await_asset(owner, asset::load_material(manager, ref, 1)), "材质或固定依赖加载失败");
+  auto passes = source.definition->select("surface");
+  require(passes.size() == 1, "模型需要唯一的 surface 绘制遍");
+  // 标准 Forward 统一管理深度、混合和光栅状态，不能静默忽略作者指定的其他状态。
+  require(source.definition->passes[passes.front()].state == material_state{},
+          "标准 Forward 不支持自定义绘制状态");
+  auto input = take(
+      h.await_asset(owner, rendering::read_material(manager, std::move(source), passes.front())),
+      "读取材质程序失败");
+  auto request = take(graphics.prepare_material(input), "准备材质绑定失败");
+  auto published = h.wait([&] { return request.poll(); }, "发布材质绑定失败");
+  require(rd::standard_surface::matches(published.binding.definition()),
+          "材质与标准 Forward 布局不兼容");
+  return std::move(published.binding);
+}
+
 struct stage {
   world& owner;
   service& graphics;
@@ -329,10 +374,25 @@ struct stage {
     auto& manager = h.app.project()->assets();
     std::set<caors::guid> uploaded;
     for (auto id : selected.models) {
-      client_scene::model m{};
-      require(entities.inspect<client_scene::model>(id, [&](const auto& v) { m = v; }) &&
-                  !m.geometry.empty() && std::isfinite(m.spin),
-              "无效的场景模型");
+      client_scene::mesh_instance m{};
+      if (entities.version<client_scene::model>(id)) {
+        client_scene::model legacy{};
+        require(entities.inspect<client_scene::model>(id, [&](const auto& v) { legacy = v; }),
+                "内嵌模型无效");
+        m.geometry = legacy.geometry;
+        m.spin = legacy.spin;
+        auto slot = take(caors::guid::v4(), "无法分配临时材质身份");
+        m.surface = asset::ref<material>{slot};
+        require(resources.materials.emplace(slot, material_for(h, device, library, legacy)).second,
+                "内嵌材质身份重复");
+      } else {
+        require(entities.inspect<client_scene::mesh_instance>(id, [&](const auto& v) { m = v; }),
+                "模型无效");
+      }
+      require(!m.surface.empty() && !m.geometry.empty() && std::isfinite(m.spin),
+              "无效的模型资产引用或转速");
+      if (!resources.materials.contains(m.surface.id()))
+        resources.materials.emplace(m.surface.id(), load_surface(h, owner, graphics, m.surface));
       if (uploaded.insert(m.geometry.id()).second) {
         auto geometry =
             take(h.await_asset(owner, manager.load_async(m.geometry, 1)), "场景网格加载失败");
@@ -345,10 +405,7 @@ struct stage {
         require(resources.install(m.geometry.id(), std::move(ready), std::array{0.f}),
                 "窗口样例需要单级网格");
       }
-      auto slot = take(caors::guid::v4(), "无法分配临时材质身份");
-      require(resources.materials.emplace(slot, material_for(h, device, library, m)).second &&
-                  entities.install(
-                      id, extract::mesh_renderer{m.geometry, asset::ref<gneiss::material>{slot}}),
+      require(entities.install(id, extract::mesh_renderer{m.geometry, m.surface}),
               "安装模型材质失败");
     }
     require(graphics.attach(owner), "无法绑定渲染世界");
@@ -357,7 +414,9 @@ struct stage {
     auto& entities = owner.entities();
     for (auto id : selected.models) {
       float spin{};
-      require(entities.inspect<client_scene::model>(id, [&](const auto& m) { spin = m.spin; }),
+      auto read_spin = [&](const auto& m) { spin = m.spin; };
+      require(entities.inspect<client_scene::mesh_instance>(id, read_spin) ||
+                  entities.inspect<client_scene::model>(id, read_spin),
               "模型已失效");
       if (!spin)
         continue;
@@ -423,7 +482,7 @@ void run(host& h, const fs::path& folder, caors::guid entry, bool smoke) {
         filter(h, device, library, rd::post_effect::encode_srgb, gpu::texture_format::rgba8_unorm);
   }
   stage scene(h, *owner, graphics, std::move(data), device, library);
-  auto forward = renderer(h, device, library);
+  auto forward = renderer(h, device, library, *owner, scene.selected.sky);
   auto config = [&](gpu::pixel_extent extent) {
     auto caps = take(device.query_surface(surface.ref()), "查询 Surface 失败");
     return take(caps.recommend(extent), "无法为窗口选择交换链");

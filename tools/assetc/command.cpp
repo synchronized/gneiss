@@ -43,7 +43,7 @@ std::string_view explain(tools::problem p) {
   }
   return "未知错误";
 }
-int run(int argc, char** argv, register_project extend) {
+int run(int argc, char** argv, register_project extend, tools::shader_importer importer) {
   const bool graph = argc == 3 && std::string_view(argv[1]) == "--init-scene";
   const bool prefab = argc == 3 && std::string_view(argv[1]) == "--init-prefab";
   const bool wav = argc == 3 && std::string_view(argv[1]) == "--init-audio";
@@ -116,6 +116,7 @@ int run(int argc, char** argv, register_project extend) {
   }
   if (std::string_view(argv[3]) == "json")
     settings.compiler.format = asset::encoding::json;
+  std::map<caors::guid, tools::identities> shaders;
   std::vector<tools::source_input> sources;
   std::vector<tools::captured> inputs;
   std::size_t budget = 128u << 20;
@@ -124,38 +125,43 @@ int run(int argc, char** argv, register_project extend) {
     auto meta = std::string(argv[i]) + ".meta";
     auto sidecar = tools::read_input(meta, 1u << 20);
     auto identity = sidecar ? tools::parse_identities(*sidecar) : std::nullopt;
-    auto active = [&](const char* name) {
-      return identity && identity->entries.contains(name) && !identity->entries.at(name).removed;
-    };
-    const auto role = active("scene_graph")        ? "scene_graph"
-                      : active("prefab")           ? "prefab"
-                      : active("mesh")             ? "mesh"
-                      : active("audio")            ? "audio"
-                      : active("texture")          ? "texture"
-                      : active("physics_material") ? "physics_material"
-                                                   : "scene";
-    if (!json || !identity || fs::exists(meta + ".pending") || !identity->entries.contains(role) ||
-        identity->entries.at(role).removed ||
-        std::count_if(identity->entries.begin(), identity->entries.end(),
-                      [](auto& row) { return !row.second.removed; }) != 1) {
+    static const std::map<std::string, tools::kind> roles{
+        {"scene", tools::kind::scene},
+        {"scene_graph", tools::kind::scene_graph},
+        {"prefab", tools::kind::prefab},
+        {"mesh", tools::kind::geometry},
+        {"audio", tools::kind::audio},
+        {"texture", tools::kind::image},
+        {"physics_material", tools::kind::material},
+        {"material", tools::kind::render_material},
+        {"material_template", tools::kind::render_template},
+        {"shader", tools::kind::shader}};
+    auto active = [](const auto& row) { return !row.second.removed; };
+    if (!json || !identity || fs::exists(meta + ".pending") ||
+        std::ranges::count_if(identity->entries, active) != 1) {
       std::cerr << "无法读取完整资产或身份文件 " << argv[i] << "\n";
+      return 1;
+    }
+    const auto& [role, mapping] = *std::ranges::find_if(identity->entries, active);
+    auto kind = roles.find(role);
+    if (kind == roles.end() || (!importer && (kind->second == tools::kind::shader ||
+                                              kind->second == tools::kind::render_material ||
+                                              kind->second == tools::kind::render_template))) {
+      std::cerr << "当前工具配置不支持资产类型 " << role << "\n";
       return 1;
     }
     budget -= json->size();
     inputs.push_back({argv[i], tools::digest(*json), tools::digest(*sidecar)});
-    sources.push_back({identity->source,
-                       identity->entries.at(role).asset,
-                       std::move(*json),
-                       {},
-                       active("scene_graph")        ? tools::kind::scene_graph
-                       : active("prefab")           ? tools::kind::prefab
-                       : active("mesh")             ? tools::kind::geometry
-                       : active("audio")            ? tools::kind::audio
-                       : active("texture")          ? tools::kind::image
-                       : active("physics_material") ? tools::kind::material
-                                                    : tools::kind::scene});
+    sources.push_back({identity->source, mapping.asset, std::move(*json), {}, kind->second});
+    if (sources.back().domain == tools::kind::shader)
+      shaders.emplace(sources.back().asset_id, std::move(*identity));
   }
-  tools::cooker cooker{build_generation(extend)};
+  tools::shader_planner plan;
+  if (importer)
+    plan = [&](const auto& item, const auto& requests) {
+      return importer(item, requests, shaders.at(item.asset_id));
+    };
+  tools::cooker cooker{build_generation(extend), std::move(plan)};
   auto result = cooker.cook(sources, settings, generation);
   if (!result) {
     std::cerr << "资产构建失败 " << explain(result.error()) << "\n";
@@ -168,9 +174,10 @@ int run(int argc, char** argv, register_project extend) {
   return 0;
 }
 }
-int gneiss::asset::tools::command(int argc, char** argv, register_project extend) {
+int gneiss::asset::tools::command(int argc, char** argv, register_project extend,
+                                  tools::shader_importer importer) {
   try {
-    return run(argc, argv, extend);
+    return run(argc, argv, extend, std::move(importer));
   } catch (const std::exception& e) {
     std::cerr << e.what() << "\n";
     return 1;

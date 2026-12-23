@@ -6,8 +6,9 @@ cmake_minimum_required(VERSION 3.23)
 string(RANDOM LENGTH 16 nonce)
 set(staging "${data}/cook-${nonce}")
 file(MAKE_DIRECTORY "${data}")
-execute_process(COMMAND "${tool}" --split 2 1 1 msgpack "${staging}"
-  "${sample}/scene.json" "${sample}/crystal.obj" COMMAND_ERROR_IS_FATAL ANY)
+list(LENGTH inputs count)
+execute_process(COMMAND "${tool}" --slang "${validator}" "${tint}" --split "${count}" 1 1 msgpack "${staging}"
+  ${inputs} COMMAND_ERROR_IS_FATAL ANY)
 foreach(name IN ITEMS part-0.gnpk assets.gnms)
   file(COPY_FILE "${staging}/${name}" "${data}/${name}")
 endforeach()

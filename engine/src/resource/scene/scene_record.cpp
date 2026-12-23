@@ -5,6 +5,7 @@
 #include <caors/meta/cap/identity_reference/model.h>
 #include <caors/serialization/json.h>
 #include <caors/serialization/messagepack.h>
+#include <gneiss/resource/media/material.h>
 #include <gneiss/resource/physics/material_io.h>
 #include <gneiss/resource/scene/graph.h>
 #include <gneiss/resource/scene/scene_record.h>
@@ -95,14 +96,19 @@ std::optional<scene_record> build_scene(const reflection_generation& generation,
 generation_ptr build_generation(register_project extend, register_project runtime) {
   meta::registry_builder types;
   using contract = meta::cap::identity_reference;
-  if (types
-          .type<asset::ref<mesh>>(
-              caors::stable_type_id::literal("bc271deb-9444-4683-857a-8313deeed4be"))
-          .capability<contract>(meta::cap::model<contract, asset_binding<mesh>>::make())
-          .commit()
-          .failed()) {
+  auto reference = [&]<class T>(caors::stable_type_id id) {
+    return !types.type<asset::ref<T>>(id)
+                .template capability<contract>(meta::cap::model<contract, asset_binding<T>>::make())
+                .commit()
+                .failed();
+  };
+  if (!reference.operator()<mesh>(
+          caors::stable_type_id::literal("bc271deb-9444-4683-857a-8313deeed4be")) ||
+      !reference.operator()<material>(
+          caors::stable_type_id::literal("4e138ee6-aeca-47f4-952d-c611e08803d0")) ||
+      !reference.operator()<texture>(
+          caors::stable_type_id::literal("fd235c47-02ec-4cd0-a133-31a6359ac13c")))
     return {};
-  }
   if (types
           .type<scene_record>(
               caors::stable_type_id::literal("b46a50da-fbd7-46a2-8f3c-3a327e0f1705"))
