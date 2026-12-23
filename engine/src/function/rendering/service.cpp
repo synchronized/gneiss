@@ -51,7 +51,7 @@ render::scene_result<void> service::apply_meshes(world& world, render::sync_poin
     if (found == ids.end() || !seen.insert(id).second) {
       return caors::unexpected{issue::invalid_id};
     }
-    changes.push_back({render::operation::remove, found->second.id, {}});
+    changes.push_back({render::operation::remove, found->second, {}});
   }
   decltype(world_scene::meshes) additions;
   std::vector<render::object_id*> created;
@@ -76,9 +76,9 @@ render::scene_result<void> service::apply_meshes(world& world, render::sync_poin
     auto& change = changes.emplace_back();
     if (auto found = ids.find(item.source); found != ids.end()) {
       change.op = render::operation::update;
-      change.id = found->second.id;
+      change.id = found->second;
     } else {
-      created.push_back(&additions[item.source].id);
+      created.push_back(&additions[item.source]);
     }
     auto& object = change.value;
     for (int c = 0; c < 4; ++c) {
@@ -101,6 +101,18 @@ render::scene_result<void> service::apply_meshes(world& world, render::sync_poin
     object.levels = shape->second.levels;
     object.materials.push_back(surface->second);
   }
+  // 对象身份由 apply 返回。先用无效身份预分配节点，避免提交后分配失败使两个索引分离。
+  auto& versions = scene->second.versions;
+  using node = decltype(world_scene::versions)::node_type;
+  std::vector<node> nodes;
+  if (!created.empty()) {
+    versions.reserve(versions.size() + created.size());
+    nodes.reserve(created.size());
+    for (std::size_t i = 0; i < created.size(); ++i) {
+      auto slot = versions.try_emplace(render::object_id{}).first;
+      nodes.push_back(versions.extract(slot));
+    }
+  }
   auto result = scene->second.scene.apply(next, changes);
   if (!result) {
     return caors::unexpected{result.error()};
@@ -108,13 +120,16 @@ render::scene_result<void> service::apply_meshes(world& world, render::sync_poin
   // 所有节点在提交前分配。Granit 成功后按创建顺序填回身份。
   for (std::size_t i = 0; i < created.size(); ++i) {
     *created[i] = (*result)[i];
+    nodes[i].key() = *created[i];
+    versions.insert(std::move(nodes[i]));
   }
   for (auto id : removed) {
+    versions.erase(ids.at(id));
     ids.erase(id);
   }
   ids.merge(additions);
   for (const auto& item : changed) {
-    ids.at(item.source).version = ready.meshes.at(item.resources.geometry.id()).version;
+    versions.at(ids.at(item.source)) = ready.meshes.at(item.resources.geometry.id()).version;
   }
   return {};
 }
@@ -144,12 +159,11 @@ service::begin_forward(world& world, const observation& input,
     if (demand.desired + 1 >= object.value.levels.size()) {
       continue;
     }
-    auto found = std::ranges::find_if(
-        entry.meshes, [&](const auto& pair) { return pair.second.id == object.id; });
-    if (found == entry.meshes.end() || demand.desired >= 15) {
+    auto found = entry.versions.find(object.id);
+    if (found == entry.versions.end() || demand.desired >= 15) {
       return caors::unexpected{render::material_issue::stale};
     }
-    const auto& version = found->second.version;
+    const auto& version = found->second;
     if (!version) {
       return caors::unexpected{render::material_issue::stale};
     }

@@ -7,10 +7,12 @@
 #include "mesh_input.h"
 #include <array>
 #include <gneiss/function/world/world.h>
+#include <granit/rendering/geometry_upload.h>
 #include <granit/standard/forward/forward.h>
 #include <map>
 #include <optional>
 #include <span>
+#include <unordered_map>
 
 namespace gneiss::rendering {
 // 渲染宿主在设备协调线程独占服务。项目与设备必须晚于服务销毁。
@@ -86,7 +88,7 @@ public:
     std::map<caors::guid, resident_mesh> meshes;
     std::uint64_t tick{};
   };
-  // 设备线程发起，服务须存活至请求完成或丢弃。同队列提交上传后才交付网格。
+  // 设备线程发起，服务须存活至请求完成或丢弃。提交完成后交付一次网格。
   class mesh_upload {
   public:
     std::optional<granit::rendering::scene_result<mesh_resources::geometry>> poll();
@@ -95,9 +97,10 @@ public:
     friend class service;
     mesh_upload(granit::gpu::device& device, flat_mesh data);
     granit::gpu::device& device_;
-    flat_mesh data_;
-    granit::gpu::buffer_request request_;
-    bool finished_{};
+    float radius_;
+    std::optional<mesh_level> source_;
+    std::optional<granit::rendering::geometry_upload_request> request_;
+    granit::rendering::scene_issue failure_{granit::rendering::scene_issue::invalid_object};
   };
   mesh_upload upload(flat_mesh data) { return mesh_upload(device_, std::move(data)); }
   struct mesh_budget {
@@ -164,11 +167,9 @@ private:
   struct world_scene {
     granit::rendering::scene scene;
     std::map<std::uint64_t, granit::rendering::forward_view_state> views;
-    struct proxy {
-      granit::rendering::object_id id;
-      std::optional<asset::snapshot<mesh>> version;
-    };
-    std::map<ecs::entity_id, proxy> meshes{};
+    std::map<ecs::entity_id, granit::rendering::object_id> meshes{};
+    std::unordered_map<granit::rendering::object_id, std::optional<asset::snapshot<mesh>>>
+        versions{};
   };
   std::map<world*, world_scene> scenes_;
   std::uint64_t epoch_{};

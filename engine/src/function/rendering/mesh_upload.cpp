@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <utility>
 
 namespace gneiss::rendering {
 namespace gpu = granit::gpu;
@@ -70,58 +71,57 @@ asset::result<service::flat_mesh> service::prepare_flat_mesh(const asset::mesh_r
   return out;
 }
 
+namespace {
+render::scene_issue upload_issue(caors::error error) {
+  return error == caors::errc::out_of_memory ? render::scene_issue::allocation_failed
+                                             : render::scene_issue::invalid_object;
+}
+}
+
 service::mesh_upload::mesh_upload(gpu::device& device, flat_mesh data)
-    : device_(device), data_(std::move(data)),
-      request_(device.request_buffer({data_.vertices.size() * sizeof(float),
-                                      gpu::buffer_usage::vertex | gpu::buffer_usage::copy_dst})) {}
+    : device_(device), radius_(data.radius), source_(std::move(data.source)) {
+  constexpr std::size_t width = 6;
+  if (data.vertices.empty() || data.vertices.size() % (3 * width) != 0 ||
+      data.vertices.size() / width > UINT32_MAX || !(radius_ > 0) || !std::isfinite(radius_)) {
+    return;
+  }
+  const render::vertex_data stream{.bytes = std::as_bytes(std::span{data.vertices}),
+                                   .stride = width * sizeof(float)};
+  constexpr std::array attributes{
+      render::vertex_attribute{.location = 0, .format = gpu::vertex_format::float3},
+      render::vertex_attribute{
+          .location = 1, .offset = 3 * sizeof(float), .format = gpu::vertex_format::float3},
+  };
+  auto request = render::geometry_upload_request::begin(
+      device_, {.vertex_count = static_cast<std::uint32_t>(data.vertices.size() / width),
+                .streams = {&stream, 1},
+                .attributes = attributes});
+  if (request) {
+    request_.emplace(std::move(*request));
+  } else {
+    failure_ = upload_issue(request.error());
+  }
+}
 
 std::optional<render::scene_result<service::mesh_resources::geometry>>
 service::mesh_upload::poll() {
-  using issue = render::scene_issue;
-  if (finished_) {
-    return caors::unexpected{issue::invalid_object};
+  if (!request_) {
+    return caors::unexpected{std::exchange(failure_, render::scene_issue::invalid_object)};
   }
-  auto next = request_.try_take();
-  if (!next) {
+  auto shape = request_->try_take(device_);
+  if (!shape) {
     return {};
   }
-  finished_ = true;
-  auto data = std::move(data_);
-  if (!*next) {
-    return caors::unexpected{issue::allocation_failed};
+  request_.reset();
+  if (!*shape) {
+    return caors::unexpected{upload_issue(shape->error())};
   }
-  auto bytes = std::as_bytes(std::span{data.vertices});
-  for (std::size_t offset = 0; offset < bytes.size();) {
-    auto block = bytes.subspan(offset, std::min<std::size_t>(bytes.size() - offset, 1U << 20U));
-    auto batch = device_.create_upload_batch();
-    if (!batch || !batch->upload_buffer((**next).ref(), offset, block)) {
-      return caors::unexpected{issue::allocation_failed};
-    }
-    auto commands = std::move(*batch).finish();
-    if (!commands ||
-        device_.default_queue().submit(*commands).status != gpu::submit_status::accepted) {
-      return caors::unexpected{issue::allocation_failed};
-    }
-    offset += block.size();
-  }
-  auto buffer = render::geometry_buffer::adopt(device_, std::move(**next));
-  if (!buffer) {
-    return caors::unexpected{issue::invalid_object};
-  }
-  const auto count = static_cast<std::uint32_t>(data.vertices.size() / 6);
-  const render::vertex_stream stream[]{{*buffer, 0, 24}};
-  const render::vertex_attribute attrs[]{{0, 0, 0, gpu::vertex_format::float3},
-                                         {1, 0, 12, gpu::vertex_format::float3}};
-  auto shape = render::geometry::create(device_, count, stream, attrs);
-  if (!shape) {
-    return caors::unexpected{issue::invalid_object};
-  }
-  const render::primitive parts[]{{*shape, 0, count, 0}};
-  auto mesh = render::mesh::create(device_, parts, 1);
+  auto mesh = render::mesh::create(device_, **shape);
   if (!mesh) {
-    return caors::unexpected{issue::invalid_object};
+    return caors::unexpected{upload_issue(mesh.error())};
   }
-  return mesh_resources::geometry{*mesh, data.radius, std::move(data.source)};
+  return mesh_resources::geometry{
+      .value = std::move(*mesh), .radius = radius_, .source = std::move(source_)};
 }
 
 bool service::mesh_resources::install(caors::guid id, geometry base,
@@ -289,11 +289,12 @@ void service::advance_mesh(world& owner, asset::manager& assets, mesh_resources&
     ++out.uploads;
     return;
   }
+  // 轮询可能录制并提交上传，即使仍在等待完成也要扣减本轮额度。
+  ++out.uploads;
   auto result = job.upload->poll();
   if (!result) {
     return;
   }
-  ++out.uploads;
   if (*result && ready.refine(std::move(**result))) {
     out.changed.push_back(id);
   } else {

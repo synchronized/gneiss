@@ -151,6 +151,9 @@ class forward_case {
 public:
   explicit forward_case(gpu::device& device, std::span<const std::byte> bytes,
                         gneiss::application& app, gneiss::world& world, service& host) {
+    auto malformed = host.upload({{0.f, 0.f, 0.f, 0.f, 0.f, 1.f}, 1.f});
+    auto rejected = malformed.poll();
+    CHECK(rejected && !*rejected && rejected->error() == render::scene_issue::invalid_object);
     auto shaders = gpu::shader_library::load_archive(bytes);
     CHECK(shaders);
     library = *shaders;
@@ -332,6 +335,9 @@ public:
       CHECK(caster);
       auto point = *host.applied(world);
       ++point.sequence;
+      auto gap = point;
+      ++gap.sequence;
+      CHECK(!host.apply_meshes(world, gap, caster->meshes, {}, resources));
       CHECK(host.apply_meshes(world, point, caster->meshes, {}, resources));
     } else if (frame == 4) {
       shadowed = pixel(32, 0);
@@ -394,6 +400,14 @@ public:
         CHECK(pixel(16, 1) > pixel(16, 0) + 30);
       } else {
         CHECK(pixel(16, 0) == pixel(16, 1) && pixel(32, 1) > pixel(32, 0) + 30);
+        // 中间级进入设备请求阶段后再切回近景，下一轮须撤销交付。
+        auto upload = host.stream_meshes(world, assets, resources, demands, {0, 1, 1});
+        CHECK(!upload.failed && upload.pending == 1 && upload.changed.empty());
+        if (!upload.uploads) {
+          return false;
+        }
+        auto paused = host.stream_meshes(world, assets, resources, demands, {0, 0, 1});
+        CHECK(!paused.uploads && paused.pending == 1 && paused.changed.empty());
       }
       caors::transform pose;
       pose.translation.z = frame == 7 ? 3.f : 2.f;
@@ -448,10 +462,15 @@ public:
         demands.push_back(other->front());
         auto blocked = host.stream_meshes(world, assets, resources, demands, {0, 1, 2});
         CHECK(!blocked.reads && !blocked.pending);
+        auto first = host.stream_meshes(world, assets, resources, demands, {2, 0, 2});
+        CHECK(first.reads == 1 && first.pending == 1);
+        auto cancelled = host.stream_meshes(world, assets, resources, {}, {0, 0, 2});
+        CHECK(cancelled.cancelled == 1 && !cancelled.pending && cancelled.changed.empty());
         auto start = host.stream_meshes(world, assets, resources, demands, {2, 0, 2});
         CHECK(start.reads == 1 && start.pending == 1 && !start.uploads);
       } else if (frame == 8) {
-        auto middle = host.stream_meshes(world, assets, resources, *feedback, {1, 0, 1});
+        demands = *feedback;
+        auto middle = host.stream_meshes(world, assets, resources, demands, {1, 0, 1});
         CHECK(middle.reads == 1 && middle.pending == 1 && middle.resident == 1 &&
               middle.changed.empty());
       } else if (frame == 9) {
