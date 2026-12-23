@@ -41,7 +41,7 @@ int main(int argc, char** argv) try {
       (!package && fs::path(argv[2]).extension() != ".grshlib")) {
     std::cerr << "gneiss_shader_cook input.slang output.grshlib|directory spirv-val tint "
                  "[--package revision [--shader file]... [--template file]... [--material file]... "
-                 "[--texture "
+                 "[--mesh file]... [--texture "
                  "file]...] [--module "
                  "relative-path]...\n";
     return 2;
@@ -88,6 +88,10 @@ int main(int argc, char** argv) try {
       if (relative.extension() != ".slang" || fs::canonical(relative).parent_path() != root)
         throw std::runtime_error("其他 Shader 必须位于根源码目录");
       capture(relative, "shader", tools::kind::shader);
+      continue;
+    }
+    if (package && std::string_view(argv[i]) == "--mesh") {
+      capture(relative, "mesh", tools::kind::geometry);
       continue;
     }
     if (package && std::string_view(argv[i]) == "--texture") {

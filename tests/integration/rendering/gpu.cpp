@@ -141,9 +141,10 @@ struct probe {
     if (!forward) {
       if (!shaders.poll(*scene, app.project()->assets(), *renderer, *device, view->ref()))
         return false;
-      forward.emplace(*device, std::as_bytes(std::span{shader_test::standard_library}));
+      forward.emplace(*device, std::as_bytes(std::span{shader_test::standard_library}), app, *scene,
+                      *renderer);
     }
-    if (!forward->poll(*renderer, *scene, *device))
+    if (!forward->poll(*renderer, *scene, *device, app.project()->assets()))
       return false;
     forward.reset();
 #endif

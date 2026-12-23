@@ -79,11 +79,35 @@ def emit_package(output, prefix, names):
         "inline constexpr caors::sha256_digest " + prefix + "_digest{" + trusted + "};\n")
 
 
+def forward_assets(args, root):
+    result = ""
+    surface = "granit/standard/slang/surface.slangh"
+    if root:
+        (root / surface).parent.mkdir(parents=True)
+        (root / surface).write_bytes((args.headers / surface).read_bytes())
+    for name, revision in (("forward_red", "4"), ("forward_green", "5")):
+        if not root:
+            result += (f"inline constexpr std::span<const unsigned char> {name}_manifest{{}}, "
+                       + ", ".join(f"{name}_{i}{{}}" for i in range(4))
+                       + f";\ninline constexpr caors::sha256_digest {name}_digest{{}};\n")
+            continue
+        if name == "forward_green":
+            (root / "draw.json").write_bytes((root / "updated.json").read_bytes())
+        path = root / name
+        subprocess.run([args.asset, root / "standard.slang", path, args.validator, args.tint,
+                        "--package", revision, "--module", surface, "--template", root / "standard.json",
+                        "--material", root / "draw.json", "--mesh", root / "triangle.obj"],
+                       check=True)
+        result += emit_package(path, name, [f"{name}_{i}" for i in range(4)])
+    return result
+
+
 def build_asset(args):
     if not args.asset:
         return ("inline constexpr std::span<const unsigned char> lighting{}, blue{}, blue_manifest{}, tinted_manifest{}, tinted_0{}, tinted_1{}, tinted_2{}, tinted_3{}, tinted_4{}, tinted_5{}, tinted_6{}, tinted_7{};\n"
                 "inline constexpr std::span<const unsigned char> reload_manifest{}, reload_0{}, reload_1{}, reload_2{}, reload_3{}, reload_4{}, reload_5{}, reload_6{}, reload_7{};\n"
-                "inline constexpr caors::sha256_digest blue_digest{}, tinted_digest{}, reload_digest{};\n")
+                "inline constexpr caors::sha256_digest blue_digest{}, tinted_digest{}, reload_digest{};\n"
+                + forward_assets(args, None))
     source = here / "blue.slang"
     with tempfile.TemporaryDirectory(dir=args.output) as directory:
         light = Path(directory) / "lighting.grshlib"
@@ -132,7 +156,8 @@ def build_asset(args):
         return ("inline constexpr unsigned char lighting[]{" + ",".join(map(str, light.read_bytes()))
                 + "};\n" + emit_package(output, "blue", ["blue"]) +
                 emit_package(tinted, "tinted", [f"tinted_{i}" for i in range(8)]) +
-                emit_package(updated, "reload", [f"reload_{i}" for i in range(8)]))
+                emit_package(updated, "reload", [f"reload_{i}" for i in range(8)]) +
+                forward_assets(args, root))
 
 
 def publish_header(output, lines):

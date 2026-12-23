@@ -5,6 +5,16 @@
 #include <gneiss/resource/media/material.h>
 namespace tinted {
 using namespace gneiss;
+// 无设备宿主使用的固定测试向量。Forward 设备测试对照 Granit 声明确认身份。
+struct standard_ids {
+  static constexpr auto base_color = caors::guid::literal("11a06555-0ee9-4bc8-94b9-a738c855aa01");
+  static constexpr auto emission_metallic =
+      caors::guid::literal("11a06555-0ee9-4bc8-94b9-a738c855aa02");
+  static constexpr auto surface_factors =
+      caors::guid::literal("11a06555-0ee9-4bc8-94b9-a738c855aa03");
+};
+inline constexpr auto shape_id = caors::guid::literal("4d411ad5-ef4f-4da0-a70d-d9d352c92578");
+inline constexpr auto surface_id = caors::guid::literal("dec8574a-a324-498a-9cdc-3ca7b8a754af");
 inline constexpr auto detail_map = caors::guid::literal("ab51aadd-af5c-4e6e-a7d0-7be440c1ac50");
 inline constexpr auto smooth = caors::guid::literal("cdd44238-c215-4c9a-bdd2-07dcb764e415");
 inline constexpr auto albedo = caors::guid::literal("eff0c61e-60df-453d-bfdb-28875210f607");

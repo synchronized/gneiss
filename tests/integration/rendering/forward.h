@@ -4,6 +4,7 @@
 #pragma once
 #include "render_extract.h"
 #include "service.h"
+#include "tinted.h"
 #include <gneiss/function/ecs/entity_store.h>
 #include <granit/standard/material/surface.h>
 
@@ -31,7 +32,7 @@ class forward_case {
   std::optional<render::environment_map> map;
   std::optional<render::post_request> post;
   std::optional<render::forward_renderer> renderer;
-  gpu::buffer_request vertices;
+  std::optional<service::mesh_upload> vertices;
   std::optional<render::material_instance> surface;
   std::optional<render::prepared_material> prepared;
   std::optional<render::material> material;
@@ -48,8 +49,79 @@ class forward_case {
                                     0,      0,      1, 0, 0.75f, 0, 0,     0,      1};
   service::mesh_resources resources;
   gneiss::ecs::entity_id observer, light, receiver, blocker;
-  static constexpr auto shape_id = caors::guid::literal("4d411ad5-ef4f-4da0-a70d-d9d352c92578");
-  static constexpr auto surface_id = caors::guid::literal("dec8574a-a324-498a-9cdc-3ca7b8a754af");
+  static constexpr auto shape_id = tinted::shape_id;
+  static constexpr auto surface_id = tinted::surface_id;
+  static_assert(tinted::standard_ids::base_color == render::standard_surface::base_color &&
+                tinted::standard_ids::emission_metallic ==
+                    render::standard_surface::emission_metallic &&
+                tinted::standard_ids::surface_factors == render::standard_surface::surface_factors);
+  struct loaded_assets {
+    service::flat_mesh geometry;
+    gneiss::rendering::material_watch watch;
+    gneiss::asset::package_ref replacement;
+  };
+  std::optional<caors::join_handle<loaded_assets>> loading;
+  std::optional<loaded_assets> loaded;
+  std::optional<gneiss::rendering::material_slot> slot;
+  bool publishing{};
+
+  static caors::task<loaded_assets> load(gneiss::application& app) {
+    using namespace gneiss;
+    using bytes = std::span<const unsigned char>;
+    auto open = [&](bytes manifest, caors::sha256_digest digest, std::array<bytes, 4> parts) {
+      std::vector<io::file_handle> files;
+      for (auto part : parts) {
+        files.push_back(
+            io::file_handle::memory(app.storage().state(), io::bytes::copy(std::as_bytes(part))));
+      }
+      return asset::package::open_set_async(io::bytes::copy(std::as_bytes(manifest)), digest,
+                                            std::move(files));
+    };
+    auto red = co_await open(forward_red_manifest, forward_red_digest,
+                             {forward_red_0, forward_red_1, forward_red_2, forward_red_3});
+    auto green =
+        co_await open(forward_green_manifest, forward_green_digest,
+                      {forward_green_0, forward_green_1, forward_green_2, forward_green_3});
+    auto& assets = app.project()->assets();
+    CHECK(red && green && assets.install_package(*red));
+    auto version = co_await assets.load_async(asset::ref<gneiss::mesh>{shape_id});
+    CHECK(version);
+    auto lods = co_await asset::load_lods(assets, *version, std::bitset<15>{1});
+    CHECK(lods && !service::prepare_flat_mesh(*lods, 1));
+    auto geometry = service::prepare_flat_mesh(*lods, 0);
+    CHECK(geometry && std::ranges::equal(geometry->vertices, triangle));
+    lods->indices[0] = lods->indices[0]->slice(0, 8).value();
+    CHECK(!service::prepare_flat_mesh(*lods, 0));
+    auto handle = assets.acquire(asset::ref<gneiss::material>{surface_id});
+    CHECK(handle);
+    co_return loaded_assets{std::move(*geometry), {std::move(*handle), "surface"}, *green};
+  }
+  bool publish(gpu::device& device, gneiss::world& world, gneiss::asset::manager& assets) {
+    if (loaded) {
+      if (!publishing) {
+        auto change = loaded->watch.poll(world, assets);
+        CHECK(change);
+        if (!*change)
+          return false;
+        CHECK((*change)->input && slot->update((*change)->publication, (*change)->input));
+        publishing = true;
+      }
+      auto result = slot->poll();
+      if (!result)
+        return false;
+      CHECK(*result && slot->current());
+      material.emplace(slot->current()->binding);
+      publishing = false;
+    } else {
+      auto result = surface->try_publish(device, *prepared);
+      if (!result)
+        return false;
+      CHECK(*result);
+      material.emplace(**result);
+    }
+    return true;
+  }
+
   void sample(gneiss::world& world) {
     auto frame_data = gneiss::extract::read(world, observer, light, {});
     CHECK(frame_data);
@@ -66,7 +138,8 @@ class forward_case {
   int frame{}, bright{}, shadowed{};
 
 public:
-  explicit forward_case(gpu::device& device, std::span<const std::byte> bytes) {
+  explicit forward_case(gpu::device& device, std::span<const std::byte> bytes,
+                        gneiss::application& app, gneiss::world& world, service& host) {
     auto shaders = gpu::shader_library::load_archive(bytes);
     CHECK(shaders);
     library = *shaders;
@@ -79,8 +152,15 @@ public:
                                             gpu::texture_format::rgba8_unorm);
     CHECK(tone);
     post.emplace(std::move(*tone));
-    vertices = device.request_buffer(
-        {sizeof(triangle), gpu::buffer_usage::vertex | gpu::buffer_usage::copy_dst});
+    if (std::size(forward_red_manifest)) {
+      auto task = world.spawn(load(app));
+      CHECK(task);
+      loading.emplace(std::move(*task));
+      slot.emplace(host);
+      return;
+    }
+    // 无宿主资产工具的独立 Shader 测试仍覆盖原有标准材质路径。
+    vertices.emplace(host.upload({{std::begin(triangle), std::end(triangle)}, 1.1f}));
     auto definition = render::standard_surface::create(
         library.find_program({"standard", "mesh_unlit", gpu::target_shader_format()}));
     CHECK(definition);
@@ -90,7 +170,8 @@ public:
     CHECK(candidate);
     prepared.emplace(std::move(*candidate));
   }
-  bool poll(service& host, gneiss::world& world, gpu::device& device) {
+  bool poll(service& host, gneiss::world& world, gpu::device& device,
+            gneiss::asset::manager& assets) {
     if (!map) {
       auto next = environment->try_take(device);
       if (!next)
@@ -107,35 +188,24 @@ public:
       CHECK(config);
       renderer.emplace(*config);
     }
-    if (!material) {
-      auto result = surface->try_publish(device, *prepared);
-      if (!result)
+    if (loading) {
+      if (!loading->ready())
         return false;
-      CHECK(*result);
-      material.emplace(**result);
+      loaded.emplace(std::move(*loading).get());
+      loading.reset();
+      vertices.emplace(host.upload(std::move(loaded->geometry)));
     }
+    if (!material && !publish(device, world, assets))
+      return false;
     auto& ecs = world.entities();
     using namespace gneiss::extract;
     if (!frame) {
-      auto v = vertices.try_take();
+      auto v = vertices->poll();
       if (!v)
         return false;
       CHECK(*v);
-      auto batch = device.create_upload_batch();
-      CHECK(batch && batch->upload_buffer((**v).ref(), 0, std::as_bytes(std::span{triangle})));
-      auto commands = std::move(*batch).finish();
-      CHECK(commands &&
-            device.default_queue().submit(*commands).status == gpu::submit_status::accepted);
-      auto buffer = render::geometry_buffer::adopt(device, std::move(**v));
-      CHECK(buffer);
-      render::vertex_stream stream[]{{*buffer, 0, 24}};
-      render::vertex_attribute attrs[]{{0, 0, 0, gpu::vertex_format::float3},
-                                       {1, 0, 12, gpu::vertex_format::float3}};
-      auto shape = render::geometry::create(device, 3, stream, attrs);
-      CHECK(shape);
-      render::primitive parts[]{{*shape, 0, 3, 0}};
-      auto mesh = render::mesh::create(device, parts, 1);
-      CHECK(mesh);
+      auto consumed = vertices->poll();
+      CHECK(consumed && !*consumed);
       observer = ecs.create();
       light = ecs.create();
       receiver = ecs.create();
@@ -162,7 +232,7 @@ public:
           ecs.inspect<sun>(light, [&](const auto&) { CHECK(!read(world, observer, light, {})); }));
       auto base = read(world, observer, light, {&receiver, 1});
       CHECK(base);
-      resources.meshes.emplace(shape_id, service::mesh_resources::geometry{*mesh, 1.1f});
+      resources.meshes.emplace(shape_id, std::move(**v));
       CHECK(!host.applied(world) && !host.begin_forward(world, view, *renderer));
       CHECK(host.attach(world));
       auto point = *host.applied(world);
@@ -247,17 +317,19 @@ public:
       ++point.sequence;
       CHECK(!host.apply_meshes(world, point, snapshot->meshes, {&blocker, 1}, resources));
       CHECK(host.apply_meshes(world, point, {}, {&blocker, 1}, resources));
-      CHECK(surface->set(render::standard_surface::base_color, caors::vec4{0, 1, 0, 1}));
-      auto next = surface->prepare(device);
-      CHECK(next);
-      prepared.emplace(std::move(*next));
+      if (loaded) {
+        CHECK(assets.install_package(loaded->replacement));
+      } else {
+        CHECK(surface->set(render::standard_surface::base_color, caors::vec4{0, 1, 0, 1}));
+        auto next = surface->prepare(device);
+        CHECK(next);
+        prepared.emplace(std::move(*next));
+      }
     } else if (frame == 5) {
       CHECK(pixel(32, 0) > shadowed + 20);
-      auto next = surface->try_publish(device, *prepared);
-      if (!next)
+      if (!publish(device, world, assets))
         return false;
-      CHECK(*next);
-      resources.materials.insert_or_assign(surface_id, **next);
+      resources.materials.insert_or_assign(surface_id, *material);
       auto base = read(world, observer, light, {&receiver, 1});
       auto point = *host.applied(world);
       ++point.sequence;
@@ -265,6 +337,8 @@ public:
       CHECK(host.apply_meshes(world, point, base->meshes, {}, resources));
     } else {
       CHECK(pixel(32, 1) > pixel(32, 0) + 30);
+      if (loaded)
+        std::puts("SHADER_OK=forward-package");
       CHECK(host.release_view(world, view.id) && !host.release_view(world, view.id));
       CHECK(host.begin_forward(world, view, *renderer) && host.detach(world));
       CHECK(host.take_forward(world, view.id)->failed());

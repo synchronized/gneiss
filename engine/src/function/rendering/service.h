@@ -45,6 +45,27 @@ public:
     std::map<caors::guid, geometry> meshes;
     std::map<caors::guid, granit::rendering::material> materials;
   };
+  // 仅用于显式选择平面着色的位置索引网格。每次准备一个已驻留 LOD。
+  struct flat_mesh {
+    std::vector<float> vertices;
+    float radius{};
+  };
+  static asset::result<flat_mesh> prepare_flat_mesh(const asset::mesh_residency& geometry,
+                                                    std::size_t lod);
+  // 设备线程发起，服务须存活至请求完成或丢弃。同队列提交上传后才交付网格。
+  class mesh_upload {
+  public:
+    std::optional<granit::rendering::scene_result<mesh_resources::geometry>> poll();
+
+  private:
+    friend class service;
+    mesh_upload(granit::gpu::device& device, flat_mesh data);
+    granit::gpu::device& device_;
+    flat_mesh data_;
+    granit::gpu::buffer_request request_;
+    bool finished_{};
+  };
+  mesh_upload upload(flat_mesh data) { return mesh_upload(device_, std::move(data)); }
   // 单网格通道，每实体一个代理。未列出的实体保留，资源换版时重交受影响的代理。
   granit::rendering::scene_result<void> apply_meshes(world& world,
                                                      granit::rendering::sync_point next,

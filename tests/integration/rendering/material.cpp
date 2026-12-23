@@ -446,6 +446,36 @@ float4 fs() : SV_Target0 {
     shared.overrides[tinted::filter] = sampler_filter::nearest;
     surface.json = json(shared);
     write("shared.json", "material", surface, tinted::shared);
+    using standard = tinted::standard_ids;
+    auto program_id = caors::guid::v5(tinted::surface_id, "shader");
+    auto template_id = caors::guid::v5(tinted::surface_id, "template");
+    material_template standard_base{
+        asset::ref<shader_archive>{program_id},
+        {{"surface", "default"}},
+        {{standard::base_color, "Base", "base_color", caors::vec4{1, 0, 0, 1}},
+         {standard::emission_metallic, "Emission", "emission_metallic", caors::vec4{}},
+         {standard::surface_factors, "Factors", "surface_factors", caors::vec4{1, 1, 1, 0.5f}}}};
+    material standard_instance{asset::ref<material_template>{template_id}, {}};
+    base.json = json(standard_base);
+    write("standard.json", "material_template", base, template_id);
+    surface.json = json(standard_instance);
+    write("draw.json", "material", surface, tinted::surface_id);
+    standard_instance.overrides[standard::base_color] = caors::vec4{0, 1, 0, 1};
+    surface.json = json(standard_instance);
+    write("updated.json", "material", surface, tinted::surface_id);
+    other.json = R"(
+#include "granit/standard/slang/surface.slangh"
+[shader("vertex")] float4 vs(uint i : SV_VertexID) : SV_Position {
+  return float4(float(i),0,0,1);
+}
+[shader("fragment")] float4 fs() : SV_Target0 {
+  return granit_surface.base_color * granit_surface.surface_factors + granit_surface.emission_metallic;
+}
+)";
+    write("standard.slang", "shader", other, program_id);
+    source_input triangle{
+        {}, {}, "v -0.75 -0.75 0\nv 0.75 -0.75 0\nv 0 0.75 0\nf 1 2 3\n", {}, kind::geometry};
+    write("triangle.obj", "mesh", triangle, tinted::shape_id);
     return 0;
   }
   cooker cook{gneiss::build_generation(),

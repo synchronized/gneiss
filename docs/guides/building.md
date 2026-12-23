@@ -133,8 +133,14 @@ cmake --build build/shader-host --target gneiss_shader_cases
 宿主还用同一版本的 `granit_shader_compiler` 生成 Vulkan 和 WebGPU 共用的 `standard.grshlib`，
 嵌入测试头。[Forward 用例](../../tests/integration/rendering/forward.h)向已绑定的 World 提交网格和标准材质，
 使用上传后的环境贴图、正交相机和方向光，读取色调映射后的离屏颜色。检查日志中的 `SHADER_OK=forward`。
-相机、方向光和投影物姿态从 ECS 提取。五帧分别检查天空和网格颜色、降低光强、横移相机、加入投影物和移除投影物。最后两帧使用相同的斜射光，
-移除投影物后接收面中心应变亮。
+相机、方向光、网格姿态和资产引用从 ECS 提取。前五帧检查天空和网格颜色、降低光强、横移相机、加入投影物和移除投影物。
+移除投影物后接收面中心应变亮。第六帧检查同一接收面从红色变为绿色。
+
+启用宿主资产工具时，还应看到 `SHADER_OK=forward-package`。用例从分包读取三角形的位置和索引，
+按绕序计算面法线，上传单个 LOD，再换包更新同一材质实例的颜色。平面着色路径按三角形展开顶点，
+单次展开上限为 64 MiB，拒绝退化三角形。标准 Forward 要求单材质槽和符合 Granit
+`standard_surface` 的材质布局。用例引用上游 `surface.slangh`，由 Granit 标准管线负责绘制。
+未启用宿主资产工具时，用例使用内置三角形和标准材质，仅验证绘制与换色。
 
 #### Slang 归档与模块依赖
 
@@ -205,6 +211,8 @@ F 2d066040-cf04-4082-810d-a8f372a04f32 Mode COLOR_MODE 0 2 0 0 1 9 swap
 独立的[材质联合校验](../reference/cooking.md#材质联合校验)用例在宿主上编译并检查另一个程序。
 在 `--package revision` 后可重复追加 `--template base.json`、`--material surface.json` 和 `--texture color.ppm`，
 文件路径相对当前工作目录或使用绝对路径。相邻的 `.meta` 分别需要有效的 `material_template`、`material` 和 `texture` 身份。纹理使用二进制 P6。
+同一分包还可用 `--mesh triangle.obj` 追加网格，要求相邻的 `.meta` 包含有效的 `mesh` 身份，
+沿用[资产构建工具](../reference/cooking.md)的 OBJ 导入规则。
 同一源码目录中的其他 Shader 可在分包模式下用 `--shader other.slang` 追加，分别读取自己的身份文件与 Program 配对。
 所有根源码共用已声明的模块集合，各自按实际使用的模块构建。
 绘制测试从分包读取三个材质、一个模板、两个 Shader 和两张纹理。通过引擎准备并发布材质后释放请求，
