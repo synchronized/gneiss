@@ -14,6 +14,14 @@ struct object_address {
   guid object_id;
   auto operator<=>(const object_address&) const = default;
 };
+/// local 从声明值的实例解析，document 从声明文档根解析。嵌套展开保留声明基准。
+enum class reference_origin { local, document };
+/// 自持有的相对引用。解析前不能把 address 当作场景内的规范地址。
+struct object_reference {
+  reference_origin origin{reference_origin::local};
+  object_address address;
+  auto operator<=>(const object_reference&) const = default;
+};
 struct component_address {
   object_address object;
   guid component_id;

@@ -56,6 +56,18 @@ int main() {
   gneiss::world* world = project ? project->create_world() : nullptr;
   const bool ok = world && project->owns(*world) && project->reflection() && [&] {
     auto& data = world->entities();
+    gneiss::scene::scene_asset scene;
+    auto& address = scene.objects.emplace_back().address;
+    address.object_id = caors::guid::literal("23748ace-a2a1-4861-8052-fafca9c8c7f1");
+    auto pending = gneiss::scene::prepared::prepare(*project, *world, scene);
+    if (!pending || !pending->commit(data)) {
+      return false;
+    }
+    auto live = pending->view();
+    const gneiss::scene::object_reference self{gneiss::scene::reference_origin::local, address};
+    if (!live.resolve(data, address, {}, self) || !live.unload(data)) {
+      return false;
+    }
     auto parent = data.create(), child = data.create();
     gneiss::local_transform pose;
     pose.translation.x = 1;

@@ -5,6 +5,11 @@
 
 ## 未发布
 
+- [场景引用](docs/reference/scene.md)统一使用 `scene::reference_origin` 和 `scene::object_reference`。
+  原 `resolve(data, from, scene::origin::document, address)` 调用改为
+  `resolve(data, from, document_path, {scene::reference_origin::document, address})`。
+  C++ 消费者需重新编译，存档格式不变。
+
 - [Scene / Prefab](docs/reference/scene.md) 完整删除实例子树后可复用实例身份。
   保留嵌套的解除和模板提取支持通过覆盖新增的实例与对象。
 

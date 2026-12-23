@@ -8,6 +8,7 @@
 #include <gneiss/function/world/world.h>
 #include <gneiss/infrastructure/asset/manager.h>
 #include <gneiss/resource/scene/graph.h>
+#include <span>
 #include <stop_token>
 
 namespace gneiss::scene {
@@ -26,7 +27,6 @@ struct object_info {
 struct instantiated {
   guid instance_id;
 };
-enum class origin { local, document };
 enum class failure { wrong_world, load, invalid_graph, identity, component, full, closed };
 enum class unload_status { invalid, draining, released };
 // Game 域任务持有至最后一次访问结束。停止只作用于场景订阅者。
@@ -75,8 +75,11 @@ public:
     return status() == ecs::outcome::committed ? index_->id : guid{};
   }
   [[nodiscard]] ecs::entity_id find(const ecs::entity_store&, const object_address&) const;
+  /// Game 域内解析声明对象持有的引用。document_path 借用至返回，必须是声明对象路径的前缀。
+  /// 场景根传空路径。声明对象失效、基准无效或目标不存在时返回空实体，不回退到其他作用域。
   [[nodiscard]] ecs::entity_id resolve(const ecs::entity_store&, const object_address& declaring,
-                                       origin base, object_address reference) const;
+                                       std::span<const guid> document_path,
+                                       object_reference reference) const;
   [[nodiscard]] std::optional<ecs::stamp> find(const ecs::entity_store&,
                                                const component_address&) const;
   [[nodiscard]] std::vector<ecs::entity_id> authored_roots(const ecs::entity_store&) const;

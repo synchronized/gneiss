@@ -18,13 +18,12 @@ struct property_override {
   // 持久化时必填。用于在尚未展开 Base 时迁移覆盖路径。
   caors::stable_type_id type{};
 };
-/// local 从覆盖所属实例解析，document 从声明该覆盖的文档根解析。
-/// 文档级覆盖的两种基准重合。嵌套展开不会将基准提升到外层场景。
-enum class reference_origin { local, document };
 struct bind_reference {
   guid slot;
   component_address target;
   reference_origin origin{reference_origin::local};
+  /// 返回绑定值的对象引用副本，不含可选的组件身份。
+  [[nodiscard]] object_reference object() const { return {origin, target.object}; }
 };
 /// 以所属作用域和实例身份定位，不依赖模板当前根对象的 GUID。
 struct prefab_instance_address {

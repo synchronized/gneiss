@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include <algorithm>
+#include <array>
 #include <caors/integration/math_type_declaration.h>
 #include <caors/serialization/json.h>
 #include <caors/serialization/messagepack.h>
@@ -810,6 +811,8 @@ void reference_scopes(application& app, world& world, const prefab_asset& prefab
   auto& data = world.entities();
   check(pending && pending->commit(data));
   auto live = pending->view();
+  const auto document_ref = std::get<bind_reference>(ops.front().action).object();
+  const auto local_ref = std::get<bind_reference>(ops.back().action).object();
   for (auto id : {left, right}) {
     object_address from{{id, left}, root};
     auto outer = live.bound(data, from, component);
@@ -818,8 +821,21 @@ void reference_scopes(application& app, world& world, const prefab_asset& prefab
           outer->entity == live.find(data, object_address{{id}, child}) &&
           inner->entity == live.find(data, object_address{{id, left}, child}) &&
           outer->entity != inner->entity);
+    const std::array document{id};
+    const std::array sibling{id == left ? right : left};
+    const std::array deeper{id, left, right};
+    check(outer && inner && live.resolve(data, from, document, document_ref) == outer->entity &&
+          live.resolve(data, from, document, local_ref) == inner->entity &&
+          live.resolve(data, from, {}, document_ref) ==
+              live.find(data, object_address{{}, child}) &&
+          !live.resolve(data, from, sibling, document_ref) &&
+          !live.resolve(data, from, sibling, local_ref) &&
+          !live.resolve(data, from, deeper, local_ref) &&
+          !live.resolve(data, from, document, {reference_origin::document, {{}, root}}) &&
+          !live.resolve(data, from, document, {static_cast<reference_origin>(99), {{}, child}}));
   }
   check(live.unload(data));
+  check(!live.resolve(data, {{left, left}, root}, {}, document_ref));
   auto& binding = std::get<bind_reference>(ops.front().action);
   binding.target.component_id = {};
   binding.target.object.object_id = root;
@@ -947,9 +963,11 @@ void additive(application& app, world& world, const scene_asset& source) {
   object_address x{{left}, child}, y{{right}, child}, base{{}, root};
   auto e = first.find(data, x), f = first.find(data, y);
   check(e && f && e != f && e != second.find(data, x) && !first.find(other, x));
-  check(first.resolve(data, x, origin::local, {{}, child}) == e);
-  check(first.resolve(data, x, origin::document, y) == f);
-  check(!first.resolve(data, x, origin::local, y));
+  check(first.resolve(data, x, {}, {reference_origin::local, {{}, child}}) == e);
+  check(first.resolve(data, x, {}, {reference_origin::document, y}) == f);
+  check(!first.resolve(data, x, {}, {reference_origin::local, y}));
+  check(!first.resolve(other, x, {}, {reference_origin::document, y}));
+  check(!first.resolve(data, {{left}, {}}, {}, {reference_origin::document, y}));
   auto parent = first.find(data, base);
   check(data.matrix(e) && (*data.matrix(e))[3].x == 6.f);
   check(data.children(parent) == std::vector{data.parent(f), data.parent(e)});

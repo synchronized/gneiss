@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
+#include <algorithm>
 #include <gneiss/function/scene/scene_instance.h>
 
 namespace gneiss::scene {
@@ -14,13 +15,21 @@ ecs::entity_id instance::find(const ecs::entity_store& data, const object_addres
   return data.group(entity) == id() ? entity : ecs::entity_id{};
 }
 ecs::entity_id instance::resolve(const ecs::entity_store& data, const object_address& declaring,
-                                 origin base, object_address reference) const {
-  if (!find(data, declaring))
+                                 std::span<const guid> document_path,
+                                 object_reference reference) const {
+  if (!find(data, declaring) || document_path.size() > declaring.instance_path.size() ||
+      !std::equal(document_path.begin(), document_path.end(), declaring.instance_path.begin())) {
     return {};
-  if (base == origin::local)
-    reference.instance_path.insert(reference.instance_path.begin(), declaring.instance_path.begin(),
-                                   declaring.instance_path.end());
-  return find(data, reference);
+  }
+  auto base = document_path;
+  if (reference.origin == reference_origin::local) {
+    base = declaring.instance_path;
+  } else if (reference.origin != reference_origin::document) {
+    return {};
+  }
+  auto& path = reference.address.instance_path;
+  path.insert(path.begin(), base.begin(), base.end());
+  return find(data, reference.address);
 }
 std::optional<ecs::stamp> instance::find(const ecs::entity_store& data,
                                          const component_address& address) const {
