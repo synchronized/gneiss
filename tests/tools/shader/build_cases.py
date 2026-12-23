@@ -7,6 +7,7 @@ import argparse
 import base64
 import hashlib
 import json
+import os
 from pathlib import Path
 import runpy
 import struct
@@ -126,6 +127,17 @@ def build_asset(args):
                 emit_package(tinted, "tinted", [f"tinted_{i}" for i in range(8)]))
 
 
+def publish_header(output, lines):
+    # 保留原有平台换行。完整生成后只替换有变化的头文件，避免在 Windows 上重复替换正在读取的文件。
+    target = output / "shader_cases.h"
+    content = "".join(lines).replace("\n", os.linesep).encode("utf8")
+    if target.is_file() and target.read_bytes() == content:
+        return
+    candidate = output / "shader_cases.tmp"
+    candidate.write_bytes(content)
+    candidate.replace(target)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for flag in ("standard", "headers", "cooker", "compiler", "validator", "dxc", "slang", "tint", "output"):
@@ -157,9 +169,7 @@ def main():
         lines.append(emit(f"material_{i}", shader))
         cases.append(f'{{"material-{frontend}", triangle_{i}, material_{i}, true}}')
     lines.append("inline constexpr shader_pair pairs[] = {" + ",".join(cases) + "};")
-    candidate = args.output / "shader_cases.tmp"
-    candidate.write_text("".join(lines), encoding="utf8")
-    candidate.replace(args.output / "shader_cases.h")
+    publish_header(args.output, lines)
 
 
 if __name__ == "__main__":
