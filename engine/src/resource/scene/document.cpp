@@ -95,10 +95,25 @@ std::optional<value> write_action(const override_entry& op) {
     auto path = caors::encode_value_path(patch->path);
     if (!path || !patch->component || !patch->type)
       return {};
-    record_field fields[] = {{"component", value{patch->component}},
-                             {"type", value{patch->type.value()}},
-                             {"path", *path},
-                             {"replace", patch->replacement}};
+    std::vector<record_field> fields{{"component", value{patch->component}},
+                                     {"type", value{patch->type.value()}},
+                                     {"path", *path}};
+    auto position = [&](caors::sequence_anchor anchor) {
+      fields.push_back({"position", value{static_cast<std::uint32_t>(anchor.kind)}});
+      fields.push_back({"anchor", value{anchor.relative_to}});
+    };
+    if (auto* replacement = std::get_if<value>(&patch->action)) {
+      fields.push_back({"replace", *replacement});
+    } else if (auto* add = std::get_if<insert_element>(&patch->action)) {
+      fields.push_back({"insert_element", value{add->element.identity}});
+      fields.push_back({"content", add->element.content});
+      position(add->anchor);
+    } else if (auto* move = std::get_if<move_element>(&patch->action)) {
+      fields.push_back({"move_element", value{move->identity}});
+      position(move->anchor);
+    } else {
+      fields.push_back({"remove_element", value{std::get<remove_element>(patch->action).identity}});
+    }
     return *value::record({}, fields);
   }
   if (auto* move = std::get_if<hierarchy_attachment>(&op.action))
@@ -169,14 +184,37 @@ std::optional<override_entry> read_override(guid id, const value& v, bool legacy
     return {};
   const auto& action = field(v, "action");
   auto* component = field(action, "component").get_if<guid>();
-  if (record(action, 4) && component && *component && action.find_field("replace")) {
+  if (component && *component && action.find_field("path")) {
     auto* type = field(action, "type").get_if<guid>();
     auto path = caors::decode_value_path(field(action, "path"));
     if (!type || !*type || !path)
       return {};
-    return override_entry{id, *target,
-                          property_override{*component, std::move(*path), field(action, "replace"),
-                                            caors::stable_type_id{*type}}};
+    property_override patch{*component, std::move(*path), {}, caors::stable_type_id{*type}};
+    if (record(action, 4) && action.find_field("replace")) {
+      patch.action = field(action, "replace");
+    } else if (legacy) {
+      return {};
+    } else if (auto* removed = field(action, "remove_element").get_if<guid>();
+               record(action, 4) && removed) {
+      patch.action = remove_element{*removed};
+    } else {
+      auto* pos = field(action, "position").get_if<std::uint64_t>();
+      auto* relative = field(action, "anchor").get_if<guid>();
+      if (!pos || *pos > 3 || !relative) {
+        return {};
+      }
+      caors::sequence_anchor anchor{static_cast<caors::sequence_anchor_kind>(*pos), *relative};
+      if (auto* add = field(action, "insert_element").get_if<guid>();
+          record(action, 7) && add && action.find_field("content")) {
+        patch.action = insert_element{{*add, field(action, "content")}, anchor};
+      } else if (auto* move = field(action, "move_element").get_if<guid>();
+                 record(action, 6) && move) {
+        patch.action = move_element{*move, anchor};
+      } else {
+        return {};
+      }
+    }
+    return override_entry{id, *target, std::move(patch)};
   }
   const bool document = !legacy && field(action, "document") == value{true};
   if (record(action, document ? 4 : 3) && component) {

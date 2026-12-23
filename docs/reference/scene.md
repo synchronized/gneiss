@@ -105,6 +105,32 @@
 定位该实例的实际根对象。找不到锚点返回 `anchor_missing`，锚点指向自身或不同父级返回
 `invalid_anchor`。合成时只对目标兄弟组重新编号，作者文档保存原始位置意图。
 
+### 身份序列覆盖
+
+`property_override::action` 接受完整替换值或下列结构操作。结构操作的 `path` 指向身份序列，
+元素 GUID 只在该序列内有效。替换单个元素或它的字段时，在路径中使用 `caors::identity_step`。
+
+| 操作 | 回放规则 |
+| --- | --- |
+| `insert_element` | 保存元素 GUID、内容和锚点。重复身份返回 `identity`，文档捕获时按元素 Schema 检查内容。 |
+| `remove_element` | 按 GUID 删除。序列存在但元素已不存在时记为 `already_satisfied`，保留删除意图。 |
+| `move_element` | 按 GUID 移动，目标不存在返回 `missing`。计算新位置时先排除被移动元素。 |
+
+`caors::sequence_anchor_kind::begin` 和 `end` 不带相对身份，`before` 和 `after` 必须指定另一元素。
+每次回放根据当前序列计算位置。锚点缺失返回 `anchor_missing`，自引用返回 `invalid_anchor`。
+后续操作以新增元素为目标或锚点时，在 `dependencies` 中列出新增操作 ID。
+
+```cpp
+using namespace gneiss::scene;
+using kind = caors::sequence_anchor_kind;
+property_override insert{component_id, path, insert_element{{new_id, content}, {kind::before, anchor_id}}, type};
+property_override move{component_id, path, move_element{new_id, {kind::end}}, type};
+property_override remove{component_id, path, remove_element{new_id}, type};
+```
+
+结构操作通过 `revert_overrides` 按 ID 撤销，不参与属性写回。直接调用 `resolve_scene` 时输入为
+无 Schema 的对象图，持久化前须使用 `capture_document` 或读取并迁移已有作者文档。
+
 ## 查询覆盖与扫描引用
 
 `query_override(docs, owner, address)` 使用当前文档的规范对象地址、组件实例 GUID 和
@@ -113,10 +139,10 @@ Caors 逻辑路径。空路径查询整个组件。每次查询都重新合成�
 
 | 状态 | 含义 |
 | --- | --- |
-| `local` | 当前文档声明或成功添加的组件，内部没有继承值 |
+| `local` | 当前文档声明或成功添加的组件，或当前层插入的元素及其内部值 |
 | `ancestor` | 上级路径有完整替换，`owner_path` 指向最近的上级覆盖 |
 | `direct` | 当前路径有显式替换，即使值与模板一致 |
-| `partial` | 当前路径下有子级替换 |
+| `partial` | 当前路径下有子级替换或序列结构操作，也用于按身份查询已删除的元素 |
 | `inherited` | 该路径继承来源值 |
 
 `has_conflict` 独立报告相关操作的冲突或依赖失败。例如某实例的 `translation.x` 被显式替换，

@@ -11,10 +11,23 @@ struct hierarchy_attachment {
   std::optional<object_address> parent;
   std::uint32_t order{};
 };
+/// 身份序列操作保留元素和锚点 GUID，回放时才确定位置。删除缺失元素视为已满足。
+struct insert_element {
+  caors::sequence_element element;
+  caors::sequence_anchor anchor;
+};
+struct remove_element {
+  guid identity;
+};
+struct move_element {
+  guid identity;
+  caors::sequence_anchor anchor;
+};
+/// 值替换指向目标值，结构操作指向身份序列本身。操作自持有数据，结构操作按覆盖 ID 撤销。
 struct property_override {
   guid component;
   caors::value_path path;
-  caors::value replacement;
+  std::variant<caors::value, insert_element, remove_element, move_element> action;
   // 持久化时必填。用于在尚未展开 Base 时迁移覆盖路径。
   caors::stable_type_id type{};
 };

@@ -40,6 +40,13 @@ object_address document_target(detail::scoped_override item) {
   }
   return object;
 }
+bool affects_element(const property_override& patch, const caors::value_path& path) {
+  if (path.size() <= patch.path.size() || !prefix(patch.path, path)) {
+    return false;
+  }
+  auto* step = std::get_if<caors::identity_step>(&path[patch.path.size()]);
+  return step && step->identity == detail::element_id(patch);
+}
 // 移到来源后，沿途各层剩余的写入都会在它之后回放。同值写入也保留覆盖意图。
 bool masks_property(const object_graph& graph, const object_address& target,
                     const property_override& patch) {
@@ -49,8 +56,15 @@ bool masks_property(const object_graph& graph, const object_address& target,
   }
   return std::ranges::any_of(*ordered, [&](auto item) {
     auto* other = std::get_if<property_override>(&item.op->action);
-    return other && other->component == patch.component && document_target(item) == target &&
-           (prefix(other->path, patch.path) || prefix(patch.path, other->path));
+    if (!other || other->component != patch.component || document_target(item) != target) {
+      return false;
+    }
+    if (std::holds_alternative<caors::value>(other->action)) {
+      return prefix(other->path, patch.path) || prefix(patch.path, other->path);
+    }
+    // 元素移动和其他身份的增删都不替换当前元素的值。
+    return !std::holds_alternative<move_element>(other->action) &&
+           affects_element(*other, patch.path);
   });
 }
 struct property_matches {
@@ -90,6 +104,8 @@ inspect_property(const author_documents& docs, guid owner, const property_addres
     if (item.source == source && !states.emplace(item.entry, item.state).second)
       return fail(conflict::identity, owner, item.entry);
   property_matches matches;
+  bool structural = false;
+  bool removed = false;
   auto& info = matches.info;
   auto& target = address.component;
   auto local = std::ranges::any_of(objects.objects, [&](auto& obj) {
@@ -120,6 +136,22 @@ inspect_property(const author_documents& docs, guid owner, const property_addres
     auto* patch = std::get_if<property_override>(&op->action);
     if (!patch || patch->component != target.component_id)
       continue;
+    if (!std::holds_alternative<caors::value>(patch->action)) {
+      bool element = affects_element(*patch, address.path);
+      if (prefix(address.path, patch->path) || element) {
+        structural = true;
+        info.has_conflict |= failed;
+      }
+      if (element && !failed) {
+        if (std::holds_alternative<insert_element>(patch->action)) {
+          local = true;
+          removed = false;
+        } else if (std::holds_alternative<remove_element>(patch->action)) {
+          removed = address.path.size() == patch->path.size() + 1;
+        }
+      }
+      continue;
+    }
     if (prefix(address.path, patch->path)) {
       auto& ids = address.path.size() == patch->path.size() ? matches.exact : matches.descendants;
       ids.push_back(op->id);
@@ -140,8 +172,12 @@ inspect_property(const author_documents& docs, guid owner, const property_addres
         std::ranges::find(node->components, target.component_id, &component_record::instance_id);
     if (part == node->components.end())
       return fail(conflict::missing, owner);
-    if (!caors::read_path(part->data, address.path))
+    if (!removed && !caors::read_path(part->data, address.path))
       return fail(conflict::property, owner);
+  }
+  if (removed) {
+    info.state = override_state::partial;
+    return matches;
   }
   if (local)
     info.state = override_state::local;
@@ -149,7 +185,7 @@ inspect_property(const author_documents& docs, guid owner, const property_addres
     info.state = override_state::ancestor;
   else if (!matches.exact.empty())
     info.state = override_state::direct;
-  else if (!matches.descendants.empty())
+  else if (structural || !matches.descendants.empty())
     info.state = override_state::partial;
   return matches;
 }
@@ -232,7 +268,8 @@ detail::validate_snapshot(const author_documents& docs, const reflection_generat
         std::ranges::find(node->components, patch.component, &component_record::instance_id);
     if (part == node->components.end() || part->type != patch.type)
       return diagnostic{conflict::missing, id, expected->id};
-    const caors::patch_operation operation{patch.path, caors::replace_value{patch.replacement}};
+    const caors::patch_operation operation{
+        patch.path, caors::replace_value{std::get<caors::value>(patch.action)}};
     auto value = caors::apply_patch(part->data, std::span{&operation, 1});
     if (!value || *value != part->data)
       return diagnostic{conflict::property, id, expected->id};
@@ -288,10 +325,10 @@ edit_result apply_property_override(const author_documents& docs, guid owner, gu
     return fail(conflict::missing, owner, entry);
   auto moved = *found->op;
   auto* patch = std::get_if<property_override>(&moved.action);
-  if (!patch)
+  if (!patch || !std::holds_alternative<caors::value>(patch->action))
     return fail(conflict::property, owner, entry);
   // 复合记录和 GUID 可能包含仅属于当前作用域的引用，未扫描前不能移入共享模板。
-  switch (patch->replacement.kind()) {
+  switch (std::get<caors::value>(patch->action).kind()) {
   case caors::value_kind::boolean:
   case caors::value_kind::int64:
   case caors::value_kind::uint64:

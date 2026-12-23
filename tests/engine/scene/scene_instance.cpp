@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <caors/data/identified_sequence.h>
 #include <caors/integration/math_type_declaration.h>
 #include <caors/serialization/json.h>
 #include <caors/serialization/messagepack.h>
@@ -37,6 +38,14 @@ constexpr auto link_type = caors::stable_type_id::literal("0eafba21-33b6-4477-b2
 struct weight {
   int amount;
 };
+constexpr auto samples_type =
+    caors::stable_type_id::literal("b32071ab-5fa2-42e0-aa57-934d742a6001");
+struct samples {
+  caors::identified_sequence<int> values;
+  samples() = default;
+  samples(const samples&) = default;
+  samples& operator=(const samples&) = delete;
+};
 constexpr auto dependent_type =
     caors::stable_type_id::literal("db018e4c-f5c6-4986-a3eb-5eb012a3ee91");
 struct dependent {
@@ -62,6 +71,15 @@ template <> struct component_traits<dependent> {
 }
 namespace {
 bool register_types(caors::meta::registry_builder& builder) {
+  if (builder.type<samples>(samples_type)
+          .property<&samples::values>("values")(ser::field{.required = true})
+          .capability<ecs::component>(
+              {ecs::component_adapter::describe<samples>(ecs::component_role::authoring, true)})
+          .metadata(ser::record{ser::record_policy::explicit_only, 2})
+          .commit()
+          .failed()) {
+    return false;
+  }
   if (builder.type<mesh_link>(link_type)
           .property<&mesh_link::geometry>("geometry")(ser::field{.required = true})
           .capability<ecs::component>(
@@ -137,6 +155,134 @@ author_document persisted(const author_document& doc) {
   auto first = read_document(*text), second = read_document(*data);
   check(first && second && *encode(*first) == *encoded && *encode(*second) == *encoded);
   return std::move(*second);
+}
+void sequence_overrides(application& app, world& world) {
+  using kind = caors::sequence_anchor_kind;
+  auto& host = *app.project();
+  auto& generation = *host.reflection();
+  auto plan = generation.plan<samples>();
+  samples source;
+  check(plan && source.values.emplace(0, left, 1) && source.values.emplace(1, right, 2));
+  auto data = plan->capture(caors::meta::make_any_ref(plan->root_type(), source));
+  check(bool(data));
+  object_graph base;
+  base.objects.push_back(object(root));
+  base.objects.front().components.push_back({component, samples_type, *data});
+  auto original = capture_document(document_kind::prefab, base, generation);
+  check(bool(original));
+  object_graph scene;
+  scene.prefab_instances = {{left, asset::ref<prefab_asset>{right}, {}}};
+  auto& ops = scene.prefab_instances.front().overrides;
+  const caors::value_path path{caors::property_step{"values"}};
+  auto entry = [&](guid id, auto action) {
+    return override_entry{id, {{}, root}, property_override{component, path, action, samples_type}};
+  };
+  ops = {entry(root, insert_element{{child, caors::value{std::int64_t{3}}}, {kind::before, right}}),
+         entry(child, move_element{left, {kind::after, child}}),
+         entry(component, remove_element{right}), entry(right, remove_element{right})};
+  ops[1].dependencies = {root};
+  auto captured = capture_document(document_kind::scene, scene, generation);
+  check(bool(captured));
+  auto saved = persisted(*captured);
+  prefab_library library{{right, {{}, base}}};
+  replay_report report;
+  auto resolved = resolve_scene(saved.contents, library, &report);
+  check(resolved && report.size() == 4 && report.back().state == replay_state::already_satisfied);
+  auto pending = prepared::prepare(host, world, *resolved);
+  auto& entities = world.entities();
+  check(pending && pending->commit(entities));
+  auto live = pending->view();
+  object_address address{{left}, root};
+  check(entities.inspect<samples>(live.find(entities, address), [](auto& value) {
+    check(value.values.size() == 2 && value.values.identity_at(0) == child &&
+          value.values.identity_at(1) == left && *value.values.find(child) == 3);
+  }));
+  check(live.unload(entities));
+  author_documents docs{{left, saved}, {right, *original}};
+  property_address field{{address, component}, path};
+  auto state = query_override(docs, left, field);
+  check(state && state->state == override_state::partial && !state->has_conflict);
+  field.path.push_back(caors::identity_step{child});
+  auto local = query_override(docs, left, field);
+  check(local && local->state == override_state::local);
+  field.path.back() = caors::identity_step{right};
+  auto removed = query_override(docs, left, field);
+  check(removed && removed->state == override_state::partial && !removed->has_conflict);
+  field.path = path;
+  auto by_path = revert_property(docs, left, field, revert_scope::subtree, generation);
+  check(!by_path && by_path.error().reason == conflict::missing);
+  const std::array ids{root, child};
+  auto blocked = revert_overrides(docs, left, std::span{ids}.first(1), generation);
+  check(!blocked && blocked.error().reason == conflict::dependency);
+  auto reverted = revert_overrides(docs, left, ids, generation);
+  check(reverted && reverted->at(left).contents.prefab_instances.front().overrides.size() == 2);
+  check(!apply_property_override(docs, left, root, right, generation));
+  // 同一元素移动后仍按身份写回其值，不把重排误判为属性遮蔽。
+  auto edits = docs;
+  auto& changes = edits.at(left).contents.prefab_instances.front().overrides;
+  changes = {entry(child, move_element{left, {kind::end}}),
+             entry(root, caors::value{std::int64_t{8}})};
+  std::get<property_override>(changes.back().action).path.push_back(caors::identity_step{left});
+  auto applied = apply_property_override(edits, left, root, right, generation);
+  check(applied && applied->at(right).contents.overrides.size() == 1 &&
+        applied->at(left).contents.prefab_instances.front().overrides.size() == 1);
+  // 字段改名时结构操作跟随容器路径，插入内容按元素类型迁移。
+  auto historical = saved;
+  auto schema = historical.schemas.at(samples_type);
+  std::vector<ser::schema_node> nodes(schema.nodes().begin(), schema.nodes().end());
+  auto& record = std::get<ser::schema_record>(nodes[schema.root()]);
+  record.version = 1;
+  record.fields.front().name = "old_values";
+  historical.schemas.at(samples_type) = *ser::data_schema::build(nodes, schema.root());
+  for (auto& op : historical.contents.prefab_instances.front().overrides) {
+    std::get<property_override>(op.action).path = {caors::property_step{"old_values"}};
+  }
+  migration_routes routes;
+  routes[samples_type].revisions.push_back({record.type, 1, 2, {{"old_values", "values"}}, {}});
+  auto migrated = migrate_document(persisted(historical), generation, routes);
+  check(migrated && *encode(*migrated) == *encode(saved));
+
+  // Base 重新排序后仍按目标身份插入，不复用上次的位置。
+  ops.resize(1);
+  samples changed;
+  check(changed.values.emplace(0, right, 2) && changed.values.emplace(1, left, 1));
+  auto& part = library.at(right).contents.objects.front().components.front();
+  part.data = *plan->capture(caors::meta::make_any_ref(plan->root_type(), changed));
+  auto reordered = resolve_scene(scene, library);
+  check(bool(reordered));
+  auto values = caors::read_path(reordered->objects.front().components.front().data, path);
+  check(values && values->as_sequence() &&
+        values->as_sequence()->elements.front().identity == child);
+  // 新增失败后的依赖不能移动 Base 的同名元素。后续独立操作继续执行。
+  ops = {entry(root, insert_element{{left, caors::value{std::int64_t{3}}}, {kind::end}}),
+         entry(child, move_element{left, {kind::begin}}),
+         entry(left, move_element{right, {kind::before, child}}),
+         entry(right, move_element{child, {kind::end}}),
+         entry(component, move_element{right, {kind::begin}})};
+  ops[1].dependencies = {root};
+  auto failed = resolve_scene(scene, library, &report);
+  check(!failed && report.size() == 5 && report[0].reason == conflict::identity &&
+        report[1].state == replay_state::dependency_failed && report[1].dependency == root &&
+        report[2].reason == conflict::anchor_missing && report[3].reason == conflict::missing &&
+        report[4].state == replay_state::already_satisfied);
+  docs.at(left).contents = scene;
+  field.path = path;
+  auto conflict_state = query_override(docs, left, field);
+  check(conflict_state && conflict_state->has_conflict);
+  ops = {entry(root, move_element{left, {kind::before, left}})};
+  check(!capture_document(document_kind::scene, scene, generation) &&
+        !resolve_scene(scene, library, &report) &&
+        report.front().reason == conflict::invalid_anchor);
+  ops = {entry(root, insert_element{{child, caors::value{true}}, {kind::end}})};
+  check(!capture_document(document_kind::scene, scene, generation));
+  ops = {entry(root, remove_element{{}})};
+  check(!capture_document(document_kind::scene, scene, generation));
+  ops = {entry(root, remove_element{left})};
+  const std::array positional{caors::sequence_element{{}, caors::value{std::int64_t{1}}}};
+  const std::array fields{caors::record_field{
+      "values", *caors::value::sequence(caors::sequence_mode::positional, positional)}};
+  part.data = *caors::value::record(samples_type.value(), fields);
+  check(!resolve_scene(scene, library, &report) && report.front().reason == conflict::property);
 }
 void inspect_properties(const reflection_generation& generation, const prefab_asset& prefab) {
   auto source = capture_document(document_kind::prefab, object_graph{prefab.objects}, generation);
@@ -341,7 +487,7 @@ void history(application& app, world& world, const prefab_asset& prefab) {
   scene.overrides.back().target.instance_path = {left};
   auto local = apply_property_override(direct, component, child, left, generation);
   check(!local && local.error().reason == conflict::property && local.error().entry == child);
-  std::get<property_override>(op.action).replacement = caors::value{std::int64_t{19}};
+  std::get<property_override>(op.action).action = caors::value{std::int64_t{19}};
   auto prior = encode(docs.at(component));
   auto shadowed = apply_property_override(docs, component, child, left, generation);
   check(!shadowed && shadowed.error().reason == conflict::property &&
@@ -1155,6 +1301,7 @@ int main() {
   prefab.objects.back().links[component] = {{{}, child}, component};
   prefab.objects.front().links[component] = {{{}, root}, {}};
   structural(prefab);
+  sequence_overrides(app, world);
   inspect_properties(*host.reflection(), prefab);
   scan_graph(*host.reflection(), prefab);
   history(app, world, prefab);

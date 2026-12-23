@@ -5,6 +5,10 @@
 
 ## 未发布
 
+- [Scene 身份序列覆盖](docs/reference/scene.md#身份序列覆盖)支持按 GUID 插入、移动和删除元素。
+  `property_override::replacement` 改为 `action`，原有值替换的聚合初始化与存档编码保持兼容。
+  C++ 消费者需重新编译，旧工具无法读取带新操作的文档。
+
 - [场景引用](docs/reference/scene.md)统一使用 `scene::reference_origin` 和 `scene::object_reference`。
   原 `resolve(data, from, scene::origin::document, address)` 调用改为
   `resolve(data, from, document_path, {scene::reference_origin::document, address})`。

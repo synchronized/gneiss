@@ -63,6 +63,39 @@ std::optional<schema> leaf(const schema& root, const caors::value_path& path) {
   }
   return *root.sub_schema(index);
 }
+// 结构操作的路径指向容器，插入值按元素 Schema 校验和迁移。
+std::optional<schema> payload_schema(const schema& root, const caors::value_path& path,
+                                     const property_override& patch) {
+  auto target = leaf(root, path);
+  if (!target || std::holds_alternative<caors::value>(patch.action)) {
+    return target;
+  }
+  auto id = detail::element_id(patch);
+  auto index = target->root();
+  auto nodes = target->nodes();
+  if (auto* opt = std::get_if<ser::schema_optional>(&nodes[index])) {
+    index = opt->element;
+  }
+  auto* sequence = std::get_if<ser::schema_sequence>(&nodes[index]);
+  if (!id || !sequence || sequence->mode != caors::sequence_mode::identified) {
+    return {};
+  }
+  if (auto* add = std::get_if<insert_element>(&patch.action);
+      add && !detail::valid_anchor(add->anchor, id)) {
+    return {};
+  }
+  if (auto* move = std::get_if<move_element>(&patch.action);
+      move && !detail::valid_anchor(move->anchor, id)) {
+    return {};
+  }
+  return *target->sub_schema(sequence->element);
+}
+auto payload(auto& patch) {
+  if (auto* add = std::get_if<insert_element>(&patch.action)) {
+    return &add->element.content;
+  }
+  return std::get_if<caors::value>(&patch.action);
+}
 bool same(const schema& a, const schema& b) {
   return a.root() == b.root() && std::ranges::equal(a.nodes(), b.nodes());
 }
@@ -91,8 +124,9 @@ std::optional<document_issue> detail::validate_document(const author_document& d
       auto it = doc.schemas.find(patch->type);
       if (!patch->component || it == doc.schemas.end())
         return document_issue{document_error::schema, patch->type, op.id};
-      auto target = leaf(it->second, patch->path);
-      if (!target || !target->validate(patch->replacement))
+      auto target = payload_schema(it->second, patch->path, *patch);
+      auto* content = payload(*patch);
+      if (!target || (content && !target->validate(*content)))
         return document_issue{document_error::path, patch->type, op.id};
     }
   return {};
@@ -185,9 +219,15 @@ document_result<author_document> migrate_document(const author_document& input,
         return fail(document_error::removed);
       if (mapped.status == status::unresolved)
         return fail(document_error::path);
-      auto before = leaf(item.from, patch->path), after = leaf(item.to, mapped.path);
+      auto before = payload_schema(item.from, patch->path, *patch);
+      auto after = payload_schema(item.to, mapped.path, *patch);
       if (!before || !after)
         return fail(document_error::path);
+      patch->path = std::move(mapped.path);
+      auto* content = payload(*patch);
+      if (!content) {
+        continue;
+      }
       // 覆盖值也可能是整个嵌套记录。用同一步修订迁移子图，不能只改路径。
       auto key = std::pair{before->root(), after->root()};
       auto found = item.properties.find(key);
@@ -198,11 +238,10 @@ document_result<author_document> migrate_document(const author_document& input,
           return fail(document_error::path);
         found = item.properties.emplace(key, *chain).first;
       }
-      auto replacement = found->second.migrate(patch->replacement);
+      auto replacement = found->second.migrate(*content);
       if (!replacement)
         return fail(document_error::path);
-      patch->replacement = std::move(*replacement);
-      patch->path = std::move(mapped.path);
+      *content = std::move(*replacement);
     }
   }
   if (auto issue = detail::validate_document(out))

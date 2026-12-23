@@ -139,6 +139,75 @@ struct resolver {
     stack.erase(source);
     return output;
   }
+  std::optional<conflict> apply_property(caors::value& data, const property_override& patch,
+                                         replay_item& item) {
+    if (patch.path.empty() || patch.path.size() > 64 ||
+        std::ranges::any_of(patch.path, [](auto& step) {
+          return std::holds_alternative<caors::index_step>(step);
+        })) {
+      return conflict::property;
+    }
+    auto apply = [&](caors::patch_action action) -> std::optional<conflict> {
+      const caors::patch_operation operation{patch.path, std::move(action)};
+      auto changed = caors::apply_patch(data, std::span{&operation, 1});
+      if (!changed) {
+        return conflict::property;
+      }
+      if (*changed == data) {
+        item.state = replay_state::already_satisfied;
+      }
+      data = std::move(*changed);
+      return {};
+    };
+    if (auto* value = std::get_if<caors::value>(&patch.action)) {
+      return apply(caors::replace_value{*value});
+    }
+    auto current = caors::read_path(data, patch.path);
+    auto* sequence = current ? current->as_sequence() : nullptr;
+    if (!sequence || sequence->mode != caors::sequence_mode::identified) {
+      return conflict::property;
+    }
+    if (!spend(sequence->elements.size())) {
+      return conflict::limit;
+    }
+    auto id = detail::element_id(patch);
+    if (!id) {
+      return conflict::identity;
+    }
+    bool exists = std::ranges::find(sequence->elements, id, &caors::sequence_element::identity) !=
+                  sequence->elements.end();
+    if (auto* add = std::get_if<insert_element>(&patch.action)) {
+      if (exists) {
+        return conflict::identity;
+      }
+      if (!detail::valid_anchor(add->anchor, id)) {
+        return conflict::invalid_anchor;
+      }
+      auto insert = caors::make_sequence_insert(*current, add->anchor, add->element);
+      if (!insert) {
+        return conflict::anchor_missing;
+      }
+      return apply(*insert);
+    }
+    if (auto* move = std::get_if<move_element>(&patch.action)) {
+      if (!exists) {
+        return conflict::missing;
+      }
+      if (!detail::valid_anchor(move->anchor, id)) {
+        return conflict::invalid_anchor;
+      }
+      auto change = caors::make_sequence_move(*current, id, move->anchor);
+      if (!change) {
+        return conflict::anchor_missing;
+      }
+      return apply(*change);
+    }
+    if (!exists) {
+      item.state = replay_state::already_satisfied;
+      return {};
+    }
+    return apply(caors::sequence_remove{caors::identity_step{id}});
+  }
   result expand(const object_graph& doc, guid source = {}, guid base = {}, bool inspect = false) {
     graph out;
     if (base) {
@@ -362,18 +431,7 @@ struct resolver {
               std::ranges::find(obj.components, patch->component, &component_record::instance_id);
           if (part == obj.components.end() || (patch->type && patch->type != part->type))
             return conflict::missing;
-          if (patch->path.empty() || std::ranges::any_of(patch->path, [](auto& step) {
-                return std::holds_alternative<caors::index_step>(step);
-              }))
-            return conflict::property;
-          const caors::patch_operation replace{patch->path,
-                                               caors::replace_value{patch->replacement}};
-          auto changed = caors::apply_patch(part->data, std::span{&replace, 1});
-          if (!changed)
-            return conflict::property;
-          if (*changed == part->data)
-            item.state = replay_state::already_satisfied;
-          part->data = std::move(*changed);
+          return apply_property(part->data, *patch, item);
         } else if (auto* link = std::get_if<bind_reference>(&op.action)) {
           if ((link->origin != reference_origin::local &&
                link->origin != reference_origin::document) ||

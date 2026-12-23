@@ -8,6 +8,30 @@
 
 namespace gneiss::scene::detail {
 inline constexpr std::size_t component_limit = 262144;
+inline guid element_id(const property_override& patch) {
+  if (auto* add = std::get_if<insert_element>(&patch.action)) {
+    return add->element.identity;
+  }
+  if (auto* move = std::get_if<move_element>(&patch.action)) {
+    return move->identity;
+  }
+  if (auto* remove = std::get_if<remove_element>(&patch.action)) {
+    return remove->identity;
+  }
+  return {};
+}
+inline bool valid_anchor(caors::sequence_anchor anchor, guid id) {
+  using kind = caors::sequence_anchor_kind;
+  switch (anchor.kind) {
+  case kind::begin:
+  case kind::end:
+    return !anchor.relative_to;
+  case kind::before:
+  case kind::after:
+    return anchor.relative_to && anchor.relative_to != id;
+  }
+  return false;
+}
 // 遍历实际持有者，迁移直接更新候选副本，不经展开地址反写。
 auto all_overrides(auto& graph) {
   return std::views::iota(std::size_t{}, graph.prefab_instances.size() + 1) |
