@@ -27,9 +27,17 @@ add_custom_command(OUTPUT "${archive}"
   COMMAND granit_shader_compiler standard --target vulkan "${headers}" "${archive}" "${gneiss_validator}"
   DEPENDS ${compiler_deps} ${programs} "${gneiss_validator}" VERBATIM)
 
+add_library(gneiss_client_components STATIC components.cpp)
+target_include_directories(gneiss_client_components PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}"
+  "${gneiss_SOURCE_DIR}/engine/src/application" "${gneiss_SOURCE_DIR}/engine/src/function/rendering")
+target_link_libraries(gneiss_client_components PUBLIC gneiss_scene_data gneiss_world)
+gneiss_compile_options(gneiss_client_components)
+add_executable(gneiss_client_assetc assetc.cpp)
+target_link_libraries(gneiss_client_assetc PRIVATE gneiss_asset_command gneiss_client_components)
+gneiss_compile_options(gneiss_client_assetc)
+
 add_executable(gneiss_client main.cpp)
-target_include_directories(gneiss_client PRIVATE "${gneiss_SOURCE_DIR}/engine/src/application")
-target_link_libraries(gneiss_client PRIVATE gneiss_rendering gneiss_application ${sdl})
+target_link_libraries(gneiss_client PRIVATE gneiss_client_components gneiss_rendering gneiss_application ${sdl})
 granit_embed_shader_library(TARGET gneiss_client INPUT "${archive}"
   OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/standard.h" NAMESPACE gneiss_standard)
 gneiss_compile_options(gneiss_client)
@@ -46,9 +54,9 @@ endif()
 set(sample "${CMAKE_CURRENT_SOURCE_DIR}/sample")
 set(data "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/scene")
 add_custom_command(OUTPUT "${data}/assets.gnms" "${data}/part-0.gnpk" "${data}/manifest.txt"
-  COMMAND "${CMAKE_COMMAND}" "-Dtool=$<TARGET_FILE:gneiss_assetc>" "-Dsample=${sample}"
+  COMMAND "${CMAKE_COMMAND}" "-Dtool=$<TARGET_FILE:gneiss_client_assetc>" "-Dsample=${sample}"
     "-Ddata=${data}" -P "${CMAKE_CURRENT_SOURCE_DIR}/cook.cmake"
-  DEPENDS gneiss_assetc cook.cmake sample/scene.json sample/scene.json.meta
+  DEPENDS gneiss_client_assetc cook.cmake sample/scene.json sample/scene.json.meta
     sample/crystal.obj sample/crystal.obj.meta VERBATIM)
 add_custom_target(gneiss_client_scene DEPENDS "${data}/assets.gnms" "${data}/part-0.gnpk" "${data}/manifest.txt")
 add_dependencies(gneiss_client gneiss_client_scene)
@@ -57,6 +65,7 @@ if(GNEISS_BUILD_TESTS)
   add_test(NAME gneiss_client_present COMMAND gneiss_client --smoke)
   add_test(NAME gneiss_client_invalid_scene COMMAND "${CMAKE_COMMAND}"
     "-Dclient=$<TARGET_FILE:gneiss_client>" "-Dscene=${data}"
+    "-Dtool=$<TARGET_FILE:gneiss_client_assetc>" "-Dsample=${sample}"
     -P "${gneiss_SOURCE_DIR}/tests/integration/rendering/check_client_failure.cmake")
   set_tests_properties(gneiss_client_present gneiss_client_invalid_scene PROPERTIES LABELS "gpu;window;integration"
     TIMEOUT 60)

@@ -3,7 +3,7 @@
 
 # 离线构建资产
 
-原生顶层构建默认包含 [资产构建库](../../tools/asset/src/cook.h) 和 [命令行工具](../../tools/assetc/main.cpp)。
+原生顶层构建默认包含 [资产构建库](../../tools/asset/src/cook.h) 和 [命令行工具](../../tools/assetc/command.cpp)。
 用 `-DGNEISS_BUILD_ASSET_TOOLS=OFF` 排除两者。父工程嵌入时默认关闭，交叉编译不构建宿主工具。
 [独立消费者](../../cmake/testing/fixtures/asset_tools_consumer/CMakeLists.txt) 演示通过仓内目标复用构建库。
 

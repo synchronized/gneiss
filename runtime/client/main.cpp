@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #define SDL_MAIN_HANDLED
-#include "render_extract.h"
+#include "components.h"
 #include "service.h"
 #include "standard.h"
 #include <SDL3/SDL.h>
@@ -17,11 +17,13 @@
 #include <fstream>
 #include <gneiss/application/application.h>
 #include <gneiss/function/ecs/entity_store.h>
+#include <gneiss/function/scene/scene_instance.h>
 #include <granit/gpu/shader_library.h>
 #include <granit/integrations/sdl3/gpu_surface.h>
 #include <granit/standard/material/surface.h>
 #include <memory>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -36,8 +38,6 @@ namespace fs = std::filesystem;
 using rendering::service;
 using clock_type = std::chrono::steady_clock;
 constexpr auto sample_id = caors::guid::literal("6a45e7c2-648e-45a2-aef7-d3e22a3b84d9");
-constexpr auto surface_id = caors::guid::literal("ed0842db-c5ac-42c0-99ba-1a9a2264f66f");
-
 void require(bool valid, const char* message) {
   if (!valid) {
     throw std::runtime_error(message);
@@ -83,6 +83,14 @@ struct host {
     }
   }
 
+  template <class T> auto await_asset(world& owner, T task) {
+    auto handle = take(owner.spawn(std::move(task)), "World 未接纳加载任务");
+    while (!handle.ready()) {
+      pump();
+      SDL_Delay(1);
+    }
+    return std::move(handle).get();
+  }
   gpu::pixel_extent pixels() const {
     int width{}, height{};
     if (!SDL_GetWindowSizeInPixels(window, &width, &height)) {
@@ -127,30 +135,69 @@ caors::sha256_digest manifest_digest(const fs::path& folder) {
   return digest;
 }
 
-service::flat_mesh load_scene(host& h, world& owner, const fs::path& folder, caors::guid entry) {
+struct selection {
+  std::optional<scene::instance> instance;
+  ecs::entity_id observer{}, light{};
+  std::vector<ecs::entity_id> models;
+};
+selection load_scene(host& h, world& owner, const fs::path& folder, caors::guid entry) {
   auto& manager = h.app.project()->assets();
-  auto load = [&](auto task, const char* message) {
-    auto handle = take(owner.spawn(std::move(task)), "World 未接纳加载任务");
-    while (!handle.ready()) {
-      h.pump();
-      SDL_Delay(1);
-    }
-    return take(std::move(handle).get(), message);
-  };
   auto digest = manifest_digest(folder);
   auto manifest = read_file(folder / "assets.gnms", 1u << 20);
   std::vector<io::file_handle> files;
   files.push_back(io::file_handle::memory(h.app.storage().state(),
                                           read_file(folder / "part-0.gnpk", 64u << 20)));
-  auto package = load(asset::package::open_set_async(std::move(manifest), digest, std::move(files)),
+  auto package = take(h.await_asset(owner, asset::package::open_set_async(
+                                               std::move(manifest), digest, std::move(files))),
                       "场景分包校验失败");
   require(bool(manager.install_package(package)), "安装场景包失败");
-  auto scene =
-      load(manager.load_async(asset::ref<scene_record>{entry}, 1), "找不到目标 1 的入口场景");
-  require(!scene->geometry.empty(), "入口场景缺少网格引用");
-  auto geometry = load(manager.load_async(scene->geometry, 1), "场景网格加载失败");
-  auto levels = load(asset::load_lods(manager, geometry, {}), "网格基础级读取失败");
-  return take(service::prepare_flat_mesh(levels, geometry.chunk_count() - 2), "网格基础级无效");
+  auto& entities = owner.entities();
+  selection result;
+  auto source = asset::ref<scene::scene_asset>{entry};
+  auto graph = h.await_asset(owner, manager.load_async(source, 1));
+  if (!graph && graph.error() == asset::error::type_mismatch) {
+    // 兼容早期单网格包。仅明确的旧类型可走默认视图，损坏的场景图不得降级。
+    auto old = take(h.await_asset(owner, manager.load_async(asset::ref<scene_record>{entry}, 1)),
+                    "入口类型不支持");
+    auto model = entities.create();
+    result.observer = entities.create();
+    result.light = entities.create();
+    caors::transform eye, lamp, pose;
+    eye.translation.z = 3.6f;
+    lamp.rotation = glm::angleAxis(-0.65f, caors::vec3{1, 0, 0});
+    pose.rotation = glm::angleAxis(0.24f, caors::vec3{1, 0, 0});
+    require(entities.install(result.observer, eye) &&
+                entities.install(result.observer, extract::camera{}) &&
+                entities.install(result.light, lamp) &&
+                entities.install(result.light, extract::sun{5}) && entities.install(model, pose) &&
+                entities.install(
+                    model, client_scene::model{old->geometry, {.08f, .65f, .82f}, .18f, .32f, .6f}),
+            "无法创建旧场景预览");
+    result.models.push_back(model);
+    return result;
+  }
+  require(bool(graph), "目标 1 的场景图加载失败");
+  auto batch = take(scene::prepared::prepare(*h.app.project(), owner, **graph), "场景组件恢复失败");
+  require(batch.commit(entities), "场景事务提交失败");
+  result.instance = batch.view();
+  for (const auto& object : (*graph)->objects) {
+    if (!object.enabled)
+      continue;
+    auto id = result.instance->find(entities, object.address);
+    require(bool(id), "场景对象失效");
+    if (entities.version<extract::camera>(id)) {
+      require(!result.observer, "场景有多个相机");
+      result.observer = id;
+    }
+    if (entities.version<extract::sun>(id)) {
+      require(!result.light, "场景有多个方向光");
+      result.light = id;
+    }
+    if (entities.version<client_scene::model>(id))
+      result.models.push_back(id);
+  }
+  require(result.observer && result.light && !result.models.empty(), "场景缺少相机、方向光或模型");
+  return result;
 }
 
 rd::post_filter filter(host& h, gpu::device& d, const gpu::shader_library& library,
@@ -170,13 +217,15 @@ rd::forward_renderer renderer(host& h, gpu::device& d, const gpu::shader_library
               "创建 Forward 管线失败");
 }
 
-rd::material material_for(host& h, gpu::device& d, const gpu::shader_library& library) {
+rd::material material_for(host& h, gpu::device& d, const gpu::shader_library& library,
+                          const client_scene::model& m) {
   auto definition =
       take(rd::standard_surface::create(library.find_program("standard", "mesh_unlit")),
            "标准材质程序缺失");
   rd::material_instance item(definition);
-  require(rd::standard_surface::apply(
-              item, {.base_color = {0.08f, 0.65f, 0.82f, 1}, .metallic = 0.18f, .roughness = 0.32f})
+  require(rd::standard_surface::apply(item, {.base_color = {m.color.x, m.color.y, m.color.z, 1},
+                                             .metallic = m.metallic,
+                                             .roughness = m.roughness})
               .ok(),
           "标准材质布局不兼容");
   auto prepared = take(item.prepare(d), "材质准备失败");
@@ -189,13 +238,20 @@ void verify_frame(host& h, gpu::readback_data image) {
   require(image.width && image.height && bytes.size() == 4ull * image.width * image.height,
           "读回尺寸无效");
   auto center = (std::size_t{image.height / 2} * image.width + image.width / 2) * 4;
-  int difference = 0;
-  for (std::size_t i = 0; i < 3; ++i) {
-    difference +=
-        std::abs(std::to_integer<int>(bytes[center + i]) - std::to_integer<int>(bytes[i]));
-  }
-  std::printf("frame %ux%u contrast=%d\n", image.width, image.height, difference);
-  require(difference > 20, "窗口帧中心与背景无明显差异");
+  // 在相机中心线两侧按像素高度定位，窗口宽高比变化时仍落在三个模型内部。
+  auto offset = std::size_t{image.height} * 3 / 8;
+  require(offset < image.width / 2, "窗口验收画面过窄");
+  auto rgb = [&](std::size_t index) {
+    return std::array{std::to_integer<int>(bytes[index]), std::to_integer<int>(bytes[index + 1]),
+                      std::to_integer<int>(bytes[index + 2])};
+  };
+  auto left = rgb(center - 4 * offset), middle = rgb(center), right = rgb(center + 4 * offset);
+  std::printf("frame %ux%u RGB (%d,%d,%d) (%d,%d,%d) (%d,%d,%d)\n", image.width, image.height,
+              left[0], left[1], left[2], middle[0], middle[1], middle[2], right[0], right[1],
+              right[2]);
+  require(left[0] > left[1] && left[1] > left[2] && middle[1] > middle[0] + 20 &&
+              middle[2] > middle[0] + 20 && right[0] > right[2] && right[2] > right[1],
+          "场景模型颜色或位置不符");
   if (h.capture) {
     std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> pixels{
         SDL_CreateSurface(static_cast<int>(image.width), static_cast<int>(image.height),
@@ -265,42 +321,56 @@ struct stage {
   world& owner;
   service& graphics;
   service::mesh_resources resources;
-  ecs::entity_id observer, light, model;
-
-  stage(host& h, world& w, service& api, service::flat_mesh data, rd::material material)
-      : owner(w), graphics(api) {
+  selection selected;
+  stage(host& h, world& w, service& api, selection data, gpu::device& device,
+        const gpu::shader_library& library)
+      : owner(w), graphics(api), selected(std::move(data)) {
+    auto& entities = owner.entities();
+    auto& manager = h.app.project()->assets();
+    std::set<caors::guid> uploaded;
+    for (auto id : selected.models) {
+      client_scene::model m{};
+      require(entities.inspect<client_scene::model>(id, [&](const auto& v) { m = v; }) &&
+                  !m.geometry.empty() && std::isfinite(m.spin),
+              "无效的场景模型");
+      if (uploaded.insert(m.geometry.id()).second) {
+        auto geometry =
+            take(h.await_asset(owner, manager.load_async(m.geometry, 1)), "场景网格加载失败");
+        auto levels = take(h.await_asset(owner, asset::load_lods(manager, geometry, {})),
+                           "网格基础级读取失败");
+        auto mesh =
+            take(service::prepare_flat_mesh(levels, geometry.chunk_count() - 2), "网格基础级无效");
+        auto upload = graphics.upload(std::move(mesh));
+        auto ready = h.wait([&] { return upload.poll(); }, "上传几何失败");
+        require(resources.install(m.geometry.id(), std::move(ready), std::array{0.f}),
+                "窗口样例需要单级网格");
+      }
+      auto slot = take(caors::guid::v4(), "无法分配临时材质身份");
+      require(resources.materials.emplace(slot, material_for(h, device, library, m)).second &&
+                  entities.install(
+                      id, extract::mesh_renderer{m.geometry, asset::ref<gneiss::material>{slot}}),
+              "安装模型材质失败");
+    }
     require(graphics.attach(owner), "无法绑定渲染世界");
-    require(bool(data.source), "缺少网格来源");
-    const auto shape = data.source->version.reference();
-    auto upload = graphics.upload(std::move(data));
-    auto mesh = h.wait([&] { return upload.poll(); }, "上传几何失败");
-    // 本宿主仅展示基础网格，不为资产推测距离阈值。
-    require(resources.install(shape.id(), std::move(mesh), std::array{0.f}),
-            "窗口样例需要单级网格");
-    resources.materials.emplace(surface_id, std::move(material));
-    auto& entities = owner.entities();
-    observer = entities.create();
-    light = entities.create();
-    model = entities.create();
-    caors::transform eye, lamp;
-    eye.translation.z = 3.6f;
-    lamp.rotation = glm::angleAxis(-0.65f, caors::vec3{1, 0, 0});
-    extract::mesh_renderer refs{shape, asset::ref<gneiss::material>{surface_id}};
-    require(entities.install(observer, eye) && entities.install(observer, extract::camera{}) &&
-                entities.install(light, lamp) && entities.install(light, extract::sun{5}) &&
-                entities.install(model, caors::transform{}) && entities.install(model, refs),
-            "无法创建相机、光源或网格实体");
   }
-
-  service::observation update(gpu::pixel_extent extent, float angle) {
+  service::observation update(gpu::pixel_extent extent, float delta) {
     auto& entities = owner.entities();
-    caors::transform pose;
-    pose.rotation =
-        glm::angleAxis(0.24f, caors::vec3{1, 0, 0}) * glm::angleAxis(angle, caors::vec3{0, 1, 0});
-    auto version = entities.version<caors::transform>(model);
-    require(version && entities.replace(*version, pose) && entities.propagate(),
-            "更新场景姿态失败");
-    auto scene = extract::read(owner, observer, light, {&model, 1});
+    for (auto id : selected.models) {
+      float spin{};
+      require(entities.inspect<client_scene::model>(id, [&](const auto& m) { spin = m.spin; }),
+              "模型已失效");
+      if (!spin)
+        continue;
+      caors::transform pose;
+      auto version = entities.version<caors::transform>(id);
+      require(version && entities.inspect<caors::transform>(id, [&](const auto& v) { pose = v; }),
+              "模型缺少姿态");
+      pose.rotation =
+          glm::normalize(pose.rotation * glm::angleAxis(delta * spin, caors::vec3{0, 1, 0}));
+      require(entities.replace(*version, pose), "更新场景姿态失败");
+    }
+    require(entities.propagate(), "场景姿态传播失败");
+    auto scene = extract::read(owner, selected.observer, selected.light, selected.models);
     auto point = graphics.applied(owner);
     require(scene && point, "提取场景失败");
     ++point->sequence;
@@ -352,7 +422,7 @@ void run(host& h, const fs::path& folder, caors::guid entry, bool smoke) {
     h.preview =
         filter(h, device, library, rd::post_effect::encode_srgb, gpu::texture_format::rgba8_unorm);
   }
-  stage scene(h, *owner, graphics, std::move(data), material_for(h, device, library));
+  stage scene(h, *owner, graphics, std::move(data), device, library);
   auto forward = renderer(h, device, library);
   auto config = [&](gpu::pixel_extent extent) {
     auto caps = take(device.query_surface(surface.ref()), "查询 Surface 失败");
@@ -372,7 +442,7 @@ void run(host& h, const fs::path& folder, caors::guid entry, bool smoke) {
   unsigned shown = 0;
   bool resized = false, outdated = false;
   auto last = clock_type::now();
-  float angle = 0.45f;
+
   for (;;) {
     h.pump();
     auto pixels = h.pixels();
@@ -403,8 +473,8 @@ void run(host& h, const fs::path& folder, caors::guid entry, bool smoke) {
     auto delta = std::min(0.1, std::chrono::duration<double>(now - last).count());
     last = now;
     require(h.app.tick(simulation_clock::seconds{delta}), "模拟帧失败");
-    angle += static_cast<float>(delta) * 0.6f;
-    auto view = scene.update(actual.pixels, angle);
+
+    auto view = scene.update(actual.pixels, static_cast<float>(delta));
     if (!draw(h, device, chain, scene, forward, encode, view, ++frame)) {
       outdated = true;
       continue;
@@ -419,6 +489,8 @@ void run(host& h, const fs::path& folder, caors::guid entry, bool smoke) {
     }
   }
   require(graphics.detach(*owner), "解绑 World 失败");
+  if (scene.selected.instance)
+    require(scene.selected.instance->unload(owner->entities()), "场景卸载失败");
 }
 
 int client(const fs::path& folder, caors::guid entry, bool smoke, const char* capture) {
@@ -434,7 +506,7 @@ int client(const fs::path& folder, caors::guid entry, bool smoke, const char* ca
   application app;
   int status = 0;
   try {
-    require(app.start() == start_result::ready, "应用启动失败");
+    require(app.start(client_scene::register_types) == start_result::ready, "应用启动失败");
     host h{app, root, window.get(), capture, {}};
     run(h, folder, entry, smoke);
   } catch (const quit&) {

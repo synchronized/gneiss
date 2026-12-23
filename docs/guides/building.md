@@ -116,15 +116,26 @@ ctest --test-dir build/window -R "^gneiss_client_" --output-on-failure
 
 [客户端](../../runtime/client/CMakeLists.txt)通过 Granit 的 SDL3 解析规则复用已有目标或安装包，源码回退使用 SDL 3.4.10。
 离线源码构建还需缓存该归档。窗口与事件由 SDL3 处理，Surface、交换链和呈现由 Granit 处理。
-构建时嵌入标准 Shader 库，使用 `gneiss_assetc` 将[示例场景和网格](../../runtime/client/sample)打包到程序旁的 `scene` 目录。
+构建时嵌入标准 Shader 库，使用 `gneiss_client_assetc` 将[示例场景和网格](../../runtime/client/sample)打包到程序旁的 `scene` 目录。
 
-启动后可看到旋转的晶体。调整窗口大小会重配交换链，最小化暂停绘制，按 Esc 或关闭窗口退出。
-传入 `--smoke preview.png` 可保存首帧的 sRGB 读回图，检查缩放前后的画面明暗差异并自动退出。
-测试还会用损坏的清单验证错误退出路径。
+启动后可看到三颗旋转的晶体，它们共享网格，各自使用场景里的表面参数和转速。调整窗口大小会重配交换链，最小化暂停绘制，按 Esc 或关闭窗口退出。
+传入 `--smoke preview.png` 可保存首帧的 sRGB 读回图，检查示例中三个位置在缩放前后的颜色并自动退出。
+测试还会验证清单损坏和场景缺少方向光时的错误退出路径。
 
 也可传入两个参数 `分包目录 场景GUID`。当前只读取目标 1 的单分包，目录中须有 `manifest.txt`、
 `assets.gnms` 和 `part-0.gnpk`。清单与分包一起读取，只检查一致性。分包整包读入内存，上限 64 MiB。
-入口场景需引用一个网格。客户端只绘制基础细节级，使用内置材质、相机和光照。
+入口使用 `scene_graph`。客户端用场景事务恢复对象层级和组件，选择一个启用的透视相机、一个启用的方向光及至少一个启用的模型。
+这些对象都需要变换组件。模型引用单级网格，内嵌标准表面颜色、金属度、粗糙度及绕局部 Y 轴的转速（弧度每秒）。
+旧版 `scene_record` 单网格包仍可用默认相机、方向光和表面预览。
+
+`gneiss_client_assetc` 与通用 `gneiss_assetc` 共用命令和打包逻辑，额外注册[客户端组件](../../runtime/client/components.cpp)。
+例如，在前述 Windows 构建下，可用以下命令将示例另存到新目录。修改入口资产身份后需传入对应 GUID。
+
+```powershell
+$sample = "runtime/client/sample"
+& ./build/window/runtime/client/gneiss_client_assetc.exe --split 2 1 1 msgpack build/window/demo "$sample/scene.json" "$sample/crystal.obj"
+& ./build/window/runtime/client/RelWithDebInfo/gneiss_client.exe build/window/demo 6a45e7c2-648e-45a2-aef7-d3e22a3b84d9
+```
 
 ### 宿主 Shader 工具与跨后端绘制验证
 
