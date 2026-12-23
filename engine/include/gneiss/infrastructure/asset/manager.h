@@ -101,6 +101,17 @@ public:
                ? static_cast<std::uint32_t>(version_->storage->parts.size())
                : 0;
   }
+  struct chunk_sizes {
+    std::size_t stored, decoded;
+  };
+  /// 只读固定版本的块目录，返回存储和解码字节数。编号从 1 开始，越界或无目录时返回空。
+  [[nodiscard]] std::optional<chunk_sizes> chunk_size(std::uint32_t id) const noexcept {
+    if (!id || id > chunk_count()) {
+      return {};
+    }
+    const auto& part = version_->storage->parts[id - 1];
+    return chunk_sizes{part.stored, part.decoded};
+  }
   const T* operator->() const noexcept { return get(); }
   const T& operator*() const noexcept { return *get(); }
   [[nodiscard]] ref<T> reference() const noexcept {

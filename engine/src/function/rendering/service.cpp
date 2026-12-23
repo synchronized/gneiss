@@ -171,7 +171,7 @@ service::begin_forward(world& world, const observation& input,
     auto& levels = requested[source.get()];
     if (!levels.test(demand.desired)) {
       levels.set(demand.desired);
-      desired.emplace_back(source, demand.desired);
+      desired.emplace_back(source, demand.desired, mesh_priority::visible, input.importance);
     }
   }
   auto [slot, created] = entry.views.try_emplace(input.id);

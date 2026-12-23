@@ -137,6 +137,22 @@ bool service::mesh_resources::install(caors::guid id, geometry base,
         version.chunk_count() != distances.size() + 1) {
       return false;
     }
+    const auto positions = version.chunk_size(1);
+    if (!positions) {
+      return false;
+    }
+    for (std::uint32_t i = 0; i + 1 < distances.size(); ++i) {
+      const auto indices = version.chunk_size(i + 2);
+      if (!indices || indices->stored > UINT64_MAX - positions->stored ||
+          indices->decoded > UINT64_MAX / 6) {
+        return false;
+      }
+      // 每个 32 位索引展开为六个 float。只计算精细级，最粗级随基础网格常驻。
+      entry.details.push_back({
+          .read_bytes = std::uint64_t{positions->stored} + indices->stored,
+          .vertex_bytes = std::uint64_t{indices->decoded} * 6,
+      });
+    }
     entry.version = version;
   } else if (distances.size() != 1) {
     return false;
@@ -200,17 +216,63 @@ bool service::mesh_resources::evict(const mesh_level& level) {
 namespace {
 caors::task<asset::result<service::flat_mesh>> read_detail(asset::manager& assets,
                                                            service::mesh_level level) {
-  std::bitset<15> desired;
-  desired.set(level.index);
-  auto data = co_await asset::load_lods(assets, level.version, desired);
-  if (!data) {
-    co_return caors::unexpected{data.error()};
+  // 最粗级已经安装，补入细节只需要共享位置和目标索引。
+  auto positions = co_await assets.read_chunk_async(level.version, 1);
+  if (!positions) {
+    co_return caors::unexpected{positions.error()};
   }
-  if (auto failure = data->failures[level.index]) {
-    co_return caors::unexpected{*failure};
+  auto indices =
+      co_await assets.read_chunk_async(level.version, static_cast<std::uint32_t>(level.index + 2));
+  if (!indices) {
+    co_return caors::unexpected{indices.error()};
   }
-  co_return service::prepare_flat_mesh(*data, level.index);
+  asset::mesh_residency data{.version = level.version, .positions = std::move(*positions)};
+  data.indices[level.index] = std::move(*indices);
+  co_return service::prepare_flat_mesh(data, level.index);
 }
+}
+
+std::vector<const service::mesh_level*> service::select_meshes(mesh_resources& ready,
+                                                               std::span<const mesh_level> desired,
+                                                               mesh_budget budget) {
+  std::vector<const mesh_level*> targets;
+  targets.reserve(desired.size());
+  for (const auto& level : desired) {
+    targets.push_back(&level);
+  }
+  // 同一版本同一级在多个视图中只取最高优先级，完全相同时保留调用方顺序。
+  std::ranges::stable_sort(targets, [](const auto* a, const auto* b) {
+    return a->priority != b->priority ? a->priority > b->priority : a->importance > b->importance;
+  });
+  const auto tick = ready.tick;
+  std::size_t count = 0;
+  for (const auto* level : targets) {
+    auto* entry = ready.find_detail(*level);
+    if (entry == nullptr) {
+      continue;
+    }
+    auto& info = entry->details[level->index];
+    if (info.seen == tick) {
+      continue;
+    }
+    if (info.seen == 0 || info.seen + 1 != tick) {
+      info.since = tick;
+    }
+    info.seen = tick;
+    // 迟滞仅延迟新读取，不能挡住已驻留级的使用或已发起的任务。
+    if (!entry->levels[level->index].resident && !entry->jobs.contains(level->index) &&
+        tick - info.since + 1 < budget.stable_ticks) {
+      continue;
+    }
+    if (count == budget.details || info.vertex_bytes > budget.resident_bytes) {
+      continue;
+    }
+    budget.resident_bytes -= info.vertex_bytes;
+    info.used = tick;
+    targets[count++] = level;
+  }
+  targets.resize(count);
+  return targets;
 }
 
 service::mesh_progress service::stream_meshes(world& owner, asset::manager& assets,
@@ -222,26 +284,16 @@ service::mesh_progress service::stream_meshes(world& owner, asset::manager& asse
   if (owner.stopping()) {
     desired = {};
   }
-  std::vector<const mesh_level*> targets;
-  for (const auto& level : desired) {
-    if (targets.size() == budget.details) {
-      break;
-    }
-    auto* entry = ready.find_detail(level);
-    if (entry != nullptr && entry->used[level.index] != tick) {
-      entry->used[level.index] = tick;
-      targets.push_back(&level);
-    }
-  }
+  const auto targets = select_meshes(ready, desired, budget);
   // 撤销交付入口后，迟到的读结果无法发布到下一轮或新版本。
   for (auto& [id, entry] : ready.meshes) {
-    out.cancelled +=
-        std::erase_if(entry.jobs, [&](const auto& item) { return entry.used[item.first] != tick; });
+    out.cancelled += std::erase_if(
+        entry.jobs, [&](const auto& item) { return entry.details[item.first].used != tick; });
   }
   for (const auto* target : targets) {
     advance_mesh(owner, assets, ready, *target, budget, out);
   }
-  trim_meshes(ready, budget.details, out);
+  trim_meshes(ready, budget, out);
   std::ranges::sort(out.changed);
   auto duplicates = std::ranges::unique(out.changed);
   out.changed.erase(duplicates.begin(), duplicates.end());
@@ -257,13 +309,15 @@ void service::advance_mesh(world& owner, asset::manager& assets, mesh_resources&
     entry.jobs.erase(index);
     return;
   }
+  const auto& info = entry.details[index];
   auto it = entry.jobs.find(index);
   if (it == entry.jobs.end()) {
-    if (out.reads < budget.reads) {
+    if (out.reads < budget.reads && info.read_bytes <= budget.read_bytes - out.read_bytes) {
       auto task = owner.spawn(read_detail(assets, target));
       if (task) {
         entry.jobs[index].read.emplace(std::move(*task));
         ++out.reads;
+        out.read_bytes += info.read_bytes;
       } else {
         ++out.failed;
       }
@@ -275,7 +329,7 @@ void service::advance_mesh(world& owner, asset::manager& assets, mesh_resources&
     return;
   }
   if (job.read) {
-    if (!job.read->ready()) {
+    if (!job.read->ready() || info.vertex_bytes > budget.upload_bytes - out.upload_bytes) {
       return;
     }
     auto data = std::move(*job.read).get();
@@ -285,6 +339,7 @@ void service::advance_mesh(world& owner, asset::manager& assets, mesh_resources&
       entry.jobs.erase(it);
       return;
     }
+    out.upload_bytes += info.vertex_bytes;
     job.upload = std::make_unique<mesh_upload>(upload(std::move(*data)));
     ++out.uploads;
     return;
@@ -303,7 +358,7 @@ void service::advance_mesh(world& owner, asset::manager& assets, mesh_resources&
   entry.jobs.erase(it);
 }
 
-void service::trim_meshes(mesh_resources& ready, std::size_t limit, mesh_progress& out) {
+void service::trim_meshes(mesh_resources& ready, mesh_budget budget, mesh_progress& out) {
 
   // 新级别就绪前保留可用回退。只在超额时按最近使用顺序回收，最粗级不参与。
   struct candidate {
@@ -317,19 +372,25 @@ void service::trim_meshes(mesh_resources& ready, std::size_t limit, mesh_progres
     for (std::size_t i = 0; i + 1 < entry.levels.size(); ++i) {
       if (entry.levels[i].resident) {
         ++out.resident;
-        if (entry.used[i] != ready.tick) {
-          cold.push_back({entry.used[i], id, i});
+        out.resident_bytes += entry.details[i].vertex_bytes;
+        if (entry.details[i].used != ready.tick) {
+          cold.push_back({entry.details[i].used, id, i});
         }
       }
     }
   }
-  if (out.resident > limit) {
+  auto over = [&] {
+    return out.resident > budget.details || out.resident_bytes > budget.resident_bytes;
+  };
+  if (over()) {
     std::ranges::sort(cold, {}, &candidate::used);
     for (const auto& item : cold) {
-      if (out.resident <= limit) {
+      if (!over()) {
         break;
       }
-      ready.meshes.at(item.id).levels[item.index].resident.reset();
+      auto& entry = ready.meshes.at(item.id);
+      out.resident_bytes -= entry.details[item.index].vertex_bytes;
+      entry.levels[item.index].resident.reset();
       out.changed.push_back(item.id);
       --out.resident;
     }

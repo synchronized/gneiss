@@ -38,9 +38,12 @@ public:
   bool detach(world& world);
   // 设备线程读取当前世界基线。变更失败不推进序号。
   std::optional<granit::rendering::sync_point> applied(world& world) const;
+  enum class mesh_priority { background, prefetch, visible };
   struct mesh_level {
     asset::snapshot<mesh> version;
     std::size_t index;
+    mesh_priority priority{mesh_priority::visible};
+    std::uint32_t importance{};
   };
   // 仅用于显式选择平面着色的位置索引网格。每次准备一个已驻留 LOD。
   struct flat_mesh {
@@ -79,7 +82,11 @@ public:
     };
     struct resident_mesh {
       std::map<std::size_t, pending> jobs;
-      std::array<std::uint64_t, 15> used{};
+      struct detail {
+        std::uint64_t read_bytes{}, vertex_bytes{};
+        std::uint64_t used{}, seen{}, since{};
+      };
+      std::vector<detail> details;
       std::optional<asset::snapshot<mesh>> version;
       float radius{};
       caors::vector<granit::rendering::lod_level> levels;
@@ -105,13 +112,17 @@ public:
   mesh_upload upload(flat_mesh data) { return mesh_upload(device_, std::move(data)); }
   struct mesh_budget {
     std::size_t reads, uploads, details;
+    std::uint64_t read_bytes{UINT64_MAX}, upload_bytes{UINT64_MAX}, resident_bytes{UINT64_MAX};
+    std::uint32_t stable_ticks{1};
   };
   struct mesh_progress {
     std::size_t reads{}, uploads{}, cancelled{}, failed{}, pending{}, resident{};
+    std::uint64_t read_bytes{}, upload_bytes{}, resident_bytes{};
     std::vector<caors::guid> changed;
   };
-  // 同一世界和设备独占资源表。每轮传入所有视图的完整精细级需求，按输入顺序优先。
-  // 额度按级计，分别限制新读取、上传推进和精细级驻留。调用方重交 changed 对应的代理。
+  // 同一世界和设备独占资源表。每轮传入所有视图的完整精细级需求，按优先级、重要度和输入顺序选择。
+  // 按级数和字节数限制读取、上传和精细级驻留。新读取需持续 stable_ticks 轮。
+  // 上传字节在发起设备请求时计一次，驻留仅计表内顶点。调用方重交 changed 对应的代理。
   mesh_progress stream_meshes(world& owner, asset::manager& assets, mesh_resources& ready,
                               std::span<const mesh_level> desired, mesh_budget budget);
   // 单网格通道，每实体一个代理。未列出的实体保留，资源换版时重交受影响的代理。
@@ -128,6 +139,7 @@ public:
     granit::rendering::directional_light sun;
     granit::rendering::shadow_settings shadows;
     granit::rendering::manual_exposure exposure;
+    std::uint32_t importance{};
   };
   // 同一世界的非零视图编号独占阴影缓存。换配置前释放视图。只在开始时读取当前快照。
   // 成功时返回本视图所需的精细级（包含已驻留级），同一快照的同级需求合并。反馈不持有设备对象。
@@ -154,7 +166,9 @@ public:
 private:
   void advance_mesh(world& owner, asset::manager& assets, mesh_resources& ready,
                     const mesh_level& target, mesh_budget budget, mesh_progress& out);
-  static void trim_meshes(mesh_resources& ready, std::size_t limit, mesh_progress& out);
+  static std::vector<const mesh_level*>
+  select_meshes(mesh_resources& ready, std::span<const mesh_level> desired, mesh_budget budget);
+  static void trim_meshes(mesh_resources& ready, mesh_budget budget, mesh_progress& out);
   struct association {
     granit::gpu::capture_id capture;
     granit::gpu::completion_point point;

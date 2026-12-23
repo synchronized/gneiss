@@ -53,6 +53,8 @@ class forward_case {
   std::optional<caors::join_handle<gneiss::asset::result<gneiss::asset::snapshot<gneiss::mesh>>>>
       replacement;
   std::vector<service::mesh_level> demands;
+  static constexpr std::uint64_t fine_bytes = 6 * 6 * sizeof(float);
+  std::uint64_t uploaded{};
   gneiss::ecs::entity_id observer, light, receiver, blocker;
   static constexpr auto shape_id = tinted::shape_id;
   static constexpr auto surface_id = tinted::surface_id;
@@ -100,6 +102,37 @@ class forward_case {
     auto handle = assets.acquire(asset::ref<gneiss::material>{surface_id});
     CHECK(handle);
     co_return loaded_assets{std::move(*geometry), {std::move(*handle), "surface"}, *green};
+  }
+  void check_admission(service& host, gneiss::world& world, gneiss::asset::manager& assets) {
+    auto step = [&](std::span<const service::mesh_level> input, service::mesh_budget limit) {
+      auto progress = host.stream_meshes(world, assets, resources, input, limit);
+      CHECK(!progress.failed && !progress.uploads && progress.changed.empty());
+      return progress;
+    };
+    const auto& version = demands.front().version;
+    auto positions = version.chunk_size(1);
+    auto indices = version.chunk_size(2);
+    CHECK(positions && indices && indices->decoded * 6 == fine_bytes);
+    const auto bytes = positions->stored + indices->stored;
+    // 两个视图的重复反馈只算一轮。中断后重新计时，持续两轮才允许读取。
+    const service::mesh_budget delayed{2, 0, 2, bytes, 0, fine_bytes, 2};
+    CHECK(!step(demands, delayed).reads);
+    CHECK(!step({}, delayed).pending);
+    CHECK(!step(demands, delayed).reads);
+    auto start = step(demands, delayed);
+    CHECK(start.reads == 1 && start.read_bytes == bytes && start.pending == 1);
+    CHECK(step({}, delayed).cancelled == 1);
+    CHECK(!step(demands, {2, 0, 2, bytes - 1}).reads);
+    CHECK(!step(demands, {2, 0, 2, bytes, 0, fine_bytes - 1}).reads);
+
+    // 次视图的重要度更高。预取即使权重更高也不能挤掉可见需求。
+    const service::mesh_level prefetch{version, 1, service::mesh_priority::prefetch, 100};
+    const service::mesh_level middle{version, 1, service::mesh_priority::visible, 1};
+    const std::array competing{prefetch, demands.front(), middle, demands.back()};
+    auto chosen = step(competing, {2, 0, 1});
+    CHECK(chosen.reads == 1 && chosen.pending == 1 && chosen.read_bytes == bytes);
+    auto retained = step(demands, {0, 0, 1});
+    CHECK(retained.pending == 1 && !retained.cancelled);
   }
   void sync_receiver(service& host, gneiss::world& world) {
     auto base = gneiss::extract::read(world, observer, light, {&receiver, 1});
@@ -378,7 +411,15 @@ public:
       if (!replacement->ready()) {
         return false;
       }
-      auto progress = host.stream_meshes(world, assets, resources, demands, {0, 1, 1});
+      if (!uploaded) {
+        auto blocked =
+            host.stream_meshes(world, assets, resources, demands, {0, 1, 1, 0, fine_bytes - 1});
+        CHECK(!blocked.uploads && !blocked.upload_bytes && blocked.pending == 1);
+      }
+      auto progress = host.stream_meshes(world, assets, resources, demands,
+                                         {0, 1, 1, 0, fine_bytes, fine_bytes});
+      uploaded += progress.upload_bytes;
+      CHECK(uploaded <= fine_bytes);
       CHECK(!progress.failed && !progress.reads && progress.uploads <= 1);
       if (progress.pending) {
         CHECK(progress.changed.empty() && progress.pending == 1);
@@ -386,6 +427,7 @@ public:
       }
       CHECK(progress.resident == 1 && progress.changed.size() == 1 &&
             progress.changed.front() == shape_id);
+      CHECK(uploaded == fine_bytes && progress.resident_bytes == fine_bytes);
       auto current = std::move(*replacement).get();
       CHECK(current && current->revision() > detail->version.revision());
       service::mesh_level newer{*current, detail->index};
@@ -427,10 +469,13 @@ public:
           CHECK(restore.pending);
           return false;
         }
+        CHECK(restore.resident_bytes == fine_bytes + fine_bytes / 2);
         auto touch = host.stream_meshes(world, assets, resources, {&both.back(), 1}, {0, 0, 2});
         CHECK(touch.resident == 2 && touch.changed.empty());
-        auto trim = host.stream_meshes(world, assets, resources, {}, {0, 0, 1});
-        CHECK(trim.resident == 1 && trim.changed.size() == 1 && trim.changed.front() == shape_id &&
+        auto trim =
+            host.stream_meshes(world, assets, resources, {}, {0, 0, 2, 0, 0, fine_bytes / 2});
+        CHECK(trim.resident == 1 && trim.resident_bytes == fine_bytes / 2 &&
+              trim.changed.size() == 1 && trim.changed.front() == shape_id &&
               !resources.evict(both.front()) && resources.evict(both.back()));
         CHECK(resources.remove(shape_id) && !resources.remove(shape_id));
         detail.reset();
@@ -456,18 +501,13 @@ public:
         detail.emplace(feedback->front());
         auto second = view;
         second.id = 2;
+        second.importance = 2;
         auto other = host.begin_forward(world, second, *renderer);
-        CHECK(other && other->size() == 1 && host.release_view(world, second.id));
+        CHECK(other && other->size() == 1 && other->front().importance == 2 &&
+              host.release_view(world, second.id));
         demands = *feedback;
         demands.push_back(other->front());
-        auto blocked = host.stream_meshes(world, assets, resources, demands, {0, 1, 2});
-        CHECK(!blocked.reads && !blocked.pending);
-        auto first = host.stream_meshes(world, assets, resources, demands, {2, 0, 2});
-        CHECK(first.reads == 1 && first.pending == 1);
-        auto cancelled = host.stream_meshes(world, assets, resources, {}, {0, 0, 2});
-        CHECK(cancelled.cancelled == 1 && !cancelled.pending && cancelled.changed.empty());
-        auto start = host.stream_meshes(world, assets, resources, demands, {2, 0, 2});
-        CHECK(start.reads == 1 && start.pending == 1 && !start.uploads);
+        check_admission(host, world, assets);
       } else if (frame == 8) {
         demands = *feedback;
         auto middle = host.stream_meshes(world, assets, resources, demands, {1, 0, 1});

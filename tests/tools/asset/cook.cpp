@@ -791,6 +791,11 @@ void streaming() {
   pump();
   check(handle.ready() && !other.chunk_bytes());
   auto foreign = *handle.try_snapshot();
+  auto positions = foreign.chunk_size(1);
+  auto indices_size = foreign.chunk_size(2);
+  check(positions && positions->stored == 36 && positions->decoded == 36 && indices_size &&
+        indices_size->stored == 12 && indices_size->decoded == 12);
+  check(!foreign.chunk_size(0) && !foreign.chunk_size(3) && !other.chunk_bytes());
   auto job = world2.spawn(other.read_chunk_async(foreign, 2));
   pump();
   check(job && job->ready() && std::move(*job).get()->view().size() == 12);
