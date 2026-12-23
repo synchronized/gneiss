@@ -5,6 +5,9 @@
 
 ## 未发布
 
+- [场景覆盖查询](docs/reference/scene.md#查询覆盖与扫描引用)支持复用一次回放生成的只读快照。
+  `replay_item` 新增失败属性路径，C++ 消费者需重新编译。存档格式不变。
+
 - [Scene 身份序列覆盖](docs/reference/scene.md#身份序列覆盖)支持按 GUID 插入、移动和删除元素。
   `property_override::replacement` 改为 `action`，原有值替换的聚合初始化与存档编码保持兼容。
   C++ 消费者需重新编译，旧工具无法读取带新操作的文档。

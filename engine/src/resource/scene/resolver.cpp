@@ -126,7 +126,7 @@ struct resolver {
     remaining -= n;
     return true;
   }
-  result prefab(guid source, bool inspect = false) {
+  result prefab(guid source, const detail::replay_observer& inspect = {}) {
     auto it = library.find(source);
     if (!source || it == library.end())
       return caors::unexpected{diagnostic{conflict::missing, source}};
@@ -208,7 +208,8 @@ struct resolver {
     }
     return apply(caors::sequence_remove{caors::identity_step{id}});
   }
-  result expand(const object_graph& doc, guid source = {}, guid base = {}, bool inspect = false) {
+  result expand(const object_graph& doc, guid source = {}, guid base = {},
+                const detail::replay_observer& inspect = {}) {
     graph out;
     if (base) {
       auto inherited = prefab(base);
@@ -284,6 +285,9 @@ struct resolver {
         duplicates.insert(entry.op->id);
     std::optional<diagnostic> first;
     for (auto [owner, original] : *ordered) {
+      if (inspect && duplicates.contains(original->id)) {
+        return caors::unexpected{diagnostic{conflict::identity, source, original->id}};
+      }
       if (!spend(original->dependencies.size()))
         return caors::unexpected{diagnostic{conflict::limit, source, original->id}};
       // 只展开当前操作的地址。跨实例目标由外层对象图指定。
@@ -511,7 +515,15 @@ struct resolver {
           first = diagnostic{item.reason.value_or(conflict::dependency), source, op.id};
       } else
         succeeded.insert(op.id);
+      // 仅当前层交付已规范化的操作。来源层可复用同一操作 ID，不参与当前层索引。
+      if (inspect) {
+        inspect(op, item.state);
+      }
       if (report) {
+        if (auto* patch = std::get_if<property_override>(&op.action);
+            patch && (item.reason || item.state == replay_state::dependency_failed)) {
+          item.failed_path = patch->path;
+        }
         item.instance_path = path;
         if (owner)
           item.instance_path.push_back(owner);
@@ -544,11 +556,12 @@ detail::expand_for_unpack(guid source, const prefab_library& library,
 }
 caors::result<graph, diagnostic> detail::inspect_graph(const author_document& doc, guid owner,
                                                        const prefab_library& library,
-                                                       replay_report& report) {
+                                                       replay_report& report,
+                                                       const replay_observer& inspect) {
   resolver current{library, &report};
   if (doc.kind == document_kind::prefab)
-    return current.prefab(owner, true);
-  return current.expand(doc.contents, {}, {}, true);
+    return current.prefab(owner, inspect);
+  return current.expand(doc.contents, {}, {}, inspect);
 }
 caors::result<scene_asset, diagnostic>
 resolve_scene(const object_graph& input, const prefab_library& library, replay_report* report) {

@@ -133,9 +133,32 @@ property_override remove{component_id, path, remove_element{new_id}, type};
 
 ## 查询覆盖与扫描引用
 
-`query_override(docs, owner, address)` 使用当前文档的规范对象地址、组件实例 GUID 和
-Caors 逻辑路径。空路径查询整个组件。每次查询都重新合成，当前层的普通冲突不阻断无关路径查询。
-来源层无法合成、结构无效或预算耗尽时返回错误。查询不向运行时交付部分结果。
+批量检查属性时，调用 `resolve_overrides(docs, owner)`，在同一份只读快照上反复调用
+`query(address)`。地址由当前文档的规范对象地址、组件实例 GUID 和 Caors 逻辑路径组成。
+空路径查询整个组件。单次查询也可用 `query_override(docs, owner, address)`，每次调用都会重新合成。
+
+```cpp
+auto snapshot = gneiss::scene::resolve_overrides(docs, owner);
+if (!snapshot) {
+  return caors::unexpected{snapshot.error()};
+}
+for (const auto& address : fields) {
+  auto info = snapshot->query(address);
+  if (!info) {
+    return caors::unexpected{info.error()};
+  }
+  show_property(address, *info);
+}
+```
+
+快照独立持有候选对象图和回放记录。源文档修改后，重新调用 `resolve_overrides` 获取新快照。
+只读查询可以并发执行，移动或销毁快照前须结束读取。`objects()` 和 `diagnostics()` 返回借用视图，
+查询返回的 `override_info` 可独立保留。索引在回放中按组件和路径生成，不写入存档。
+
+当前层普通冲突让 `has_conflicts()` 返回真，独立操作继续回放。通过 `diagnostics()` 查看来源、
+实例路径、操作 ID、状态及失败原因，属性操作失败时还可查看 `failed_path`。
+来源层无法合成、结构无效或预算耗尽时返回错误。含冲突的候选图仅供检查，正式加载和 Cook
+仍使用严格的 `resolve_scene` 或 `resolve_prefab`。
 
 | 状态 | 含义 |
 | --- | --- |

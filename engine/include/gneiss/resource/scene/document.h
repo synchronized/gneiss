@@ -4,6 +4,7 @@
 #pragma once
 #include <caors/serialization/record_migration.h>
 #include <gneiss/resource/scene/resolver.h>
+#include <memory>
 #include <span>
 
 namespace gneiss::scene {
@@ -46,10 +47,38 @@ struct override_info {
   std::optional<caors::value_path> owner_path{};
   bool has_conflict{};
 };
-/// 重放当前文档及其来源，不加载资产。结果独立持有路径。
+enum class revert_scope { exact, subtree };
+/// 一次回放生成的只读快照，独立持有候选图、诊断和查询索引。源文档变化后显式重新合成。
+/// 可并发只读，移动或销毁前须结束所有读取。移出后仅可重新赋值或销毁。
+class override_resolution {
+  struct index;
+  std::unique_ptr<index> index_;
+  explicit override_resolution(std::unique_ptr<index>);
+  friend caors::result<override_resolution, diagnostic> resolve_overrides(const author_documents&,
+                                                                          guid);
+  friend caors::result<author_documents, diagnostic> revert_property(const author_documents&, guid,
+                                                                     const property_address&,
+                                                                     revert_scope,
+                                                                     const reflection_generation&);
+
+public:
+  override_resolution(override_resolution&&) noexcept;
+  override_resolution& operator=(override_resolution&&) noexcept;
+  ~override_resolution();
+  /// 借用至快照销毁或移动。存在冲突时仅供检查，不能代替正式合成。
+  [[nodiscard]] const graph& objects() const&;
+  /// 包含来源层与当前层的回放记录，借用期同 objects()。
+  [[nodiscard]] std::span<const replay_item> diagnostics() const&;
+  [[nodiscard]] bool has_conflicts() const;
+  /// 按当前文档规范地址查询，返回值独立持有路径。只读查询不重放覆盖。
+  [[nodiscard]] caors::result<override_info, diagnostic> query(const property_address&) const;
+};
+/// 当前层普通冲突保留在快照中。来源合成失败、结构错误或预算耗尽时不返回快照。
+[[nodiscard]] caors::result<override_resolution, diagnostic>
+resolve_overrides(const author_documents&, guid owner);
+/// 单次查询的便捷入口。批量查询请复用 resolve_overrides 的结果。
 [[nodiscard]] caors::result<override_info, diagnostic>
 query_override(const author_documents&, guid owner, const property_address&);
-enum class revert_scope { exact, subtree };
 /// 仅解除属性替换。祖先完整覆盖、外部依赖或候选验证失败时保留原快照。
 [[nodiscard]] caors::result<author_documents, diagnostic>
 revert_property(const author_documents&, guid owner, const property_address&, revert_scope,

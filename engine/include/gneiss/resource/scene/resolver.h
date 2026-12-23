@@ -130,6 +130,8 @@ struct replay_item {
   std::optional<conflict> reason{};
   guid dependency{};
   std::vector<guid> instance_path{};
+  /// 属性冲突或前置依赖失败时记录请求的逻辑路径。
+  std::optional<caors::value_path> failed_path{};
 };
 using replay_report = std::vector<replay_item>;
 // report 每次重置。依赖仅指同一文档内在前的操作。

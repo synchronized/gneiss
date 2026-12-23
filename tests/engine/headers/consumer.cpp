@@ -20,6 +20,7 @@
 #include <gneiss/resource/media/material.h>
 #include <gneiss/resource/media/material_io.h>
 #include <gneiss/resource/physics/material.h>
+#include <gneiss/resource/scene/document.h>
 
 #if __has_include("resource/scene/graph_codec.h") || __has_include("application/application.hpp")
 #error "默认装配目标泄漏了私有源码目录"
@@ -59,6 +60,14 @@ int main() {
     gneiss::scene::scene_asset scene;
     auto& address = scene.objects.emplace_back().address;
     address.object_id = caors::guid::literal("23748ace-a2a1-4861-8052-fafca9c8c7f1");
+    gneiss::scene::author_documents docs;
+    docs[address.object_id].contents.objects = scene.objects;
+    auto resolution = gneiss::scene::resolve_overrides(docs, address.object_id);
+    if (!resolution || resolution->has_conflicts() || !resolution->diagnostics().empty() ||
+        resolution->objects() != scene.objects ||
+        resolution->query({{address, address.object_id}, {}})) {
+      return false;
+    }
     auto pending = gneiss::scene::prepared::prepare(*project, *world, scene);
     if (!pending || !pending->commit(data)) {
       return false;

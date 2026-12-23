@@ -200,13 +200,16 @@ void sequence_overrides(application& app, world& world) {
   check(live.unload(entities));
   author_documents docs{{left, saved}, {right, *original}};
   property_address field{{address, component}, path};
-  auto state = query_override(docs, left, field);
+  auto snapshot = resolve_overrides(docs, left);
+  check(snapshot && !snapshot->has_conflicts() && snapshot->objects() == resolved->objects &&
+        snapshot->diagnostics().size() == 4);
+  auto state = snapshot->query(field);
   check(state && state->state == override_state::partial && !state->has_conflict);
   field.path.push_back(caors::identity_step{child});
-  auto local = query_override(docs, left, field);
+  auto local = snapshot->query(field);
   check(local && local->state == override_state::local);
   field.path.back() = caors::identity_step{right};
-  auto removed = query_override(docs, left, field);
+  auto removed = snapshot->query(field);
   check(removed && removed->state == override_state::partial && !removed->has_conflict);
   field.path = path;
   auto by_path = revert_property(docs, left, field, revert_scope::subtree, generation);
@@ -267,8 +270,14 @@ void sequence_overrides(application& app, world& world) {
         report[4].state == replay_state::already_satisfied);
   docs.at(left).contents = scene;
   field.path = path;
-  auto conflict_state = query_override(docs, left, field);
+  auto conflicts = resolve_overrides(docs, left);
+  check(conflicts && conflicts->has_conflicts() && conflicts->diagnostics().size() == 5 &&
+        conflicts->diagnostics()[1].state == replay_state::dependency_failed &&
+        conflicts->diagnostics()[1].dependency == root && conflicts->diagnostics()[1].failed_path &&
+        conflicts->diagnostics()[2].reason == conflict::anchor_missing);
+  auto conflict_state = conflicts->query(field);
   check(conflict_state && conflict_state->has_conflict);
+  check(!snapshot->query(field)->has_conflict && snapshot->objects() == resolved->objects);
   ops = {entry(root, move_element{left, {kind::before, left}})};
   check(!capture_document(document_kind::scene, scene, generation) &&
         !resolve_scene(scene, library, &report) &&
@@ -301,15 +310,18 @@ void inspect_properties(const reflection_generation& generation, const prefab_as
   auto scene = capture_document(document_kind::scene, level, generation);
   check(bool(scene));
   author_documents docs{{left, *source}, {right, persisted(*scene)}};
-  auto direct = query_override(docs, right, field);
+  auto resolution = resolve_overrides(docs, right);
+  check(resolution && !resolution->has_conflicts() && resolution->diagnostics().size() == 1 &&
+        resolution->diagnostics().front().state == replay_state::already_satisfied);
+  auto direct = resolution->query(field);
   check(direct && direct->state == override_state::direct && !direct->has_conflict);
-  auto partial = query_override(docs, right, group);
+  auto partial = resolution->query(group);
   check(partial && partial->state == override_state::partial);
   auto local = query_override(docs, left, {{{{}, root}, right}, x});
   check(local && local->state == override_state::local);
   auto sibling = field;
   sibling.component.object.instance_path = {right};
-  auto inherited = query_override(docs, right, sibling);
+  auto inherited = resolution->query(sibling);
   check(inherited && inherited->state == override_state::inherited);
   check(!revert_property(docs, right, group, revert_scope::exact, generation));
   auto reverted = revert_property(docs, right, group, revert_scope::subtree, generation);
@@ -338,6 +350,28 @@ void inspect_properties(const reflection_generation& generation, const prefab_as
   auto invalid = field;
   invalid.path = {caors::index_step{0}};
   check(!query_override(docs, right, invalid));
+  auto failed_snapshot = resolve_overrides(docs, right);
+  check(failed_snapshot && failed_snapshot->has_conflicts() &&
+        failed_snapshot->query(group)->has_conflict);
+  auto y = field;
+  y.path.back() = caors::property_step{"y"};
+  auto other = failed_snapshot->query(y);
+  check(other && other->state == override_state::inherited && !other->has_conflict);
+  // 来源层即使在两个放置点复用相同操作 ID，也不能污染当前层的属性索引。
+  changes.clear();
+  docs.at(left).contents.overrides = ops;
+  auto repeated = resolve_overrides(docs, right);
+  check(repeated && repeated->diagnostics().size() == 2 &&
+        repeated->query(field)->state == override_state::inherited &&
+        repeated->query(sibling)->state == override_state::inherited);
+  docs.at(left).contents.overrides.front().dependencies = {component};
+  auto broken = resolve_overrides(docs, right);
+  check(!broken && broken.error().source == left && broken.error().entry == root);
+  docs.clear();
+  auto retained = std::move(*resolution);
+  check(retained.query(field)->state == override_state::direct && !retained.query(invalid) &&
+        retained.diagnostics().size() == 1 && retained.objects().size() == 4);
+  check(!resolve_overrides(docs, right));
 }
 void scan_graph(const reflection_generation& generation, const prefab_asset& prefab) {
   auto plan = generation.plan<mesh_link>();

@@ -4,6 +4,8 @@
 #include "graph_codec.h"
 #include <algorithm>
 #include <set>
+#include <string_view>
+#include <unordered_map>
 
 namespace gneiss::scene {
 namespace {
@@ -19,6 +21,8 @@ bool same_step(const caors::value_step& a, const caors::value_step& b) {
           return false;
         if constexpr (requires { step.name; })
           return step.name == other->name;
+        else if constexpr (requires { step.index; })
+          return step.index == other->index;
         else if constexpr (requires { step.identity; })
           return step.identity == other->identity;
         else if constexpr (requires { step.key; })
@@ -67,128 +71,244 @@ bool masks_property(const object_graph& graph, const object_address& target,
            affects_element(*other, patch.path);
   });
 }
-struct property_matches {
-  override_info info;
-  guid ancestor{};
-  std::vector<guid> exact, descendants;
+// 按 Caors 步骤的实际类型和值分支。键哈希相同仍须比较完整的步骤。
+struct step_hash {
+  std::size_t operator()(const caors::value_step& step) const {
+    if (const auto* field = std::get_if<caors::property_step>(&step)) {
+      return std::hash<std::string_view>{}(field->name);
+    }
+    if (const auto* id = std::get_if<caors::identity_step>(&step)) {
+      return caors::guid_hash{}(id->identity);
+    }
+    if (const auto* key = std::get_if<caors::key_step>(&step)) {
+      return key->key.hash();
+    }
+    if (const auto* tag = std::get_if<caors::tagged_step>(&step)) {
+      if (const auto* global = std::get_if<caors::global_tag>(&tag->tag)) {
+        return caors::guid_hash{}(global->id);
+      }
+      const auto& scoped = std::get<caors::scoped_tag>(tag->tag);
+      return caors::guid_hash{}(scoped.domain) ^ scoped.id;
+    }
+    return std::get<caors::index_step>(step).index;
+  }
 };
-// 只匹配当前文档的作者操作。继承层可复用同一操作 ID，不能按裸 ID 合并回放结果。
-caors::result<property_matches, diagnostic>
-inspect_property(const author_documents& docs, guid owner, const property_address& address) {
-  if (!owner || !docs.contains(owner))
-    return fail(conflict::missing, owner);
-  if (!address.component.component_id || !address.component.object.object_id ||
-      address.path.size() > 64 ||
-      std::ranges::any_of(
-          address.path,
-          [](auto& step) { return std::holds_alternative<caors::index_step>(step); }) ||
-      !caors::encode_value_path(address.path))
-    return fail(conflict::property, owner);
-  auto& doc = docs.at(owner);
-  auto& objects = doc.contents;
-  auto ordered = detail::ordered_overrides(objects);
-  if (!ordered)
-    return fail(conflict::dependency, owner);
-  prefab_library library;
-  for (auto& [id, source] : docs)
-    if (source.kind == document_kind::prefab)
-      library.emplace(id, prefab_document{source.base, source.contents});
-  replay_report report;
-  auto candidate = detail::inspect_graph(doc, owner, library, report);
-  if (!candidate)
-    return caors::unexpected{candidate.error()};
-  auto& resolved = *candidate;
-  auto source = doc.kind == document_kind::scene ? guid{} : owner;
-  std::map<guid, replay_state> states;
-  for (auto& item : report)
-    if (item.source == source && !states.emplace(item.entry, item.state).second)
-      return fail(conflict::identity, owner, item.entry);
-  property_matches matches;
-  bool structural = false;
-  bool removed = false;
-  auto& info = matches.info;
-  auto& target = address.component;
-  auto local = std::ranges::any_of(objects.objects, [&](auto& obj) {
-    return obj.address == target.object &&
-           std::ranges::find(obj.components, target.component_id, &component_record::instance_id) !=
-               obj.components.end();
-  });
-  for (auto item : *ordered) {
-    if (document_target(item) != target.object) {
-      continue;
-    }
-    const auto* op = item.op;
-    auto state = states.find(op->id);
-    if (state == states.end())
-      return fail(conflict::missing, owner, op->id);
-    bool failed =
-        state->second == replay_state::conflict || state->second == replay_state::dependency_failed;
-    if (auto* add = std::get_if<add_component>(&op->action);
-        add && add->component.instance_id == target.component_id) {
-      if (!failed)
-        local = true;
-      else
-        info.has_conflict = true;
-    }
-    if (auto* remove = std::get_if<remove_component>(&op->action);
-        remove && remove->instance_id == target.component_id && failed)
-      info.has_conflict = true;
-    auto* patch = std::get_if<property_override>(&op->action);
-    if (!patch || patch->component != target.component_id)
-      continue;
-    if (!std::holds_alternative<caors::value>(patch->action)) {
-      bool element = affects_element(*patch, address.path);
-      if (prefix(address.path, patch->path) || element) {
-        structural = true;
-        info.has_conflict |= failed;
-      }
-      if (element && !failed) {
-        if (std::holds_alternative<insert_element>(patch->action)) {
-          local = true;
-          removed = false;
-        } else if (std::holds_alternative<remove_element>(patch->action)) {
-          removed = address.path.size() == patch->path.size() + 1;
-        }
-      }
-      continue;
-    }
-    if (prefix(address.path, patch->path)) {
-      auto& ids = address.path.size() == patch->path.size() ? matches.exact : matches.descendants;
-      ids.push_back(op->id);
-    } else if (prefix(patch->path, address.path)) {
-      if (!info.owner_path || patch->path.size() >= info.owner_path->size()) {
-        info.owner_path = patch->path;
-        matches.ancestor = op->id;
-      }
-    } else
-      continue;
-    info.has_conflict |= failed;
+struct step_equal {
+  bool operator()(const caors::value_step& a, const caors::value_step& b) const {
+    return same_step(a, b);
   }
-  if (!info.has_conflict) {
-    auto node = std::ranges::find(resolved, target.object, &object_record::address);
-    if (node == resolved.end())
-      return fail(conflict::missing, owner);
-    auto part =
-        std::ranges::find(node->components, target.component_id, &component_record::instance_id);
-    if (part == node->components.end())
-      return fail(conflict::missing, owner);
-    if (!removed && !caors::read_path(part->data, address.path))
-      return fail(conflict::property, owner);
+};
+struct path_node {
+  std::unordered_map<caors::value_step, std::unique_ptr<path_node>, step_hash, step_equal> children;
+  std::vector<guid> replacements;
+  bool failed_here{}, failed_below{}, structural{}, inserted{}, removed{};
+
+  path_node& child(const caors::value_step& step) {
+    auto& next = children[step];
+    if (!next) {
+      next = std::make_unique<path_node>();
+    }
+    return *next;
   }
-  if (removed) {
-    info.state = override_state::partial;
-    return matches;
+  void collect(std::vector<guid>& ids, bool subtree) const {
+    ids.insert(ids.end(), replacements.begin(), replacements.end());
+    if (subtree) {
+      for (const auto& [step, next] : children) {
+        next->collect(ids, true);
+      }
+    }
   }
-  if (local)
-    info.state = override_state::local;
-  else if (info.owner_path)
-    info.state = override_state::ancestor;
-  else if (!matches.exact.empty())
-    info.state = override_state::direct;
-  else if (structural || !matches.descendants.empty())
-    info.state = override_state::partial;
-  return matches;
+};
+struct component_index {
+  const caors::value* data{};
+  bool local{}, failed{};
+  std::unique_ptr<path_node> root;
+
+  struct match {
+    override_info info;
+    const path_node* node;
+    guid ancestor{};
+  };
+  match lookup(const caors::value_path& path) const {
+    match result{{}, root.get()};
+    auto& [info, node, ancestor] = result;
+    bool is_local = local;
+    info.has_conflict = failed;
+    std::size_t depth = 0;
+    std::size_t owner_depth = 0;
+    for (const auto& step : path) {
+      if (node == nullptr) {
+        break;
+      }
+      info.has_conflict |= node->failed_here;
+      is_local |= node->inserted;
+      if (!node->replacements.empty()) {
+        ancestor = node->replacements.front();
+        owner_depth = depth;
+      }
+      auto next = node->children.find(step);
+      node = next == node->children.end() ? nullptr : next->second.get();
+      ++depth;
+    }
+    if (ancestor) {
+      info.owner_path = path;
+      info.owner_path->resize(owner_depth);
+    }
+    if (node != nullptr) {
+      info.has_conflict |= node->failed_here || node->failed_below;
+      is_local |= node->inserted;
+      if (node->removed) {
+        info.state = override_state::partial;
+        return result;
+      }
+    }
+    if (is_local) {
+      info.state = override_state::local;
+    } else if (ancestor) {
+      info.state = override_state::ancestor;
+    } else if (node != nullptr && !node->replacements.empty()) {
+      info.state = override_state::direct;
+    } else if (node != nullptr && (node->structural || !node->children.empty())) {
+      info.state = override_state::partial;
+    }
+    return result;
+  }
+  void record(const property_override& patch, guid entry, bool conflict_found) {
+    if (!root) {
+      root = std::make_unique<path_node>();
+    }
+    auto* node = root.get();
+    std::size_t depth = 0;
+    for (const auto& step : patch.path) {
+      node->failed_below |= conflict_found;
+      if (++depth > 64) {
+        return;
+      }
+      node = &node->child(step);
+    }
+    if (std::holds_alternative<caors::value>(patch.action)) {
+      node->replacements.push_back(entry);
+      node->failed_here |= conflict_found;
+      return;
+    }
+    // 结构冲突影响容器与指定元素，不污染同容器中的其他身份。
+    node->structural = true;
+    node->failed_below |= conflict_found;
+    auto& element = node->child(caors::identity_step{detail::element_id(patch)});
+    element.structural = true;
+    element.failed_here |= conflict_found;
+    if (!conflict_found && !std::holds_alternative<move_element>(patch.action)) {
+      element.inserted = std::holds_alternative<insert_element>(patch.action);
+      element.removed = !element.inserted;
+    }
+  }
+};
 }
+// 索引中的值只借用同一快照已完成合成的图。整体移动快照不会移动图中的记录。
+struct override_resolution::index {
+  guid owner;
+  graph objects;
+  replay_report report;
+  bool conflicts{};
+  std::map<component_address, component_index> components;
+
+  caors::result<override_info, diagnostic> inspect(const property_address& address,
+                                                   std::vector<guid>* ids = nullptr,
+                                                   bool subtree = false) const {
+    if (!address.component.component_id || !address.component.object.object_id ||
+        address.path.size() > 64 ||
+        std::ranges::any_of(
+            address.path,
+            [](auto& step) { return std::holds_alternative<caors::index_step>(step); }) ||
+        !caors::encode_value_path(address.path)) {
+      return fail(conflict::property, owner);
+    }
+    auto found = components.find(address.component);
+    if (found == components.end()) {
+      return fail(conflict::missing, owner);
+    }
+    const auto& component = found->second;
+    auto match = component.lookup(address.path);
+    if (!match.info.has_conflict) {
+      if (component.data == nullptr) {
+        return fail(conflict::missing, owner);
+      }
+      if (!(match.node != nullptr && match.node->removed) &&
+          !caors::read_path(*component.data, address.path)) {
+        return fail(conflict::property, owner);
+      }
+    }
+    if (ids != nullptr) {
+      if (match.info.owner_path) {
+        return fail(conflict::property, owner, match.ancestor);
+      }
+      if (match.node != nullptr) {
+        match.node->collect(*ids, subtree);
+      }
+    }
+    return std::move(match.info);
+  }
+};
+override_resolution::override_resolution(std::unique_ptr<index> data) : index_(std::move(data)) {}
+override_resolution::override_resolution(override_resolution&&) noexcept = default;
+override_resolution& override_resolution::operator=(override_resolution&&) noexcept = default;
+override_resolution::~override_resolution() = default;
+const graph& override_resolution::objects() const& { return index_->objects; }
+std::span<const replay_item> override_resolution::diagnostics() const& { return index_->report; }
+bool override_resolution::has_conflicts() const { return index_->conflicts; }
+caors::result<override_info, diagnostic>
+override_resolution::query(const property_address& address) const {
+  return index_->inspect(address);
+}
+caors::result<override_resolution, diagnostic> resolve_overrides(const author_documents& docs,
+                                                                 guid owner) {
+  if (!owner || !docs.contains(owner)) {
+    return fail(conflict::missing, owner);
+  }
+  const auto& doc = docs.at(owner);
+  prefab_library library;
+  for (const auto& [id, source] : docs) {
+    if (source.kind == document_kind::prefab) {
+      library.emplace(id, prefab_document{source.base, source.contents});
+    }
+  }
+  auto data = std::make_unique<override_resolution::index>();
+  data->owner = owner;
+  auto record = [&](const override_entry& op, replay_state state) {
+    const bool failed = state == replay_state::conflict || state == replay_state::dependency_failed;
+    data->conflicts |= failed;
+    if (const auto* add = std::get_if<add_component>(&op.action)) {
+      auto& part = data->components[{op.target, add->component.instance_id}];
+      part.local |= !failed;
+      part.failed |= failed;
+    } else if (const auto* remove = std::get_if<remove_component>(&op.action); remove && failed) {
+      data->components[{op.target, remove->instance_id}].failed = true;
+    } else if (const auto* patch = std::get_if<property_override>(&op.action)) {
+      data->components[{op.target, patch->component}].record(*patch, op.id, failed);
+    }
+  };
+  auto candidate = detail::inspect_graph(doc, owner, library, data->report, record);
+  if (!candidate) {
+    auto error = candidate.error();
+    if (!error.source) {
+      error.source = owner;
+    }
+    return caors::unexpected{error};
+  }
+  data->objects = std::move(*candidate);
+  for (const auto& obj : data->objects) {
+    for (const auto& part : obj.components) {
+      data->components[{obj.address, part.instance_id}].data = &part.data;
+    }
+  }
+  for (const auto& obj : doc.contents.objects) {
+    for (const auto& part : obj.components) {
+      data->components[{obj.address, part.instance_id}].local = true;
+    }
+  }
+  return override_resolution{std::move(data)};
+}
+namespace {
 std::optional<diagnostic> erase_entries(object_graph& graph, guid owner,
                                         std::span<const guid> entries) {
   std::set<guid> ids;
@@ -278,24 +398,26 @@ detail::validate_snapshot(const author_documents& docs, const reflection_generat
 }
 caors::result<override_info, diagnostic> query_override(const author_documents& docs, guid owner,
                                                         const property_address& address) {
-  auto result = inspect_property(docs, owner, address);
-  if (!result)
-    return caors::unexpected{result.error()};
-  return std::move(result->info);
+  auto resolution = resolve_overrides(docs, owner);
+  if (!resolution) {
+    return caors::unexpected{resolution.error()};
+  }
+  return resolution->query(address);
 }
 edit_result revert_property(const author_documents& docs, guid owner,
                             const property_address& address, revert_scope scope,
                             const reflection_generation& generation) {
-  auto result = inspect_property(docs, owner, address);
+  auto resolution = resolve_overrides(docs, owner);
+  if (!resolution) {
+    return caors::unexpected{resolution.error()};
+  }
+  if (scope != revert_scope::exact && scope != revert_scope::subtree) {
+    return fail(conflict::property, owner);
+  }
+  std::vector<guid> ids;
+  auto result = resolution->index_->inspect(address, &ids, scope == revert_scope::subtree);
   if (!result)
     return caors::unexpected{result.error()};
-  if (result->info.owner_path)
-    return fail(conflict::property, owner, result->ancestor);
-  auto& ids = result->exact;
-  if (scope == revert_scope::subtree)
-    ids.insert(ids.end(), result->descendants.begin(), result->descendants.end());
-  else if (scope != revert_scope::exact)
-    return fail(conflict::property, owner);
   return revert_overrides(docs, owner, ids, generation);
 }
 edit_result revert_overrides(const author_documents& docs, guid owner,
