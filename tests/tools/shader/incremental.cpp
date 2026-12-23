@@ -67,6 +67,22 @@ public float4 shade() { return color(); }
   auto plan = [&] { return plan_slang(shader, modules, tools, settings); };
   auto original = plan();
   check(bool(original));
+  auto stale = settings;
+  stale.source = caors::guid::v5(id, "other");
+  auto foreign = plan_slang(shader, modules, tools, stale);
+  stale = settings;
+  stale.entries.at("shader").removed = true;
+  auto removed = plan_slang(shader, modules, tools, stale);
+  shader_requests requests{{"lit", {{{mode, 1}}}}};
+  auto requested = [&] { return plan_slang(shader, modules, tools, settings, requests); };
+  auto valid = requested();
+  check(valid && valid->fingerprint == original->fingerprint);
+  requests["missing"] = requests.at("lit");
+  auto missing = requested();
+  requests.erase("missing");
+  requests["lit"].insert({{mode, 2}});
+  auto invalid = requested();
+  check(!foreign && !removed && !missing && !invalid);
   auto conditional = shader;
   conditional.json =
       "#ifdef MODE\n#if MODE == 9\n#include \"extra.slangh\"\n#endif\n#endif\n" + shader.json;

@@ -172,14 +172,17 @@ static prepared prepare(const source_input& input, const shader_modules& modules
   std::vector<st::program_plan> plans;
   // 只展开当前 Program 显式消费的维度。先检查上限，避免无界笛卡尔积。
   constexpr std::size_t limit = 64;
+  for (const auto& [name, values] : requests) {
+    if (values.empty() || std::ranges::none_of(definition.programs(), [&](const auto& program) {
+          return program.key == std::string_view(name);
+        }))
+      throw std::runtime_error("材质请求为空或程序不存在 " + name);
+  }
   for (auto& program : definition.programs()) {
     auto name = std::string(program.key);
-    if (auto pair = settings.programs.find(name);
-        pair != settings.programs.end() && pair->second.material_only) {
-      auto uses = requests.find(name);
-      if (uses == requests.end() || uses->second.empty())
-        throw std::runtime_error("缺少按需程序的材质请求 " + name);
-      std::set<feature_values> normalized;
+    // 全量交付也必须验证材质请求，只有按需交付才用请求裁剪变体。
+    std::set<feature_values> normalized;
+    if (auto uses = requests.find(name); uses != requests.end()) {
       for (auto values : uses->second) {
         for (auto [id, value] : values) {
           auto feature = settings.features.find(id);
@@ -198,6 +201,11 @@ static prepared prepare(const source_input& input, const shader_modules& modules
         if (normalized.size() > limit - plans.size())
           throw std::runtime_error("Shader 变体数量超限");
       }
+    }
+    if (auto pair = settings.programs.find(name);
+        pair != settings.programs.end() && pair->second.material_only) {
+      if (normalized.empty())
+        throw std::runtime_error("缺少按需程序的材质请求 " + name);
       for (auto& values : normalized) {
         std::vector<st::feature_input> inputs;
         for (auto [id, value] : values)
@@ -247,9 +255,10 @@ outcome<shader_plan> plan_slang(const source_input& input, const shader_modules&
                                 const shader_requests& requests,
                                 std::shared_ptr<st::program_cache> cache) try {
   auto metadata = encode_identities(settings);
+  auto mapping = settings.entries.find("shader");
   if (settings != identities{} &&
-      (settings.entries.find("shader") == settings.entries.end() ||
-       settings.entries.at("shader").asset != input.asset_id || metadata.empty()))
+      (settings.source != input.source_id || mapping == settings.entries.end() ||
+       mapping->second.removed || mapping->second.asset != input.asset_id || metadata.empty()))
     return caors::unexpected{problem::invalid_input};
   auto owner = std::make_shared<prepared>(prepare(input, modules, validators, settings, requests));
   caors::sha256_hasher hash;
