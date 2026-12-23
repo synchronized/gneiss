@@ -4,6 +4,7 @@
 #include "graph_codec.h"
 #include <algorithm>
 #include <caors/integration/math_type_declaration.h>
+#include <set>
 
 namespace gneiss::scene {
 namespace {
@@ -70,13 +71,19 @@ std::optional<document_issue> detail::validate_document(const author_document& d
   if ((doc.kind != document_kind::scene && doc.kind != document_kind::prefab) ||
       (doc.kind == document_kind::scene && !doc.base.empty()))
     return document_issue{document_error::structure};
+  std::set<guid> ids;
+  for (auto& op : detail::all_overrides(doc.contents))
+    if (!op.id || ids.size() >= 65536 || !ids.insert(op.id).second)
+      return document_issue{document_error::structure, {}, op.id};
+  if (!doc.contents.override_order.empty() && !detail::ordered_overrides(doc.contents))
+    return document_issue{document_error::structure};
   for (auto& obj : doc.contents.objects)
     for (auto& part : obj.components) {
       auto schema_it = doc.schemas.find(part.type);
       if (schema_it == doc.schemas.end() || !schema_it->second.validate(part.data))
         return document_issue{document_error::component, part.type, part.instance_id};
     }
-  for (auto& op : doc.contents.overrides)
+  for (auto& op : detail::all_overrides(doc.contents))
     if (auto* patch = std::get_if<property_override>(&op.action)) {
       auto it = doc.schemas.find(patch->type);
       if (!patch->component || it == doc.schemas.end())
@@ -87,7 +94,7 @@ std::optional<document_issue> detail::validate_document(const author_document& d
     }
   return {};
 }
-document_result<author_document> capture_document(document_kind kind, document contents,
+document_result<author_document> capture_document(document_kind kind, object_graph contents,
                                                   const reflection_generation& generation,
                                                   asset::ref<prefab_asset> base) {
   author_document out{kind, base, std::move(contents), {}};
@@ -102,7 +109,7 @@ document_result<author_document> capture_document(document_kind kind, document c
       if (!add(part.type))
         return caors::unexpected{
             document_issue{document_error::schema, part.type, part.instance_id}};
-  for (auto& op : out.contents.overrides)
+  for (auto& op : detail::all_overrides(out.contents))
     if (auto* patch = std::get_if<property_override>(&op.action); patch && !add(patch->type))
       return caors::unexpected{document_issue{document_error::schema, patch->type, op.id}};
   if (auto issue = detail::validate_document(out))
@@ -157,7 +164,7 @@ document_result<author_document> migrate_document(const author_document& input,
               document_issue{document_error::component, part.type, part.instance_id}};
         part.data = std::move(*next);
       }
-  for (auto& op : out.contents.overrides) {
+  for (auto& op : detail::all_overrides(out.contents)) {
     auto* patch = std::get_if<property_override>(&op.action);
     if (!patch)
       continue;

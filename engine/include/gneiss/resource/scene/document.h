@@ -12,7 +12,7 @@ using manifest = std::map<caors::stable_type_id, caors::serialization::data_sche
 struct author_document {
   document_kind kind{};
   asset::ref<prefab_asset> base{};
-  document contents;
+  object_graph contents;
   manifest schemas;
 };
 enum class document_error {
@@ -40,7 +40,7 @@ using migration_routes = std::map<caors::stable_type_id, migration_route>;
 // 输入值由调用方保留。解析不查询原生注册代，不展开实例或触发资产加载。
 [[nodiscard]] document_result<caors::value> encode(const author_document&);
 [[nodiscard]] document_result<author_document> read_document(const caors::value&);
-[[nodiscard]] document_result<author_document> capture_document(document_kind, document,
+[[nodiscard]] document_result<author_document> capture_document(document_kind, object_graph,
                                                                 const reflection_generation&,
                                                                 asset::ref<prefab_asset> base = {});
 // 在副本上前向迁移。先验证历史快照，再同步升级组件数据与指向继承组件的覆盖路径。

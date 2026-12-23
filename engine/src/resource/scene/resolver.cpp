@@ -1,11 +1,43 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
+#include "graph_codec.h"
 #include <algorithm>
-#include <gneiss/resource/scene/resolver.h>
 #include <set>
 
 namespace gneiss::scene {
+std::optional<std::vector<detail::scoped_override>>
+detail::ordered_overrides(const object_graph& doc) {
+  std::vector<scoped_override> entries;
+  for (auto& instance : doc.prefab_instances)
+    for (auto& op : instance.overrides)
+      entries.push_back({instance.instance_id, &op});
+  for (auto& op : doc.overrides)
+    entries.push_back({{}, &op});
+  if (doc.override_order.empty())
+    return entries;
+  if (doc.override_order.size() != entries.size())
+    return {};
+  std::map<guid, std::size_t> positions;
+  for (auto id : doc.override_order)
+    if (!id || !positions.emplace(id, positions.size()).second)
+      return {};
+  std::vector<scoped_override> result(entries.size());
+  std::optional<std::size_t> last;
+  guid owner{};
+  for (auto entry : entries) {
+    auto found = positions.find(entry.op->id);
+    if (found == positions.end())
+      return {};
+    auto i = found->second;
+    if (result[i].op || (last && owner == entry.owner && i <= *last))
+      return {};
+    result[i] = entry;
+    owner = entry.owner;
+    last = i;
+  }
+  return result;
+}
 namespace {
 using result = caors::result<graph, diagnostic>;
 struct resolver {
@@ -34,7 +66,7 @@ struct resolver {
     stack.erase(source);
     return output;
   }
-  result expand(const document& doc, guid source = {}, guid base = {}) {
+  result expand(const object_graph& doc, guid source = {}, guid base = {}) {
     graph out;
     if (base) {
       auto inherited = prefab(base);
@@ -53,7 +85,7 @@ struct resolver {
         return caors::unexpected{diagnostic{conflict::identity, source, obj.address.object_id}};
       out.push_back(obj);
     }
-    for (auto& item : doc.instances) {
+    for (auto& item : doc.prefab_instances) {
       if (!item.instance_id || !instances.insert(item.instance_id).second)
         return caors::unexpected{diagnostic{conflict::identity, source, item.instance_id}};
       path.push_back(item.instance_id);
@@ -73,13 +105,36 @@ struct resolver {
     if (!layout)
       return caors::unexpected{diagnostic{conflict::hierarchy, source}};
     std::set<guid> duplicates, succeeded;
-    for (auto& op : doc.overrides)
-      if (!operations.insert(op.id).second)
-        duplicates.insert(op.id);
+    if (!spend(doc.overrides.size()))
+      return caors::unexpected{diagnostic{conflict::limit, source}};
+    for (auto& instance : doc.prefab_instances)
+      if (!spend(instance.overrides.size()))
+        return caors::unexpected{diagnostic{conflict::limit, source}};
+    auto ordered = detail::ordered_overrides(doc);
+    if (!ordered)
+      return caors::unexpected{diagnostic{conflict::dependency, source}};
+    for (auto entry : *ordered)
+      if (!operations.insert(entry.op->id).second)
+        duplicates.insert(entry.op->id);
     std::optional<diagnostic> first;
-    for (auto& op : doc.overrides) {
-      if (!spend(1 + op.dependencies.size()))
-        return caors::unexpected{diagnostic{conflict::limit, source, op.id}};
+    for (auto [owner, original] : *ordered) {
+      if (!spend(original->dependencies.size()))
+        return caors::unexpected{diagnostic{conflict::limit, source, original->id}};
+      // 只展开当前操作的地址。跨实例目标由外层对象图指定。
+      std::optional<override_entry> qualified;
+      if (owner) {
+        qualified = *original;
+        auto prefix = [&](object_address& address) {
+          address.instance_path.insert(address.instance_path.begin(), owner);
+        };
+        prefix(qualified->target);
+        if (auto* link = std::get_if<bind_reference>(&qualified->action))
+          prefix(link->target.object);
+        if (auto* move = std::get_if<hierarchy_attachment>(&qualified->action);
+            move && move->parent)
+          prefix(*move->parent);
+      }
+      const auto& op = qualified ? *qualified : *original;
       replay_item item{source, op.id, replay_state::applied};
       auto apply = [&]() -> std::optional<conflict> {
         if (!op.id || duplicates.contains(op.id))
@@ -126,7 +181,7 @@ struct resolver {
           if (!spend(out.size()))
             return conflict::limit;
           auto next = out;
-          if (auto* move = std::get_if<attachment>(&op.action)) {
+          if (auto* move = std::get_if<hierarchy_attachment>(&op.action)) {
             if (obj.parent == move->parent && obj.order == move->order)
               item.state = replay_state::already_satisfied;
             next[pos->second].parent = move->parent;
@@ -165,6 +220,8 @@ struct resolver {
         succeeded.insert(op.id);
       if (report) {
         item.instance_path = path;
+        if (owner)
+          item.instance_path.push_back(owner);
         report->push_back(std::move(item));
       }
     }
@@ -179,7 +236,7 @@ struct resolver {
 };
 }
 caors::result<scene_asset, diagnostic>
-resolve_scene(const document& input, const prefab_library& library, replay_report* report) {
+resolve_scene(const object_graph& input, const prefab_library& library, replay_report* report) {
   if (report)
     report->clear();
   auto graph_result = resolver{library, report}.expand(input);

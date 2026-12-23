@@ -25,18 +25,18 @@ bool record(const value& v, std::size_t size) {
   auto* r = v.as_record();
   return r && !r->type && r->fields.size() == size;
 }
-std::optional<value> placement(const attachment& p) {
+std::optional<value> placement(const hierarchy_attachment& p) {
   auto parent = p.parent ? detail::write_address(*p.parent) : std::optional{value{}};
   if (!parent)
     return {};
   record_field fields[] = {{"parent", *parent}, {"order", value{p.order}}};
   return *value::record({}, fields);
 }
-std::optional<attachment> read_placement(const value& v) {
+std::optional<hierarchy_attachment> read_placement(const value& v) {
   auto* order = field(v, "order").get_if<std::uint64_t>();
   if (!record(v, 2) || !v.find_field("parent") || !order || *order > UINT32_MAX)
     return {};
-  attachment result{{}, static_cast<std::uint32_t>(*order)};
+  hierarchy_attachment result{{}, static_cast<std::uint32_t>(*order)};
   if (field(v, "parent") != value{}) {
     result.parent = detail::read_address(field(v, "parent"));
     if (!result.parent)
@@ -55,7 +55,7 @@ std::optional<value> write_action(const override_entry& op) {
                              {"replace", patch->replacement}};
     return *value::record({}, fields);
   }
-  if (auto* move = std::get_if<attachment>(&op.action))
+  if (auto* move = std::get_if<hierarchy_attachment>(&op.action))
     return placement(*move);
   if (auto* link = std::get_if<bind_reference>(&op.action)) {
     auto target = detail::write_address(link->target.object);
@@ -97,29 +97,9 @@ std::optional<override_entry> read_override(guid id, const value& v) {
     return override_entry{id, *target, remove_subtree{}};
   return {};
 }
-}
-document_result<value> encode(const author_document& doc) {
-  if (auto issue = detail::validate_document(doc))
-    return caors::unexpected{*issue};
-  auto objects = detail::pack_local(doc.contents.objects);
-  if (!objects || doc.contents.instances.size() > limit || doc.contents.overrides.size() > limit ||
-      doc.schemas.size() > limit)
-    return error(document_error::structure);
-  sequence instances, operations, schemas;
-  for (auto& [type, schema] : doc.schemas) {
-    auto data = ser::encode_schema(schema);
-    if (!type || !data)
-      return error(document_error::schema);
-    schemas.push_back({type.value(), *data});
-  }
-  for (auto& item : doc.contents.instances) {
-    auto where = placement(item.placement);
-    if (!where || item.source.empty())
-      return error(document_error::structure, item.instance_id);
-    record_field fields[] = {{"source", value{item.source.id()}}, {"placement", *where}};
-    instances.push_back({item.instance_id, *value::record({}, fields)});
-  }
-  for (auto& op : doc.contents.overrides) {
+document_result<value> write_overrides(const std::vector<override_entry>& entries) {
+  sequence operations;
+  for (auto& op : entries) {
     auto target = detail::write_address(op.target);
     auto action = write_action(op);
     if (!target || !action)
@@ -131,7 +111,7 @@ document_result<value> encode(const author_document& doc) {
     }
     if (op.dependencies.size() > limit)
       return error(document_error::structure, op.id);
-    decltype(operations) deps;
+    sequence deps;
     for (auto dep : op.dependencies)
       deps.push_back({dep, value{}});
     auto ids = value::sequence(identified, deps);
@@ -140,54 +120,17 @@ document_result<value> encode(const author_document& doc) {
     record_field fields[] = {{"target", *target}, {"action", *action}, {"dependencies", *ids}};
     operations.push_back({op.id, *value::record({}, fields)});
   }
-  auto sources = value::sequence(identified, instances);
-  auto changes = value::sequence(identified, operations);
-  auto manifest_value = value::sequence(identified, schemas);
-  if (!sources || !changes || !manifest_value)
+  auto result = value::sequence(identified, operations);
+  if (!result)
     return error(document_error::structure);
-  record_field fields[] = {{"version", value{1u}},       {"base", value{doc.base.id()}},
-                           {"schemas", *manifest_value}, {"local", *objects},
-                           {"instances", *sources},      {"overrides", *changes}};
-  return *value::record(doc.kind == document_kind::scene ? scene_tag : prefab_tag, fields);
+  return *result;
 }
-document_result<author_document> read_document(const value& input) {
-  auto* root = input.as_record();
-  if (!root || (root->type != scene_tag && root->type != prefab_tag))
-    return error(document_error::format);
-  if (field(input, "version") != value{1u})
-    return error(document_error::version);
-  auto* base = field(input, "base").get_if<guid>();
-  if (root->fields.size() != 6 || !base)
-    return error(document_error::format);
-  author_document out{};
-  out.kind = root->type == scene_tag ? document_kind::scene : document_kind::prefab;
-  out.base = asset::ref<prefab_asset>{*base};
-  auto list = [&](std::string_view key) {
-    auto* seq = field(input, key).as_sequence();
-    return seq && seq->mode == identified && seq->elements.size() <= limit ? seq : nullptr;
-  };
-  auto* schemas = list("schemas");
-  auto* instances = list("instances");
-  auto* changes = list("overrides");
-  if (!schemas || !instances || !changes)
-    return error(document_error::format);
-  for (auto& item : schemas->elements) {
-    auto schema = ser::decode_schema(item.content);
-    if (!schema)
-      return error(document_error::schema, item.identity);
-    out.schemas.emplace(caors::stable_type_id{item.identity}, *schema);
-  }
-  auto objects = detail::unpack_local(field(input, "local"));
-  if (!objects)
+document_result<void> read_overrides(const value& input, std::vector<override_entry>& entries,
+                                     std::size_t& budget) {
+  auto* changes = input.as_sequence();
+  if (!changes || changes->mode != identified || changes->elements.size() > budget)
     return error(document_error::structure);
-  out.contents.objects = std::move(*objects);
-  for (auto& item : instances->elements) {
-    auto* source = field(item.content, "source").get_if<guid>();
-    auto where = read_placement(field(item.content, "placement"));
-    if (!record(item.content, 2) || !source || !*source || !where)
-      return error(document_error::structure, item.identity);
-    out.contents.instances.push_back({item.identity, asset::ref<prefab_asset>{*source}, *where});
-  }
+  budget -= changes->elements.size();
   for (auto& item : changes->elements) {
     auto op = read_override(item.identity, item.content);
     if (!op)
@@ -202,7 +145,111 @@ document_result<author_document> read_document(const value& input) {
         op->dependencies.push_back(dep.identity);
       }
     }
-    out.contents.overrides.push_back(std::move(*op));
+    entries.push_back(std::move(*op));
+  }
+  return {};
+}
+}
+document_result<value> encode(const author_document& doc) {
+  if (auto issue = detail::validate_document(doc))
+    return caors::unexpected{*issue};
+  auto objects = detail::pack_local(doc.contents.objects);
+  if (!objects || doc.contents.prefab_instances.size() > limit ||
+      doc.contents.overrides.size() > limit || doc.schemas.size() > limit)
+    return error(document_error::structure);
+  sequence instances, schemas;
+  for (auto& [type, schema] : doc.schemas) {
+    auto data = ser::encode_schema(schema);
+    if (!type || !data)
+      return error(document_error::schema);
+    schemas.push_back({type.value(), *data});
+  }
+  for (auto& item : doc.contents.prefab_instances) {
+    auto where = placement(item.placement);
+    if (!where || item.source.empty())
+      return error(document_error::structure, item.instance_id);
+    auto local = write_overrides(item.overrides);
+    if (!local)
+      return caors::unexpected{local.error()};
+    record_field fields[] = {
+        {"source", value{item.source.id()}}, {"placement", *where}, {"overrides", *local}};
+    instances.push_back({item.instance_id, *value::record({}, fields)});
+  }
+  auto changes = write_overrides(doc.contents.overrides);
+  if (!changes)
+    return caors::unexpected{changes.error()};
+  sequence order;
+  for (auto id : doc.contents.override_order)
+    order.push_back({id, value{}});
+  auto ordered = value::sequence(identified, order);
+  auto sources = value::sequence(identified, instances);
+  auto manifest_value = value::sequence(identified, schemas);
+  if (!sources || !ordered || !manifest_value)
+    return error(document_error::structure);
+  record_field fields[] = {
+      {"version", value{2u}},       {"order", *ordered}, {"base", value{doc.base.id()}},
+      {"schemas", *manifest_value}, {"local", *objects}, {"instances", *sources},
+      {"overrides", *changes}};
+  return *value::record(doc.kind == document_kind::scene ? scene_tag : prefab_tag, fields);
+}
+document_result<author_document> read_document(const value& input) {
+  auto* root = input.as_record();
+  if (!root || (root->type != scene_tag && root->type != prefab_tag))
+    return error(document_error::format);
+  const bool legacy = field(input, "version") == value{1u};
+  if (!legacy && field(input, "version") != value{2u})
+    return error(document_error::version);
+  auto* base = field(input, "base").get_if<guid>();
+  if (root->fields.size() != (legacy ? 6u : 7u) || !base)
+    return error(document_error::format);
+  author_document out{};
+  out.kind = root->type == scene_tag ? document_kind::scene : document_kind::prefab;
+  out.base = asset::ref<prefab_asset>{*base};
+  auto list = [&](std::string_view key) {
+    auto* seq = field(input, key).as_sequence();
+    return seq && seq->mode == identified && seq->elements.size() <= limit ? seq : nullptr;
+  };
+  auto* schemas = list("schemas");
+  auto* instances = list("instances");
+  std::size_t budget = limit;
+  if (!schemas || !instances)
+    return error(document_error::format);
+  for (auto& item : schemas->elements) {
+    auto schema = ser::decode_schema(item.content);
+    if (!schema)
+      return error(document_error::schema, item.identity);
+    out.schemas.emplace(caors::stable_type_id{item.identity}, *schema);
+  }
+  auto objects = detail::unpack_local(field(input, "local"));
+  if (!objects)
+    return error(document_error::structure);
+  out.contents.objects = std::move(*objects);
+  for (auto& item : instances->elements) {
+    auto* source = field(item.content, "source").get_if<guid>();
+    auto where = read_placement(field(item.content, "placement"));
+    if (!record(item.content, legacy ? 2 : 3) || !source || !*source || !where)
+      return error(document_error::structure, item.identity);
+    out.contents.prefab_instances.push_back(
+        {item.identity, asset::ref<prefab_asset>{*source}, *where});
+    if (!legacy) {
+      auto local = read_overrides(field(item.content, "overrides"),
+                                  out.contents.prefab_instances.back().overrides, budget);
+      if (!local)
+        return caors::unexpected{local.error()};
+    }
+  }
+  auto decoded = read_overrides(field(input, "overrides"), out.contents.overrides, budget);
+  if (!decoded)
+    return caors::unexpected{decoded.error()};
+  if (!legacy) {
+    auto* order = list("order");
+    if (!order)
+      return error(document_error::format);
+    for (auto& id : order->elements) {
+      if (id.content != value{})
+        return error(document_error::structure, id.identity);
+      out.contents.override_order.push_back(id.identity);
+    }
   }
   if (auto issue = detail::validate_document(out))
     return caors::unexpected{*issue};

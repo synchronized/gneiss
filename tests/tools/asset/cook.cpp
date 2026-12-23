@@ -430,8 +430,8 @@ void scene_packages(bool fixtures = false) {
                            "unit",  true, {{b, plan->root_type().stable_id(), *value}}};
   library[a].contents.objects.push_back(obj);
   asset::ref<scene::prefab_asset> ref{a};
-  scene::document doc;
-  doc.instances.push_back({c, ref, {}});
+  scene::object_graph doc;
+  doc.prefab_instances.push_back({c, ref, {}});
   auto level = scene_source(caors::guid::v5(b, "graph"), b, doc, library);
   auto unit = prefab_source(caors::guid::v5(a, "unit"), ref, library);
   check(level && unit && level->dependencies.empty());

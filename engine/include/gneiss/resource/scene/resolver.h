@@ -7,14 +7,9 @@
 #include <gneiss/resource/scene/graph.h>
 
 namespace gneiss::scene {
-struct attachment {
+struct hierarchy_attachment {
   std::optional<object_address> parent;
   std::uint32_t order{};
-};
-struct nested_prefab {
-  guid instance_id;
-  asset::ref<prefab_asset> source;
-  attachment placement;
 };
 struct property_override {
   guid component;
@@ -31,17 +26,29 @@ struct remove_subtree {};
 struct override_entry {
   guid id;
   object_address target;
-  std::variant<property_override, attachment, bind_reference, remove_subtree> action;
+  std::variant<property_override, hierarchy_attachment, bind_reference, remove_subtree> action;
   std::vector<guid> dependencies{};
 };
-struct document {
-  graph objects;
-  std::vector<nested_prefab> instances{};
+/// 实例内的对象、父边和引用均相对于自身。挂接位置则属于外层对象图。
+struct prefab_instance_record {
+  guid instance_id;
+  asset::ref<prefab_asset> source;
+  hierarchy_attachment placement;
   std::vector<override_entry> overrides{};
+};
+/// 作者对象图。展开后的 graph 只包含规范地址的对象记录。
+struct object_graph {
+  graph objects;
+  std::vector<prefab_instance_record> prefab_instances{};
+  /// 本地、继承和跨实例操作使用文档地址。操作 ID 在本图内唯一。
+  std::vector<override_entry> overrides{};
+  /// 默认按实例声明顺序执行各自的覆盖，最后执行文档操作。
+  /// 需要交错时列出全部操作 ID，各持有者内部顺序保持不变。
+  std::vector<guid> override_order{};
 };
 struct prefab_document {
   asset::ref<prefab_asset> base;
-  document contents;
+  object_graph contents;
 };
 using prefab_library = std::map<guid, prefab_document>;
 enum class conflict { missing, cycle, limit, identity, hierarchy, reference, property, dependency };
@@ -61,7 +68,7 @@ using replay_report = std::vector<replay_item>;
 // report 每次重置。依赖仅指同一文档内在前的操作。
 // 调用方提供同一快照内的源文档。失败不修改输入，entry 定位首个冲突操作。
 [[nodiscard]] caors::result<scene_asset, diagnostic>
-resolve_scene(const document&, const prefab_library&, replay_report* report = nullptr);
+resolve_scene(const object_graph&, const prefab_library&, replay_report* report = nullptr);
 [[nodiscard]] caors::result<prefab_asset, diagnostic>
 resolve_prefab(asset::ref<prefab_asset>, const prefab_library&, replay_report* report = nullptr);
 }

@@ -251,7 +251,7 @@ outcome<std::vector<std::size_t>> validate(std::span<const source_input> inputs,
 }
 }
 caors::result<source_input, scene::diagnostic> scene_source(caors::guid source, caors::guid id,
-                                                            const scene::document& doc,
+                                                            const scene::object_graph& doc,
                                                             const scene::prefab_library& library) {
   return make_source(source, id, kind::scene_graph, scene::resolve_scene(doc, library));
 }

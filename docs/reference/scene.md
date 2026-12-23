@@ -11,12 +11,17 @@
    由描述计划采集的 `caors::value`。在同一对象上不能重复安装同类型组件。应用启动时由 Caors
    注册数学记录，宿主为 `caors::transform` 增加持久化组件能力。其他类型由项目注册。
 2. 向[合成入口](../../engine/include/gneiss/resource/scene/resolver.h)提供同一快照下的 `prefab_library`。
-   `resolve_scene(document, library)` 与 `resolve_prefab(ref, library)` 先展开 Base 和嵌套实例，
+   `resolve_scene(object_graph, library)` 与 `resolve_prefab(ref, library)` 先展开 Base 和嵌套实例，
    再按顺序重放当前文档的覆盖。Variant 保留来源身份，实例增加外层路径。对象的 `links` 以
    槽 GUID 定位，目标组件 GUID 为空表示引用对象。内部地址随实例加前缀，外层绑定使用外层文档地址。
    展开环、缺失源、失效覆盖、悬空引用都会拒绝合成。普通引用允许互指。
    支持 Caors 属性值替换、重挂、绑定和删除当前子树。路径禁止位置下标。失败返回首个诊断，原文档保留。
    诊断时传入可选的第三参数 `&report`（`scene::replay_report`）。每次调用清空旧报告。
+   `object_graph::prefab_instances` 的每个 `prefab_instance_record` 持有自己的 `overrides`。
+   操作目标、引用目标和重挂父地址相对该实例解析，实例的 `placement` 使用外层地址。
+   本地对象、Base 和跨实例操作保存在 `object_graph::overrides`，使用文档地址。
+   默认按实例声明顺序重放各实例覆盖，再执行文档操作。需要交错时，`override_order`
+   必须恰好列出全部操作 ID 一次，并保持每个持有者内部的顺序。
    `dependencies` 只能引用同一文档内在前的操作 ID。重复 ID 的操作全部拒绝。
    按模板来源、嵌套实例路径和操作 ID 定位 applied、already_satisfied、conflict 或 dependency_failed。
    同一文档内独立操作继续，存在冲突时整图拒绝交付。基础模板失败或预算耗尽时终止展开。
@@ -66,8 +71,10 @@
 
 ## 作者文档与 Schema 迁移
 
-[作者文档接口](../../engine/include/gneiss/resource/scene/document.h)由编辑器或工具调用。作者格式 v1
-使用独立的 Scene 和 Prefab 类型标识，保存本地对象、Base 引用、实例及其挂接、按顺序重放的覆盖。
+[作者文档接口](../../engine/include/gneiss/resource/scene/document.h)由编辑器或工具调用。作者格式 v2
+使用独立的 Scene 和 Prefab 类型标识，保存本地对象、Base 引用、实例及其挂接、实例和文档各自的覆盖
+及回放顺序。两类覆盖合计最多 65,536 条。读取 v1 时全部覆盖保留在文档层，保持原地址和顺序。
+再次保存写入 v2，旧版工具无法读取。展开后的运行时资产格式不变。
 文档版本独立于 Caors 自描述编码版本和每个记录的 Schema 版本。
 
 1. 保存前调用 `capture_document(kind, contents, generation, base)`，仅 Prefab 可提供 Base。

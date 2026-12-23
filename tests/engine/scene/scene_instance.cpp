@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
+#include <algorithm>
 #include <caors/integration/math_type_declaration.h>
 #include <caors/serialization/json.h>
 #include <caors/serialization/messagepack.h>
@@ -126,7 +127,7 @@ author_document persisted(const author_document& doc) {
 void history(application& app, world& world, const prefab_asset& prefab) {
   auto& host = *app.project();
   auto& generation = *host.reflection();
-  auto source = capture_document(document_kind::prefab, document{prefab.objects}, generation);
+  auto source = capture_document(document_kind::prefab, object_graph{prefab.objects}, generation);
   check(bool(source));
   check(source->schemas.at(weight_type).nodes().data() ==
         generation.description_schemas.at(weight_type).nodes().data());
@@ -167,6 +168,34 @@ void history(application& app, world& world, const prefab_asset& prefab) {
   check(updated && updated->contents.overrides.front().id == root);
   auto library = migrate_library({{left, base}, {right, variant}}, generation, routes);
   check(bool(library));
+  // 两个实例共享同一个来源，只有左侧需要迁移自己的属性覆盖。
+  author_document pair{document_kind::scene, {}, {}, {{weight_type, *old}}};
+  auto& g = pair.contents;
+  g.prefab_instances = {{left, asset::ref<prefab_asset>{left}, {}, operations},
+                        {right, asset::ref<prefab_asset>{left}, {}}};
+  g.overrides = {
+      {child, {{right}, root}, bind_reference{component, {{{left}, child}, component}}, {root}}};
+  auto migrated = migrate_document(persisted(pair), generation, routes);
+  check(migrated && migrated->contents.prefab_instances[0].overrides.size() == 1);
+  auto saved = capture_document(document_kind::scene, migrated->contents, generation);
+  check(saved && saved->schemas.contains(weight_type));
+  replay_report trace;
+  auto combined = resolve_scene(persisted(*saved).contents, *library, &trace);
+  check(combined && trace.size() == 2 && trace[0].instance_path == std::vector{left} &&
+        trace[1].instance_path.empty());
+  auto prepared_pair = prepared::prepare(host, world, *combined);
+  auto& entities = world.entities();
+  check(prepared_pair && prepared_pair->commit(entities));
+  auto live = prepared_pair->view();
+  auto first = live.find(entities, object_address{{left}, child});
+  auto second = live.find(entities, object_address{{right}, child});
+  auto bound = live.bound(entities, {{right}, root}, component);
+  check(bound && bound->entity == first &&
+        entities.inspect<weight>(first, [](auto& v) { check(v.amount == 13); }) &&
+        entities.inspect<weight>(second, [](auto& v) { check(v.amount == 3); }) &&
+        live.unload(entities));
+  g.overrides.front().id = root;
+  check(!encode(pair));
   auto resolved = resolve_prefab(asset::ref<prefab_asset>{right}, *library);
   check(bool(resolved));
   auto pending = prepared::prepare(host, world, *resolved);
@@ -186,21 +215,32 @@ void history(application& app, world& world, const prefab_asset& prefab) {
   variant.schemas.clear();
   check(!encode(variant));
   auto encoded = encode(original);
+  std::vector<caors::record_field> legacy;
+  for (auto& field : encoded->as_record()->fields)
+    if (field.name != "order")
+      legacy.push_back(field);
+  auto incomplete = caors::value::record(encoded->as_record()->type, legacy);
+  check(incomplete && !read_document(*incomplete));
+  auto v1 = caors::replace_path(*incomplete, caors::value_path{caors::property_step{"version"}},
+                                caors::value{1u});
+  check(bool(v1));
+  auto restored = read_document(*v1);
+  check(restored && *encode(*restored) == *encoded);
   auto future = caors::replace_path(*encoded, caors::value_path{caors::property_step{"version"}},
-                                    caors::value{2u});
+                                    caors::value{3u});
   check(future && read_document(*future).error().reason == document_error::version);
-  document level;
-  level.instances.push_back({left, asset::ref<prefab_asset>{right}, {}});
+  object_graph level;
+  level.prefab_instances.push_back({left, asset::ref<prefab_asset>{right}, {}});
   level.objects.push_back(object(root));
   level.objects.front().parent = object_address{{left}, root};
-  level.overrides = {{root, {{}, root}, attachment{{}, 5}},
+  level.overrides = {{root, {{}, root}, hierarchy_attachment{{}, 5}},
                      {child, {{}, root}, bind_reference{component, {{{left}, child}, component}}},
                      {component, {{left}, root}, remove_subtree{}}};
   level.overrides.back().dependencies = {child};
   auto scene_doc = capture_document(document_kind::scene, level, generation);
   check(bool(scene_doc));
   auto loaded = persisted(*scene_doc);
-  check(loaded.contents.instances.front().instance_id == left &&
+  check(loaded.contents.prefab_instances.front().instance_id == left &&
         loaded.contents.overrides.size() == 3 &&
         loaded.contents.overrides.back().dependencies == std::vector{child});
 }
@@ -221,8 +261,8 @@ void composition(application& app, world& world, const prefab_asset& prefab) {
                      property_override{component,
                                        {caors::property_step{"amount"}},
                                        replacement->find_field("amount")->content}});
-  document doc;
-  doc.instances = {{left, ref{left}, {}}, {right, ref{right}, {}}};
+  object_graph doc;
+  doc.prefab_instances = {{left, ref{left}, {}}, {right, ref{right}, {}}};
   auto resolved = resolve_scene(doc, library);
   check(resolved && resolved->objects.size() == 4);
   auto staged = prepared::prepare(host, world, *resolved);
@@ -255,11 +295,37 @@ void composition(application& app, world& world, const prefab_asset& prefab) {
   doc.overrides.erase(doc.overrides.begin());
   auto removed = resolve_scene(doc, library);
   check(removed && removed->objects.size() == 2);
-  document mixed{prefab.objects};
-  mixed.overrides = {{root, {{}, root}, attachment{object_address{{}, child}, 2}},
+  object_graph interleaved;
+  interleaved.prefab_instances = {{left, ref{left}, {}}, {right, ref{left}, {}}};
+  interleaved.overrides = {
+      {root, {{left}, root}, bind_reference{component, {{{right}, child}, component}}}};
+  interleaved.prefab_instances.front().overrides = {
+      {child, {{}, root}, bind_reference{component, {{{}, child}, component}}, {root}},
+      {component, {{}, child}, hierarchy_attachment{object_address{{}, root}, 7}, {child}}};
+  replay_report ordered;
+  check(!resolve_scene(interleaved, library, &ordered) &&
+        ordered.front().state == replay_state::dependency_failed);
+  interleaved.override_order = {root, child, component};
+  auto captured = capture_document(document_kind::scene, interleaved, *host.reflection());
+  check(bool(captured));
+  auto replayed = resolve_scene(persisted(*captured).contents, library, &ordered);
+  check(replayed && ordered.size() == 3 && ordered[0].entry == root &&
+        ordered[1].instance_path == std::vector{left} && ordered[1].state == replay_state::applied);
+  auto& objects = replayed->objects;
+  auto parent = std::ranges::find(objects, object_address{{left}, root}, &object_record::address);
+  auto nested = std::ranges::find(objects, object_address{{left}, child}, &object_record::address);
+  check(parent != objects.end() && nested != objects.end() &&
+        parent->links.at(component).object == nested->address &&
+        nested->parent == parent->address && nested->order == 7);
+  interleaved.override_order = {root, component, child};
+  check(!resolve_scene(interleaved, library));
+  interleaved.override_order = {root, child, right};
+  check(!capture_document(document_kind::scene, interleaved, *host.reflection()));
+  object_graph mixed{prefab.objects};
+  mixed.overrides = {{root, {{}, root}, hierarchy_attachment{object_address{{}, child}, 2}},
                      {child, {{}, root}, remove_subtree{}, {root}},
-                     {left, {{}, root}, attachment{{}, 17}},
-                     {right, {{}, root}, attachment{{}, 17}, {left}}};
+                     {left, {{}, root}, hierarchy_attachment{{}, 17}},
+                     {right, {{}, root}, hierarchy_attachment{{}, 17}, {left}}};
   replay_report report;
   check(!resolve_scene(mixed, {}, &report) && report.size() == 4 &&
         report[0].reason == conflict::hierarchy &&
@@ -273,7 +339,7 @@ void composition(application& app, world& world, const prefab_asset& prefab) {
   auto missing = resolve_prefab(ref{right}, library);
   check(!missing && missing.error().entry == component &&
         library[left].contents.objects == prefab.objects);
-  library[left].contents.instances.push_back({root, ref{right}, {}});
+  library[left].contents.prefab_instances.push_back({root, ref{right}, {}});
   auto cycle = resolve_prefab(ref{right}, library);
   check(!cycle && cycle.error().reason == conflict::cycle);
   library.erase(left);

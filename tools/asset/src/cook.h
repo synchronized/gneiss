@@ -32,7 +32,7 @@ struct source_input {
 };
 // 作者文档展开成规范输入，构建指纹随实际合成内容变化。模板源不进入运行依赖表。
 [[nodiscard]] caors::result<source_input, scene::diagnostic>
-scene_source(caors::guid source, caors::guid asset, const scene::document&,
+scene_source(caors::guid source, caors::guid asset, const scene::object_graph&,
              const scene::prefab_library&);
 [[nodiscard]] caors::result<source_input, scene::diagnostic>
 prefab_source(caors::guid source, asset::ref<scene::prefab_asset>, const scene::prefab_library&);
