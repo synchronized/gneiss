@@ -244,6 +244,57 @@ void history(application& app, world& world, const prefab_asset& prefab) {
         loaded.contents.overrides.size() == 3 &&
         loaded.contents.overrides.back().dependencies == std::vector{child});
 }
+void reference_scopes(application& app, world& world, const prefab_asset& prefab) {
+  using ref = asset::ref<prefab_asset>;
+  auto& host = *app.project();
+  // 内层和声明文档都有同名身份。两种基准必须分别命中，不能按查找结果回退。
+  object_graph wrapper;
+  wrapper.objects.push_back(object(child));
+  wrapper.objects.front().components = prefab.objects.front().components;
+  wrapper.prefab_instances.push_back({left, ref{left}, {object_address{{}, child}, 0}});
+  auto& ops = wrapper.prefab_instances.front().overrides;
+  ops.push_back({root,
+                 {{}, root},
+                 bind_reference{component, {{{}, child}, component}, reference_origin::document}});
+  ops.push_back({child, {{}, root}, bind_reference{left, {{{}, child}, component}}});
+  auto captured = capture_document(document_kind::prefab, wrapper, *host.reflection());
+  check(bool(captured));
+  prefab_library library;
+  library[left].contents.objects = prefab.objects;
+  library[right].contents = persisted(*captured).contents;
+  object_graph level;
+  level.objects.push_back(object(child));
+  level.prefab_instances = {{left, ref{right}, {}}, {right, ref{right}, {}}};
+  auto scene = resolve_scene(level, library);
+  check(bool(scene));
+  auto pending = prepared::prepare(host, world, *scene);
+  auto& data = world.entities();
+  check(pending && pending->commit(data));
+  auto live = pending->view();
+  for (auto id : {left, right}) {
+    object_address from{{id, left}, root};
+    auto outer = live.bound(data, from, component);
+    auto inner = live.bound(data, from, left);
+    check(outer && inner && outer->component && inner->component &&
+          outer->entity == live.find(data, object_address{{id}, child}) &&
+          inner->entity == live.find(data, object_address{{id, left}, child}) &&
+          outer->entity != inner->entity);
+  }
+  check(live.unload(data));
+  auto& binding = std::get<bind_reference>(ops.front().action);
+  binding.target.component_id = {};
+  binding.target.object.object_id = root;
+  replay_report report;
+  auto missing = resolve_scene(wrapper, library, &report);
+  check(
+      !missing && missing.error().reason == conflict::reference && missing.error().entry == root &&
+      report.size() == 2 && report.front().instance_path == std::vector{left} &&
+      report.back().state == replay_state::applied && binding.target.object.instance_path.empty());
+  binding.target.object.object_id = child;
+  binding.origin = static_cast<reference_origin>(99);
+  captured->contents = wrapper;
+  check(!encode(*captured) && !resolve_scene(wrapper, library));
+}
 void composition(application& app, world& world, const prefab_asset& prefab) {
   using ref = asset::ref<prefab_asset>;
   auto& host = *app.project();
@@ -548,6 +599,7 @@ int main() {
   prefab.objects.front().links[component] = {{{}, root}, {}};
   structural(prefab);
   history(app, world, prefab);
+  reference_scopes(app, world, prefab);
   composition(app, world, prefab);
   scene_asset source{{object(root), object(child)}};
   source.objects.front().components = prefab.objects.back().components;

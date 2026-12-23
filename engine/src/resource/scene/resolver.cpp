@@ -128,7 +128,8 @@ struct resolver {
           address.instance_path.insert(address.instance_path.begin(), owner);
         };
         prefix(qualified->target);
-        if (auto* link = std::get_if<bind_reference>(&qualified->action))
+        if (auto* link = std::get_if<bind_reference>(&qualified->action);
+            link && link->origin == reference_origin::local)
           prefix(link->target.object);
         if (auto* move = std::get_if<hierarchy_attachment>(&qualified->action);
             move && move->parent)
@@ -167,7 +168,9 @@ struct resolver {
             item.state = replay_state::already_satisfied;
           part->data = std::move(*changed);
         } else if (auto* link = std::get_if<bind_reference>(&op.action)) {
-          if (!link->slot || !layout->index.contains(link->target.object))
+          if ((link->origin != reference_origin::local &&
+               link->origin != reference_origin::document) ||
+              !link->slot || !layout->index.contains(link->target.object))
             return conflict::reference;
           auto& parts = out[layout->index.at(link->target.object)].components;
           if (link->target.component_id &&

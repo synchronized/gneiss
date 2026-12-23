@@ -18,7 +18,11 @@
    支持 Caors 属性值替换、重挂、绑定和删除当前子树。路径禁止位置下标。失败返回首个诊断，原文档保留。
    诊断时传入可选的第三参数 `&report`（`scene::replay_report`）。每次调用清空旧报告。
    `object_graph::prefab_instances` 的每个 `prefab_instance_record` 持有自己的 `overrides`。
-   操作目标、引用目标和重挂父地址相对该实例解析，实例的 `placement` 使用外层地址。
+   操作目标和重挂父地址相对该实例解析，实例的 `placement` 使用外层地址。
+   `bind_reference::origin` 只影响绑定值。默认的 `reference_origin::local` 从所属实例解析，
+   `reference_origin::document` 从声明该覆盖的文档根解析。文档级操作的两个基准重合。
+   例如 Prefab P 内实例 X 的覆盖绑定到 `[]/C`，将 P 作为 Y 放进场景后，
+   local 指向 `[Y,X]/C`，document 指向 `[Y]/C`。目标缺失时报告引用冲突，不尝试其他基准。
    本地对象、Base 和跨实例操作保存在 `object_graph::overrides`，使用文档地址。
    默认按实例声明顺序重放各实例覆盖，再执行文档操作。需要交错时，`override_order`
    必须恰好列出全部操作 ID 一次，并保持每个持有者内部的顺序。
@@ -74,7 +78,9 @@
 [作者文档接口](../../engine/include/gneiss/resource/scene/document.h)由编辑器或工具调用。作者格式 v2
 使用独立的 Scene 和 Prefab 类型标识，保存本地对象、Base 引用、实例及其挂接、实例和文档各自的覆盖
 及回放顺序。两类覆盖合计最多 65,536 条。读取 v1 时全部覆盖保留在文档层，保持原地址和顺序。
-再次保存写入 v2，旧版工具无法读取。展开后的运行时资产格式不变。
+再次保存写入 v2，旧版工具无法读取。v2 绑定动作省略 `document` 时使用 local，
+显式指定 document 时保存 `document: true`。不识别该字段的旧工具会拒绝该动作。
+展开后的运行时资产格式不变。
 文档版本独立于 Caors 自描述编码版本和每个记录的 Schema 版本。
 
 1. 保存前调用 `capture_document(kind, contents, generation, base)`，仅 Prefab 可提供 Base。

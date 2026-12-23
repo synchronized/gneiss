@@ -18,9 +18,13 @@ struct property_override {
   // 持久化时必填。用于在尚未展开 Base 时迁移覆盖路径。
   caors::stable_type_id type{};
 };
+/// local 从覆盖所属实例解析，document 从声明该覆盖的文档根解析。
+/// 文档级覆盖的两种基准重合。嵌套展开不会将基准提升到外层场景。
+enum class reference_origin { local, document };
 struct bind_reference {
   guid slot;
   component_address target;
+  reference_origin origin{reference_origin::local};
 };
 struct remove_subtree {};
 struct override_entry {
@@ -29,7 +33,7 @@ struct override_entry {
   std::variant<property_override, hierarchy_attachment, bind_reference, remove_subtree> action;
   std::vector<guid> dependencies{};
 };
-/// 实例内的对象、父边和引用均相对于自身。挂接位置则属于外层对象图。
+/// 覆盖目标和重挂父边相对于实例。绑定值按 origin 解析，挂接位置属于外层对象图。
 struct prefab_instance_record {
   guid instance_id;
   asset::ref<prefab_asset> source;

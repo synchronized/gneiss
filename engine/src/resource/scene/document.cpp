@@ -63,13 +63,19 @@ std::optional<value> write_action(const override_entry& op) {
       return {};
     record_field fields[] = {{"slot", value{link->slot}},
                              {"object", *target},
-                             {"component", value{link->target.component_id}}};
+                             {"component", value{link->target.component_id}},
+                             {"document", value{true}}};
+    // 默认基准沿用已有的三字段编码，避免旧工具将文档引用误读为局部引用。
+    if (link->origin == reference_origin::local)
+      return *value::record({}, std::span{fields}.first(3));
+    if (link->origin != reference_origin::document)
+      return {};
     return *value::record({}, fields);
   }
   record_field fields[] = {{"remove_subtree", value{true}}};
   return *value::record({}, fields);
 }
-std::optional<override_entry> read_override(guid id, const value& v) {
+std::optional<override_entry> read_override(guid id, const value& v, bool legacy) {
   auto target = detail::read_address(field(v, "target"));
   if (!target || !record(v, v.find_field("dependencies") ? 3 : 2))
     return {};
@@ -84,12 +90,17 @@ std::optional<override_entry> read_override(guid id, const value& v) {
                           property_override{*component, std::move(*path), field(action, "replace"),
                                             caors::stable_type_id{*type}}};
   }
-  if (record(action, 3) && component) {
+  const bool document = !legacy && field(action, "document") == value{true};
+  if (record(action, document ? 4 : 3) && component) {
     auto* slot = field(action, "slot").get_if<guid>();
     auto object = detail::read_address(field(action, "object"));
     if (!slot || !*slot || !object)
       return {};
-    return override_entry{id, *target, bind_reference{*slot, {*object, *component}}};
+    return override_entry{
+        id, *target,
+        bind_reference{*slot,
+                       {*object, *component},
+                       document ? reference_origin::document : reference_origin::local}};
   }
   if (auto move = read_placement(action))
     return override_entry{id, *target, *move};
@@ -126,13 +137,13 @@ document_result<value> write_overrides(const std::vector<override_entry>& entrie
   return *result;
 }
 document_result<void> read_overrides(const value& input, std::vector<override_entry>& entries,
-                                     std::size_t& budget) {
+                                     std::size_t& budget, bool legacy = false) {
   auto* changes = input.as_sequence();
   if (!changes || changes->mode != identified || changes->elements.size() > budget)
     return error(document_error::structure);
   budget -= changes->elements.size();
   for (auto& item : changes->elements) {
-    auto op = read_override(item.identity, item.content);
+    auto op = read_override(item.identity, item.content, legacy);
     if (!op)
       return error(document_error::structure, item.identity);
     if (auto* deps = item.content.find_field("dependencies")) {
@@ -238,7 +249,7 @@ document_result<author_document> read_document(const value& input) {
         return caors::unexpected{local.error()};
     }
   }
-  auto decoded = read_overrides(field(input, "overrides"), out.contents.overrides, budget);
+  auto decoded = read_overrides(field(input, "overrides"), out.contents.overrides, budget, legacy);
   if (!decoded)
     return caors::unexpected{decoded.error()};
   if (!legacy) {
