@@ -65,7 +65,7 @@ ctest --test-dir build/foundation -C Release --output-on-failure --no-tests=erro
 ```
 
 首次验证请使用空构建目录。旧缓存可能引用已隔离的源码和 Granit。顶层默认启用测试，父工程嵌入时默认关闭。
-[引擎目标](../../engine/CMakeLists.txt)可通过源码或安装包消费。当前无编辑器或图形示例。
+[引擎目标](../../engine/CMakeLists.txt)可通过源码或安装包消费。当前未提供编辑器。
 
 ## 可选图形构建与离屏验证
 
@@ -101,6 +101,30 @@ python tests/integration/rendering/check_browser.py build/web-gpu --chrome "$env
 原生测试输出 timed 或 untimed，后者表示未获得计时能力。浏览器检查要求分别通过计时和主动禁用两种情形。
 原生程序传 `--capture` 可留出四秒连接 Tracy。传 `--disabled` 可检查不请求时间戳时的提交、回收和关闭。
 产品配置与非法组合可单独运行 `cmake -P cmake/testing/check_products.cmake` 检查。
+
+### 运行原生窗口客户端
+
+`GNEISS_BUILD_WINDOWED` 默认关闭。仅原生 CLIENT 可启用，需要桌面会话、Vulkan 设备和下节的宿主 Shader 工具。
+以下命令假定 Tint 已放入 PATH，或在配置时另传下节的 `GRANIT_SHADER_TOOLCHAIN_ROOT`。
+
+```powershell
+cmake --preset windows-clang-tracy-basic -B build/window -DGNEISS_PRODUCT=CLIENT -DGNEISS_BUILD_WINDOWED=ON -DGNEISS_BUILD_ASSET_TOOLS=ON -DGNEISS_BUILD_SHADER_TOOLS=ON
+cmake --build build/window --target gneiss_client
+ctest --test-dir build/window -R "^gneiss_client_" --output-on-failure
+& ./build/window/runtime/client/RelWithDebInfo/gneiss_client.exe
+```
+
+[客户端](../../runtime/client/CMakeLists.txt)通过 Granit 的 SDL3 解析规则复用已有目标或安装包，源码回退使用 SDL 3.4.10。
+离线源码构建还需缓存该归档。窗口与事件由 SDL3 处理，Surface、交换链和呈现由 Granit 处理。
+构建时嵌入标准 Shader 库，使用 `gneiss_assetc` 将[示例场景和网格](../../runtime/client/sample)打包到程序旁的 `scene` 目录。
+
+启动后可看到旋转的晶体。调整窗口大小会重配交换链，最小化暂停绘制，按 Esc 或关闭窗口退出。
+传入 `--smoke preview.png` 可保存首帧的 sRGB 读回图，检查缩放前后的画面明暗差异并自动退出。
+测试还会用损坏的清单验证错误退出路径。
+
+也可传入两个参数 `分包目录 场景GUID`。当前只读取目标 1 的单分包，目录中须有 `manifest.txt`、
+`assets.gnms` 和 `part-0.gnpk`。清单与分包一起读取，只检查一致性。分包整包读入内存，上限 64 MiB。
+入口场景需引用一个网格。客户端只绘制基础细节级，使用内置材质、相机和光照。
 
 ### 宿主 Shader 工具与跨后端绘制验证
 

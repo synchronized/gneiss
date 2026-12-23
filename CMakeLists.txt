@@ -45,6 +45,14 @@ if(NOT gneiss_backend STREQUAL "NONE")
   add_subdirectory(engine/src/function/rendering)
 endif()
 
+option(GNEISS_BUILD_WINDOWED "构建 SDL3 原生窗口宿主" OFF)
+if(GNEISS_BUILD_WINDOWED)
+  if(NOT GNEISS_PRODUCT STREQUAL "CLIENT" OR CMAKE_CROSSCOMPILING)
+    message(FATAL_ERROR "窗口宿主需要原生 CLIENT 产品")
+  endif()
+  add_subdirectory(runtime/client)
+endif()
+
 gneiss_check_architecture()
 
 if(GNEISS_BUILD_TESTS)
