@@ -36,19 +36,40 @@ public:
   bool detach(world& world);
   // 设备线程读取当前世界基线。变更失败不推进序号。
   std::optional<granit::rendering::sync_point> applied(world& world) const;
+  struct mesh_level {
+    asset::snapshot<mesh> version;
+    std::size_t index;
+  };
   struct mesh_resources {
     struct geometry {
       granit::rendering::mesh value;
       // 以模型原点为中心、覆盖所有顶点的局部包围球半径。
       float radius;
+      std::optional<mesh_level> source;
     };
-    std::map<caors::guid, geometry> meshes;
     std::map<caors::guid, granit::rendering::material> materials;
+    // 每个网格先安装最粗级。距离从零严格递增，缺级保留原下标。
+    bool install(caors::guid id, geometry base, std::span<const float> distances);
+    // 仅接纳当前固定版本的精细级。回收只撤销本表的持有，场景更新后旧快照仍可绘制。
+    bool refine(geometry level);
+    bool evict(const mesh_level& level);
+    bool remove(caors::guid id) { return meshes.erase(id) != 0; }
+
+  private:
+    friend class service;
+    struct resident_mesh {
+      std::optional<asset::snapshot<mesh>> version;
+      float radius{};
+      caors::vector<granit::rendering::lod_level> levels;
+    };
+    resident_mesh* find_detail(const mesh_level& level);
+    std::map<caors::guid, resident_mesh> meshes;
   };
   // 仅用于显式选择平面着色的位置索引网格。每次准备一个已驻留 LOD。
   struct flat_mesh {
     std::vector<float> vertices;
     float radius{};
+    std::optional<mesh_level> source{};
   };
   static asset::result<flat_mesh> prepare_flat_mesh(const asset::mesh_residency& geometry,
                                                     std::size_t lod);
@@ -82,7 +103,8 @@ public:
     granit::rendering::manual_exposure exposure;
   };
   // 同一世界的非零视图编号独占阴影缓存。换配置前释放视图。只在开始时读取当前快照。
-  granit::rendering::material_result<void>
+  // 成功时返回本视图缺失的网格级别，同一快照的同级需求合并。反馈不持有设备对象。
+  granit::rendering::material_result<std::vector<mesh_level>>
   begin_forward(world& world, const observation& input,
                 const granit::rendering::forward_renderer& renderer);
   // 空表示等待。配方由调用方追加输出并提交。释放视图或解绑世界会撤销未取出的结果。
@@ -115,7 +137,11 @@ private:
   struct world_scene {
     granit::rendering::scene scene;
     std::map<std::uint64_t, granit::rendering::forward_view_state> views;
-    std::map<ecs::entity_id, granit::rendering::object_id> meshes{};
+    struct proxy {
+      granit::rendering::object_id id;
+      std::optional<asset::snapshot<mesh>> version;
+    };
+    std::map<ecs::entity_id, proxy> meshes{};
   };
   std::map<world*, world_scene> scenes_;
   std::uint64_t epoch_{};

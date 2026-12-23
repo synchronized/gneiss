@@ -51,7 +51,7 @@ render::scene_result<void> service::apply_meshes(world& world, render::sync_poin
     if (found == ids.end() || !seen.insert(id).second) {
       return caors::unexpected{issue::invalid_id};
     }
-    changes.push_back({render::operation::remove, found->second, {}});
+    changes.push_back({render::operation::remove, found->second.id, {}});
   }
   decltype(world_scene::meshes) additions;
   std::vector<render::object_id*> created;
@@ -63,19 +63,22 @@ render::scene_result<void> service::apply_meshes(world& world, render::sync_poin
     auto surface = ready.materials.find(item.resources.surface.id());
     if (item.resources.geometry.empty() || item.resources.surface.empty() ||
         shape == ready.meshes.end() || surface == ready.materials.end() ||
-        shape->second.value.material_slots() != 1 || !(shape->second.radius > 0) ||
-        !std::isfinite(shape->second.radius) ||
-        !render::standard_surface::matches(surface->second.definition()) ||
-        std::ranges::any_of(shape->second.value.primitives(),
-                            [&](const auto& part) { return !part.source.valid_for(device_); })) {
+        !render::standard_surface::matches(surface->second.definition())) {
       return caors::unexpected{issue::invalid_object};
+    }
+    for (const auto& level : shape->second.levels) {
+      if (level.resident &&
+          std::ranges::any_of(level.resident->primitives(),
+                              [&](const auto& part) { return !part.source.valid_for(device_); })) {
+        return caors::unexpected{issue::invalid_object};
+      }
     }
     auto& change = changes.emplace_back();
     if (auto found = ids.find(item.source); found != ids.end()) {
       change.op = render::operation::update;
-      change.id = found->second;
+      change.id = found->second.id;
     } else {
-      created.push_back(&additions[item.source]);
+      created.push_back(&additions[item.source].id);
     }
     auto& object = change.value;
     for (int c = 0; c < 4; ++c) {
@@ -95,7 +98,7 @@ render::scene_result<void> service::apply_meshes(world& world, render::sync_poin
     const auto& center = item.world[3];
     object.bounds = caors::math::sphere{{center.x, center.y, center.z},
                                         shape->second.radius * std::sqrt(bound)};
-    object.levels.push_back({0, shape->second.value});
+    object.levels = shape->second.levels;
     object.materials.push_back(surface->second);
   }
   auto result = scene->second.scene.apply(next, changes);
@@ -110,11 +113,15 @@ render::scene_result<void> service::apply_meshes(world& world, render::sync_poin
     ids.erase(id);
   }
   ids.merge(additions);
+  for (const auto& item : changed) {
+    ids.at(item.source).version = ready.meshes.at(item.resources.geometry.id()).version;
+  }
   return {};
 }
 
-render::material_result<void> service::begin_forward(world& world, const observation& input,
-                                                     const render::forward_renderer& renderer) {
+render::material_result<std::vector<service::mesh_level>>
+service::begin_forward(world& world, const observation& input,
+                       const render::forward_renderer& renderer) {
   auto it = scenes_.find(&world);
   if (it == scenes_.end() || world.stopping())
     return caors::unexpected{render::material_issue::stale};
@@ -129,12 +136,36 @@ render::material_result<void> service::begin_forward(world& world, const observa
   render::view view;
   if (!view.consume(std::move(*snapshot), input.camera, input.extent))
     return caors::unexpected{render::material_issue::invalid_parameter};
+  std::vector<mesh_level> missing;
+  std::map<const mesh*, std::bitset<15>> requested;
+  for (const auto& demand : view.objects().demands()) {
+    // Granit 的 object_id 仅支持相等比较，不依赖其私有布局或快照下标。
+    auto found = std::ranges::find_if(
+        entry.meshes, [&](const auto& pair) { return pair.second.id == demand.id; });
+    if (found == entry.meshes.end() || demand.desired >= 15) {
+      return caors::unexpected{render::material_issue::stale};
+    }
+    const auto& version = found->second.version;
+    if (!version) {
+      return caors::unexpected{render::material_issue::stale};
+    }
+    const auto& source = *version;
+    auto& levels = requested[source.get()];
+    if (!levels.test(demand.desired)) {
+      levels.set(demand.desired);
+      missing.emplace_back(source, demand.desired);
+    }
+  }
   auto [slot, created] = entry.views.try_emplace(input.id);
   auto result =
       renderer.begin(device_, slot->second, {view, input.sun, input.shadows, input.exposure});
-  if (!result && created)
-    entry.views.erase(slot);
-  return result;
+  if (!result) {
+    if (created) {
+      entry.views.erase(slot);
+    }
+    return caors::unexpected{result.error()};
+  }
+  return missing;
 }
 std::optional<render::material_result<render::forward_recipe>>
 service::take_forward(world& world, std::uint64_t id) {

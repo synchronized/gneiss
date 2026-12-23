@@ -473,8 +473,14 @@ float4 fs() : SV_Target0 {
 }
 )";
     write("standard.slang", "shader", other, program_id);
+    // 共享顶点。中心扫描线左侧只有精细级的正方形覆盖，粗级三角形不覆盖。
     source_input triangle{
-        {}, {}, "v -0.75 -0.75 0\nv 0.75 -0.75 0\nv 0 0.75 0\nf 1 2 3\n", {}, kind::geometry};
+        {},
+        {},
+        "v -0.75 -0.75 0\nv 0.75 -0.75 0\nv 0 0.75 0\nv 0.75 0.75 0\nv -0.75 0.75 0\n"
+        "g lod0\nf 1 2 4\nf 1 4 5\ng lod1\nf 1 2 4\ng lod2\nf 1 2 3\n",
+        {},
+        kind::geometry};
     write("triangle.obj", "mesh", triangle, tinted::shape_id);
     return 0;
   }

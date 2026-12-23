@@ -42,6 +42,7 @@ asset::result<service::flat_mesh> service::prepare_flat_mesh(const asset::mesh_r
     return caors::unexpected{asset::error::budget};
   }
   flat_mesh out;
+  out.source.emplace(geometry.version, lod);
   out.vertices.reserve(indices.size() / 4 * 6);
   for (std::size_t triangle = 0; triangle < indices.size(); triangle += 12) {
     std::array<caors::vec3, 3> points;
@@ -120,6 +121,79 @@ service::mesh_upload::poll() {
   if (!mesh) {
     return caors::unexpected{issue::invalid_object};
   }
-  return mesh_resources::geometry{*mesh, data.radius};
+  return mesh_resources::geometry{*mesh, data.radius, std::move(data.source)};
+}
+
+bool service::mesh_resources::install(caors::guid id, geometry base,
+                                      std::span<const float> distances) {
+  if (!id || distances.empty() || distances.size() > 15 || distances.front() != 0 ||
+      base.value.material_slots() != 1 || !(base.radius > 0) || !std::isfinite(base.radius)) {
+    return false;
+  }
+  resident_mesh entry;
+  if (base.source) {
+    const auto& version = base.source->version;
+    if (!version || version.reference().id() != id || base.source->index != distances.size() - 1 ||
+        version.chunk_count() != distances.size() + 1) {
+      return false;
+    }
+    entry.version = version;
+  } else if (distances.size() != 1) {
+    return false;
+  }
+  float previous = -1;
+  for (float distance : distances) {
+    if (!std::isfinite(distance) || distance <= previous) {
+      return false;
+    }
+    entry.levels.push_back({distance, std::nullopt});
+    previous = distance;
+  }
+  entry.levels.back().resident = std::move(base.value);
+  entry.radius = base.radius;
+  meshes.insert_or_assign(id, std::move(entry));
+  return true;
+}
+
+service::mesh_resources::resident_mesh*
+service::mesh_resources::find_detail(const mesh_level& level) {
+  const auto& source = level.version;
+  auto found = meshes.find(source.reference().id());
+  if (!source || found == meshes.end()) {
+    return nullptr;
+  }
+  const auto& version = found->second.version;
+  if (!version || level.index >= found->second.levels.size() - 1) {
+    return nullptr;
+  }
+  const auto& current = *version;
+  return current.get() == source.get() && current.profile() == source.profile() &&
+                 current.revision() == source.revision() && current.attempt() == source.attempt()
+             ? &found->second
+             : nullptr;
+}
+
+bool service::mesh_resources::refine(geometry level) {
+  if (!level.source || level.value.material_slots() != 1 || !(level.radius > 0) ||
+      !std::isfinite(level.radius)) {
+    return false;
+  }
+  auto* entry = find_detail(*level.source);
+  if (entry == nullptr) {
+    return false;
+  }
+  entry->levels[level.source->index].resident = std::move(level.value);
+  // 同一版本只扩大包围体，避免驱逐细节后误剔除。
+  entry->radius = std::max(entry->radius, level.radius);
+  return true;
+}
+
+bool service::mesh_resources::evict(const mesh_level& level) {
+  auto* entry = find_detail(level);
+  if (entry == nullptr || !entry->levels[level.index].resident) {
+    return false;
+  }
+  entry->levels[level.index].resident.reset();
+  return true;
 }
 }

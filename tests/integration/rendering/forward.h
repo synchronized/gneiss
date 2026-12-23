@@ -48,6 +48,14 @@ class forward_case {
   static constexpr float triangle[]{-0.75f, -0.75f, 0, 0, 0,     1, 0.75f, -0.75f, 0,
                                     0,      0,      1, 0, 0.75f, 0, 0,     0,      1};
   service::mesh_resources resources;
+  std::optional<service::mesh_level> detail;
+  struct detail_sample {
+    service::flat_mesh geometry;
+    service::mesh_level replacement;
+  };
+  std::optional<caors::join_handle<detail_sample>> fine_read;
+  std::optional<service::mesh_level> other_version;
+  std::optional<service::mesh_upload> fine_upload;
   gneiss::ecs::entity_id observer, light, receiver, blocker;
   static constexpr auto shape_id = tinted::shape_id;
   static constexpr auto surface_id = tinted::surface_id;
@@ -86,15 +94,33 @@ class forward_case {
     CHECK(red && green && assets.install_package(*red));
     auto version = co_await assets.load_async(asset::ref<gneiss::mesh>{shape_id});
     CHECK(version);
-    auto lods = co_await asset::load_lods(assets, *version, std::bitset<15>{1});
-    CHECK(lods && !service::prepare_flat_mesh(*lods, 1));
-    auto geometry = service::prepare_flat_mesh(*lods, 0);
+    auto lods = co_await asset::load_lods(assets, *version, {});
+    CHECK(lods && lods->select(0) == 2 && !service::prepare_flat_mesh(*lods, 1));
+    auto geometry = service::prepare_flat_mesh(*lods, 2);
     CHECK(geometry && std::ranges::equal(geometry->vertices, triangle));
-    lods->indices[0] = lods->indices[0]->slice(0, 8).value();
-    CHECK(!service::prepare_flat_mesh(*lods, 0));
+    lods->indices[2] = lods->indices[2]->slice(0, 8).value();
+    CHECK(!service::prepare_flat_mesh(*lods, 2));
     auto handle = assets.acquire(asset::ref<gneiss::material>{surface_id});
     CHECK(handle);
     co_return loaded_assets{std::move(*geometry), {std::move(*handle), "surface"}, *green};
+  }
+  static caors::task<detail_sample> read_detail(gneiss::asset::manager& assets,
+                                                service::mesh_level target) {
+    std::bitset<15> demand;
+    demand.set(target.index);
+    auto lods = co_await gneiss::asset::load_lods(assets, target.version, demand);
+    CHECK(lods && lods->select(0) == 0 && lods->select(1) == 2);
+    auto fine = service::prepare_flat_mesh(*lods, target.index);
+    CHECK(fine);
+    auto current = co_await assets.load_async(target.version.reference(), target.version.profile());
+    CHECK(current && current->revision() > target.version.revision());
+    co_return detail_sample{std::move(*fine), {*current, target.index}};
+  }
+  void sync_receiver(service& host, gneiss::world& world) {
+    auto base = gneiss::extract::read(world, observer, light, {&receiver, 1});
+    auto point = *host.applied(world);
+    ++point.sequence;
+    CHECK(base && host.apply_meshes(world, point, base->meshes, {}, resources));
   }
   bool publish(gpu::device& device, gneiss::world& world, gneiss::asset::manager& assets) {
     if (loaded) {
@@ -232,7 +258,14 @@ public:
           ecs.inspect<sun>(light, [&](const auto&) { CHECK(!read(world, observer, light, {})); }));
       auto base = read(world, observer, light, {&receiver, 1});
       CHECK(base);
-      resources.meshes.emplace(shape_id, std::move(**v));
+      if (loaded) {
+        CHECK((**v).source && (**v).source->index == 2);
+        CHECK(!resources.install(shape_id, **v, std::array{0.f, 2.f, 2.f}));
+        CHECK(resources.install(shape_id, **v, std::array{0.f, 2.5f, 4.f}));
+        CHECK(!resources.evict(*(**v).source) && !resources.refine(**v));
+      } else {
+        CHECK(resources.install(shape_id, std::move(**v), std::array{0.f}));
+      }
       CHECK(!host.applied(world) && !host.begin_forward(world, view, *renderer));
       CHECK(host.attach(world));
       auto point = *host.applied(world);
@@ -245,7 +278,8 @@ public:
       auto wrong = view;
       wrong.camera.forward = {};
       CHECK(!host.begin_forward(world, wrong, *renderer));
-      CHECK(host.begin_forward(world, view, *renderer));
+      auto initial = host.begin_forward(world, view, *renderer);
+      CHECK(initial && initial->size() == (loaded ? 1U : 0U));
       CHECK(!host.begin_forward(world, view, *renderer));
       frame = 1;
     }
@@ -264,6 +298,11 @@ public:
       CHECK(built);
       graph.emplace(std::move(built->plan));
       CHECK(graph->begin(device));
+      if (frame == 9) {
+        // 旧图尚未提交。撤销驻留并更新场景，当前图仍须画出精细级。
+        CHECK(resources.evict(*detail) && !resources.evict(*detail));
+        sync_receiver(host, world);
+      }
     }
     if (!download) {
       auto ready = graph->poll(device);
@@ -335,10 +374,51 @@ public:
       ++point.sequence;
       CHECK(base && !host.apply_meshes(world, point, {}, {&blocker, 1}, resources));
       CHECK(host.apply_meshes(world, point, base->meshes, {}, resources));
+    } else if (frame == 6 && loaded) {
+      CHECK(pixel(32, 1) > pixel(32, 0) + 30 && pixel(16, 0) == pixel(16, 1));
+      if (!fine_upload) {
+        if (!fine_read) {
+          auto task = world.spawn(read_detail(assets, *detail));
+          CHECK(task);
+          fine_read.emplace(std::move(*task));
+        }
+        if (!fine_read->ready())
+          return false;
+        auto sample = std::move(*fine_read).get();
+        other_version.emplace(std::move(sample.replacement));
+        fine_upload.emplace(host.upload(std::move(sample.geometry)));
+        fine_read.reset();
+      }
+      auto result = fine_upload->poll();
+      if (!result)
+        return false;
+      CHECK(*result && resources.refine(std::move(**result)));
+      // 换包后 GUID 相同，新版本的驱逐不能解除旧快照仍在使用的精细级。
+      CHECK(!resources.evict(*other_version));
+      other_version.reset();
+      fine_upload.reset();
+      sync_receiver(host, world);
+    } else if (frame == 7 || frame == 8) {
+      // 正交投影下只改变观察距离。中间级缺失时必须回退到粗级。
+      if (frame == 7) {
+        CHECK(pixel(16, 1) > pixel(16, 0) + 30);
+      } else {
+        CHECK(pixel(16, 0) == pixel(16, 1) && pixel(32, 1) > pixel(32, 0) + 30);
+      }
+      caors::transform pose;
+      pose.translation.z = frame == 7 ? 3.f : 2.f;
+      CHECK(ecs.replace(*ecs.version<caors::transform>(observer), pose));
+    } else if (frame == 9) {
+      CHECK(pixel(16, 1) > pixel(16, 0) + 30);
     } else {
       CHECK(pixel(32, 1) > pixel(32, 0) + 30);
-      if (loaded)
+      if (loaded) {
+        CHECK(frame == 10 && pixel(16, 0) == pixel(16, 1));
+        CHECK(resources.remove(shape_id) && !resources.remove(shape_id));
+        detail.reset();
+        std::puts("SHADER_OK=forward-lod");
         std::puts("SHADER_OK=forward-package");
+      }
       CHECK(host.release_view(world, view.id) && !host.release_view(world, view.id));
       CHECK(host.begin_forward(world, view, *renderer) && host.detach(world));
       CHECK(host.take_forward(world, view.id)->failed());
@@ -350,7 +430,16 @@ public:
     ++frame;
     CHECK(ecs.propagate());
     sample(world);
-    CHECK(host.begin_forward(world, view, *renderer));
+    auto feedback = host.begin_forward(world, view, *renderer);
+    CHECK(feedback);
+    if (loaded && frame != 7 && frame != 9) {
+      CHECK(feedback->size() == 1 && feedback->front().index == (frame == 8 ? 1U : 0U));
+      if (frame == 6) {
+        detail.emplace(feedback->front());
+      }
+    } else {
+      CHECK(feedback->empty());
+    }
     return false;
   }
 };
