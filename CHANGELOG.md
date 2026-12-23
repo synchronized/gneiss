@@ -5,6 +5,9 @@
 
 ## 未发布
 
+- [Scene / Prefab](docs/reference/scene.md) 完整删除实例子树后可复用实例身份。
+  保留嵌套的解除和模板提取支持通过覆盖新增的实例与对象。
+
 - 项目显式登记的资产 Loader 进入[注册代](docs/reference/reflection.md)，操作表与登记类型不符时拒绝启动。
   组件描述 Schema 在发布前导出。注册代布局有变，原生消费者需重新编译。
 - Application 支持[原生后台解码与 ECS 作业共享线程池](docs/guides/building.md#运行无窗口宿主)。

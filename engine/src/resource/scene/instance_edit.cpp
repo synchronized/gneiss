@@ -3,6 +3,7 @@
 
 #include "graph_codec.h"
 #include <algorithm>
+#include <iterator>
 #include <set>
 
 namespace gneiss::scene {
@@ -520,6 +521,10 @@ result unpack_instance(const author_documents& docs, guid owner, guid instance,
       }
       for (auto op : layer.overrides) {
         rekey(op);
+        if (std::holds_alternative<add_prefab_instance>(op.action)) {
+          auto id = op.target.object_id;
+          promoted.try_emplace(id, guid::v5(ns, "instance/" + id.string()));
+        }
         detail::qualify_override(op, instance);
         if (std::holds_alternative<add_object>(op.action))
           allocate(op.target);
@@ -544,9 +549,41 @@ result unpack_instance(const author_documents& docs, guid owner, guid instance,
     if (!keep)
       graph_doc.objects.push_back(std::move(obj));
   }
-  for (auto& op : record->overrides)
-    if (std::holds_alternative<add_object>(op.action))
+  // 放置点自身新增的实例不在来源展开图中。解除后仍由原操作创建，不能烘焙进本地对象。
+  for (auto& op : record->overrides) {
+    if (std::holds_alternative<add_object>(op.action)) {
       allocate({{instance}, op.target.object_id});
+    } else if (std::holds_alternative<add_prefab_instance>(op.action)) {
+      auto id = op.target.object_id;
+      auto next = guid::v5(instance, "instance/" + id.string());
+      map.instances.emplace(object_address{{instance}, id}, object_address{{}, next});
+    }
+  }
+  for (auto& obj : before) {
+    auto& address = obj.address;
+    if (!inside(address, instance) || address.instance_path.size() < 2) {
+      continue;
+    }
+    auto added = map.instances.find({{instance}, address.instance_path[1]});
+    if (added == map.instances.end()) {
+      continue;
+    }
+    auto mapped = address;
+    auto& path = mapped.instance_path;
+    path.erase(path.begin());
+    path.front() = added->second.object_id;
+    map.objects.emplace(address, mapped);
+    while (path.size() > 1) {
+      object_address from{
+          {address.instance_path.begin(), address.instance_path.begin() + std::ssize(path)},
+          path.back()};
+      object_address to{{path.begin(), path.end() - 1}, path.back()};
+      if (!map.instances.emplace(from, to).second) {
+        break;
+      }
+      path.pop_back();
+    }
+  }
   for (auto& [key, root] : roots) {
     auto path = key;
     path.insert(path.begin(), instance);
@@ -685,6 +722,32 @@ result extract_prefab(const author_documents& docs, guid owner, guid root, guid 
   dest.overrides.insert(dest.overrides.begin(), external.begin(), external.end());
   if (auto issue = rewrite_document(dest, owner, map))
     return caors::unexpected{*issue};
+  // 新增操作只能在目标所在作用域声明。保留文档回放顺序和依赖，仅迁移操作的存放位置。
+  auto& replacement = dest.prefab_instances.back();
+  auto relocate = [&](const override_entry& op) {
+    return inside(op.target, instance) && (std::holds_alternative<add_object>(op.action) ||
+                                           std::holds_alternative<add_prefab_instance>(op.action));
+  };
+  for (auto& op : dest.overrides) {
+    if (!relocate(op)) {
+      continue;
+    }
+    auto local = op;
+    bool valid = local.target.instance_path.size() == 1;
+    visit(local, [&](role kind, object_address& address) {
+      if (inside(address, instance)) {
+        address.instance_path.erase(address.instance_path.begin());
+      } else {
+        valid = false;
+      }
+      return kind;
+    });
+    if (!valid) {
+      return fail(conflict::scope_violation, owner, op.id);
+    }
+    replacement.overrides.push_back(std::move(local));
+  }
+  std::erase_if(dest.overrides, relocate);
   return finish(docs, std::move(edit), owner, std::move(map), std::move(before), generation);
 }
 }

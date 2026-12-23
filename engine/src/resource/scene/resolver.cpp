@@ -411,6 +411,32 @@ struct resolver {
               for (auto& link_entry : node.links)
                 if (removed.contains(link_entry.second.object))
                   return conflict::reference;
+            // 层级和实例作用域可以不同。根被删除时，不能留下已移出子树的实例成员。
+            std::set<std::vector<guid>> retired;
+            for (auto it = roots.lower_bound(path); it != roots.end() && within(it->first, path);
+                 ++it) {
+              if (removed.contains(*instance_root(it->first))) {
+                retired.insert(it->first);
+              }
+            }
+            if (!retired.empty()) {
+              for (auto& node : next) {
+                auto key = path;
+                for (auto id : node.address.instance_path) {
+                  key.push_back(id);
+                  if (retired.contains(key)) {
+                    return conflict::scope_violation;
+                  }
+                }
+              }
+              if (auto issue = commit_structure(next)) {
+                return issue;
+              }
+              for (auto& key : retired) {
+                roots.erase(key);
+              }
+              return {};
+            }
           }
           return commit_structure(next);
         }

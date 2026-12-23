@@ -452,6 +452,16 @@ void instance_overrides(application& app, world& world, const prefab_asset& pref
   check(!resolve_scene(doc, library, &report) &&
         report.front().reason == conflict::scope_violation);
   doc.objects.pop_back();
+  // 删除完整实例子树后可以复用实例身份，不能留下旧根索引。
+  doc.overrides = {{root, {{left}, root}, remove_subtree{}},
+                   {child, {{}, left}, add_prefab_instance{ref{left}, {parent}}, {root}}};
+  auto replaced = resolve_scene(doc, library);
+  check(replaced && replaced->objects.size() == 3);
+  // 已重挂到外部的成员不能随根索引一起丢失。
+  doc.overrides = {{component, {{left}, child}, bind_reference{component, {parent, {}}}},
+                   {root, {{left}, child}, hierarchy_attachment{parent, 1}},
+                   {child, {{left}, root}, remove_subtree{}, {root}}};
+  check(!resolve_scene(doc, library, &report) && report.back().reason == conflict::scope_violation);
   // 首次放置在不存在的锚点之前，失败不应占用实例身份。
   doc.overrides = {{root,
                     {{}, right},
@@ -586,6 +596,44 @@ void edit_instances(application& app, world& world, const prefab_asset& prefab) 
   auto scene = capture_document(document_kind::scene, level, generation);
   check(base && nested && scene);
   author_documents docs{{left, *base}, {right, *nested}, {component, persisted(*scene)}};
+  // 覆盖新增的内层实例及其兄弟对象在解除、提取后仍按原顺序回放。
+  auto dynamic = docs;
+  auto& layer = dynamic.at(right).contents;
+  layer.prefab_instances.clear();
+  layer.overrides = {{root, {{}, left}, add_prefab_instance{ref{left}, {object_address{{}, root}}}},
+                     {child,
+                      {{}, child},
+                      add_object{"extra",
+                                 true,
+                                 {object_address{{}, root}, sibling_position::after,
+                                  prefab_instance_address{{}, left}}},
+                      {root}}};
+  auto& outer = dynamic.at(component).contents;
+  outer = {};
+  outer.prefab_instances = {{left, ref{right}, {}}};
+  auto promoted = unpack_instance(dynamic, component, left, generation, unpack_mode::keep_nested);
+  check(static_cast<bool>(promoted));
+  auto promoted_doc = persisted(promoted->documents.at(component));
+  auto& adds = promoted_doc.contents.overrides;
+  check(adds.size() == 2 && adds.front().target.instance_path.empty() &&
+        promoted->remap.at(leaf) == object_address{{adds.front().target.object_id}, child} &&
+        adds.back().dependencies == std::vector{adds.front().id});
+  auto roundtrip =
+      extract_prefab(promoted->documents, component, promoted->remap.at({{left}, root}).object_id,
+                     child, right, generation);
+  check(static_cast<bool>(roundtrip));
+  auto restored = persisted(roundtrip->documents.at(component));
+  auto& scoped = restored.contents.prefab_instances.front().overrides;
+  check(scoped.size() == 2 && scoped.front().target == adds.front().target &&
+        scoped.back().dependencies == std::vector{adds.front().id});
+  auto again =
+      resolve_scene(restored.contents, {{left, {{}, base->contents}},
+                                        {child, {{}, roundtrip->documents.at(child).contents}}});
+  check(again && again->objects.size() == 4);
+  auto reopened =
+      unpack_instance(roundtrip->documents, component, right, generation, unpack_mode::keep_nested);
+  check(reopened && reopened->documents.at(component).contents.overrides.size() == 2 &&
+        reopened->documents.at(component).contents.overrides.front().id == adds.front().id);
   auto prior = encode(docs.at(component));
   auto refs = scan_author_references(docs.at(component));
   check(std::ranges::any_of(refs,
