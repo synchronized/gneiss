@@ -33,6 +33,26 @@ bool same_step(const caors::value_step& a, const caors::value_step& b) {
 bool prefix(const caors::value_path& a, const caors::value_path& b) {
   return a.size() <= b.size() && std::equal(a.begin(), a.end(), b.begin(), same_step);
 }
+object_address document_target(detail::scoped_override item) {
+  auto object = item.op->target;
+  if (item.owner) {
+    object.instance_path.insert(object.instance_path.begin(), item.owner);
+  }
+  return object;
+}
+// 移到来源后，沿途各层剩余的写入都会在它之后回放。同值写入也保留覆盖意图。
+bool masks_property(const object_graph& graph, const object_address& target,
+                    const property_override& patch) {
+  auto ordered = detail::ordered_overrides(graph);
+  if (!ordered) {
+    return true;
+  }
+  return std::ranges::any_of(*ordered, [&](auto item) {
+    auto* other = std::get_if<property_override>(&item.op->action);
+    return other && other->component == patch.component && document_target(item) == target &&
+           (prefix(other->path, patch.path) || prefix(patch.path, other->path));
+  });
+}
 struct property_matches {
   override_info info;
   guid ancestor{};
@@ -77,12 +97,11 @@ inspect_property(const author_documents& docs, guid owner, const property_addres
            std::ranges::find(obj.components, target.component_id, &component_record::instance_id) !=
                obj.components.end();
   });
-  for (auto [instance, op] : *ordered) {
-    auto object = op->target;
-    if (instance)
-      object.instance_path.insert(object.instance_path.begin(), instance);
-    if (object != target.object)
+  for (auto item : *ordered) {
+    if (document_target(item) != target.object) {
       continue;
+    }
+    const auto* op = item.op;
     auto state = states.find(op->id);
     if (state == states.end())
       return fail(conflict::missing, owner, op->id);
@@ -286,9 +305,8 @@ edit_result apply_property_override(const author_documents& docs, guid owner, gu
   if (!moved.dependencies.empty())
     return fail(conflict::dependency, owner, entry);
   auto expected = moved;
+  expected.target = document_target(*found);
   auto& address = expected.target.instance_path;
-  if (found->owner)
-    address.insert(address.begin(), found->owner);
   // 只允许向直接声明的实例来源或当前文档的 Base 链移动。跨入来源时移除一层路径。
   guid source = from.base.id();
   if (!address.empty()) {
@@ -311,6 +329,14 @@ edit_result apply_property_override(const author_documents& docs, guid owner, gu
   auto candidate = docs;
   if (auto issue = erase_entries(candidate.at(owner).contents, owner, std::span{&entry, 1}))
     return caors::unexpected{*issue};
+  if (masks_property(candidate.at(owner).contents, expected.target, *patch)) {
+    return fail(conflict::property, owner, entry);
+  }
+  for (auto id : chain) {
+    if (masks_property(candidate.at(id).contents, moved.target, *patch)) {
+      return fail(conflict::property, owner, entry);
+    }
+  }
   auto& target = candidate.at(destination);
   for (auto& op : detail::all_overrides(target.contents))
     if (op.id == entry)

@@ -322,6 +322,24 @@ void history(application& app, world& world, const prefab_asset& prefab) {
   authored.prefab_instances.front().source = asset::ref<prefab_asset>{right};
   auto& op = authored.prefab_instances.front().overrides.front();
   op.id = child;
+  // Variant 和实例显式写入相同值，仍不能越过 Variant 改写共享 Base。
+  auto same = encode(docs.at(component));
+  auto masked = apply_property_override(docs, component, child, left, generation);
+  check(!masked && masked.error().reason == conflict::property &&
+        *encode(docs.at(component)) == *same && docs.at(left).contents.overrides.empty());
+  auto direct = docs;
+  auto& scene = direct.at(component).contents;
+  scene.prefab_instances.front().source = asset::ref<prefab_asset>{left};
+  // 同一文档中，另一实例的同值写入不遮蔽当前实例。
+  scene.overrides.push_back(op);
+  scene.overrides.back().id = root;
+  scene.overrides.back().target.instance_path = {right};
+  auto independent = apply_property_override(direct, component, child, left, generation);
+  check(independent && independent->at(left).contents.overrides.back().id == child &&
+        independent->at(component).contents.overrides.size() == 1);
+  scene.overrides.back().target.instance_path = {left};
+  auto local = apply_property_override(direct, component, child, left, generation);
+  check(!local && local.error().reason == conflict::property && local.error().entry == child);
   std::get<property_override>(op.action).replacement = caors::value{std::int64_t{19}};
   auto prior = encode(docs.at(component));
   auto shadowed = apply_property_override(docs, component, child, left, generation);
