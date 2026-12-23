@@ -293,6 +293,106 @@ void sequence_overrides(application& app, world& world) {
   part.data = *caors::value::record(samples_type.value(), fields);
   check(!resolve_scene(scene, library, &report) && report.front().reason == conflict::property);
 }
+void reused_instance(const reflection_generation& generation, const prefab_asset& prefab) {
+  using ref = asset::ref<prefab_asset>;
+  auto base = capture_document(document_kind::prefab, object_graph{prefab.objects}, generation);
+  check(bool(base));
+  auto replacement = *base;
+  auto& value = replacement.contents.objects.front().components.front().data;
+  const caors::value_path path{caors::property_step{"amount"}};
+  const caors::patch_operation change{path, caors::replace_value{caors::value{std::int64_t{7}}}};
+  value = *caors::apply_patch(value, std::span{&change, 1});
+  const object_address target{{left}, child};
+  const property_address field{{target, component}, path};
+  auto edit = [&](guid id, std::int64_t amount) {
+    return override_entry{id, target,
+                          property_override{component, path, caors::value{amount}, weight_type}};
+  };
+  object_graph scene;
+  scene.objects = {object(root)};
+  scene.prefab_instances = {{left, ref{left}, {}}};
+  scene.overrides = {edit(root, 7),
+                     {left, {{}, left}, remove_prefab_instance{}},
+                     {right, {{}, left}, add_prefab_instance{ref{right}, {}}}};
+  auto saved = capture_document(document_kind::scene, scene, generation);
+  check(bool(saved));
+  author_documents docs{{component, persisted(*saved)}, {left, *base}, {right, replacement}};
+  auto& ops = docs.at(component).contents.overrides;
+  // 旧操作与当前模板恰好同值，不能据此确定来源或写回资格。
+  auto stale = apply_property_override(docs, component, root, left, generation);
+  check(!stale && stale.error().reason == conflict::scope_violation);
+  auto snapshot = resolve_overrides(docs, component);
+  check(snapshot && snapshot->diagnostics().size() == 3 && !snapshot->has_conflicts() &&
+        snapshot->query(field)->state == override_state::inherited);
+  auto absent = revert_property(docs, component, field, revert_scope::exact, generation);
+  check(!absent && absent.error().reason == conflict::missing);
+  ops.push_back(edit(child, 7));
+  auto wrong = apply_property_override(docs, component, child, left, generation);
+  check(!wrong && wrong.error().reason == conflict::scope_violation);
+  ops.back() = edit(child, 11);
+  auto applied = apply_property_override(docs, component, child, right, generation);
+  check(applied && applied->at(left).contents.overrides.empty() &&
+        applied->at(right).contents.overrides.back().id == child &&
+        applied->at(component).contents.overrides.size() == 3);
+  auto reverted = revert_property(docs, component, field, revert_scope::subtree, generation);
+  check(reverted && reverted->at(component).contents.overrides.size() == 3 &&
+        reverted->at(component).contents.overrides.front().id == root &&
+        query_override(*reverted, component, field)->state == override_state::inherited);
+  ops[1] = {left, {{left}, root}, remove_subtree{}};
+  ops.pop_back();
+  check(query_override(docs, component, field)->state == override_state::inherited);
+  // 删除失败不会提前清掉原实例的索引。
+  ops.pop_back();
+  ops.back().dependencies = {right};
+  auto failed = resolve_overrides(docs, component);
+  check(failed && failed->has_conflicts() && failed->query(field)->state == override_state::direct);
+  // 同一对象删除组件后重新添加相同身份，也不能把旧值写回模板。
+  ops = {edit(root, 7),
+         {component, {{left}, root}, bind_reference{component, {target, {}}}},
+         {left, target, remove_component{component}},
+         {right, target, add_component{replacement.contents.objects.front().components.front()}}};
+  auto rebuilt = resolve_overrides(docs, component);
+  check(rebuilt && !rebuilt->has_conflicts() &&
+        rebuilt->query(field)->state == override_state::local);
+  check(!apply_property_override(docs, component, root, left, generation));
+  check(!revert_property(docs, component, field, revert_scope::exact, generation));
+}
+void replay_budget() {
+  object_graph doc;
+  doc.objects.push_back(object(root));
+  auto& node = doc.objects.front();
+  // 先用 1020 次尾部查询消耗大部分 2^22 预算。剩余 8066 足够复制组件和原链接，
+  // 但不足以再复制 1020 条新链接。只用一个对象即可覆盖三种边界。
+  for (unsigned i = 0; i < 4096; ++i) {
+    auto id = guid::v5(component, std::to_string(i));
+    node.components.push_back({id, caors::stable_type_id{id}, {}});
+    if (i < 3200) {
+      node.links.emplace(id, component_address{node.address, {}});
+    }
+  }
+  const component_address last{node.address, node.components.back().instance_id};
+  for (unsigned i = 0; i < 1020; ++i) {
+    auto slot = guid::v5(left, std::to_string(i));
+    doc.overrides.push_back({slot, node.address, bind_reference{slot, last}});
+  }
+  doc.overrides.push_back({right, node.address, hierarchy_attachment{{}, 1}});
+  auto exceeded = resolve_scene(doc, {});
+  check(!exceeded && exceeded.error().reason == conflict::limit && exceeded.error().entry == right);
+  auto& order = std::get<hierarchy_attachment>(doc.overrides.back().action).order;
+  order = 0;
+  replay_report report;
+  auto unchanged = resolve_scene(doc, {}, &report);
+  check(unchanged && report.back().state == replay_state::already_satisfied);
+  order = 1;
+  for (auto& op : doc.overrides) {
+    if (auto* link = std::get_if<bind_reference>(&op.action)) {
+      link->slot = component;
+    }
+  }
+  auto changed = resolve_scene(doc, {});
+  check(changed && changed->objects.front().order == 1 &&
+        changed->objects.front().links.size() == 3201);
+}
 void inspect_properties(const reflection_generation& generation, const prefab_asset& prefab) {
   auto source = capture_document(document_kind::prefab, object_graph{prefab.objects}, generation);
   check(bool(source));
@@ -1336,6 +1436,8 @@ int main() {
   prefab.objects.front().links[component] = {{{}, root}, {}};
   structural(prefab);
   sequence_overrides(app, world);
+  reused_instance(*host.reflection(), prefab);
+  replay_budget();
   inspect_properties(*host.reflection(), prefab);
   scan_graph(*host.reflection(), prefab);
   history(app, world, prefab);

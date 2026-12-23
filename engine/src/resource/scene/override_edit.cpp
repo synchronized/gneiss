@@ -51,25 +51,53 @@ bool affects_element(const property_override& patch, const caors::value_path& pa
   auto* step = std::get_if<caors::identity_step>(&path[patch.path.size()]);
   return step && step->identity == detail::element_id(patch);
 }
-// 移到来源后，沿途各层剩余的写入都会在它之后回放。同值写入也保留覆盖意图。
-bool masks_property(const object_graph& graph, const object_address& target,
-                    const property_override& patch) {
-  auto ordered = detail::ordered_overrides(graph);
-  if (!ordered) {
-    return true;
-  }
-  return std::ranges::any_of(*ordered, [&](auto item) {
+struct layer_effect {
+  guid instance_source{};
+  std::size_t prefix_size{};
+  bool local{}, active{}, masked{};
+};
+// 严格合成成功后，逆序查找当前地址最后一次创建。此前的同址操作只属于旧实例。
+layer_effect inspect_layer(std::span<const detail::scoped_override> ordered,
+                           const object_address& target, const property_override& patch,
+                           guid entry = {}) {
+  layer_effect effect;
+  for (auto item : std::views::reverse(ordered)) {
+    if (entry && item.op->id == entry) {
+      effect.active = true;
+      continue;
+    }
+    if (const auto* add = std::get_if<add_prefab_instance>(&item.op->action)) {
+      auto scope = document_target(item);
+      scope.instance_path.push_back(scope.object_id);
+      if (scope.instance_path.size() <= target.instance_path.size() &&
+          std::equal(scope.instance_path.begin(), scope.instance_path.end(),
+                     target.instance_path.begin())) {
+        effect.instance_source = add->source.id();
+        effect.prefix_size = scope.instance_path.size();
+        break;
+      }
+      continue;
+    }
+    if (document_target(item) != target) {
+      continue;
+    }
+    const auto* add = std::get_if<add_component>(&item.op->action);
+    if (std::holds_alternative<add_object>(item.op->action) ||
+        (add && add->component.instance_id == patch.component)) {
+      effect.local = true;
+      break;
+    }
     auto* other = std::get_if<property_override>(&item.op->action);
-    if (!other || other->component != patch.component || document_target(item) != target) {
-      return false;
+    if (!other || other->component != patch.component) {
+      continue;
     }
     if (std::holds_alternative<caors::value>(other->action)) {
-      return prefix(other->path, patch.path) || prefix(patch.path, other->path);
+      effect.masked |= prefix(other->path, patch.path) || prefix(patch.path, other->path);
+    } else if (!std::holds_alternative<move_element>(other->action)) {
+      effect.masked |= affects_element(*other, patch.path);
     }
-    // 元素移动和其他身份的增删都不替换当前元素的值。
-    return !std::holds_alternative<move_element>(other->action) &&
-           affects_element(*other, patch.path);
-  });
+  }
+  return effect;
 }
 // 按 Caors 步骤的实际类型和值分支。键哈希相同仍须比较完整的步骤。
 struct step_hash {
@@ -274,6 +302,18 @@ caors::result<override_resolution, diagnostic> resolve_overrides(const author_do
   }
   auto data = std::make_unique<override_resolution::index>();
   data->owner = owner;
+  for (const auto& obj : doc.contents.objects) {
+    for (const auto& part : obj.components) {
+      data->components[{obj.address, part.instance_id}].local = true;
+    }
+  }
+  // 操作和诊断留在作者文档及报告里。删除提交后，属性索引不再代表旧对象。
+  auto retire = [&](const object_address& address) {
+    auto it = data->components.lower_bound({address, {}});
+    while (it != data->components.end() && it->first.object == address) {
+      it = data->components.erase(it);
+    }
+  };
   auto record = [&](const override_entry& op, replay_state state) {
     const bool failed = state == replay_state::conflict || state == replay_state::dependency_failed;
     data->conflicts |= failed;
@@ -281,13 +321,18 @@ caors::result<override_resolution, diagnostic> resolve_overrides(const author_do
       auto& part = data->components[{op.target, add->component.instance_id}];
       part.local |= !failed;
       part.failed |= failed;
-    } else if (const auto* remove = std::get_if<remove_component>(&op.action); remove && failed) {
-      data->components[{op.target, remove->instance_id}].failed = true;
+    } else if (const auto* remove = std::get_if<remove_component>(&op.action)) {
+      component_address address{op.target, remove->instance_id};
+      if (failed) {
+        data->components[address].failed = true;
+      } else {
+        data->components.erase(address);
+      }
     } else if (const auto* patch = std::get_if<property_override>(&op.action)) {
       data->components[{op.target, patch->component}].record(*patch, op.id, failed);
     }
   };
-  auto candidate = detail::inspect_graph(doc, owner, library, data->report, record);
+  auto candidate = detail::inspect_graph(doc, owner, library, data->report, {record, retire});
   if (!candidate) {
     auto error = candidate.error();
     if (!error.source) {
@@ -299,11 +344,6 @@ caors::result<override_resolution, diagnostic> resolve_overrides(const author_do
   for (const auto& obj : data->objects) {
     for (const auto& part : obj.components) {
       data->components[{obj.address, part.instance_id}].data = &part.data;
-    }
-  }
-  for (const auto& obj : doc.contents.objects) {
-    for (const auto& part : obj.components) {
-      data->components[{obj.address, part.instance_id}].local = true;
     }
   }
   return override_resolution{std::move(data)};
@@ -466,9 +506,17 @@ edit_result apply_property_override(const author_documents& docs, guid owner, gu
   auto expected = moved;
   expected.target = document_target(*found);
   auto& address = expected.target.instance_path;
-  // 只允许向直接声明的实例来源或当前文档的 Base 链移动。跨入来源时移除一层路径。
+  auto layer = inspect_layer(*ordered, expected.target, *patch, entry);
+  if (!layer.active || layer.local) {
+    return fail(conflict::scope_violation, owner, entry);
+  }
+  // 覆盖新增的实例优先于初始声明。跨入来源时只移除实际创建作用域的前缀。
   guid source = from.base.id();
-  if (!address.empty()) {
+  if (layer.instance_source) {
+    source = layer.instance_source;
+    auto relative = std::span{address}.subspan(layer.prefix_size);
+    moved.target.instance_path.assign(relative.begin(), relative.end());
+  } else if (!address.empty()) {
     auto& instances = from.contents.prefab_instances;
     auto instance =
         std::ranges::find(instances, address.front(), &prefab_instance_record::instance_id);
@@ -488,11 +536,16 @@ edit_result apply_property_override(const author_documents& docs, guid owner, gu
   auto candidate = docs;
   if (auto issue = erase_entries(candidate.at(owner).contents, owner, std::span{&entry, 1}))
     return caors::unexpected{*issue};
-  if (masks_property(candidate.at(owner).contents, expected.target, *patch)) {
+  if (layer.masked) {
     return fail(conflict::property, owner, entry);
   }
   for (auto id : chain) {
-    if (masks_property(candidate.at(id).contents, moved.target, *patch)) {
+    auto entries = detail::ordered_overrides(candidate.at(id).contents);
+    if (!entries) {
+      return fail(conflict::dependency, id, entry);
+    }
+    auto intermediate = inspect_layer(*entries, moved.target, *patch);
+    if (intermediate.local || intermediate.instance_source || intermediate.masked) {
       return fail(conflict::property, owner, entry);
     }
   }

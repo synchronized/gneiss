@@ -29,6 +29,9 @@
    `dependencies` 只能引用同一文档内在前的操作 ID。重复 ID 的操作全部拒绝。
    按模板来源、嵌套实例路径和操作 ID 定位 applied、already_satisfied、conflict 或 dependency_failed。
    同一文档内独立操作继续，存在冲突时整图拒绝交付。基础模板失败或预算耗尽时终止展开。
+   合成预算由全部展开层共享。复制对象图时按对象、组件和链接数量计费，属性和引用查找按实际
+   扫描的组件数计费。父对象和顺序均未改变的 `hierarchy_attachment` 不复制候选图。
+   大量组件或链接叠加频繁结构修改时可能返回 `limit`，不会交付部分场景。
    对已展开的 Prefab 调用 `append_prefab`，提供独立实例 GUID、可选父地址及兄弟顺序。
    连接失败会保留原图。同一模板可重复使用，子对象的路径随实例加前缀。相同顺序的兄弟按记录顺序排列。
 3. `scene::encode` 生成结构化值，使用 Caors 自描述 JSON 或 MessagePack 编码后可通过
@@ -171,6 +174,9 @@ for (const auto& address : fields) {
 `has_conflict` 独立报告相关操作的冲突或依赖失败。例如某实例的 `translation.x` 被显式替换，
 则该字段为 `direct`，`translation` 为 `partial`，另一实例的同名字段仍可为 `inherited`。
 
+实例、子树或组件成功删除后，旧操作仍保留在文档和回放记录中。复用同一地址时，
+属性状态和按路径撤销仅考虑本次创建后的覆盖。删除失败时原索引保持有效。
+
 `scan_references(objects, generation)` 接收已展开的图。结果的 `links` 记录来源对象、槽和规范目标，
 `components` 逐次记录来源组件地址及 Caors 描述中的领域引用，保留重复目标及各自路径。
 扫描不加载资产，不猜测普通 GUID 的含义，也不遍历未展开的作者覆盖。悬空链接、未知组件或描述扫描
@@ -221,7 +227,9 @@ for (const auto& address : fields) {
 - `revert_overrides(docs, owner, entries, generation)` 按操作 ID 批量解除覆盖，清理对应回放顺序。
   若仍有集合外操作依赖它们，返回 `dependency` 并指出依赖者。撤销后重新合成，恢复当前模板的值。
 - `apply_property_override(docs, owner, entry, destination, generation)` 将一条独立属性覆盖移到
-  显式指定的直接实例来源或其 Base 链，也支持从 Variant 写回 Base。保留操作 ID，在目标文档末尾重放。
+  显式指定的当前实例来源或其 Base 链，也支持从 Variant 写回 Base。保留操作 ID，在目标文档末尾重放。
+  同一实例 GUID 被删除并重新放置时，以最后一次创建的来源为准。旧实例的操作不能写回，
+  也不能跨过中间层重新创建的对象、组件或实例写回更早的来源。
   跨入实例来源时移除对应路径前缀。目标必须可达，属性不能被中间层遮蔽，操作不能携带前置依赖或仍有依赖者。
   当前支持布尔、整数、浮点和字符串值。GUID、二进制、复合值、引用绑定和结构操作暂不支持写回。
   写回会影响共享该模板的其他实例，调用方应将受影响的文档一并提供给验证。

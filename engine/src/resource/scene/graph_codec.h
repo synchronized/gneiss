@@ -54,7 +54,10 @@ std::optional<document_issue> visit_components(auto& doc, auto visit) {
   return {};
 }
 // 仅查询端可以观察当前层独立操作成功后的候选图。来源层仍须完整合成。
-using replay_observer = std::function<void(const override_entry&, replay_state)>;
+struct replay_observer {
+  std::function<void(const override_entry&, replay_state)> record;
+  std::function<void(const object_address&)> retire;
+};
 caors::result<graph, diagnostic> inspect_graph(const author_document&, guid, const prefab_library&,
                                                replay_report&, const replay_observer&);
 std::optional<diagnostic>

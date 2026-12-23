@@ -126,6 +126,19 @@ struct resolver {
     remaining -= n;
     return true;
   }
+  // 只计入实际检查过的组件。常用字段在前面时不为整个组件表付费。
+  caors::result<component_record*, conflict> lookup_component(object_record& object, guid id,
+                                                              conflict missing) {
+    for (auto& part : object.components) {
+      if (!spend(1)) {
+        return caors::unexpected{conflict::limit};
+      }
+      if (part.instance_id == id) {
+        return &part;
+      }
+    }
+    return caors::unexpected{missing};
+  }
   result prefab(guid source, const detail::replay_observer& inspect = {}) {
     auto it = library.find(source);
     if (!source || it == library.end())
@@ -226,6 +239,9 @@ struct resolver {
     for (auto& obj : doc.objects) {
       if (!obj.address.instance_path.empty())
         return caors::unexpected{diagnostic{conflict::identity, source, obj.address.object_id}};
+      if (!spend(obj.components.size()) || !spend(obj.links.size())) {
+        return caors::unexpected{diagnostic{conflict::limit, source, obj.address.object_id}};
+      }
       out.push_back(obj);
     }
     for (auto& item : doc.prefab_instances) {
@@ -252,22 +268,39 @@ struct resolver {
     if (!layout)
       return caors::unexpected{diagnostic{conflict::hierarchy, source}};
     // 组件增删不改变对象索引。层级变更则在候选图通过验证后统一替换。
-    auto count_components = [](const graph& nodes) {
-      std::size_t count = 0;
-      for (auto& node : nodes)
-        count += node.components.size();
-      return count;
+    std::size_t component_count = 0;
+    std::size_t link_count = 0;
+    auto recount = [&] {
+      component_count = 0;
+      link_count = 0;
+      for (const auto& node : out) {
+        component_count += node.components.size();
+        link_count += node.links.size();
+      }
     };
-    auto component_count = count_components(out);
+    recount();
+    // 候选图复制会遍历组件和链接，不能只按对象个数扣费。
+    auto spend_copy = [&] {
+      return spend(out.size()) && spend(component_count) && spend(link_count);
+    };
     auto commit_structure = [&](graph& next) -> std::optional<conflict> {
       auto checked = validate(next, false);
       if (!checked || next.empty())
         return conflict::hierarchy;
       if (source && checked->roots.size() != 1)
         return conflict::root_constraint;
-      if (next.size() != out.size())
-        component_count = count_components(next);
+      if (inspect.retire && next.size() < out.size()) {
+        for (const auto& node : out) {
+          if (!checked->index.contains(node.address)) {
+            inspect.retire(node.address);
+          }
+        }
+      }
+      const bool changed_size = next.size() != out.size();
       out.swap(next);
+      if (changed_size) {
+        recount();
+      }
       layout = std::move(checked);
       return {};
     };
@@ -285,7 +318,7 @@ struct resolver {
         duplicates.insert(entry.op->id);
     std::optional<diagnostic> first;
     for (auto [owner, original] : *ordered) {
-      if (inspect && duplicates.contains(original->id)) {
+      if (inspect.record && duplicates.contains(original->id)) {
         return caors::unexpected{diagnostic{conflict::identity, source, original->id}};
       }
       if (!spend(original->dependencies.size()))
@@ -316,11 +349,12 @@ struct resolver {
             return conflict::identity;
           auto key = path;
           key.insert(key.end(), scope.begin(), scope.end());
-          if (!spend(out.size()))
-            return conflict::limit;
           if (auto* add = std::get_if<add_prefab_instance>(&op.action)) {
             if (!original->target.instance_path.empty())
               return conflict::scope_violation;
+            if (!spend_copy()) {
+              return conflict::limit;
+            }
             if (roots.contains(key) || std::ranges::any_of(out, [&](auto& node) {
                   return within(node.address.instance_path, scope);
                 }))
@@ -357,6 +391,9 @@ struct resolver {
           auto root = instance_root(key);
           if (!root || !layout->index.contains(*root))
             return conflict::missing;
+          if (!spend_copy()) {
+            return conflict::limit;
+          }
           auto next = out;
           if (auto* move = std::get_if<move_prefab_instance>(&op.action)) {
             if (auto issue = place(next, *layout, layout->index.at(*root), move->placement, item))
@@ -384,7 +421,7 @@ struct resolver {
             return conflict::scope_violation;
           if (!op.target.object_id || pos != layout->index.end())
             return conflict::identity;
-          if (out.size() >= 65536 || !spend(out.size()))
+          if (out.size() >= 65536 || !spend_copy())
             return conflict::limit;
           auto next = out;
           next.push_back({op.target, {}, 0, add->name, add->enabled, {}});
@@ -431,34 +468,46 @@ struct resolver {
           return {};
         }
         if (auto* patch = std::get_if<property_override>(&op.action)) {
-          auto part =
-              std::ranges::find(obj.components, patch->component, &component_record::instance_id);
-          if (part == obj.components.end() || (patch->type && patch->type != part->type))
+          auto part = lookup_component(obj, patch->component, conflict::missing);
+          if (!part) {
+            return part.error();
+          }
+          if (patch->type && patch->type != (*part)->type)
             return conflict::missing;
-          return apply_property(part->data, *patch, item);
+          return apply_property((*part)->data, *patch, item);
         } else if (auto* link = std::get_if<bind_reference>(&op.action)) {
           if ((link->origin != reference_origin::local &&
                link->origin != reference_origin::document) ||
               !link->slot || !layout->index.contains(link->target.object))
             return conflict::reference;
-          auto& parts = out[layout->index.at(link->target.object)].components;
-          if (link->target.component_id &&
-              std::ranges::find(parts, link->target.component_id, &component_record::instance_id) ==
-                  parts.end())
-            return conflict::reference;
+          if (link->target.component_id) {
+            auto& target = out[layout->index.at(link->target.object)];
+            auto part = lookup_component(target, link->target.component_id, conflict::reference);
+            if (!part) {
+              return part.error();
+            }
+          }
           if (obj.links.contains(link->slot) && obj.links.at(link->slot) == link->target)
             item.state = replay_state::already_satisfied;
-          obj.links[link->slot] = link->target;
+          if (obj.links.insert_or_assign(link->slot, link->target).second) {
+            ++link_count;
+          }
         } else {
-          if (!spend(out.size()))
+          const auto* move = std::get_if<hierarchy_attachment>(&op.action);
+          if (move && obj.parent == move->parent && obj.order == move->order) {
+            if (source && layout->roots.size() != 1) {
+              return conflict::root_constraint;
+            }
+            item.state = replay_state::already_satisfied;
+            return {};
+          }
+          if (!spend_copy())
             return conflict::limit;
           auto next = out;
           if (auto* placement = std::get_if<move_object>(&op.action)) {
             if (auto issue = place(next, *layout, pos->second, *placement, item))
               return issue;
-          } else if (auto* move = std::get_if<hierarchy_attachment>(&op.action)) {
-            if (obj.parent == move->parent && obj.order == move->order)
-              item.state = replay_state::already_satisfied;
+          } else if (move) {
             next[pos->second].parent = move->parent;
             next[pos->second].order = move->order;
           } else {
@@ -516,8 +565,8 @@ struct resolver {
       } else
         succeeded.insert(op.id);
       // 仅当前层交付已规范化的操作。来源层可复用同一操作 ID，不参与当前层索引。
-      if (inspect) {
-        inspect(op, item.state);
+      if (inspect.record) {
+        inspect.record(op, item.state);
       }
       if (report) {
         if (auto* patch = std::get_if<property_override>(&op.action);
@@ -530,7 +579,7 @@ struct resolver {
         report->push_back(std::move(item));
       }
     }
-    if (first && !inspect)
+    if (first && !inspect.record)
       return caors::unexpected{*first};
     if (out.empty() || (source && layout->roots.size() != 1))
       return caors::unexpected{diagnostic{conflict::hierarchy, source}};
