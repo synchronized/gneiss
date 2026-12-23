@@ -77,12 +77,15 @@ std::optional<document_issue> detail::validate_document(const author_document& d
       return document_issue{document_error::structure, {}, op.id};
   if (!doc.contents.override_order.empty() && !detail::ordered_overrides(doc.contents))
     return document_issue{document_error::structure};
-  for (auto& obj : doc.contents.objects)
-    for (auto& part : obj.components) {
-      auto schema_it = doc.schemas.find(part.type);
-      if (schema_it == doc.schemas.end() || !schema_it->second.validate(part.data))
-        return document_issue{document_error::component, part.type, part.instance_id};
-    }
+  if (auto issue = detail::visit_components(
+          doc.contents, [&](auto& part, guid entry) -> std::optional<document_issue> {
+            auto schema_it = doc.schemas.find(part.type);
+            if (!part.instance_id || schema_it == doc.schemas.end() ||
+                !schema_it->second.validate(part.data))
+              return document_issue{document_error::component, part.type, entry};
+            return {};
+          }))
+    return issue;
   for (auto& op : detail::all_overrides(doc.contents))
     if (auto* patch = std::get_if<property_override>(&op.action)) {
       auto it = doc.schemas.find(patch->type);
@@ -104,11 +107,13 @@ document_result<author_document> capture_document(document_kind kind, object_gra
     auto data = current(generation, id);
     return data && out.schemas.emplace(id, *data).second;
   };
-  for (auto& obj : out.contents.objects)
-    for (auto& part : obj.components)
-      if (!add(part.type))
-        return caors::unexpected{
-            document_issue{document_error::schema, part.type, part.instance_id}};
+  if (auto issue = detail::visit_components(
+          out.contents, [&](auto& part, guid entry) -> std::optional<document_issue> {
+            if (!add(part.type))
+              return document_issue{document_error::schema, part.type, entry};
+            return {};
+          }))
+    return caors::unexpected{*issue};
   for (auto& op : detail::all_overrides(out.contents))
     if (auto* patch = std::get_if<property_override>(&op.action); patch && !add(patch->type))
       return caors::unexpected{document_issue{document_error::schema, patch->type, op.id}};
@@ -155,15 +160,17 @@ document_result<author_document> migrate_document(const author_document& input,
       old = next;
     }
   }
-  for (auto& obj : out.contents.objects)
-    for (auto& part : obj.components)
-      for (auto& item : chains[part.type]) {
-        auto next = item.chain.migrate(part.data);
-        if (!next)
-          return caors::unexpected{
-              document_issue{document_error::component, part.type, part.instance_id}};
-        part.data = std::move(*next);
-      }
+  if (auto issue = detail::visit_components(
+          out.contents, [&](auto& part, guid entry) -> std::optional<document_issue> {
+            for (auto& item : chains[part.type]) {
+              auto next = item.chain.migrate(part.data);
+              if (!next)
+                return document_issue{document_error::component, part.type, entry};
+              part.data = std::move(*next);
+            }
+            return {};
+          }))
+    return caors::unexpected{*issue};
   for (auto& op : detail::all_overrides(out.contents)) {
     auto* patch = std::get_if<property_override>(&op.action);
     if (!patch)

@@ -6,6 +6,7 @@
 #include <ranges>
 
 namespace gneiss::scene::detail {
+inline constexpr std::size_t component_limit = 262144;
 // 遍历实际持有者，迁移直接更新候选副本，不经展开地址反写。
 auto all_overrides(auto& graph) {
   return std::views::iota(std::size_t{}, graph.prefab_instances.size() + 1) |
@@ -14,6 +15,18 @@ auto all_overrides(auto& graph) {
                                                     : graph.overrides;
          }) |
          std::views::join;
+}
+// 新增组件的完整描述与本地组件共用 Schema 捕获、校验和迁移。
+std::optional<document_issue> visit_components(auto& doc, auto visit) {
+  for (auto& obj : doc.objects)
+    for (auto& part : obj.components)
+      if (auto issue = visit(part, part.instance_id))
+        return issue;
+  for (auto& op : all_overrides(doc))
+    if (auto* added = std::get_if<add_component>(&op.action))
+      if (auto issue = visit(added->component, op.id))
+        return issue;
+  return {};
 }
 struct scoped_override {
   guid owner;

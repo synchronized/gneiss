@@ -15,7 +15,7 @@
    再按顺序重放当前文档的覆盖。Variant 保留来源身份，实例增加外层路径。对象的 `links` 以
    槽 GUID 定位，目标组件 GUID 为空表示引用对象。内部地址随实例加前缀，外层绑定使用外层文档地址。
    展开环、缺失源、失效覆盖、悬空引用都会拒绝合成。普通引用允许互指。
-   支持 Caors 属性值替换、重挂、绑定和删除当前子树。路径禁止位置下标。失败返回首个诊断，原文档保留。
+   支持 Caors 属性值替换、引用绑定和[结构覆盖](#结构覆盖)。路径禁止位置下标。失败返回首个诊断，原文档保留。
    诊断时传入可选的第三参数 `&report`（`scene::replay_report`）。每次调用清空旧报告。
    `object_graph::prefab_instances` 的每个 `prefab_instance_record` 持有自己的 `overrides`。
    操作目标和重挂父地址相对该实例解析，实例的 `placement` 使用外层地址。
@@ -73,13 +73,32 @@
 系统按需读取。外部模板和 Variant 在合成阶段处理，作者文档的迁移应在合成前显式完成。
 [集成测试](../../tests/engine/scene/scene_instance.cpp)展示构造记录、两种编码和两条提交路径。
 
+## 结构覆盖
+
+每条操作使用独立 ID。新增对象后再安装组件时，在 `add_component` 的 `dependencies` 里写入
+`add_object` 的操作 ID。若新版本模板已有同一身份，新增会返回 `identity`，依赖操作会跳过，
+避免修改模板中原有的对象。调用方须显式声明依赖，合成器不会推断依赖或重新排序。
+
+| 操作 | 行为与失败条件 |
+| --- | --- |
+| `add_object` | 用 `target.object_id` 在当前作用域内新增对象，目标实例路径必须为空。向某实例新增对象时，将操作放入该实例的覆盖。 |
+| `move_object` | 设置父地址及兄弟位置。形成环时拒绝，Prefab 必须保留单根。原有 `hierarchy_attachment` 仍按数值顺序重挂。 |
+| `remove_subtree` | 连同重放时的全部后代删除。保留对象仍有指向该子树的引用时拒绝。 |
+| `add_component` | 携带完整组件记录，参与 Schema 捕获和迁移。实例 ID 冲突返回 `identity`，同类型重复返回 `component_duplicate`。 |
+| `remove_component` | 通过对象内实例 GUID 定位，组件缺失返回 `missing`，仍被引用返回 `reference`。 |
+
+新增和移动共用 `move_object` 的位置规则。`first`、`last` 不带锚点，默认放在最后。
+`before`、`after` 需要同父的兄弟对象地址或 `prefab_instance_address`。实例锚点在每次展开时
+定位该实例的实际根对象。找不到锚点返回 `anchor_missing`，锚点指向自身或不同父级返回
+`invalid_anchor`。合成时只对目标兄弟组重新编号，作者文档保存原始位置意图。
+
 ## 作者文档与 Schema 迁移
 
 [作者文档接口](../../engine/include/gneiss/resource/scene/document.h)由编辑器或工具调用。作者格式 v2
 使用独立的 Scene 和 Prefab 类型标识，保存本地对象、Base 引用、实例及其挂接、实例和文档各自的覆盖
 及回放顺序。两类覆盖合计最多 65,536 条。读取 v1 时全部覆盖保留在文档层，保持原地址和顺序。
 再次保存写入 v2，旧版工具无法读取。v2 绑定动作省略 `document` 时使用 local，
-显式指定 document 时保存 `document: true`。不识别该字段的旧工具会拒绝该动作。
+显式指定 document 时保存 `document: true`。不识别该字段或新增结构操作的旧工具会拒绝相应动作。
 展开后的运行时资产格式不变。
 文档版本独立于 Caors 自描述编码版本和每个记录的 Schema 版本。
 

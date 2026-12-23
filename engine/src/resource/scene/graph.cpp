@@ -17,7 +17,7 @@ using caors::sequence_mode;
 using caors::value;
 constexpr auto positional = sequence_mode::positional;
 constexpr auto identified = sequence_mode::identified;
-constexpr std::size_t max_objects = 65536, max_components = 262144, max_path = 64;
+constexpr std::size_t max_objects = 65536, max_path = 64;
 bool valid_address(const object_address& address) {
   return address.object_id && address.instance_path.size() <= max_path &&
          std::ranges::none_of(address.instance_path, &guid::is_nil);
@@ -27,7 +27,7 @@ static std::optional<layout> check_graph(const graph& objects, bool single_root,
   if (objects.size() > max_objects)
     return {};
   layout result;
-  std::size_t remaining = max_components;
+  std::size_t remaining = detail::component_limit;
 
   for (std::size_t i = 0; i < objects.size(); ++i) {
     const auto& object = objects[i];
@@ -208,7 +208,7 @@ template <class T> std::optional<T> unpack(const value& root, bool author = fals
       records->mode != positional || records->elements.size() > max_objects)
     return {};
   T result;
-  std::size_t remaining = max_components;
+  std::size_t remaining = detail::component_limit;
   for (auto& item : records->elements) {
     auto& v = item.content;
     if (!v.as_record() || v.as_record()->type ||

@@ -44,6 +44,52 @@ std::optional<hierarchy_attachment> read_placement(const value& v) {
   }
   return result;
 }
+std::optional<value> write_move(const move_object& move) {
+  auto parent = move.parent ? detail::write_address(*move.parent) : std::optional{value{}};
+  std::optional<value> anchor{value{}};
+  bool instance = false;
+  if (auto* address = std::get_if<object_address>(&move.anchor))
+    anchor = detail::write_address(*address);
+  if (auto* ref = std::get_if<prefab_instance_address>(&move.anchor)) {
+    anchor = detail::write_address({ref->instance_path, ref->instance_id});
+    instance = true;
+  }
+  auto pos = static_cast<std::uint32_t>(move.position);
+  if (!parent || !anchor || pos > 3 || ((pos >= 2) != (*anchor != value{})))
+    return {};
+  record_field fields[] = {{"parent", *parent},
+                           {"position", value{pos}},
+                           {"anchor", *anchor},
+                           {"instance", value{instance}}};
+  return *value::record({}, fields);
+}
+std::optional<move_object> read_move(const value& v) {
+  auto* pos = field(v, "position").get_if<std::uint64_t>();
+  auto* instance = field(v, "instance").get_if<bool>();
+  if (!record(v, 4) || !pos || *pos > 3 || !instance || !v.find_field("parent") ||
+      !v.find_field("anchor"))
+    return {};
+  move_object move;
+  move.position = static_cast<sibling_position>(*pos);
+  if (field(v, "parent") != value{}) {
+    move.parent = detail::read_address(field(v, "parent"));
+    if (!move.parent)
+      return {};
+  }
+  if (*pos < 2) {
+    if (*instance || field(v, "anchor") != value{})
+      return {};
+  } else {
+    auto anchor = detail::read_address(field(v, "anchor"));
+    if (!anchor)
+      return {};
+    if (*instance)
+      move.anchor = prefab_instance_address{anchor->instance_path, anchor->object_id};
+    else
+      move.anchor = *anchor;
+  }
+  return move;
+}
 std::optional<value> write_action(const override_entry& op) {
   if (auto* patch = std::get_if<property_override>(&op.action)) {
     auto path = caors::encode_value_path(patch->path);
@@ -70,6 +116,30 @@ std::optional<value> write_action(const override_entry& op) {
       return *value::record({}, std::span{fields}.first(3));
     if (link->origin != reference_origin::document)
       return {};
+    return *value::record({}, fields);
+  }
+  if (auto* move = std::get_if<move_object>(&op.action))
+    return write_move(*move);
+  if (auto* add = std::get_if<add_object>(&op.action)) {
+    auto name = value::text(add->name);
+    auto where = write_move(add->placement);
+    if (!name || !where || !op.target.instance_path.empty())
+      return {};
+    record_field fields[] = {
+        {"add_object", *name}, {"enabled", value{add->enabled}}, {"placement", *where}};
+    return *value::record({}, fields);
+  }
+  if (auto* add = std::get_if<add_component>(&op.action)) {
+    auto& part = add->component;
+    record_field fields[] = {{"add_component", value{part.instance_id}},
+                             {"type", value{part.type.value()}},
+                             {"data", part.data}};
+    return *value::record({}, fields);
+  }
+  if (auto* remove = std::get_if<remove_component>(&op.action)) {
+    if (!remove->instance_id)
+      return {};
+    record_field fields[] = {{"remove_component", value{remove->instance_id}}};
     return *value::record({}, fields);
   }
   record_field fields[] = {{"remove_subtree", value{true}}};
@@ -101,6 +171,29 @@ std::optional<override_entry> read_override(guid id, const value& v, bool legacy
         bind_reference{*slot,
                        {*object, *component},
                        document ? reference_origin::document : reference_origin::local}};
+  }
+  if (!legacy) {
+    if (auto move = read_move(action))
+      return override_entry{id, *target, *move};
+    if (auto* name = field(action, "add_object").as_string(); name && record(action, 3)) {
+      auto* enabled = field(action, "enabled").get_if<bool>();
+      auto where = read_move(field(action, "placement"));
+      if (!enabled || !where || !target->instance_path.empty())
+        return {};
+      return override_entry{id, *target,
+                            add_object{std::string(name->data(), name->size()), *enabled, *where}};
+    }
+    if (auto* part = field(action, "add_component").get_if<guid>();
+        part && *part && record(action, 3)) {
+      auto* type = field(action, "type").get_if<guid>();
+      if (!type || !*type || !action.find_field("data"))
+        return {};
+      return override_entry{
+          id, *target, add_component{{*part, caors::stable_type_id{*type}, field(action, "data")}}};
+    }
+    if (auto* part = field(action, "remove_component").get_if<guid>();
+        part && *part && record(action, 1))
+      return override_entry{id, *target, remove_component{*part}};
   }
   if (auto move = read_placement(action))
     return override_entry{id, *target, *move};

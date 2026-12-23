@@ -26,11 +26,38 @@ struct bind_reference {
   component_address target;
   reference_origin origin{reference_origin::local};
 };
+/// 以所属作用域和实例身份定位，不依赖模板当前根对象的 GUID。
+struct prefab_instance_address {
+  std::vector<guid> instance_path;
+  guid instance_id;
+};
+enum class sibling_position { first, last, before, after };
+/// 重挂并按兄弟身份排序。仅 before、after 要求同父且不同于自身的锚点。
+struct move_object {
+  std::optional<object_address> parent{};
+  sibling_position position{sibling_position::last};
+  std::variant<std::monostate, object_address, prefab_instance_address> anchor{};
+};
+/// 新对象身份由操作 target 提供，组件和引用通过后续依赖操作添加。
+struct add_object {
+  std::string name;
+  bool enabled{true};
+  move_object placement{};
+};
+struct add_component {
+  component_record component;
+};
+/// 按对象内组件实例身份删除，仍被引用时拒绝。
+struct remove_component {
+  guid instance_id;
+};
 struct remove_subtree {};
 struct override_entry {
   guid id;
   object_address target;
-  std::variant<property_override, hierarchy_attachment, bind_reference, remove_subtree> action;
+  std::variant<property_override, hierarchy_attachment, bind_reference, remove_subtree, add_object,
+               move_object, add_component, remove_component>
+      action;
   std::vector<guid> dependencies{};
 };
 /// 覆盖目标和重挂父边相对于实例。绑定值按 origin 解析，挂接位置属于外层对象图。
@@ -55,7 +82,21 @@ struct prefab_document {
   object_graph contents;
 };
 using prefab_library = std::map<guid, prefab_document>;
-enum class conflict { missing, cycle, limit, identity, hierarchy, reference, property, dependency };
+enum class conflict {
+  missing,
+  cycle,
+  limit,
+  identity,
+  hierarchy,
+  reference,
+  property,
+  dependency,
+  anchor_missing,
+  invalid_anchor,
+  component_duplicate,
+  root_constraint,
+  scope_violation
+};
 struct diagnostic {
   conflict reason;
   guid source{}, entry{};

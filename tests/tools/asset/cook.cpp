@@ -432,6 +432,12 @@ void scene_packages(bool fixtures = false) {
   asset::ref<scene::prefab_asset> ref{a};
   scene::object_graph doc;
   doc.prefab_instances.push_back({c, ref, {}});
+  if (!fixtures) {
+    // 通过同一份模板生成带额外子节点的关卡，验证打包后仍能按实例地址定位。
+    doc.prefab_instances.front().overrides = {
+        {a, {{}, b}, scene::add_object{"子节点", true, {scene::object_address{{}, a}}}},
+        {b, {{}, b}, scene::add_component{obj.components.front()}, {a}}};
+  }
   auto level = scene_source(caors::guid::v5(b, "graph"), b, doc, library);
   auto unit = prefab_source(caors::guid::v5(a, "unit"), ref, library);
   check(level && unit && level->dependencies.empty());
@@ -481,6 +487,9 @@ void scene_packages(bool fixtures = false) {
     auto& data = world.entities();
     auto entity = x->find(data, scene::object_address{{c}, a});
     check(entity && data.matrix(entity) && (*data.matrix(entity))[3].x == 5.f);
+    auto added = x->find(data, scene::object_address{{c}, b});
+    check(added && data.parent(added) == entity && data.matrix(added) &&
+          (*data.matrix(added))[3].x == 10.f && !y->find(data, scene::object_address{{}, b}));
     check(y->find(data, scene::object_address{{}, a}) && x->unload(data) && y->unload(data));
     check(z && z->id() && z->id() != x->id());
     world.request_stop();

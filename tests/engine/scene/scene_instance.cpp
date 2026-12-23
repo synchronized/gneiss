@@ -147,10 +147,17 @@ void history(application& app, world& world, const prefab_asset& prefab) {
   part.data = *caors::value::record(record.type, fields);
   original.schemas.at(weight_type) = *old;
   auto base = persisted(original);
+  author_document addition{document_kind::scene, {}, {}, {{weight_type, *old}}};
+  addition.contents.objects.push_back(object(root));
+  addition.contents.overrides.push_back({child, {{}, root}, add_component{part}});
   check(!migrate_document(base, generation));
   migration_routes routes;
   routes[weight_type].revisions.push_back(
       {record.type, 1, 2, {{"old_amount", "amount"}}, {"gone"}});
+  auto migrated_addition = migrate_document(persisted(addition), generation, routes);
+  check(migrated_addition &&
+        std::get<add_component>(migrated_addition->contents.overrides.front().action).component ==
+            prefab.objects.front().components.front());
   auto upgraded = migrate_document(base, generation, routes);
   check(upgraded && upgraded->contents.objects == prefab.objects &&
         *encode(*upgraded) == *encode(*source));
@@ -243,6 +250,87 @@ void history(application& app, world& world, const prefab_asset& prefab) {
   check(loaded.contents.prefab_instances.front().instance_id == left &&
         loaded.contents.overrides.size() == 3 &&
         loaded.contents.overrides.back().dependencies == std::vector{child});
+}
+void structural_overrides(application& app, world& world, const prefab_asset& prefab) {
+  using enum sibling_position;
+  auto& host = *app.project();
+  const object_address parent{{}, root}, added{{}, child}, existing{{}, right};
+  auto part = prefab.objects.front().components.front();
+  object_graph doc;
+  doc.objects = {object(root), object(right)};
+  doc.objects.back().parent = parent;
+  doc.prefab_instances.push_back({left, asset::ref<prefab_asset>{left}, {parent, 2}});
+  prefab_library library;
+  library[left].contents.objects = {object(root)};
+  doc.overrides = {
+      {root, added, add_object{"新增", true, {parent, before, prefab_instance_address{{}, left}}}},
+      {child, added, add_component{part}, {root}},
+      {component, existing, move_object{parent, after, added}, {root}},
+      {left, existing, move_object{parent, after, added}, {component}}};
+  auto captured = capture_document(document_kind::scene, doc, *host.reflection());
+  check(captured && captured->schemas.contains(weight_type));
+  auto saved = persisted(*captured);
+  // 来源重导入后根对象换了身份，按实例锚定的位置仍应可重放。
+  library[left].contents.objects = {object(child)};
+  replay_report report;
+  auto scene = resolve_scene(saved.contents, library, &report);
+  check(scene && report.size() == 4 && report.back().state == replay_state::already_satisfied);
+  auto prepared_scene = prepared::prepare(host, world, *scene);
+  auto& data = world.entities();
+  check(prepared_scene && prepared_scene->commit(data));
+  auto view = prepared_scene->view();
+  auto entity = view.find(data, added);
+  check(data.children(view.find(data, parent)) ==
+        std::vector{entity, view.find(data, existing),
+                    view.find(data, object_address{{left}, child})});
+  check(data.inspect<weight>(entity, [](auto& v) { check(v.amount == 3); }) && view.unload(data));
+  doc.overrides.push_back({right, added, remove_component{part.instance_id}, {child}});
+  auto removed = capture_document(document_kind::scene, doc, *host.reflection());
+  check(bool(removed));
+  auto without = resolve_scene(persisted(*removed).contents, library);
+  check(without && without->objects.back().components.empty());
+  doc.overrides[0].action =
+      add_object{"新增", true, {parent, before, prefab_instance_address{{}, right}}};
+  check(!resolve_scene(doc, library, &report) && report.size() == 5 &&
+        report[0].reason == conflict::anchor_missing &&
+        report[1].state == replay_state::dependency_failed);
+  doc.overrides[0].target = existing;
+  doc.overrides[1].target = existing;
+  // 碰撞后独立操作仍能给原对象安装同一组件，说明失败的依赖链未修改它。
+  doc.overrides.push_back({guid::v5(child, "independent"), existing, add_component{part}});
+  check(!resolve_scene(doc, library, &report) && report[0].reason == conflict::identity &&
+        report[1].state == replay_state::dependency_failed &&
+        report.back().state == replay_state::applied);
+  doc.overrides = {{root, existing, move_object{parent, before}}};
+  auto malformed = capture_document(document_kind::scene, doc, *host.reflection());
+  check(!malformed || !encode(*malformed));
+  check(!resolve_scene(doc, library, &report) && report.front().reason == conflict::invalid_anchor);
+  library[left].contents.overrides = {{root, existing, add_object{"第二根"}}};
+  auto invalid_root = resolve_prefab(asset::ref<prefab_asset>{left}, library);
+  check(!invalid_root && invalid_root.error().reason == conflict::root_constraint);
+  object_graph nested;
+  nested.prefab_instances.push_back({right, asset::ref<prefab_asset>{right}, {}});
+  library[right].contents.objects = prefab.objects;
+  auto& ops = nested.prefab_instances.front().overrides;
+  ops = {{root, added, remove_component{part.instance_id}},
+         {child, added, add_component{part}, {root}},
+         {left, added, move_object{parent, before, added}},
+         {right, existing, add_object{"首位", true, {parent, first}}},
+         {component, existing, move_object{parent, last}, {right}}};
+  auto duplicate = part;
+  duplicate.instance_id = left;
+  ops.push_back({guid::v5(root, "duplicate"), added, add_component{duplicate}});
+  check(!resolve_scene(nested, library, &report) && report.size() == 6 &&
+        report[0].reason == conflict::reference &&
+        report[1].state == replay_state::dependency_failed &&
+        report[2].reason == conflict::invalid_anchor && report[3].state == replay_state::applied &&
+        report[4].state == replay_state::applied &&
+        report[5].reason == conflict::component_duplicate);
+  ops = {ops[3], ops[4]};
+  auto reordered = resolve_scene(nested, library);
+  check(reordered && reordered->objects.back().address == object_address{{right}, right} &&
+        reordered->objects.back().parent == object_address{{right}, root} &&
+        reordered->objects.back().order == 1);
 }
 void reference_scopes(application& app, world& world, const prefab_asset& prefab) {
   using ref = asset::ref<prefab_asset>;
@@ -599,6 +687,7 @@ int main() {
   prefab.objects.front().links[component] = {{{}, root}, {}};
   structural(prefab);
   history(app, world, prefab);
+  structural_overrides(app, world, prefab);
   reference_scopes(app, world, prefab);
   composition(app, world, prefab);
   scene_asset source{{object(root), object(child)}};
