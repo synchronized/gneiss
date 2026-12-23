@@ -4,6 +4,7 @@
 #include "graph_codec.h"
 #include <algorithm>
 #include <set>
+#include <utility>
 
 namespace gneiss::scene {
 std::optional<std::vector<detail::scoped_override>>
@@ -47,6 +48,25 @@ struct resolver {
   std::set<guid> stack{};
   // 记录各声明作用域中实际展开的实例根，包含 Base 继承的实例。
   std::map<std::vector<guid>, object_address> roots{};
+  // 索引键使用完整实例路径，根地址相对于实例保存。挂接变化不改变身份。
+  std::optional<object_address> instance_root(const std::vector<guid>& key) const {
+    auto root = roots.find(key);
+    if (root == roots.end())
+      return {};
+    auto address = root->second;
+    address.instance_path.insert(address.instance_path.begin(), key.begin() + path.size(),
+                                 key.end());
+    return address;
+  }
+  static bool within(const std::vector<guid>& candidate, const std::vector<guid>& prefix) {
+    return candidate.size() >= prefix.size() &&
+           std::equal(prefix.begin(), prefix.end(), candidate.begin());
+  }
+  void forget_instance(const std::vector<guid>& key) {
+    auto it = roots.lower_bound(key);
+    while (it != roots.end() && within(it->first, key))
+      it = roots.erase(it);
+  }
   std::optional<conflict> place(graph& next, const layout& current, std::size_t index,
                                 const move_object& move, replay_item& item) const {
     if (move.parent && !current.index.contains(*move.parent))
@@ -73,12 +93,10 @@ struct resolver {
         auto key = path;
         key.insert(key.end(), instance.instance_path.begin(), instance.instance_path.end());
         key.push_back(instance.instance_id);
-        auto root = roots.find(key);
-        if (root == roots.end())
+        auto root = instance_root(key);
+        if (!root)
           return conflict::anchor_missing;
-        address = root->second;
-        address.instance_path.insert(address.instance_path.begin(), key.begin() + path.size(),
-                                     key.end());
+        address = *root;
       }
       auto found = current.index.find(address);
       if (found == current.index.end())
@@ -177,7 +195,7 @@ struct resolver {
         return conflict::hierarchy;
       if (source && checked->roots.size() != 1)
         return conflict::root_constraint;
-      if (next.size() < out.size())
+      if (next.size() != out.size())
         component_count = count_components(next);
       out.swap(next);
       layout = std::move(checked);
@@ -215,6 +233,10 @@ struct resolver {
           if (auto* instance = std::get_if<prefab_instance_address>(&move.anchor))
             instance->instance_path.insert(instance->instance_path.begin(), owner);
         };
+        if (auto* add = std::get_if<add_prefab_instance>(&qualified->action))
+          qualify_move(add->placement);
+        if (auto* move = std::get_if<move_prefab_instance>(&qualified->action))
+          qualify_move(move->placement);
         if (auto* add = std::get_if<add_object>(&qualified->action))
           qualify_move(add->placement);
         if (auto* move = std::get_if<move_object>(&qualified->action))
@@ -237,6 +259,77 @@ struct resolver {
             item.dependency = dep;
             return {};
           }
+        if (std::holds_alternative<add_prefab_instance>(op.action) ||
+            std::holds_alternative<move_prefab_instance>(op.action) ||
+            std::holds_alternative<remove_prefab_instance>(op.action)) {
+          auto scope = op.target.instance_path;
+          scope.push_back(op.target.object_id);
+          if (!op.target.object_id || scope.size() > 64)
+            return conflict::identity;
+          auto key = path;
+          key.insert(key.end(), scope.begin(), scope.end());
+          if (!spend(out.size()))
+            return conflict::limit;
+          if (auto* add = std::get_if<add_prefab_instance>(&op.action)) {
+            if (!original->target.instance_path.empty())
+              return conflict::scope_violation;
+            if (roots.contains(key) || std::ranges::any_of(out, [&](auto& node) {
+                  return within(node.address.instance_path, scope);
+                }))
+              return conflict::identity;
+            auto parent_path = std::exchange(path, key);
+            auto child = prefab(add->source.id());
+            path = std::move(parent_path);
+            // 失败时移除递归展开留下的子实例索引，让后续独立操作看到原图。
+            auto insert = [&]() -> std::optional<conflict> {
+              if (!child)
+                return child.error().reason;
+              if (child->size() > 65536 - out.size() || !spend(child->size()))
+                return conflict::limit;
+              auto next = out;
+              std::size_t index = next.size();
+              for (auto& node : *child) {
+                if (!node.parent) {
+                  roots[key] = node.address;
+                  index = next.size();
+                }
+                for (auto i = scope.rbegin(); i != scope.rend(); ++i)
+                  qualify(node, *i, {}, 0);
+                next.push_back(std::move(node));
+              }
+              if (auto issue = place(next, *layout, index, add->placement, item))
+                return issue;
+              return commit_structure(next);
+            };
+            auto issue = insert();
+            if (issue)
+              forget_instance(key);
+            return issue;
+          }
+          auto root = instance_root(key);
+          if (!root || !layout->index.contains(*root))
+            return conflict::missing;
+          auto next = out;
+          if (auto* move = std::get_if<move_prefab_instance>(&op.action)) {
+            if (auto issue = place(next, *layout, layout->index.at(*root), move->placement, item))
+              return issue;
+            return commit_structure(next);
+          }
+          // 实例成员即使已重挂也随实例删除。外部子节点和引用须先显式处理。
+          std::erase_if(next,
+                        [&](auto& node) { return within(node.address.instance_path, scope); });
+          for (auto& node : next) {
+            if (node.parent && within(node.parent->instance_path, scope))
+              return conflict::scope_violation;
+            for (auto& link : node.links)
+              if (within(link.second.object.instance_path, scope))
+                return conflict::reference;
+          }
+          if (auto issue = commit_structure(next))
+            return issue;
+          forget_instance(key);
+          return {};
+        }
         auto pos = layout->index.find(op.target);
         if (auto* add = std::get_if<add_object>(&op.action)) {
           if (!original->target.instance_path.empty())

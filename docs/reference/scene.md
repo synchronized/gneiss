@@ -86,11 +86,31 @@
 | `remove_subtree` | 连同重放时的全部后代删除。保留对象仍有指向该子树的引用时拒绝。 |
 | `add_component` | 携带完整组件记录，参与 Schema 捕获和迁移。实例 ID 冲突返回 `identity`，同类型重复返回 `component_duplicate`。 |
 | `remove_component` | 通过对象内实例 GUID 定位，组件缺失返回 `missing`，仍被引用返回 `reference`。 |
+| `add_prefab_instance` | 在当前作用域展开指定模板，使用同一模板库和展开预算。冲突不会占用实例身份。 |
+| `move_prefab_instance` | 按实例身份重挂实际根，保留内部对象地址和绑定。 |
+| `remove_prefab_instance` | 移除该实例路径下的所有成员，包括已重挂的成员。先重挂外部子节点并解除外部引用，否则拒绝。 |
+
+实例操作的 `target` 使用所属作用域路径，末尾 GUID 表示实例。例如 `{{X}, Z}` 指向 X 内的 Z。
+新增时路径为空，嵌套新增放入外层实例的覆盖。依赖新增实例的后续操作使用该实例的路径和来源对象 GUID。
 
 新增和移动共用 `move_object` 的位置规则。`first`、`last` 不带锚点，默认放在最后。
 `before`、`after` 需要同父的兄弟对象地址或 `prefab_instance_address`。实例锚点在每次展开时
 定位该实例的实际根对象。找不到锚点返回 `anchor_missing`，锚点指向自身或不同父级返回
 `invalid_anchor`。合成时只对目标兄弟组重新编号，作者文档保存原始位置意图。
+
+## 撤销与写回覆盖
+
+`author_documents` 以资产 GUID 为键。调用方传入同一注册代下相关文档和完整来源链。
+两个入口都返回新的内存快照，调用方在成功后整体替换，保留原快照即可撤销此次编辑。
+验证涵盖传入的文档，不扫描未提供的资产，也不执行磁盘提交。
+
+- `revert_overrides(docs, owner, entries, generation)` 按操作 ID 批量解除覆盖，清理对应回放顺序。
+  若仍有集合外操作依赖它们，返回 `dependency` 并指出依赖者。撤销后重新合成，恢复当前模板的值。
+- `apply_property_override(docs, owner, entry, destination, generation)` 将一条独立属性覆盖移到
+  显式指定的直接实例来源或其 Base 链，也支持从 Variant 写回 Base。保留操作 ID，在目标文档末尾重放。
+  跨入实例来源时移除对应路径前缀。目标必须可达，属性不能被中间层遮蔽，操作不能携带前置依赖或仍有依赖者。
+  当前支持布尔、整数、浮点和字符串值。GUID、二进制、复合值、引用绑定和结构操作暂不支持写回。
+  写回会影响共享该模板的其他实例，调用方应将受影响的文档一并提供给验证。
 
 ## 作者文档与 Schema 迁移
 

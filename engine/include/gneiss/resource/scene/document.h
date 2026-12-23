@@ -4,6 +4,7 @@
 #pragma once
 #include <caors/serialization/record_migration.h>
 #include <gneiss/resource/scene/resolver.h>
+#include <span>
 
 namespace gneiss::scene {
 enum class document_kind { scene, prefab };
@@ -31,6 +32,16 @@ struct document_issue {
   guid entry{}, source{};
 };
 template <class T> using document_result = caors::result<T, document_issue>;
+/// 调用方提供同一注册代下的文档快照，键为资产 GUID。成功后整体替换快照，失败不修改输入。
+using author_documents = std::map<guid, author_document>;
+/// 按操作 ID 原子撤销。存在集合外的依赖者时拒绝，不隐式级联。
+[[nodiscard]] caors::result<author_documents, diagnostic>
+revert_overrides(const author_documents&, guid owner, std::span<const guid> entries,
+                 const reflection_generation&);
+/// 将单项属性覆盖移动到显式指定的来源模板或其 Base，验证所有提供的文档，不写磁盘。
+[[nodiscard]] caors::result<author_documents, diagnostic>
+apply_property_override(const author_documents&, guid owner, guid entry, guid destination,
+                        const reflection_generation&);
 struct migration_route {
   std::vector<caors::serialization::data_schema> intermediate{};
   std::vector<caors::serialization::record_revision> revisions{};

@@ -201,6 +201,38 @@ void history(application& app, world& world, const prefab_asset& prefab) {
         entities.inspect<weight>(first, [](auto& v) { check(v.amount == 13); }) &&
         entities.inspect<weight>(second, [](auto& v) { check(v.amount == 3); }) &&
         live.unload(entities));
+  saved->contents.override_order = {root, child};
+  author_documents docs{{left, *source}, {right, *updated}, {component, *saved}};
+  const guid both[]{root, child};
+  auto rejected = revert_overrides(docs, component, std::span{both}.first(1), generation);
+  check(!rejected && rejected.error().reason == conflict::dependency &&
+        rejected.error().entry == child);
+  auto reverted = revert_overrides(docs, component, both, generation);
+  check(reverted && reverted->at(component).contents.override_order.empty() &&
+        reverted->at(component).contents.prefab_instances.front().overrides.empty() &&
+        reverted->at(component).contents.overrides.empty());
+  auto blocked = apply_property_override(docs, component, root, left, generation);
+  check(!blocked && blocked.error().reason == conflict::dependency);
+  auto& authored = docs.at(component).contents;
+  authored.overrides.clear();
+  authored.override_order.clear();
+  authored.prefab_instances.front().source = asset::ref<prefab_asset>{right};
+  auto& op = authored.prefab_instances.front().overrides.front();
+  op.id = child;
+  std::get<property_override>(op.action).replacement = caors::value{std::int64_t{19}};
+  auto prior = encode(docs.at(component));
+  auto shadowed = apply_property_override(docs, component, child, left, generation);
+  check(!shadowed && shadowed.error().reason == conflict::property &&
+        *encode(docs.at(component)) == *prior && docs.at(left).contents.overrides.empty());
+  docs.emplace(child, *source);
+  auto unrelated = apply_property_override(docs, component, child, child, generation);
+  check(!unrelated && unrelated.error().reason == conflict::scope_violation);
+  auto applied = apply_property_override(docs, component, child, right, generation);
+  check(applied && applied->at(component).contents.prefab_instances.front().overrides.empty() &&
+        persisted(applied->at(right)).contents.overrides.back().id == child);
+  auto inherited = apply_property_override(docs, right, root, left, generation);
+  check(inherited && inherited->at(right).contents.overrides.empty() &&
+        inherited->at(left).contents.overrides.front().id == root);
   g.overrides.front().id = root;
   check(!encode(pair));
   auto resolved = resolve_prefab(asset::ref<prefab_asset>{right}, *library);
@@ -250,6 +282,73 @@ void history(application& app, world& world, const prefab_asset& prefab) {
   check(loaded.contents.prefab_instances.front().instance_id == left &&
         loaded.contents.overrides.size() == 3 &&
         loaded.contents.overrides.back().dependencies == std::vector{child});
+}
+void instance_overrides(application& app, world& world, const prefab_asset& prefab) {
+  using ref = asset::ref<prefab_asset>;
+  auto& host = *app.project();
+  prefab_library library;
+  library[left].contents.objects = prefab.objects;
+  object_graph doc;
+  doc.objects = {object(root)};
+  const object_address parent{{}, root};
+  doc.prefab_instances.push_back({left, ref{left}, {parent, 0}});
+  doc.overrides = {
+      {root,
+       {{}, right},
+       add_prefab_instance{ref{left},
+                           {parent, sibling_position::before, prefab_instance_address{{}, left}}}},
+      {child, {{}, right}, move_prefab_instance{{parent, sibling_position::last}}, {root}}};
+  auto captured = capture_document(document_kind::scene, doc, *host.reflection());
+  check(bool(captured));
+  replay_report report;
+  auto result = resolve_scene(persisted(*captured).contents, library, &report);
+  check(result && result->objects.size() == 5 && report.size() == 2 &&
+        report.back().state == replay_state::applied);
+  auto staged = prepared::prepare(host, world, *result);
+  auto& data = world.entities();
+  check(staged && staged->commit(data));
+  auto live = staged->view();
+  auto first = live.find(data, object_address{{left}, root});
+  auto second = live.find(data, object_address{{right}, root});
+  auto bound = live.bound(data, {{right}, root}, component);
+  check(first != second && data.children(live.find(data, parent)) == std::vector{first, second} &&
+        bound && bound->entity == live.find(data, object_address{{right}, child}) &&
+        live.unload(data));
+  doc.overrides.push_back({component, {{}, right}, remove_prefab_instance{}, {child}});
+  auto removed = capture_document(document_kind::scene, doc, *host.reflection());
+  check(bool(removed));
+  auto reduced = resolve_scene(persisted(*removed).contents, library);
+  check(reduced && reduced->objects.size() == 3);
+  doc.objects.front().links[component] = {{{right}, root}, {}};
+  check(!resolve_scene(doc, library, &report) && report.back().reason == conflict::reference);
+  doc.objects.front().links.clear();
+  doc.overrides.front().target.object_id = left;
+  check(!resolve_scene(doc, library, &report) && report[0].reason == conflict::identity &&
+        report[1].state == replay_state::dependency_failed);
+  doc.overrides = {{root, {{}, left}, remove_prefab_instance{}}};
+  doc.objects.push_back(object(child));
+  doc.objects.back().parent = object_address{{left}, root};
+  check(!resolve_scene(doc, library, &report) &&
+        report.front().reason == conflict::scope_violation);
+  doc.objects.pop_back();
+  // 首次放置在不存在的锚点之前，失败不应占用实例身份。
+  doc.overrides = {{root,
+                    {{}, right},
+                    add_prefab_instance{
+                        ref{left}, {parent, sibling_position::before, object_address{{}, child}}}},
+                   {child, {{}, right}, add_prefab_instance{ref{left}, {parent}}}};
+  check(!resolve_scene(doc, library, &report) &&
+        report.front().reason == conflict::anchor_missing &&
+        report.back().state == replay_state::applied);
+  auto& local = doc.prefab_instances.front().overrides;
+  local = {{child, {{}, right}, add_prefab_instance{ref{left}, {parent}}}};
+  doc.overrides = {{root, {{left}, right}, remove_prefab_instance{}, {child}}};
+  check(bool(resolve_scene(doc, library, &report)) && report.size() == 2);
+  library[right].contents.objects = {object(root)};
+  library[right].contents.overrides = {
+      {child, {{}, left}, add_prefab_instance{ref{right}, {parent}}}};
+  auto cycle = resolve_prefab(ref{right}, library);
+  check(!cycle && cycle.error().reason == conflict::cycle);
 }
 void structural_overrides(application& app, world& world, const prefab_asset& prefab) {
   using enum sibling_position;
@@ -687,6 +786,7 @@ int main() {
   prefab.objects.front().links[component] = {{{}, root}, {}};
   structural(prefab);
   history(app, world, prefab);
+  instance_overrides(app, world, prefab);
   structural_overrides(app, world, prefab);
   reference_scopes(app, world, prefab);
   composition(app, world, prefab);

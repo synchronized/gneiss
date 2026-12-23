@@ -142,6 +142,24 @@ std::optional<value> write_action(const override_entry& op) {
     record_field fields[] = {{"remove_component", value{remove->instance_id}}};
     return *value::record({}, fields);
   }
+  if (auto* add = std::get_if<add_prefab_instance>(&op.action)) {
+    auto where = write_move(add->placement);
+    if (!where || add->source.empty() || !op.target.instance_path.empty())
+      return {};
+    record_field fields[] = {{"add_instance", value{add->source.id()}}, {"placement", *where}};
+    return *value::record({}, fields);
+  }
+  if (auto* move = std::get_if<move_prefab_instance>(&op.action)) {
+    auto where = write_move(move->placement);
+    if (!where)
+      return {};
+    record_field fields[] = {{"move_instance", *where}};
+    return *value::record({}, fields);
+  }
+  if (std::holds_alternative<remove_prefab_instance>(op.action)) {
+    record_field fields[] = {{"remove_instance", value{true}}};
+    return *value::record({}, fields);
+  }
   record_field fields[] = {{"remove_subtree", value{true}}};
   return *value::record({}, fields);
 }
@@ -173,6 +191,20 @@ std::optional<override_entry> read_override(guid id, const value& v, bool legacy
                        document ? reference_origin::document : reference_origin::local}};
   }
   if (!legacy) {
+    if (auto* source = field(action, "add_instance").get_if<guid>();
+        source && *source && record(action, 2)) {
+      auto where = read_move(field(action, "placement"));
+      if (!where || !target->instance_path.empty())
+        return {};
+      return override_entry{id, *target,
+                            add_prefab_instance{asset::ref<prefab_asset>{*source}, *where}};
+    }
+    if (record(action, 1)) {
+      if (auto move = read_move(field(action, "move_instance")))
+        return override_entry{id, *target, move_prefab_instance{*move}};
+      if (field(action, "remove_instance") == value{true})
+        return override_entry{id, *target, remove_prefab_instance{}};
+    }
     if (auto move = read_move(action))
       return override_entry{id, *target, *move};
     if (auto* name = field(action, "add_object").as_string(); name && record(action, 3)) {

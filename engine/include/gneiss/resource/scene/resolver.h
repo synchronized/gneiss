@@ -51,12 +51,22 @@ struct add_component {
 struct remove_component {
   guid instance_id;
 };
+/// 实例操作的 target 由所属作用域路径和实例 GUID 组成，不使用模板根对象 GUID。
+struct add_prefab_instance {
+  asset::ref<prefab_asset> source;
+  move_object placement{};
+};
+struct move_prefab_instance {
+  move_object placement;
+};
+struct remove_prefab_instance {};
 struct remove_subtree {};
 struct override_entry {
   guid id;
   object_address target;
   std::variant<property_override, hierarchy_attachment, bind_reference, remove_subtree, add_object,
-               move_object, add_component, remove_component>
+               move_object, add_component, remove_component, add_prefab_instance,
+               move_prefab_instance, remove_prefab_instance>
       action;
   std::vector<guid> dependencies{};
 };

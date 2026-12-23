@@ -434,6 +434,8 @@ void scene_packages(bool fixtures = false) {
   doc.prefab_instances.push_back({c, ref, {}});
   if (!fixtures) {
     // 通过同一份模板生成带额外子节点的关卡，验证打包后仍能按实例地址定位。
+    doc.overrides.push_back(
+        {c, {{}, a}, scene::add_prefab_instance{ref, {scene::object_address{{c}, b}}}, {b}});
     doc.prefab_instances.front().overrides = {
         {a, {{}, b}, scene::add_object{"子节点", true, {scene::object_address{{}, a}}}},
         {b, {{}, b}, scene::add_component{obj.components.front()}, {a}}};
@@ -490,6 +492,9 @@ void scene_packages(bool fixtures = false) {
     auto added = x->find(data, scene::object_address{{c}, b});
     check(added && data.parent(added) == entity && data.matrix(added) &&
           (*data.matrix(added))[3].x == 10.f && !y->find(data, scene::object_address{{}, b}));
+    auto instance = x->find(data, scene::object_address{{a}, a});
+    check(instance && data.parent(instance) == added && data.matrix(instance) &&
+          (*data.matrix(instance))[3].x == 15.f);
     check(y->find(data, scene::object_address{{}, a}) && x->unload(data) && y->unload(data));
     check(z && z->id() && z->id() != x->id());
     world.request_stop();
