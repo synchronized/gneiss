@@ -196,4 +196,142 @@ bool service::mesh_resources::evict(const mesh_level& level) {
   entry->levels[level.index].resident.reset();
   return true;
 }
+
+namespace {
+caors::task<asset::result<service::flat_mesh>> read_detail(asset::manager& assets,
+                                                           service::mesh_level level) {
+  std::bitset<15> desired;
+  desired.set(level.index);
+  auto data = co_await asset::load_lods(assets, level.version, desired);
+  if (!data) {
+    co_return caors::unexpected{data.error()};
+  }
+  if (auto failure = data->failures[level.index]) {
+    co_return caors::unexpected{*failure};
+  }
+  co_return service::prepare_flat_mesh(*data, level.index);
+}
+}
+
+service::mesh_progress service::stream_meshes(world& owner, asset::manager& assets,
+                                              mesh_resources& ready,
+                                              std::span<const mesh_level> desired,
+                                              mesh_budget budget) {
+  mesh_progress out;
+  const auto tick = ++ready.tick;
+  if (owner.stopping()) {
+    desired = {};
+  }
+  std::vector<const mesh_level*> targets;
+  for (const auto& level : desired) {
+    if (targets.size() == budget.details) {
+      break;
+    }
+    auto* entry = ready.find_detail(level);
+    if (entry != nullptr && entry->used[level.index] != tick) {
+      entry->used[level.index] = tick;
+      targets.push_back(&level);
+    }
+  }
+  // 撤销交付入口后，迟到的读结果无法发布到下一轮或新版本。
+  for (auto& [id, entry] : ready.meshes) {
+    out.cancelled +=
+        std::erase_if(entry.jobs, [&](const auto& item) { return entry.used[item.first] != tick; });
+  }
+  for (const auto* target : targets) {
+    advance_mesh(owner, assets, ready, *target, budget, out);
+  }
+  trim_meshes(ready, budget.details, out);
+  std::ranges::sort(out.changed);
+  auto duplicates = std::ranges::unique(out.changed);
+  out.changed.erase(duplicates.begin(), duplicates.end());
+  return out;
+}
+
+void service::advance_mesh(world& owner, asset::manager& assets, mesh_resources& ready,
+                           const mesh_level& target, mesh_budget budget, mesh_progress& out) {
+  auto id = target.version.reference().id();
+  auto& entry = ready.meshes.at(id);
+  auto index = target.index;
+  if (entry.levels[index].resident) {
+    entry.jobs.erase(index);
+    return;
+  }
+  auto it = entry.jobs.find(index);
+  if (it == entry.jobs.end()) {
+    if (out.reads < budget.reads) {
+      auto task = owner.spawn(read_detail(assets, target));
+      if (task) {
+        entry.jobs[index].read.emplace(std::move(*task));
+        ++out.reads;
+      } else {
+        ++out.failed;
+      }
+    }
+    return;
+  }
+  auto& job = it->second;
+  if (out.uploads >= budget.uploads) {
+    return;
+  }
+  if (job.read) {
+    if (!job.read->ready()) {
+      return;
+    }
+    auto data = std::move(*job.read).get();
+    job.read.reset();
+    if (!data) {
+      ++out.failed;
+      entry.jobs.erase(it);
+      return;
+    }
+    job.upload = std::make_unique<mesh_upload>(upload(std::move(*data)));
+    ++out.uploads;
+    return;
+  }
+  auto result = job.upload->poll();
+  if (!result) {
+    return;
+  }
+  ++out.uploads;
+  if (*result && ready.refine(std::move(**result))) {
+    out.changed.push_back(id);
+  } else {
+    ++out.failed;
+  }
+  entry.jobs.erase(it);
+}
+
+void service::trim_meshes(mesh_resources& ready, std::size_t limit, mesh_progress& out) {
+
+  // 新级别就绪前保留可用回退。只在超额时按最近使用顺序回收，最粗级不参与。
+  struct candidate {
+    std::uint64_t used;
+    caors::guid id;
+    std::size_t index;
+  };
+  std::vector<candidate> cold;
+  for (auto& [id, entry] : ready.meshes) {
+    out.pending += entry.jobs.size();
+    for (std::size_t i = 0; i + 1 < entry.levels.size(); ++i) {
+      if (entry.levels[i].resident) {
+        ++out.resident;
+        if (entry.used[i] != ready.tick) {
+          cold.push_back({entry.used[i], id, i});
+        }
+      }
+    }
+  }
+  if (out.resident > limit) {
+    std::ranges::sort(cold, {}, &candidate::used);
+    for (const auto& item : cold) {
+      if (out.resident <= limit) {
+        break;
+      }
+      ready.meshes.at(item.id).levels[item.index].resident.reset();
+      out.changed.push_back(item.id);
+      --out.resident;
+    }
+  }
+}
 }

@@ -49,13 +49,9 @@ class forward_case {
                                     0,      0,      1, 0, 0.75f, 0, 0,     0,      1};
   service::mesh_resources resources;
   std::optional<service::mesh_level> detail;
-  struct detail_sample {
-    service::flat_mesh geometry;
-    service::mesh_level replacement;
-  };
-  std::optional<caors::join_handle<detail_sample>> fine_read;
-  std::optional<service::mesh_level> other_version;
-  std::optional<service::mesh_upload> fine_upload;
+  std::optional<caors::join_handle<gneiss::asset::result<gneiss::asset::snapshot<gneiss::mesh>>>>
+      replacement;
+  std::vector<service::mesh_level> demands;
   gneiss::ecs::entity_id observer, light, receiver, blocker;
   static constexpr auto shape_id = tinted::shape_id;
   static constexpr auto surface_id = tinted::surface_id;
@@ -103,18 +99,6 @@ class forward_case {
     auto handle = assets.acquire(asset::ref<gneiss::material>{surface_id});
     CHECK(handle);
     co_return loaded_assets{std::move(*geometry), {std::move(*handle), "surface"}, *green};
-  }
-  static caors::task<detail_sample> read_detail(gneiss::asset::manager& assets,
-                                                service::mesh_level target) {
-    std::bitset<15> demand;
-    demand.set(target.index);
-    auto lods = co_await gneiss::asset::load_lods(assets, target.version, demand);
-    CHECK(lods && lods->select(0) == 0 && lods->select(1) == 2);
-    auto fine = service::prepare_flat_mesh(*lods, target.index);
-    CHECK(fine);
-    auto current = co_await assets.load_async(target.version.reference(), target.version.profile());
-    CHECK(current && current->revision() > target.version.revision());
-    co_return detail_sample{std::move(*fine), {*current, target.index}};
   }
   void sync_receiver(service& host, gneiss::world& world) {
     auto base = gneiss::extract::read(world, observer, light, {&receiver, 1});
@@ -300,7 +284,9 @@ public:
       CHECK(graph->begin(device));
       if (frame == 9) {
         // 旧图尚未提交。撤销驻留并更新场景，当前图仍须画出精细级。
-        CHECK(resources.evict(*detail) && !resources.evict(*detail));
+        auto drop = host.stream_meshes(world, assets, resources, demands, {0, 0, 0});
+        CHECK(drop.changed.size() == 1 && drop.changed.front() == shape_id && !drop.resident &&
+              !drop.pending && !resources.evict(*detail));
         sync_receiver(host, world);
       }
     }
@@ -376,27 +362,30 @@ public:
       CHECK(host.apply_meshes(world, point, base->meshes, {}, resources));
     } else if (frame == 6 && loaded) {
       CHECK(pixel(32, 1) > pixel(32, 0) + 30 && pixel(16, 0) == pixel(16, 1));
-      if (!fine_upload) {
-        if (!fine_read) {
-          auto task = world.spawn(read_detail(assets, *detail));
-          CHECK(task);
-          fine_read.emplace(std::move(*task));
-        }
-        if (!fine_read->ready())
-          return false;
-        auto sample = std::move(*fine_read).get();
-        other_version.emplace(std::move(sample.replacement));
-        fine_upload.emplace(host.upload(std::move(sample.geometry)));
-        fine_read.reset();
+      if (!replacement) {
+        auto task =
+            world.spawn(assets.load_async(detail->version.reference(), detail->version.profile()));
+        CHECK(task);
+        replacement.emplace(std::move(*task));
       }
-      auto result = fine_upload->poll();
-      if (!result)
+      if (!replacement->ready()) {
         return false;
-      CHECK(*result && resources.refine(std::move(**result)));
-      // 换包后 GUID 相同，新版本的驱逐不能解除旧快照仍在使用的精细级。
-      CHECK(!resources.evict(*other_version));
-      other_version.reset();
-      fine_upload.reset();
+      }
+      auto progress = host.stream_meshes(world, assets, resources, demands, {0, 1, 1});
+      CHECK(!progress.failed && !progress.reads && progress.uploads <= 1);
+      if (progress.pending) {
+        CHECK(progress.changed.empty() && progress.pending == 1);
+        return false;
+      }
+      CHECK(progress.resident == 1 && progress.changed.size() == 1 &&
+            progress.changed.front() == shape_id);
+      auto current = std::move(*replacement).get();
+      CHECK(current && current->revision() > detail->version.revision());
+      service::mesh_level newer{*current, detail->index};
+      CHECK(!resources.evict(newer));
+      auto stale = host.stream_meshes(world, assets, resources, {&newer, 1}, {1, 1, 1});
+      CHECK(!stale.reads && !stale.pending && stale.changed.empty() && stale.resident == 1);
+      replacement.reset();
       sync_receiver(host, world);
     } else if (frame == 7 || frame == 8) {
       // 正交投影下只改变观察距离。中间级缺失时必须回退到粗级。
@@ -414,6 +403,20 @@ public:
       CHECK(pixel(32, 1) > pixel(32, 0) + 30);
       if (loaded) {
         CHECK(frame == 10 && pixel(16, 0) == pixel(16, 1));
+        // 同时恢复两级，每轮最多发起一次读取和推进一次上传。
+        const std::array both{*detail, service::mesh_level{detail->version, 1}};
+        auto restore = host.stream_meshes(world, assets, resources, both, {1, 1, 2});
+        CHECK(!restore.failed && restore.reads <= 1 && restore.uploads <= 1 &&
+              restore.changed.size() <= 1);
+        if (restore.resident != 2) {
+          CHECK(restore.pending);
+          return false;
+        }
+        auto touch = host.stream_meshes(world, assets, resources, {&both.back(), 1}, {0, 0, 2});
+        CHECK(touch.resident == 2 && touch.changed.empty());
+        auto trim = host.stream_meshes(world, assets, resources, {}, {0, 0, 1});
+        CHECK(trim.resident == 1 && trim.changed.size() == 1 && trim.changed.front() == shape_id &&
+              !resources.evict(both.front()) && resources.evict(both.back()));
         CHECK(resources.remove(shape_id) && !resources.remove(shape_id));
         detail.reset();
         std::puts("SHADER_OK=forward-lod");
@@ -432,10 +435,29 @@ public:
     sample(world);
     auto feedback = host.begin_forward(world, view, *renderer);
     CHECK(feedback);
-    if (loaded && frame != 7 && frame != 9) {
+    if (loaded) {
       CHECK(feedback->size() == 1 && feedback->front().index == (frame == 8 ? 1U : 0U));
       if (frame == 6) {
         detail.emplace(feedback->front());
+        auto second = view;
+        second.id = 2;
+        auto other = host.begin_forward(world, second, *renderer);
+        CHECK(other && other->size() == 1 && host.release_view(world, second.id));
+        demands = *feedback;
+        demands.push_back(other->front());
+        auto blocked = host.stream_meshes(world, assets, resources, demands, {0, 1, 2});
+        CHECK(!blocked.reads && !blocked.pending);
+        auto start = host.stream_meshes(world, assets, resources, demands, {2, 0, 2});
+        CHECK(start.reads == 1 && start.pending == 1 && !start.uploads);
+      } else if (frame == 8) {
+        auto middle = host.stream_meshes(world, assets, resources, *feedback, {1, 0, 1});
+        CHECK(middle.reads == 1 && middle.pending == 1 && middle.resident == 1 &&
+              middle.changed.empty());
+      } else if (frame == 9) {
+        demands = *feedback;
+        auto back = host.stream_meshes(world, assets, resources, demands, {1, 1, 1});
+        CHECK(back.cancelled == 1 && !back.pending && !back.reads && !back.uploads &&
+              back.resident == 1 && back.changed.empty());
       }
     } else {
       CHECK(feedback->empty());

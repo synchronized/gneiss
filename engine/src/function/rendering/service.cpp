@@ -136,12 +136,16 @@ service::begin_forward(world& world, const observation& input,
   render::view view;
   if (!view.consume(std::move(*snapshot), input.camera, input.extent))
     return caors::unexpected{render::material_issue::invalid_parameter};
-  std::vector<mesh_level> missing;
+  std::vector<mesh_level> desired;
   std::map<const mesh*, std::bitset<15>> requested;
-  for (const auto& demand : view.objects().demands()) {
-    // Granit 的 object_id 仅支持相等比较，不依赖其私有布局或快照下标。
+  const auto objects = view.objects().source()->objects();
+  for (const auto& demand : view.objects().visible()) {
+    const auto& object = objects[demand.index];
+    if (demand.desired + 1 >= object.value.levels.size()) {
+      continue;
+    }
     auto found = std::ranges::find_if(
-        entry.meshes, [&](const auto& pair) { return pair.second.id == demand.id; });
+        entry.meshes, [&](const auto& pair) { return pair.second.id == object.id; });
     if (found == entry.meshes.end() || demand.desired >= 15) {
       return caors::unexpected{render::material_issue::stale};
     }
@@ -153,7 +157,7 @@ service::begin_forward(world& world, const observation& input,
     auto& levels = requested[source.get()];
     if (!levels.test(demand.desired)) {
       levels.set(demand.desired);
-      missing.emplace_back(source, demand.desired);
+      desired.emplace_back(source, demand.desired);
     }
   }
   auto [slot, created] = entry.views.try_emplace(input.id);
@@ -165,7 +169,7 @@ service::begin_forward(world& world, const observation& input,
     }
     return caors::unexpected{result.error()};
   }
-  return missing;
+  return desired;
 }
 std::optional<render::material_result<render::forward_recipe>>
 service::take_forward(world& world, std::uint64_t id) {
