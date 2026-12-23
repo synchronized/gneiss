@@ -79,6 +79,28 @@ struct reference_scan {
 /// 返回值拥有地址和路径，领域类型 ID 仅在当前 runtime 有效。无效图或扫描失败不返回部分结果。
 [[nodiscard]] std::optional<reference_scan> scan_references(const graph&,
                                                             const reflection_generation&);
+enum class address_role { parent, link, target, anchor, instance_target, instance_anchor };
+/// 作者文档中的显式地址。声明者为本地对象或实例，文档级操作的声明者为空。
+struct author_reference {
+  guid declaration{}, entry{};
+  address_role role{};
+  object_address address;
+  guid slot{}, component{};
+  reference_origin origin{reference_origin::local};
+};
+/// 仅扫描结构化地址，不解析模板、不加载资产。实例地址末尾 GUID 代表实例。
+[[nodiscard]] std::vector<author_reference> scan_author_references(const author_document&);
+struct instance_edit {
+  author_documents documents;
+  std::map<object_address, object_address> remap;
+};
+/// 复制直接声明的实例及所属覆盖，copy 由调用方分配。输入不变。
+[[nodiscard]] caors::result<instance_edit, diagnostic>
+duplicate_instance(const author_documents&, guid owner, guid instance, guid copy,
+                   const reflection_generation&);
+/// 将直接声明的实例递归展开成本地对象，保留文档层的可重放覆盖。失败不交付部分结果。
+[[nodiscard]] caors::result<instance_edit, diagnostic>
+unpack_instance(const author_documents&, guid owner, guid instance, const reflection_generation&);
 struct migration_route {
   std::vector<caors::serialization::data_schema> intermediate{};
   std::vector<caors::serialization::record_revision> revisions{};

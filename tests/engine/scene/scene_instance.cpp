@@ -534,6 +534,111 @@ void structural_overrides(application& app, world& world, const prefab_asset& pr
         reordered->objects.back().parent == object_address{{right}, root} &&
         reordered->objects.back().order == 1);
 }
+void edit_instances(application& app, world& world, const prefab_asset& prefab) {
+  using ref = asset::ref<prefab_asset>;
+  auto& host = *app.project();
+  auto& generation = *host.reflection();
+  auto base = capture_document(document_kind::prefab, object_graph{prefab.objects}, generation);
+  object_graph wrapper;
+  wrapper.objects = {object(root)};
+  wrapper.prefab_instances = {{left, ref{left}, {object_address{{}, root}, 0}}};
+  auto nested = capture_document(document_kind::prefab, wrapper, generation);
+  object_graph level;
+  const object_address inner{{left, left}, root}, leaf{{left, left}, child}, external{{}, child};
+  level.objects = {object(child), object(component)};
+  level.objects.front().links[left] = {leaf, component};
+  level.objects.back().parent = inner;
+  level.prefab_instances = {{left, ref{right}, {{}, 1}}};
+  level.prefab_instances.front().overrides = {
+      {root, {{left}, root}, bind_reference{left, {{{left}, child}, component}}},
+      {child,
+       {{left}, root},
+       bind_reference{right, {external, {}}, reference_origin::document},
+       {root}}};
+  level.overrides = {
+      {left,
+       leaf,
+       property_override{component,
+                         {caors::property_step{"amount"}},
+                         caors::value{std::int64_t{18}},
+                         weight_type},
+       {child}},
+      {right, external,
+       move_object{{}, sibling_position::before, prefab_instance_address{{}, left}}}};
+  auto scene = capture_document(document_kind::scene, level, generation);
+  check(base && nested && scene);
+  author_documents docs{{left, *base}, {right, *nested}, {component, persisted(*scene)}};
+  auto prior = encode(docs.at(component));
+  auto refs = scan_author_references(docs.at(component));
+  check(std::ranges::any_of(refs,
+                            [&](auto& hit) {
+                              return hit.role == address_role::link && hit.entry == root &&
+                                     hit.address == leaf && hit.component == component;
+                            }) &&
+        std::ranges::any_of(refs,
+                            [&](auto& hit) {
+                              return hit.role == address_role::link && hit.entry == child &&
+                                     hit.address == external &&
+                                     hit.origin == reference_origin::document;
+                            }) &&
+        std::ranges::any_of(refs, [](auto& hit) {
+          return hit.role == address_role::instance_anchor && hit.entry == right;
+        }));
+  auto copy = duplicate_instance(docs, component, left, right, generation);
+  check(copy && copy->remap.at(leaf) == object_address{{right, left}, child});
+  auto duplicated = persisted(copy->documents.at(component));
+  auto& cloned = duplicated.contents.prefab_instances.back().overrides;
+  check(cloned.size() == 2 && cloned.front().id != root &&
+        cloned.back().dependencies == std::vector{cloned.front().id} &&
+        duplicated.contents.overrides[1].dependencies == std::vector{cloned.back().id});
+  auto library = migrate_library({{left, *base}, {right, *nested}}, generation);
+  check(bool(library));
+  auto result = resolve_scene(duplicated.contents, *library);
+  check(bool(result));
+  auto pending = prepared::prepare(host, world, *result);
+  auto& data = world.entities();
+  check(pending && pending->commit(data));
+  auto view = pending->view();
+  auto copied = view.find(data, copy->remap.at(leaf));
+  auto owned = view.bound(data, copy->remap.at(inner), left);
+  auto outside = view.bound(data, copy->remap.at(inner), right);
+  auto incoming = view.bound(data, external, left);
+  check(owned && owned->entity == copied && outside &&
+        outside->entity == view.find(data, external) && incoming &&
+        incoming->entity == view.find(data, leaf) && incoming->entity != copied &&
+        data.inspect<weight>(copied, [](auto& v) { check(v.amount == 18); }) && view.unload(data));
+  auto second = unpack_instance(copy->documents, component, right, generation);
+  check(bool(second));
+  auto rebuilt = resolve_scene(second->documents.at(component).contents, *library);
+  check(bool(rebuilt));
+  auto sorted = validate(rebuilt->objects, false);
+  check(sorted && sorted->roots.size() == 3 &&
+        rebuilt->objects[sorted->roots[1]].address == object_address{{left}, root} &&
+        rebuilt->objects[sorted->roots[2]].address == second->remap.at({{right}, root}));
+  auto collision = duplicate_instance(copy->documents, component, left, right, generation);
+  check(!collision && collision.error().reason == conflict::identity);
+  auto unpacked = unpack_instance(docs, component, left, generation);
+  check(bool(unpacked));
+  auto flat = persisted(unpacked->documents.at(component));
+  auto mapped = unpacked->remap.at(leaf);
+  check(mapped.instance_path.empty() && mapped.object_id != child &&
+        flat.contents.prefab_instances.empty() &&
+        flat.contents.objects.front().links.at(left).object == mapped &&
+        flat.contents.objects[1].parent == unpacked->remap.at(inner));
+  for (auto& hit : scan_author_references(flat))
+    check(hit.address.instance_path.empty() && hit.role != address_role::instance_anchor);
+  auto independent = resolve_scene(flat.contents, {});
+  check(independent && independent->objects.size() == 5 && *encode(docs.at(component)) == *prior);
+  // 解除来源模板里的内层实例会使上层场景仍引用旧路径，必须回滚整个候选。
+  auto nested_before = encode(docs.at(right));
+  auto broken = unpack_instance(docs, right, left, generation);
+  check(!broken && *encode(docs.at(right)) == *nested_before &&
+        *encode(docs.at(component)) == *prior);
+  auto unavailable = docs;
+  unavailable.erase(left);
+  check(!unpack_instance(unavailable, component, left, generation) &&
+        *encode(unavailable.at(component)) == *prior);
+}
 void reference_scopes(application& app, world& world, const prefab_asset& prefab) {
   using ref = asset::ref<prefab_asset>;
   auto& host = *app.project();
@@ -893,6 +998,7 @@ int main() {
   history(app, world, prefab);
   instance_overrides(app, world, prefab);
   structural_overrides(app, world, prefab);
+  edit_instances(app, world, prefab);
   reference_scopes(app, world, prefab);
   composition(app, world, prefab);
   scene_asset source{{object(root), object(child)}};

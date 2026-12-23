@@ -25,6 +25,7 @@ add_library(gneiss_scene_data STATIC
   src/resource/scene/document.cpp
   src/resource/scene/migration.cpp
   src/resource/scene/override_edit.cpp
+  src/resource/scene/instance_edit.cpp
   src/resource/scene/transforms.cpp
   src/resource/physics/material.cpp
   src/resource/media/material.cpp

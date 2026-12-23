@@ -162,10 +162,12 @@ std::optional<diagnostic> erase_entries(object_graph& graph, guid owner,
   std::erase_if(graph.override_order, [&](auto id) { return ids.contains(id); });
   return {};
 }
+}
 // 只对候选文档操作。所有来源统一检查后才返回可整体替换的快照。
-std::optional<diagnostic> validate_snapshot(const author_documents& docs,
-                                            const reflection_generation& generation, guid owner,
-                                            const override_entry* expected = nullptr) {
+std::optional<diagnostic> detail::validate_snapshot(const author_documents& docs,
+                                                    const reflection_generation& generation,
+                                                    guid owner, const override_entry* expected,
+                                                    graph* resolved) {
   prefab_library library;
   for (auto& [id, doc] : docs) {
     if (!id)
@@ -196,6 +198,8 @@ std::optional<diagnostic> validate_snapshot(const author_documents& docs,
         return prefab.error();
       nodes = std::move(prefab->objects);
     }
+    if (resolved && id == owner)
+      *resolved = nodes;
     if (!expected || id != owner)
       continue;
     // 中间 Variant 或后续覆盖可能遮蔽目标值，不能以“合成成功”代替验证。
@@ -213,7 +217,6 @@ std::optional<diagnostic> validate_snapshot(const author_documents& docs,
       return diagnostic{conflict::property, id, expected->id};
   }
   return {};
-}
 }
 caors::result<override_info, diagnostic> query_override(const author_documents& docs, guid owner,
                                                         const property_address& address) {
@@ -245,7 +248,7 @@ edit_result revert_overrides(const author_documents& docs, guid owner,
   auto candidate = docs;
   if (auto issue = erase_entries(candidate.at(owner).contents, owner, entries))
     return caors::unexpected{*issue};
-  if (auto issue = validate_snapshot(candidate, generation, owner))
+  if (auto issue = detail::validate_snapshot(candidate, generation, owner))
     return caors::unexpected{*issue};
   return candidate;
 }
@@ -301,7 +304,7 @@ edit_result apply_property_override(const author_documents& docs, guid owner, gu
       return fail(conflict::scope_violation, owner, entry);
     source = docs.at(source).base.id();
   }
-  if (auto issue = validate_snapshot(docs, generation, owner, &expected))
+  if (auto issue = detail::validate_snapshot(docs, generation, owner, &expected))
     return caors::unexpected{*issue};
   auto candidate = docs;
   if (auto issue = erase_entries(candidate.at(owner).contents, owner, std::span{&entry, 1}))
@@ -314,7 +317,7 @@ edit_result apply_property_override(const author_documents& docs, guid owner, gu
   target.contents.overrides.push_back(std::move(moved));
   if (!target.contents.override_order.empty())
     target.contents.override_order.push_back(entry);
-  if (auto issue = validate_snapshot(candidate, generation, owner, &expected))
+  if (auto issue = detail::validate_snapshot(candidate, generation, owner, &expected))
     return caors::unexpected{*issue};
   return candidate;
 }

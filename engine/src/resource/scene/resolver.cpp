@@ -221,32 +221,7 @@ struct resolver {
       std::optional<override_entry> qualified;
       if (owner) {
         qualified = *original;
-        auto prefix = [&](object_address& address) {
-          address.instance_path.insert(address.instance_path.begin(), owner);
-        };
-        prefix(qualified->target);
-        auto qualify_move = [&](move_object& move) {
-          if (move.parent)
-            prefix(*move.parent);
-          if (auto* anchor = std::get_if<object_address>(&move.anchor))
-            prefix(*anchor);
-          if (auto* instance = std::get_if<prefab_instance_address>(&move.anchor))
-            instance->instance_path.insert(instance->instance_path.begin(), owner);
-        };
-        if (auto* add = std::get_if<add_prefab_instance>(&qualified->action))
-          qualify_move(add->placement);
-        if (auto* move = std::get_if<move_prefab_instance>(&qualified->action))
-          qualify_move(move->placement);
-        if (auto* add = std::get_if<add_object>(&qualified->action))
-          qualify_move(add->placement);
-        if (auto* move = std::get_if<move_object>(&qualified->action))
-          qualify_move(*move);
-        if (auto* link = std::get_if<bind_reference>(&qualified->action);
-            link && link->origin == reference_origin::local)
-          prefix(link->target.object);
-        if (auto* move = std::get_if<hierarchy_attachment>(&qualified->action);
-            move && move->parent)
-          prefix(*move->parent);
+        detail::qualify_override(*qualified, owner);
       }
       const auto& op = qualified ? *qualified : *original;
       replay_item item{source, op.id, replay_state::applied};
@@ -468,6 +443,20 @@ struct resolver {
     return out;
   }
 };
+}
+caors::result<graph, diagnostic>
+detail::expand_for_unpack(guid source, const prefab_library& library,
+                          std::map<std::vector<guid>, object_address>& roots) {
+  resolver current{library, nullptr};
+  auto nodes = current.prefab(source);
+  if (nodes) {
+    for (auto& [key, root] : current.roots)
+      roots.emplace(key, *current.instance_root(key));
+    for (auto& node : *nodes)
+      if (!node.parent)
+        roots[{}] = node.address;
+  }
+  return nodes;
 }
 caors::result<graph, diagnostic> detail::inspect_graph(const author_document& doc, guid owner,
                                                        const prefab_library& library,
