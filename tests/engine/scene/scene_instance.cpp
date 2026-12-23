@@ -8,6 +8,7 @@
 #include <gneiss/application/application.h>
 #include <gneiss/function/scene/scene_instance.h>
 #include <gneiss/resource/scene/document.h>
+#include <gneiss/resource/scene/scene_record.h>
 #include <iostream>
 #include <source_location>
 
@@ -28,6 +29,10 @@ constexpr auto child = guid::literal("23748ace-a2a1-4861-8052-fafca9c8c7f1");
 constexpr auto left = guid::literal("02142f60-4307-42b1-a555-8ba917dda5e7");
 constexpr auto right = guid::literal("9c8449b8-6e78-466f-a405-9beccc68df92");
 constexpr auto component = guid::literal("badfa71f-a298-41f3-a152-1ba092cc319a");
+struct mesh_link {
+  asset::ref<mesh> geometry;
+};
+constexpr auto link_type = caors::stable_type_id::literal("0eafba21-33b6-4477-b2a1-9109339bc99b");
 struct weight {
   int amount;
 };
@@ -56,6 +61,14 @@ template <> struct component_traits<dependent> {
 }
 namespace {
 bool register_types(caors::meta::registry_builder& builder) {
+  if (builder.type<mesh_link>(link_type)
+          .property<&mesh_link::geometry>("geometry")(ser::field{.required = true})
+          .capability<ecs::component>(
+              {ecs::component_adapter::describe<mesh_link>(ecs::component_role::authoring, true)})
+          .metadata(ser::record{ser::record_policy::explicit_only, 1})
+          .commit()
+          .failed())
+    return false;
   if (builder.type<dependent>(dependent_type)
           .capability<preparation>({preparation::describe<dependent>()})
           .capability<ecs::component>(
@@ -123,6 +136,90 @@ author_document persisted(const author_document& doc) {
   auto first = read_document(*text), second = read_document(*data);
   check(first && second && *encode(*first) == *encoded && *encode(*second) == *encoded);
   return std::move(*second);
+}
+void inspect_properties(const reflection_generation& generation, const prefab_asset& prefab) {
+  auto source = capture_document(document_kind::prefab, object_graph{prefab.objects}, generation);
+  check(bool(source));
+  auto& pose = prefab.objects.back().components.back();
+  const caors::value_path translation{caors::property_step{"translation"}};
+  const caors::value_path x{caors::property_step{"translation"}, caors::property_step{"x"}};
+  const property_address field{{{{left}, root}, right}, x}, group{field.component, translation};
+  object_graph level;
+  auto ref = asset::ref<prefab_asset>{left};
+  level.prefab_instances = {{left, ref, {}}, {right, ref, {}}};
+  auto& ops = level.prefab_instances.front().overrides;
+  // 与来源值完全相同也必须保留显式意图。
+  ops.push_back(
+      {root, {{}, root}, property_override{right, x, *caors::read_path(pose.data, x), pose.type}});
+  auto scene = capture_document(document_kind::scene, level, generation);
+  check(bool(scene));
+  author_documents docs{{left, *source}, {right, persisted(*scene)}};
+  auto direct = query_override(docs, right, field);
+  check(direct && direct->state == override_state::direct && !direct->has_conflict);
+  auto partial = query_override(docs, right, group);
+  check(partial && partial->state == override_state::partial);
+  auto local = query_override(docs, left, {{{{}, root}, right}, x});
+  check(local && local->state == override_state::local);
+  auto sibling = field;
+  sibling.component.object.instance_path = {right};
+  auto inherited = query_override(docs, right, sibling);
+  check(inherited && inherited->state == override_state::inherited);
+  check(!revert_property(docs, right, group, revert_scope::exact, generation));
+  auto reverted = revert_property(docs, right, group, revert_scope::subtree, generation);
+  check(reverted && query_override(*reverted, right, field)->state == override_state::inherited);
+  auto& changes = docs.at(right).contents.prefab_instances.front().overrides;
+  changes.push_back({child,
+                     {{}, root},
+                     property_override{right, translation,
+                                       *caors::read_path(pose.data, translation), pose.type}});
+  auto ancestor = query_override(docs, right, field);
+  check(ancestor && ancestor->state == override_state::ancestor && ancestor->owner_path &&
+        ancestor->owner_path->size() == 1);
+  auto denied = revert_property(docs, right, field, revert_scope::subtree, generation);
+  check(!denied && denied.error().entry == child && changes.size() == 2);
+  auto exact = revert_property(docs, right, group, revert_scope::exact, generation);
+  check(exact && query_override(*exact, right, field)->state == override_state::direct);
+  changes.pop_back();
+  changes.front().dependencies = {component};
+  auto failed = query_override(docs, right, field);
+  check(failed && failed->state == override_state::direct && failed->has_conflict);
+  auto independent = query_override(docs, right, sibling);
+  check(independent && !independent->has_conflict &&
+        independent->state == override_state::inherited);
+  check(!resolve_scene(docs.at(right).contents, {{left, {{}, source->contents}}}));
+  check(bool(revert_property(docs, right, field, revert_scope::exact, generation)));
+  auto invalid = field;
+  invalid.path = {caors::index_step{0}};
+  check(!query_override(docs, right, invalid));
+}
+void scan_graph(const reflection_generation& generation, const prefab_asset& prefab) {
+  auto plan = generation.plan<mesh_link>();
+  check(bool(plan));
+  mesh_link value{asset::ref<mesh>{right}};
+  auto data = plan->capture(caors::meta::make_any_ref(plan->root_type(), value));
+  check(bool(data));
+  auto copy = prefab;
+  copy.objects.front().components.push_back({left, link_type, *data});
+  graph objects;
+  check(append_prefab(objects, copy, left) && append_prefab(objects, copy, right));
+  auto hits = scan_references(objects, generation);
+  check(hits && hits->links.size() == 4 && hits->components.size() == 2);
+  for (auto& link : hits->links)
+    check(link.from.instance_path == link.target.object.instance_path);
+  for (auto& hit : hits->components)
+    check(hit.occurrence.id == right &&
+          hit.occurrence.domain == caors::type_id_of<asset::domain>() &&
+          hit.from.component_id == left && hit.occurrence.path.size() == 1 &&
+          hit.occurrence.path.front() == "geometry");
+  check(hits->components[0].from.object != hits->components[1].from.object);
+  auto broken = objects;
+  broken.front().links.at(component).object.object_id = left;
+  check(!scan_references(broken, generation));
+  broken = objects;
+  broken.front().components.back().data = {};
+  check(!scan_references(broken, generation));
+  objects.back().components.front().data = {};
+  check(!scan_references(objects, generation));
 }
 void history(application& app, world& world, const prefab_asset& prefab) {
   auto& host = *app.project();
@@ -203,6 +300,12 @@ void history(application& app, world& world, const prefab_asset& prefab) {
         live.unload(entities));
   saved->contents.override_order = {root, child};
   author_documents docs{{left, *source}, {right, *updated}, {component, *saved}};
+  const property_address amount{{{{left}, child}, component}, {caors::property_step{"amount"}}};
+  auto whole = query_override(docs, component, {amount.component, {}});
+  check(whole && whole->state == override_state::partial);
+  auto guarded = revert_property(docs, component, amount, revert_scope::exact, generation);
+  check(!guarded && guarded.error().reason == conflict::dependency &&
+        guarded.error().entry == child);
   const guid both[]{root, child};
   auto rejected = revert_overrides(docs, component, std::span{both}.first(1), generation);
   check(!rejected && rejected.error().reason == conflict::dependency &&
@@ -785,6 +888,8 @@ int main() {
   prefab.objects.back().links[component] = {{{}, child}, component};
   prefab.objects.front().links[component] = {{{}, root}, {}};
   structural(prefab);
+  inspect_properties(*host.reflection(), prefab);
+  scan_graph(*host.reflection(), prefab);
   history(app, world, prefab);
   instance_overrides(app, world, prefab);
   structural_overrides(app, world, prefab);

@@ -34,6 +34,26 @@ struct document_issue {
 template <class T> using document_result = caors::result<T, document_issue>;
 /// 调用方提供同一注册代下的文档快照，键为资产 GUID。成功后整体替换快照，失败不修改输入。
 using author_documents = std::map<guid, author_document>;
+/// 对象使用文档规范地址，空路径表示整个组件。
+struct property_address {
+  component_address component;
+  caors::value_path path;
+};
+enum class override_state { inherited, direct, ancestor, partial, local };
+struct override_info {
+  override_state state{override_state::inherited};
+  /// 最近的完整祖先覆盖。存在时须先在该路径处理覆盖。
+  std::optional<caors::value_path> owner_path{};
+  bool has_conflict{};
+};
+/// 重放当前文档及其来源，不加载资产。结果独立持有路径。
+[[nodiscard]] caors::result<override_info, diagnostic>
+query_override(const author_documents&, guid owner, const property_address&);
+enum class revert_scope { exact, subtree };
+/// 仅解除属性替换。祖先完整覆盖、外部依赖或候选验证失败时保留原快照。
+[[nodiscard]] caors::result<author_documents, diagnostic>
+revert_property(const author_documents&, guid owner, const property_address&, revert_scope,
+                const reflection_generation&);
 /// 按操作 ID 原子撤销。存在集合外的依赖者时拒绝，不隐式级联。
 [[nodiscard]] caors::result<author_documents, diagnostic>
 revert_overrides(const author_documents&, guid owner, std::span<const guid> entries,
@@ -42,6 +62,23 @@ revert_overrides(const author_documents&, guid owner, std::span<const guid> entr
 [[nodiscard]] caors::result<author_documents, diagnostic>
 apply_property_override(const author_documents&, guid owner, guid entry, guid destination,
                         const reflection_generation&);
+struct scene_link {
+  object_address from;
+  guid slot;
+  component_address target;
+};
+struct component_reference {
+  component_address from;
+  caors::serialization::reference_occurrence occurrence;
+};
+struct reference_scan {
+  std::vector<scene_link> links;
+  std::vector<component_reference> components;
+};
+/// 扫描展开图的显式链接和注册描述中的领域引用，不加载资产。
+/// 返回值拥有地址和路径，领域类型 ID 仅在当前 runtime 有效。无效图或扫描失败不返回部分结果。
+[[nodiscard]] std::optional<reference_scan> scan_references(const graph&,
+                                                            const reflection_generation&);
 struct migration_route {
   std::vector<caors::serialization::data_schema> intermediate{};
   std::vector<caors::serialization::record_revision> revisions{};

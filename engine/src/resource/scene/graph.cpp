@@ -274,6 +274,35 @@ template <class T> struct codec {
     return caors::unexpected{caors::error{ser::errc::invalid_argument}};
   }
 };
+bool scan_components(const graph& objects, const reflection_generation& generation,
+                     reference_scan* result) {
+  for (auto& object : objects)
+    for (auto& c : object.components) {
+      if (c.type == caors::declared_stable_type_id<caors::transform>()) {
+        auto pose_plan = generation.plan<caors::transform>();
+        caors::transform pose;
+        if (!pose_plan ||
+            !pose_plan->restore_into(caors::meta::make_any_ref(pose_plan->root_type(), pose),
+                                     c.data) ||
+            !valid_pose(pose))
+          return false;
+        continue;
+      }
+      auto* entry = generation.components.find(c.type);
+      if (!entry || !entry->ops.persistent())
+        return false;
+      auto description = generation.plans.find(entry->description);
+      if (!description)
+        return false;
+      auto hits = description->scan_references(c.data);
+      if (!hits)
+        return false;
+      if (result)
+        for (auto& hit : *hits)
+          result->components.push_back({{object.address, c.instance_id}, std::move(hit)});
+    }
+  return true;
+}
 template <class T>
 std::optional<T> load(const reflection_generation& generation, std::span<const std::byte> bytes,
                       asset::encoding format) {
@@ -294,25 +323,8 @@ std::optional<T> load(const reflection_generation& generation, std::span<const s
   auto* asset = built->template try_cast<T>();
   if (!asset || asset->objects.empty() || !resolved_links(asset->objects))
     return {};
-  for (auto& object : asset->objects)
-    for (auto& c : object.components) {
-      if (c.type == caors::declared_stable_type_id<caors::transform>()) {
-        auto pose_plan = generation.plan<caors::transform>();
-        caors::transform pose;
-        if (!pose_plan ||
-            !pose_plan->restore_into(caors::meta::make_any_ref(pose_plan->root_type(), pose),
-                                     c.data) ||
-            !valid_pose(pose))
-          return {};
-        continue;
-      }
-      auto* entry = generation.components.find(c.type);
-      if (!entry || !entry->ops.persistent())
-        return {};
-      auto description = generation.plans.find(entry->description);
-      if (!description || !description->scan_references(c.data))
-        return {};
-    }
+  if (!scan_components(asset->objects, generation, nullptr))
+    return {};
   return std::move(*asset);
 }
 template <class T> bool register_type(caors::meta::registry_builder& builder) {
@@ -322,6 +334,17 @@ template <class T> bool register_type(caors::meta::registry_builder& builder) {
               .commit()
               .failed();
 }
+}
+std::optional<reference_scan> scan_references(const graph& objects,
+                                              const reflection_generation& generation) {
+  reference_scan result;
+  if (objects.empty() || !validate(objects, false) || !resolved_links(objects) ||
+      !scan_components(objects, generation, &result))
+    return {};
+  for (auto& obj : objects)
+    for (auto& [slot, target] : obj.links)
+      result.links.push_back({obj.address, slot, target});
+  return result;
 }
 namespace detail {
 std::optional<value> pack_local(const graph& objects) { return pack(scene_asset{objects}, true); }

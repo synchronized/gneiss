@@ -98,12 +98,37 @@
 定位该实例的实际根对象。找不到锚点返回 `anchor_missing`，锚点指向自身或不同父级返回
 `invalid_anchor`。合成时只对目标兄弟组重新编号，作者文档保存原始位置意图。
 
+## 查询覆盖与扫描引用
+
+`query_override(docs, owner, address)` 使用当前文档的规范对象地址、组件实例 GUID 和
+Caors 逻辑路径。空路径查询整个组件。每次查询都重新合成，当前层的普通冲突不阻断无关路径查询。
+来源层无法合成、结构无效或预算耗尽时返回错误。查询不向运行时交付部分结果。
+
+| 状态 | 含义 |
+| --- | --- |
+| `local` | 当前文档声明或成功添加的组件，内部没有继承值 |
+| `ancestor` | 上级路径有完整替换，`owner_path` 指向最近的上级覆盖 |
+| `direct` | 当前路径有显式替换，即使值与模板一致 |
+| `partial` | 当前路径下有子级替换 |
+| `inherited` | 该路径继承来源值 |
+
+`has_conflict` 独立报告相关操作的冲突或依赖失败。例如某实例的 `translation.x` 被显式替换，
+则该字段为 `direct`，`translation` 为 `partial`，另一实例的同名字段仍可为 `inherited`。
+
+`scan_references(objects, generation)` 接收已展开的图。结果的 `links` 记录来源对象、槽和规范目标，
+`components` 逐次记录来源组件地址及 Caors 描述中的领域引用，保留重复目标及各自路径。
+扫描不加载资产，不猜测普通 GUID 的含义，也不遍历未展开的作者覆盖。悬空链接、未知组件或描述扫描
+失败时不返回结果。领域与目标类型 ID 只在当前 runtime 有效。
+
 ## 撤销与写回覆盖
 
 `author_documents` 以资产 GUID 为键。调用方传入同一注册代下相关文档和完整来源链。
-两个入口都返回新的内存快照，调用方在成功后整体替换，保留原快照即可撤销此次编辑。
+以下编辑入口都返回新的内存快照，调用方在成功后整体替换，保留原快照即可撤销此次编辑。
 验证涵盖传入的文档，不扫描未提供的资产，也不执行磁盘提交。
 
+- `revert_property(docs, owner, address, scope, generation)` 使用 `revert_scope::exact` 清除该路径的
+  全部直接替换，`subtree` 同时清除后代替换。没有匹配项时返回 `missing`。若上级已整体替换，
+  则拒绝撤销子级，诊断中给出上级操作 ID。结构操作须按 ID 撤销。
 - `revert_overrides(docs, owner, entries, generation)` 按操作 ID 批量解除覆盖，清理对应回放顺序。
   若仍有集合外操作依赖它们，返回 `dependency` 并指出依赖者。撤销后重新合成，恢复当前模板的值。
 - `apply_property_override(docs, owner, entry, destination, generation)` 将一条独立属性覆盖移到

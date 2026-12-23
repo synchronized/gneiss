@@ -126,7 +126,7 @@ struct resolver {
     remaining -= n;
     return true;
   }
-  result prefab(guid source) {
+  result prefab(guid source, bool inspect = false) {
     auto it = library.find(source);
     if (!source || it == library.end())
       return caors::unexpected{diagnostic{conflict::missing, source}};
@@ -135,11 +135,11 @@ struct resolver {
     if (stack.size() >= 64 || !spend(1))
       return caors::unexpected{diagnostic{conflict::limit, source}};
     stack.insert(source);
-    auto output = expand(it->second.contents, source, it->second.base.id());
+    auto output = expand(it->second.contents, source, it->second.base.id(), inspect);
     stack.erase(source);
     return output;
   }
-  result expand(const object_graph& doc, guid source = {}, guid base = {}) {
+  result expand(const object_graph& doc, guid source = {}, guid base = {}, bool inspect = false) {
     graph out;
     if (base) {
       auto inherited = prefab(base);
@@ -459,7 +459,7 @@ struct resolver {
         report->push_back(std::move(item));
       }
     }
-    if (first)
+    if (first && !inspect)
       return caors::unexpected{*first};
     if (out.empty() || (source && layout->roots.size() != 1))
       return caors::unexpected{diagnostic{conflict::hierarchy, source}};
@@ -468,6 +468,14 @@ struct resolver {
     return out;
   }
 };
+}
+caors::result<graph, diagnostic> detail::inspect_graph(const author_document& doc, guid owner,
+                                                       const prefab_library& library,
+                                                       replay_report& report) {
+  resolver current{library, &report};
+  if (doc.kind == document_kind::prefab)
+    return current.prefab(owner, true);
+  return current.expand(doc.contents, {}, {}, true);
 }
 caors::result<scene_asset, diagnostic>
 resolve_scene(const object_graph& input, const prefab_library& library, replay_report* report) {
