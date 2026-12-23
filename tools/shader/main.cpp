@@ -74,5 +74,7 @@ int main(int argc, char** argv) {
     std::cout << "]}";
     sep = ",";
   }
-  std::cout << "]}\n";
+  // 反射结果通过管道交给 cook.py，在退出前显式检查写入结果。
+  std::cout << "]}\n" << std::flush;
+  return std::cout ? 0 : 1;
 }

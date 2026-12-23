@@ -67,7 +67,15 @@ def cook(args):
             run(*command, "-target", "wgsl", "-o", wgsl)
         check = runpy.run_path(str(Path(__file__).with_name("validate.py")))["validate"]
         back.write_bytes(check(spv, wgsl, args.tint, args.validator))
-        native, web = (json.loads(run(args.compiler, "inspect", path)) for path in (spv, back))
+
+        def inspect(path):
+            raw = run(args.compiler, "inspect", path)
+            try:
+                return json.loads(raw)
+            except ValueError as error:
+                raise ValueError(f"{path.name} 反射结果无效 ({len(raw)} 字节) {raw[:160]!r}") from error
+
+        native, web = inspect(spv), inspect(back)
         validate(native, web, args.stage)
         result = dict(frontend=args.frontend, variant=args.variant,
                       source_sha256=hashlib.sha256(source.read_bytes()).hexdigest(),
