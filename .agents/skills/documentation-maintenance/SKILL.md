@@ -5,9 +5,7 @@ description: 代码、设计、行为、构建流程或验收事实变化时，�
 
 # 文档维护
 
-## 项目适配
-
-如存在本 Skill 的 `references/project-adaptation.md`，按任务相关性读取。适配中的仓库路径以项目根为基准。以下专业检查仅在相关机制实际存在时适用；文档类型采用项目现有分类。遵循根 AGENTS.md 的授权边界，交接不要求递归调用。
+遵循根指令的授权边界。按需读取本 Skill 的 `references/project-adaptation.md`（若有），其中路径相对项目根目录。
 
 ## 目标
 
