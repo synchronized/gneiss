@@ -2,8 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #pragma once
-#include <caors/math/transform.h>
-#include <gneiss/function/ecs/entity.h>
+#include "../function/rendering/mesh_input.h"
 #include <optional>
 #include <span>
 #include <vector>
@@ -18,10 +17,6 @@ struct camera {
 struct sun {
   float lux{1};
   caors::vec3 color{1, 1, 1};
-};
-struct mesh_pose {
-  ecs::entity_id source;
-  caors::mat4 world;
 };
 // 一次显式选择一个相机和方向光。所有值均独立于 ECS 借用和设备对象。
 struct scene {

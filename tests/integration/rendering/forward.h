@@ -46,8 +46,10 @@ class forward_case {
       {}};
   static constexpr float triangle[]{-0.75f, -0.75f, 0, 0, 0,     1, 0.75f, -0.75f, 0,
                                     0,      0,      1, 0, 0.75f, 0, 0,     0,      1};
-  render::change caster;
-  gneiss::ecs::entity_id observer, light, blocker;
+  service::mesh_resources resources;
+  gneiss::ecs::entity_id observer, light, receiver, blocker;
+  static constexpr auto shape_id = caors::guid::literal("4d411ad5-ef4f-4da0-a70d-d9d352c92578");
+  static constexpr auto surface_id = caors::guid::literal("dec8574a-a324-498a-9cdc-3ca7b8a754af");
   void sample(gneiss::world& world) {
     auto frame_data = gneiss::extract::read(world, observer, light, {});
     CHECK(frame_data);
@@ -136,6 +138,7 @@ public:
       CHECK(mesh);
       observer = ecs.create();
       light = ecs.create();
+      receiver = ecs.create();
       blocker = ecs.create();
       caors::transform camera_pose;
       camera_pose.translation.z = 2;
@@ -146,6 +149,10 @@ public:
             ecs.install(light, sun{5}) && ecs.install(blocker, pose));
       CHECK(!read(world, observer, light, {&blocker, 1}));
       CHECK(ecs.propagate());
+      CHECK(!read(world, observer, light, {&blocker, 1}));
+      mesh_renderer refs{gneiss::asset::ref<gneiss::mesh>{shape_id},
+                         gneiss::asset::ref<gneiss::material>{surface_id}};
+      CHECK(ecs.install(receiver, refs) && ecs.install(blocker, refs) && ecs.propagate());
       sample(world);
       auto frozen = read(world, observer, light, {&blocker, 1});
       CHECK(frozen && frozen->meshes.front().source == blocker);
@@ -153,24 +160,18 @@ public:
       CHECK(!read(world, observer, light, repeated));
       CHECK(
           ecs.inspect<sun>(light, [&](const auto&) { CHECK(!read(world, observer, light, {})); }));
-      render::change add{};
-      add.value.bounds = caors::math::sphere{{0, 0, 0}, 1.1f};
-      add.value.levels.push_back({0, *mesh});
-      add.value.materials.push_back(*material);
+      auto base = read(world, observer, light, {&receiver, 1});
+      CHECK(base);
+      resources.meshes.emplace(shape_id, service::mesh_resources::geometry{*mesh, 1.1f});
       CHECK(!host.applied(world) && !host.begin_forward(world, view, *renderer));
       CHECK(host.attach(world));
       auto point = *host.applied(world);
       ++point.sequence;
-      auto ids = host.apply(world, point, {&add, 1});
-      CHECK(ids && ids->size() == 1 && !host.apply(world, point, {&add, 1}) &&
+      CHECK(!host.apply_meshes(world, point, base->meshes, {}, resources));
+      resources.materials.emplace(surface_id, *material);
+      CHECK(host.apply_meshes(world, point, base->meshes, {}, resources) &&
+            !host.apply_meshes(world, point, base->meshes, {}, resources) &&
             host.applied(world) == point);
-      // 斜射时小三角在中央投影，相机仍能直接看到后方接收面。
-      caster = add;
-      auto& model = caster.value.world;
-      for (int c = 0; c < 4; ++c)
-        for (int r = 0; r < 4; ++r)
-          model[c][r] = frozen->meshes.front().world[c][r];
-      caster.value.bounds = caors::math::sphere{{model[3][0], 0, model[3][2]}, 0.5f};
       auto wrong = view;
       wrong.camera.forward = {};
       CHECK(!host.begin_forward(world, wrong, *renderer));
@@ -230,11 +231,12 @@ public:
       tilted.rotation = glm::angleAxis(-0.78539816f, caors::vec3{0, 1, 0});
       CHECK(ecs.replace(*ecs.version<caors::transform>(observer), moved) &&
             ecs.install(light, tilted));
+      CHECK(ecs.propagate());
+      auto caster = read(world, observer, light, {&blocker, 1});
+      CHECK(caster);
       auto point = *host.applied(world);
       ++point.sequence;
-      auto ids = host.apply(world, point, {&caster, 1});
-      CHECK(ids && ids->size() == 1);
-      caster = {render::operation::remove, ids->front(), {}};
+      CHECK(host.apply_meshes(world, point, caster->meshes, {}, resources));
     } else if (frame == 4) {
       shadowed = pixel(32, 0);
       auto snapshot = read(world, observer, light, {&blocker, 1});
@@ -243,9 +245,26 @@ public:
             snapshot->meshes.front().world[3].z == 0.55f);
       auto point = *host.applied(world);
       ++point.sequence;
-      CHECK(host.apply(world, point, {&caster, 1}));
-    } else {
+      CHECK(!host.apply_meshes(world, point, snapshot->meshes, {&blocker, 1}, resources));
+      CHECK(host.apply_meshes(world, point, {}, {&blocker, 1}, resources));
+      CHECK(surface->set(render::standard_surface::base_color, caors::vec4{0, 1, 0, 1}));
+      auto next = surface->prepare(device);
+      CHECK(next);
+      prepared.emplace(std::move(*next));
+    } else if (frame == 5) {
       CHECK(pixel(32, 0) > shadowed + 20);
+      auto next = surface->try_publish(device, *prepared);
+      if (!next)
+        return false;
+      CHECK(*next);
+      resources.materials.insert_or_assign(surface_id, **next);
+      auto base = read(world, observer, light, {&receiver, 1});
+      auto point = *host.applied(world);
+      ++point.sequence;
+      CHECK(base && !host.apply_meshes(world, point, {}, {&blocker, 1}, resources));
+      CHECK(host.apply_meshes(world, point, base->meshes, {}, resources));
+    } else {
+      CHECK(pixel(32, 1) > pixel(32, 0) + 30);
       CHECK(host.release_view(world, view.id) && !host.release_view(world, view.id));
       CHECK(host.begin_forward(world, view, *renderer) && host.detach(world));
       CHECK(host.take_forward(world, view.id)->failed());

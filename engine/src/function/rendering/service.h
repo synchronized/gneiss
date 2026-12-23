@@ -4,6 +4,7 @@
 #pragma once
 #include "lighting.h"
 #include "material_binding.h"
+#include "mesh_input.h"
 #include <array>
 #include <gneiss/function/world/world.h>
 #include <granit/standard/forward/forward.h>
@@ -33,11 +34,23 @@ public:
   resource_counts material_allocations() const { return allocations_; }
   bool attach(world& world);
   bool detach(world& world);
-  // 在设备线程按世界基线提交变更。失败不推进序号，创建结果按输入顺序返回。
+  // 设备线程读取当前世界基线。变更失败不推进序号。
   std::optional<granit::rendering::sync_point> applied(world& world) const;
-  granit::rendering::scene_result<caors::vector<granit::rendering::object_id>>
-  apply(world& world, granit::rendering::sync_point next,
-        std::span<const granit::rendering::change> changes);
+  struct mesh_resources {
+    struct geometry {
+      granit::rendering::mesh value;
+      // 以模型原点为中心、覆盖所有顶点的局部包围球半径。
+      float radius;
+    };
+    std::map<caors::guid, geometry> meshes;
+    std::map<caors::guid, granit::rendering::material> materials;
+  };
+  // 单网格通道，每实体一个代理。未列出的实体保留，资源换版时重交受影响的代理。
+  granit::rendering::scene_result<void> apply_meshes(world& world,
+                                                     granit::rendering::sync_point next,
+                                                     std::span<const extract::mesh_pose> changed,
+                                                     std::span<const ecs::entity_id> removed,
+                                                     const mesh_resources& ready);
 
   struct observation {
     std::uint64_t id;
@@ -81,6 +94,7 @@ private:
   struct world_scene {
     granit::rendering::scene scene;
     std::map<std::uint64_t, granit::rendering::forward_view_state> views;
+    std::map<ecs::entity_id, granit::rendering::object_id> meshes{};
   };
   std::map<world*, world_scene> scenes_;
   std::uint64_t epoch_{};

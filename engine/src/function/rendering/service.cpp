@@ -4,6 +4,9 @@
 #include "service.h"
 #include <algorithm>
 #include <caors/profiling/profiling.h>
+#include <cmath>
+#include <granit/standard/material/surface.h>
+#include <set>
 
 namespace gneiss::rendering {
 namespace gpu = granit::gpu;
@@ -28,12 +31,86 @@ std::optional<render::sync_point> service::applied(world& world) const {
     return {};
   return it->second.scene.applied();
 }
-render::scene_result<caors::vector<render::object_id>>
-service::apply(world& world, render::sync_point next, std::span<const render::change> changes) {
-  auto it = scenes_.find(&world);
-  if (it == scenes_.end() || world.stopping())
-    return caors::unexpected{render::scene_issue::invalid_epoch};
-  return it->second.scene.apply(next, changes);
+
+render::scene_result<void> service::apply_meshes(world& world, render::sync_point next,
+                                                 std::span<const extract::mesh_pose> changed,
+                                                 std::span<const ecs::entity_id> removed,
+                                                 const mesh_resources& ready) {
+  using issue = render::scene_issue;
+  auto scene = scenes_.find(&world);
+  if (scene == scenes_.end() || world.stopping() ||
+      scene->second.scene.applied().epoch != next.epoch) {
+    return caors::unexpected{issue::invalid_epoch};
+  }
+  auto& ids = scene->second.meshes;
+  std::set<ecs::entity_id> seen;
+  std::vector<render::change> changes;
+  changes.reserve(changed.size() + removed.size());
+  for (auto id : removed) {
+    auto found = ids.find(id);
+    if (found == ids.end() || !seen.insert(id).second) {
+      return caors::unexpected{issue::invalid_id};
+    }
+    changes.push_back({render::operation::remove, found->second, {}});
+  }
+  decltype(world_scene::meshes) additions;
+  std::vector<render::object_id*> created;
+  for (const auto& item : changed) {
+    if (!item.source || !seen.insert(item.source).second) {
+      return caors::unexpected{issue::invalid_id};
+    }
+    auto shape = ready.meshes.find(item.resources.geometry.id());
+    auto surface = ready.materials.find(item.resources.surface.id());
+    if (item.resources.geometry.empty() || item.resources.surface.empty() ||
+        shape == ready.meshes.end() || surface == ready.materials.end() ||
+        shape->second.value.material_slots() != 1 || !(shape->second.radius > 0) ||
+        !std::isfinite(shape->second.radius) ||
+        !render::standard_surface::matches(surface->second.definition()) ||
+        std::ranges::any_of(shape->second.value.primitives(),
+                            [&](const auto& part) { return !part.source.valid_for(device_); })) {
+      return caors::unexpected{issue::invalid_object};
+    }
+    auto& change = changes.emplace_back();
+    if (auto found = ids.find(item.source); found != ids.end()) {
+      change.op = render::operation::update;
+      change.id = found->second;
+    } else {
+      created.push_back(&additions[item.source]);
+    }
+    auto& object = change.value;
+    for (int c = 0; c < 4; ++c) {
+      for (int r = 0; r < 4; ++r) {
+        object.world[c][r] = item.world[c][r];
+      }
+    }
+    // 用 AᵀA 的绝对行和上界覆盖层级非均匀缩放产生的剪切。
+    float bound = 0;
+    for (int i = 0; i < 3; ++i) {
+      float row = 0;
+      for (int j = 0; j < 3; ++j) {
+        row += std::abs(glm::dot(caors::vec3(item.world[i]), caors::vec3(item.world[j])));
+      }
+      bound = std::max(bound, row);
+    }
+    const auto& center = item.world[3];
+    object.bounds = caors::math::sphere{{center.x, center.y, center.z},
+                                        shape->second.radius * std::sqrt(bound)};
+    object.levels.push_back({0, shape->second.value});
+    object.materials.push_back(surface->second);
+  }
+  auto result = scene->second.scene.apply(next, changes);
+  if (!result) {
+    return caors::unexpected{result.error()};
+  }
+  // 所有节点在提交前分配。Granit 成功后按创建顺序填回身份。
+  for (std::size_t i = 0; i < created.size(); ++i) {
+    *created[i] = (*result)[i];
+  }
+  for (auto id : removed) {
+    ids.erase(id);
+  }
+  ids.merge(additions);
+  return {};
 }
 
 render::material_result<void> service::begin_forward(world& world, const observation& input,

@@ -40,7 +40,12 @@ std::optional<scene> read(world& world, ecs::entity_id observer, ecs::entity_id 
     auto pose = data.matrix(id);
     if (!pose || !seen.insert(id).second)
       return {};
-    out.meshes.push_back({id, *pose});
+    mesh_renderer refs;
+    if (!data.inspect<mesh_renderer>(id, [&](const auto& value) { refs = value; }) ||
+        refs.geometry.empty() || refs.surface.empty()) {
+      return {};
+    }
+    out.meshes.push_back({id, *pose, refs});
   }
   return out;
 }
