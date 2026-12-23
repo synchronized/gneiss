@@ -95,6 +95,67 @@ read_material(asset::manager& assets, asset::material_residency surface, std::si
   co_return material_input{std::move(surface), pass, std::move(program), std::move(pixels)};
 }
 
+namespace {
+caors::task<asset::result<material_input>>
+read_usage(asset::manager& assets, asset::snapshot<material> expected, std::string usage) {
+  auto surface = co_await asset::load_material(assets, expected.reference(), expected.profile());
+  if (!surface) {
+    co_return caors::unexpected{surface.error()};
+  }
+  if (!same_version(expected, surface->instance)) {
+    co_return caors::unexpected{asset::error::stale};
+  }
+  auto passes = surface->definition->select(usage);
+  if (passes.size() != 1) {
+    co_return caors::unexpected{asset::error::decode};
+  }
+  co_return co_await read_material(assets, std::move(*surface), passes.front());
+}
+}
+
+asset::result<std::optional<material_update>> material_watch::poll(world& scene,
+                                                                   asset::manager& assets) {
+  using enum asset::error;
+  if (source_.empty()) {
+    return caors::unexpected{invalid};
+  }
+  auto status = source_.status();
+  if (scene.stopping() || status.state == asset::phase::closed) {
+    return caors::unexpected{closed};
+  }
+  if (status.state == asset::phase::removed) {
+    return caors::unexpected{removed};
+  }
+  std::optional<material_update> update;
+  if (reading_) {
+    if (!reading_->ready()) {
+      return update;
+    }
+    auto input = std::move(*reading_).get();
+    reading_.reset();
+    if (observed_ == status.publication) {
+      update.emplace(observed_, std::move(input));
+      return update;
+    }
+  }
+  if (status.state == asset::phase::failed && status.last_error) {
+    return caors::unexpected{status.last_error->reason};
+  }
+  if (status.state == asset::phase::idle && status.publication != observed_) {
+    auto snapshot = source_.try_snapshot();
+    if (!snapshot) {
+      return caors::unexpected{stale};
+    }
+    auto task = scene.spawn(read_usage(assets, *snapshot, usage_));
+    if (!task) {
+      return caors::unexpected{busy};
+    }
+    reading_.emplace(std::move(*task));
+    observed_ = status.publication;
+  }
+  return update;
+}
+
 // 快照本身保活描述符，同一资产重新加载即使 GUID 相同也不能命中旧表示。
 // 当前表示固定为 RGBA8、仅第 0 级和默认视图。
 struct material_request::image_entry {

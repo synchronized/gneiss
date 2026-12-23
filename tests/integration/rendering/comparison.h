@@ -25,8 +25,10 @@ class comparison {
   using material_read = gneiss::asset::result<gneiss::rendering::material_input>;
   struct cooked_assets {
     gpu::shader_program blue_program;
-    material_read inherited, shared, failed;
+    material_read inherited, failed;
     std::vector<material_read> sequence;
+    gneiss::rendering::material_watch watch, delayed;
+    gneiss::asset::package_ref replacement;
   };
   std::optional<cooked_assets> cooked_data;
   std::optional<caors::join_handle<cooked_assets>> pending;
@@ -117,12 +119,24 @@ class comparison {
     auto defaults =
         co_await rendering::read_material(assets, std::move(*inherited), single.front());
     CHECK(defaults);
-    auto other = co_await asset::load_material(assets, asset::ref<material>{tinted::shared});
+    auto other = assets.acquire(asset::ref<material>{tinted::shared});
     CHECK(other);
-    auto shared = co_await rendering::read_material(assets, std::move(*other), single.front());
-    CHECK(shared);
-    co_return cooked_assets{std::move(loaded), std::move(defaults), std::move(shared),
-                            std::move(wrong_texture), std::move(sequence)};
+    std::vector<io::file_handle> updated;
+    for (std::span<const unsigned char> part :
+         {std::span<const unsigned char>{reload_0}, std::span<const unsigned char>{reload_1},
+          std::span<const unsigned char>{reload_2}, std::span<const unsigned char>{reload_3},
+          std::span<const unsigned char>{reload_4}, std::span<const unsigned char>{reload_5},
+          std::span<const unsigned char>{reload_6}, std::span<const unsigned char>{reload_7}})
+      updated.push_back(
+          io::file_handle::memory(app.storage().state(), io::bytes::copy(std::as_bytes(part))));
+    auto replacement = co_await asset::package::open_set_async(
+        io::bytes::copy(std::as_bytes(std::span{reload_manifest})), reload_digest,
+        std::move(updated));
+    CHECK(replacement);
+    co_return cooked_assets{
+        std::move(loaded),   std::move(defaults), std::move(wrong_texture),
+        std::move(sequence), {*other, "surface"}, {std::move(*other), "surface"},
+        *replacement};
   }
 
   void load_asset(gpu::device& device) {
@@ -147,6 +161,8 @@ class comparison {
   }
 
   std::optional<gneiss::rendering::material_slot> slot_owner;
+  bool reloaded{};
+  std::uint64_t latest_publication{};
   gpu::texture_request depth_request;
   gpu::texture_view_request depth_view_request;
   std::optional<gpu::texture> depth;
@@ -294,14 +310,15 @@ public:
       pending.emplace(std::move(*job));
     }
   }
-  bool poll(gneiss::rendering::service& renderer, gpu::device& device,
+  bool poll(gneiss::world& world, gneiss::asset::manager& assets,
+            gneiss::rendering::service& renderer, gpu::device& device,
             gpu::texture_view_ref target) {
     if (index == std::size(pairs) + 9)
       return poll_lighting(renderer, device, target);
     const bool asset = index == std::size(pairs);
     const bool inherited = index == std::size(pairs) + 1;
     const bool shared = index == std::size(pairs) + 2;
-    const bool green = inherited || shared;
+    const bool green = inherited || (shared && !reloaded);
     const bool swapped = index == std::size(pairs) + 4;
     const bool cross = index == std::size(pairs) + 5;
     const bool rejected = index == std::size(pairs) + 6;
@@ -314,7 +331,7 @@ public:
                              : cross     ? "material-cross"
                              : swapped   ? "material-swap"
                              : last_pass ? "material-repeat"
-                             : shared    ? "material-shared"
+                             : shared    ? (reloaded ? "material-reloaded" : "material-shared")
                              : inherited ? "material-inherited"
                              : sampled   ? "material-override"
                                          : "blue-asset",
@@ -325,18 +342,36 @@ public:
     const gpu::shader_binding slot{0, 0, gpu::binding_kind::uniform_buffer,
                                    gpu::shader_stage::fragment, 48};
     if (!started) {
-      if (sampled) {
-        auto& input = shared      ? cooked_data->shared
-                      : inherited ? cooked_data->inherited
-                                  : cooked_data->sequence.at(index - std::size(pairs) - 3);
-        CHECK(input->texture_count() == (cross ? 1u : 2u));
-        if (first_depth) {
-          // 上一遍已读回绿色。替换同一槽，先淘汰候选，再由粉色读回证明成功换版。
-          CHECK(slot_owner && slot_owner->current());
-          CHECK(slot_owner->update(3, cooked_data->inherited));
-        } else {
+      if (shared) {
+        auto change = cooked_data->watch.poll(world, assets);
+        CHECK(change);
+        if (!*change)
+          return false;
+        CHECK((*change)->input);
+        latest_publication = (*change)->publication;
+        // 第一次启动读取后故意不取结果，直到新包已发布，旧结果不得再交付。
+        auto delayed = cooked_data->delayed.poll(world, assets);
+        CHECK(delayed && !*delayed);
+        if (!reloaded)
           slot_owner.emplace(renderer);
-          CHECK(!slot_owner->current() && !slot_owner->update(0, input));
+        CHECK(slot_owner->update((*change)->publication, (*change)->input));
+        auto unchanged = cooked_data->watch.poll(world, assets);
+        CHECK(unchanged && !*unchanged);
+      } else if (sampled) {
+        if (first_depth) {
+          auto latest = cooked_data->delayed.poll(world, assets);
+          CHECK(latest);
+          if (!*latest)
+            return false;
+          CHECK((*latest)->input && (*latest)->publication == latest_publication);
+        }
+        auto& input = inherited ? cooked_data->inherited
+                                : cooked_data->sequence.at(index - std::size(pairs) - 3);
+        CHECK(input->texture_count() == (cross ? 1u : 2u));
+        slot_owner.emplace(renderer);
+        CHECK(!slot_owner->current() && !slot_owner->update(0, input));
+        if (first_depth) {
+          CHECK(slot_owner->update(3, cooked_data->inherited));
         }
         const std::uint64_t revision = first_depth ? 4 : 2;
         CHECK(slot_owner->update(revision, input));
@@ -349,7 +384,7 @@ public:
         auto early = sibling->poll();
         CHECK(!early || *early);
         auto counts = renderer.material_allocations();
-        CHECK(counts.textures == 2 && counts.samplers == (inherited ? 1u : 2u));
+        CHECK(counts.textures == (inherited ? 2u : 3u) && counts.samplers == (inherited ? 1u : 2u));
       } else if (asset) {
         CHECK(pending);
         if (!pending->ready())
@@ -391,7 +426,7 @@ public:
       started = true;
     }
     if (sampled && !download && !program) {
-      CHECK(bool(slot_owner->current()) == first_depth);
+      CHECK(bool(slot_owner->current()) == (shared && reloaded));
       auto result = slot_owner->poll();
       if (!result)
         return false;
@@ -417,7 +452,7 @@ public:
         renderer.clear_material_cache();
         CHECK(renderer.prepare_material(*cooked_data->sequence.back()));
         auto counts = renderer.material_allocations();
-        CHECK(counts.textures == 3 && counts.samplers == 4);
+        CHECK(counts.textures == 4 && counts.samplers == 4);
         renderer.clear_material_cache();
         cooked_data.reset();
       }
@@ -494,7 +529,7 @@ public:
       auto commands = std::move(e).finish();
       CHECK(commands.ok());
       // 录制后即释放发布结果，最后一遍连缓存和输入也已释放。命令须独立保活到执行结束。
-      if (!shared) {
+      if (!shared || reloaded) {
         slot_owner.reset();
       }
       download = device.default_queue().submit(commands.value()).download;
@@ -538,6 +573,11 @@ public:
     group_layout.reset();
     started = binding = compiling = false;
     program = {};
+    if (shared && !reloaded) {
+      CHECK(assets.install_package(cooked_data->replacement));
+      reloaded = true;
+      return false;
+    }
     return ++index == std::size(pairs) && !std::size(blue);
   }
 };

@@ -139,7 +139,7 @@ struct probe {
 #ifdef GNEISS_SHADER_CASES
     app.poll();
     if (!forward) {
-      if (!shaders.poll(*renderer, *device, view->ref()))
+      if (!shaders.poll(*scene, app.project()->assets(), *renderer, *device, view->ref()))
         return false;
       forward.emplace(*device, std::as_bytes(std::span{shader_test::standard_library}));
     }

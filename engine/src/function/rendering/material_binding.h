@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #pragma once
+#include <gneiss/function/world/world.h>
 #include <gneiss/resource/media/residency.h>
 #include <granit/rendering/material.h>
 
@@ -27,6 +28,28 @@ private:
 };
 caors::task<asset::result<material_input>>
 read_material(asset::manager& assets, asset::material_residency surface, std::size_t pass);
+
+// 同一驻留句柄、唯一用途和绘制槽之间的更新。发布序号仅在该关联内用于排序。
+struct material_update {
+  std::uint64_t publication;
+  asset::result<material_input> input;
+};
+
+// 项目控制域独占。每次只读取一个固定版本，完成后丢弃已过期结果。
+// World 和资产管理器须存活到任务排空，异步任务不借用观察者。
+class material_watch {
+public:
+  material_watch(asset::handle<material> source, std::string usage)
+      : source_(std::move(source)), usage_(std::move(usage)) {}
+  // 空表示未换版或尚未就绪。读取结果可整体移交设备线程。
+  asset::result<std::optional<material_update>> poll(world& scene, asset::manager& assets);
+
+private:
+  asset::handle<material> source_;
+  std::string usage_;
+  std::uint64_t observed_{};
+  std::optional<caors::join_handle<asset::result<material_input>>> reading_;
+};
 
 // 同一绘制项的固定状态与绑定共同发布。附件的清除和保留策略由绘制顺序决定。
 struct published_material {

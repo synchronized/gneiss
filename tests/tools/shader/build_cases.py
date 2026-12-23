@@ -82,7 +82,8 @@ def emit_package(output, prefix, names):
 def build_asset(args):
     if not args.asset:
         return ("inline constexpr std::span<const unsigned char> lighting{}, blue{}, blue_manifest{}, tinted_manifest{}, tinted_0{}, tinted_1{}, tinted_2{}, tinted_3{}, tinted_4{}, tinted_5{}, tinted_6{}, tinted_7{};\n"
-                "inline constexpr caors::sha256_digest blue_digest{}, tinted_digest{};\n")
+                "inline constexpr std::span<const unsigned char> reload_manifest{}, reload_0{}, reload_1{}, reload_2{}, reload_3{}, reload_4{}, reload_5{}, reload_6{}, reload_7{};\n"
+                "inline constexpr caors::sha256_digest blue_digest{}, tinted_digest{}, reload_digest{};\n")
     source = here / "blue.slang"
     with tempfile.TemporaryDirectory(dir=args.output) as directory:
         light = Path(directory) / "lighting.grshlib"
@@ -122,9 +123,16 @@ def build_asset(args):
                 raise ValueError("非法程序、Feature 或未解析的绘制项不应发布")
         meta.write_bytes(settings)
         subprocess.run(command, check=True)
+        # 保持 shared 的源和资产身份，只修改实例覆盖，重新构建完整固定依赖链。
+        updated = root / "updated"
+        (root / "shared.json").write_bytes((root / "surface.json").read_bytes())
+        command[2] = updated
+        command[command.index("--package") + 1] = "3"
+        subprocess.run(command, check=True)
         return ("inline constexpr unsigned char lighting[]{" + ",".join(map(str, light.read_bytes()))
                 + "};\n" + emit_package(output, "blue", ["blue"]) +
-                emit_package(tinted, "tinted", [f"tinted_{i}" for i in range(8)]))
+                emit_package(tinted, "tinted", [f"tinted_{i}" for i in range(8)]) +
+                emit_package(updated, "reload", [f"reload_{i}" for i in range(8)]))
 
 
 def publish_header(output, lines):
