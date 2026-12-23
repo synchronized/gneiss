@@ -5,7 +5,11 @@
 
 [无窗口宿主](../../runtime/headless.cpp)通过 Application 组合项目与 World。World 管理模拟时钟、实体和调度，场景实例负责把场景数据转成实体。资产加载与文件读取在基础层完成，领域代码负责把结果应用到仍然有效的对象。
 
-运行时使用同一套 Caors 对象和类型身份。应用退出需等待在途工作排空，关闭路径可对照[宿主用例](../../tests/engine/headers/consumer.cpp)与[World 测试](../../tests/engine/scene/world_shutdown.cpp)。完整渲染与设备协作见[目标设计](../design/README.md)。
+运行时使用同一套 Caors 对象和类型身份。应用退出需等待在途工作排空，关闭路径可对照[宿主用例](../../tests/engine/headers/consumer.cpp)与[World 测试](../../tests/engine/scene/world_shutdown.cpp)。[渲染服务](../../engine/src/function/rendering/service.h)在设备线程为每个已绑定的 World 维护一份
+Granit 场景。宿主按基线和连续序号提交渲染对象变更，每个视图从当前快照准备标准 Forward 配方，
+独立保存阴影缓存。宿主取得配方后追加输出并提交渲染图，解绑世界时撤销尚未取出的准备结果。
+[离屏用例](../guides/building.md#宿主-shader-工具与跨后端绘制验证)由宿主显式提供网格、材质、相机和光源，
+尚未从 ECS 自动提取。完整渲染与设备协作见[目标设计](../design/README.md)。
 
 ## 执行域
 

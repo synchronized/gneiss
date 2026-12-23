@@ -128,7 +128,7 @@ def build_asset(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for flag in ("cooker", "compiler", "validator", "dxc", "slang", "tint", "output"):
+    for flag in ("standard", "headers", "cooker", "compiler", "validator", "dxc", "slang", "tint", "output"):
         parser.add_argument("--" + flag, required=True, type=Path)
     parser.add_argument("--asset", type=Path)
     parser.add_argument("--material", type=Path)
@@ -142,7 +142,13 @@ def main():
     check_rejection(args.cooker, materials[0])
     for frontend in ("slang", "dxc"):
         build(args, "material", frontend, fail=True)
-    lines, cases = [build_asset(args)], []
+    subprocess.run([args.standard, "build-library", "--target", "all", args.headers,
+                    args.output, args.validator, args.tint], check=True)
+    library = (args.output / "standard.grshlib").read_bytes()
+    lines, cases = [build_asset(args), "inline constexpr unsigned char standard_library[]{\n"], []
+    for offset in range(0, len(library), 32):
+        lines.append(",".join(map(str, library[offset:offset + 32])) + ",\n")
+    lines.append("};\n")
     for i, frontend in enumerate(frontends):
         for name in ("triangle", "red"):
             lines.append(emit(f"{name}_{i}", build(args, name, frontend)))

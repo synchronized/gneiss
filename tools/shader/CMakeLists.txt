@@ -58,7 +58,9 @@ if(GNEISS_BUILD_TESTS)
   find_program(gneiss_slang slangc HINTS "$ENV{VULKAN_SDK}/Bin")
   find_program(gneiss_dxc dxc HINTS "${GRANIT_SHADER_TOOLCHAIN_ROOT}/bin" "$ENV{VULKAN_SDK}/Bin")
   if(gneiss_slang AND gneiss_dxc)
+    add_dependencies(gneiss_shaderc granit_shader_compiler)
     set(build_cases "${Python3_EXECUTABLE}" "${gneiss_SOURCE_DIR}/tests/tools/shader/build_cases.py"
+        --standard "$<TARGET_FILE:granit_shader_compiler>" --headers "${granit_source}/include"
         --cooker "${CMAKE_CURRENT_BINARY_DIR}/cook.py"
         --compiler "$<TARGET_FILE:gneiss_shaderc>" --validator "${gneiss_validator}"
         --tint "${GRANIT_TINT_EXECUTABLE}" --slang "${gneiss_slang}" --dxc "${gneiss_dxc}"
@@ -67,7 +69,7 @@ if(GNEISS_BUILD_TESTS)
       list(APPEND build_cases --asset "$<TARGET_FILE:gneiss_shader_cook>"
            --material "$<TARGET_FILE:gneiss_material_test>")
     endif()
-    add_custom_target(gneiss_shader_cases COMMAND ${build_cases} DEPENDS gneiss_shaderc VERBATIM)
+    add_custom_target(gneiss_shader_cases COMMAND ${build_cases} DEPENDS gneiss_shaderc granit_shader_compiler VERBATIM)
     set_target_properties(gneiss_shader_cases PROPERTIES FOLDER Tests)
     add_test(NAME gneiss_shader_cases COMMAND ${build_cases})
     set_tests_properties(gneiss_shader_cases PROPERTIES LABELS "asset;shader;integration" TIMEOUT 120)

@@ -24,11 +24,14 @@ void check(bool ok, int line) {
 }
 #ifdef GNEISS_SHADER_CASES
 #include "comparison.h"
+#include "forward.h"
 #endif
 namespace {
 struct probe {
 #ifdef GNEISS_SHADER_CASES
   shader_test::comparison shaders;
+  gneiss::world_runtime* scene{};
+  std::optional<shader_test::forward_case> forward;
 #endif
   gneiss::application app;
   gpu::instance root;
@@ -74,6 +77,7 @@ struct probe {
     CHECK(second && (!b || renderer->stop(*b)));
     CHECK(renderer->detach(*right));
 #ifdef GNEISS_SHADER_CASES
+    scene = right;
     shaders.start(app, *right);
 #endif
   }
@@ -134,8 +138,14 @@ struct probe {
     CHECK(received_a == bool(a) && received_b == bool(b) && stats.valid_samples == (a ? 2u : 0u));
 #ifdef GNEISS_SHADER_CASES
     app.poll();
-    if (!shaders.poll(*renderer, *device, view->ref()))
+    if (!forward) {
+      if (!shaders.poll(*renderer, *device, view->ref()))
+        return false;
+      forward.emplace(*device, std::as_bytes(std::span{shader_test::standard_library}));
+    }
+    if (!forward->poll(*renderer, *scene, *device))
       return false;
+    forward.reset();
 #endif
     std::puts(a ? "GPU_RESULT=timed" : "GPU_RESULT=untimed");
     first.reset();

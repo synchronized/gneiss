@@ -17,10 +17,64 @@ bool service::attach(world_runtime& world) {
   granit::rendering::scene scene{2};
   if (scene.replace({++epoch_, 0}, {}).failed())
     return false;
-  scenes_.emplace(&world, std::move(scene));
+  scenes_.emplace(&world, world_scene{std::move(scene), {}});
   return true;
 }
 bool service::detach(world_runtime& world) { return scenes_.erase(&world) != 0; }
+namespace render = granit::rendering;
+std::optional<render::sync_point> service::applied(world_runtime& world) const {
+  auto it = scenes_.find(&world);
+  if (it == scenes_.end() || world.stopping())
+    return {};
+  return it->second.scene.applied();
+}
+render::scene_result<caors::vector<render::object_id>>
+service::apply(world_runtime& world, render::sync_point next,
+               std::span<const render::change> changes) {
+  auto it = scenes_.find(&world);
+  if (it == scenes_.end() || world.stopping())
+    return caors::unexpected{render::scene_issue::invalid_epoch};
+  return it->second.scene.apply(next, changes);
+}
+
+render::material_result<void> service::begin_forward(world_runtime& world, const observation& input,
+                                                     const render::forward_renderer& renderer) {
+  auto it = scenes_.find(&world);
+  if (it == scenes_.end() || world.stopping())
+    return caors::unexpected{render::material_issue::stale};
+  if (!input.id)
+    return caors::unexpected{render::material_issue::invalid_parameter};
+  auto& entry = it->second;
+  auto snapshot = entry.scene.publish();
+  if (!snapshot)
+    return caors::unexpected{snapshot.error() == render::scene_issue::capacity
+                                 ? render::material_issue::not_ready
+                                 : render::material_issue::allocation_failed};
+  render::view view;
+  if (!view.consume(std::move(*snapshot), input.camera, input.extent))
+    return caors::unexpected{render::material_issue::invalid_parameter};
+  auto [slot, created] = entry.views.try_emplace(input.id);
+  auto result =
+      renderer.begin(device_, slot->second, {view, input.sun, input.shadows, input.exposure});
+  if (!result && created)
+    entry.views.erase(slot);
+  return result;
+}
+std::optional<render::material_result<render::forward_recipe>>
+service::take_forward(world_runtime& world, std::uint64_t id) {
+  auto it = scenes_.find(&world);
+  if (it != scenes_.end() && !world.stopping()) {
+    auto& views = it->second.views;
+    if (auto slot = views.find(id); slot != views.end())
+      return slot->second.try_take(device_);
+  }
+  return caors::unexpected{render::material_issue::stale};
+}
+bool service::release_view(world_runtime& world, std::uint64_t id) {
+  auto it = scenes_.find(&world);
+  return it != scenes_.end() && it->second.views.erase(id) != 0;
+}
+
 std::optional<gpu::capture_id> service::start() {
   if (active_ || !device_.profiling_capabilities().render)
     return {};
@@ -41,7 +95,7 @@ std::optional<gpu::submission> service::clear(world_runtime& world, gpu::texture
   auto it = scenes_.find(&world);
   if (it == scenes_.end() || world.stopping())
     return {};
-  auto snapshot = it->second.publish();
+  auto snapshot = it->second.scene.publish();
   if (snapshot.failed())
     return {};
   CAORS_PROFILE_SCOPE("render.prepare");
