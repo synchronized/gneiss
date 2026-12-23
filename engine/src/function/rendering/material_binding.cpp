@@ -299,6 +299,7 @@ render::material_result<material_request> service::prepare_material(const materi
   if (!layout)
     return caors::unexpected{layout.error()};
   material_request result(device_, std::move(*layout));
+  result.program_ = input.program;
   result.state_ = pass.state;
   auto edited = result.instance_.edit(edits);
   if (!edited)
@@ -392,9 +393,44 @@ std::optional<render::material_result<published_material>> material_request::pol
                            r.front == front_winding::clockwise ? gpu::front_face::clockwise
                                                                : gpu::front_face::counter_clockwise,
                            {r.constant, r.slope, r.clamp}};
-  return published_material{std::move(**result),
+  return published_material{std::move(program_),
+                            std::move(**result),
                             {modes[static_cast<std::size_t>(state_.depth)], state_.write_depth},
                             blends[static_cast<std::size_t>(state_.blend)],
                             raster};
+}
+
+render::material_result<void> material_slot::update(std::uint64_t revision,
+                                                    const asset::result<material_input>& input) {
+  if (revision <= latest_) {
+    return caors::unexpected{issue::stale};
+  }
+  latest_ = revision;
+  candidate_.reset();
+  if (!input) {
+    return caors::unexpected{issue::invalid_resource};
+  }
+  auto next = owner_.prepare_material(*input);
+  if (!next) {
+    return caors::unexpected{next.error()};
+  }
+  candidate_.emplace(std::move(*next));
+  return {};
+}
+
+std::optional<render::material_result<void>> material_slot::poll() {
+  if (!candidate_) {
+    return caors::unexpected{issue::stale};
+  }
+  auto next = candidate_->poll();
+  if (!next) {
+    return {};
+  }
+  candidate_.reset();
+  if (!*next) {
+    return caors::unexpected{next->error()};
+  }
+  current_.emplace(std::move(**next));
+  return render::material_result<void>{};
 }
 }

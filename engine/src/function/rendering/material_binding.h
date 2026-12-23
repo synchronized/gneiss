@@ -6,10 +6,10 @@
 #include <granit/rendering/material.h>
 
 namespace gneiss::rendering {
+class service;
 // 控制域按固定版本读取。程序、快照和像素整体交付，调用方不能单独替换其中一项。
 class material_input {
 public:
-  [[nodiscard]] granit::gpu::shader_program shader() const { return program; }
   [[nodiscard]] std::size_t texture_count() const { return pixels.size(); }
 
 private:
@@ -30,6 +30,7 @@ read_material(asset::manager& assets, asset::material_residency surface, std::si
 
 // 同一绘制项的固定状态与绑定共同发布。附件的清除和保留策略由绘制顺序决定。
 struct published_material {
+  granit::gpu::shader_program program;
   granit::rendering::material binding;
   granit::gpu::depth_state depth;
   granit::gpu::blend_mode blend;
@@ -54,11 +55,35 @@ private:
                             granit::rendering::material_template definition)
       : device_(device), instance_(std::move(definition)) {}
   granit::gpu::device& device_;
+  granit::gpu::shader_program program_;
   granit::rendering::material_instance instance_;
   std::optional<granit::rendering::prepared_material> pending_;
   std::map<caors::guid, std::shared_ptr<image_entry>> images_;
   std::map<caors::guid, std::shared_ptr<sampler_entry>> samplers_;
   material_state state_;
   bool finished_{};
+};
+
+// 单个绘制槽在设备线程独占，寿命不得超过所属服务。修订按目标发出顺序递增，
+// 包含基材质、程序和资源变化，不能使用某一项资产的版本代替。
+class material_slot {
+public:
+  explicit material_slot(service& owner) : owner_(owner) {}
+  material_slot(const material_slot&) = delete;
+  // 接收读取结果。即使读取失败也淘汰旧候选，重试须使用新修订。
+  granit::rendering::material_result<void> update(std::uint64_t revision,
+                                                  const asset::result<material_input>& input);
+  // 空表示等待设备。只有成功才整体替换，重复取回返回 stale。
+  std::optional<granit::rendering::material_result<void>> poll();
+  // 借用至下次成功发布或槽销毁。调用方仍须核对几何、队列和附件兼容性。
+  [[nodiscard]] const published_material* current() const {
+    return current_ ? &*current_ : nullptr;
+  }
+
+private:
+  service& owner_;
+  std::uint64_t latest_{};
+  std::optional<material_request> candidate_;
+  std::optional<published_material> current_;
 };
 }

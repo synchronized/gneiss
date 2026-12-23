@@ -22,10 +22,11 @@ struct shader_pair {
 class comparison {
   std::size_t index{};
   gpu::shader_program program;
+  using material_read = gneiss::asset::result<gneiss::rendering::material_input>;
   struct cooked_assets {
     gpu::shader_program blue_program;
-    gneiss::rendering::material_input inherited, shared;
-    std::vector<gneiss::rendering::material_input> sequence;
+    material_read inherited, shared, failed;
+    std::vector<material_read> sequence;
   };
   std::optional<cooked_assets> cooked_data;
   std::optional<caors::join_handle<cooked_assets>> pending;
@@ -107,11 +108,11 @@ class comparison {
     mixed.textures.erase(tinted::albedo);
     auto absent = co_await rendering::read_material(assets, mixed, single.front());
     CHECK(!absent && absent.error() == asset::error::decode);
-    std::vector<rendering::material_input> sequence;
+    std::vector<material_read> sequence;
     for (auto index : ordered) {
       auto input = co_await rendering::read_material(assets, *surface, index);
       CHECK(input);
-      sequence.push_back(std::move(*input));
+      sequence.push_back(std::move(input));
     }
     auto defaults =
         co_await rendering::read_material(assets, std::move(*inherited), single.front());
@@ -120,8 +121,8 @@ class comparison {
     CHECK(other);
     auto shared = co_await rendering::read_material(assets, std::move(*other), single.front());
     CHECK(shared);
-    co_return cooked_assets{std::move(loaded), std::move(*defaults), std::move(*shared),
-                            std::move(sequence)};
+    co_return cooked_assets{std::move(loaded), std::move(defaults), std::move(shared),
+                            std::move(wrong_texture), std::move(sequence)};
   }
 
   void load_asset(gpu::device& device) {
@@ -145,8 +146,7 @@ class comparison {
     fs_request = device.request_shader_module(program->fragment->code);
   }
 
-  std::optional<gneiss::rendering::material_request> preparing;
-  std::optional<gneiss::rendering::published_material> published;
+  std::optional<gneiss::rendering::material_slot> slot_owner;
   gpu::texture_request depth_request;
   gpu::texture_view_request depth_view_request;
   std::optional<gpu::texture> depth;
@@ -329,22 +329,27 @@ public:
         auto& input = shared      ? cooked_data->shared
                       : inherited ? cooked_data->inherited
                                   : cooked_data->sequence.at(index - std::size(pairs) - 3);
-        program = input.shader();
-        CHECK(input.texture_count() == (cross ? 1u : 2u));
-        auto request = renderer.prepare_material(input);
-        CHECK(request);
-        preparing.emplace(std::move(*request));
+        CHECK(input->texture_count() == (cross ? 1u : 2u));
+        if (first_depth) {
+          // 上一遍已读回绿色。替换同一槽，先淘汰候选，再由粉色读回证明成功换版。
+          CHECK(slot_owner && slot_owner->current());
+          CHECK(slot_owner->update(3, cooked_data->inherited));
+        } else {
+          slot_owner.emplace(renderer);
+          CHECK(!slot_owner->current() && !slot_owner->update(0, input));
+        }
+        const std::uint64_t revision = first_depth ? 4 : 2;
+        CHECK(slot_owner->update(revision, input));
+        CHECK(!slot_owner->update(revision, cooked_data->failed));
+        auto late = slot_owner->update(revision - 1, cooked_data->inherited);
+        CHECK(!late && late.error() == granit::rendering::material_issue::stale);
         // 另一个请求先推进再放弃，不能取消其余使用者的上传或重复分配。
-        auto sibling = renderer.prepare_material(input);
+        auto sibling = renderer.prepare_material(*input);
         CHECK(sibling);
         auto early = sibling->poll();
         CHECK(!early || *early);
         auto counts = renderer.material_allocations();
         CHECK(counts.textures == 2 && counts.samplers == (inherited ? 1u : 2u));
-
-        CHECK(program);
-        vs_request = device.request_shader_module(program->vertex->code);
-        fs_request = device.request_shader_module(program->fragment->code);
       } else if (asset) {
         CHECK(pending);
         if (!pending->ready())
@@ -385,20 +390,32 @@ public:
       }
       started = true;
     }
-    if (sampled && !published && !download) {
-      auto result = preparing->poll();
+    if (sampled && !download && !program) {
+      CHECK(bool(slot_owner->current()) == first_depth);
+      auto result = slot_owner->poll();
       if (!result)
         return false;
       CHECK(*result);
-      published.emplace(std::move(**result));
-      auto repeated = preparing->poll();
+      auto repeated = slot_owner->poll();
       CHECK(repeated && !*repeated &&
             repeated->error() == granit::rendering::material_issue::stale);
-      preparing.reset();
+      const auto* active = slot_owner->current();
+      CHECK(active);
+      program = active->program;
+      CHECK(program);
+      vs_request = device.request_shader_module(program->vertex->code);
+      fs_request = device.request_shader_module(program->fragment->code);
       if (last_pass) {
+        // 新读取失败也必须淘汰之前的绿色候选，仍用上次成功的整套状态完成读回。
+        CHECK(slot_owner->update(3, cooked_data->inherited));
+        auto failed = slot_owner->update(4, cooked_data->failed);
+        CHECK(!failed && failed.error() == granit::rendering::material_issue::invalid_resource);
+        CHECK(!slot_owner->update(3, cooked_data->inherited));
+        auto discarded = slot_owner->poll();
+        CHECK(discarded && !*discarded && slot_owner->current() == active);
         // 清空后重新申请应产生新资源，旧发布结果仍须独立完成绘制。
         renderer.clear_material_cache();
-        CHECK(renderer.prepare_material(cooked_data->sequence.back()));
+        CHECK(renderer.prepare_material(*cooked_data->sequence.back()));
         auto counts = renderer.material_allocations();
         CHECK(counts.textures == 3 && counts.samplers == 4);
         renderer.clear_material_cache();
@@ -407,7 +424,7 @@ public:
       if (first_depth)
         depth_request = device.request_texture({64, 64, 1, 1, gpu::texture_format::depth32_float,
                                                 gpu::texture_usage::render_attachment});
-      auto ref = published->binding.layout();
+      auto ref = active->binding.layout();
       layout_request = device.request_pipeline_layout(
           {&ref, 1}, program->fragment->reflection.entries().front().bindings);
     }
@@ -428,6 +445,7 @@ public:
     }
     if (!take(vs_request, vertex) || !take(fs_request, fragment) || !take(layout_request, layout))
       return false;
+    const auto* published = slot_owner ? slot_owner->current() : nullptr;
     if (published && published->depth.compare != gpu::compare_mode::disabled) {
       if (!depth) {
         CHECK(first_depth);
@@ -476,7 +494,9 @@ public:
       auto commands = std::move(e).finish();
       CHECK(commands.ok());
       // 录制后即释放发布结果，最后一遍连缓存和输入也已释放。命令须独立保活到执行结束。
-      published.reset();
+      if (!shared) {
+        slot_owner.reset();
+      }
       download = device.default_queue().submit(commands.value()).download;
       CHECK(download);
     }
