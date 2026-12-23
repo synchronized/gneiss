@@ -10,14 +10,47 @@ namespace gpu = granit::gpu;
 namespace render = granit::rendering;
 using issue = render::material_issue;
 
+namespace {
+template <class T> bool same_version(const asset::snapshot<T>& a, const asset::snapshot<T>& b) {
+  return a && b && a.get() == b.get() && a.reference() == b.reference() &&
+         a.profile() == b.profile() && a.revision() == b.revision() && a.attempt() == b.attempt();
+}
+
+// 只核对本遍实际消费的纹理，显式覆盖和继承值分别沿各自的固定依赖查找。
+bool pinned_textures(const asset::material_residency& surface, const material_pass& pass) {
+  for (const auto& parameter : surface.definition->parameters) {
+    if (pass.path(parameter).empty())
+      continue;
+    const auto& overrides = surface.instance->overrides;
+    const auto it = overrides.find(parameter.id);
+    const bool inherited = it == overrides.end();
+    auto image = std::get_if<asset::ref<texture>>(inherited ? &parameter.initial : &it->second);
+    if (!image)
+      continue;
+    auto profile = surface.instance.profile();
+    auto pinned = inherited ? surface.definition.pinned_dependency(*image, profile)
+                            : surface.instance.pinned_dependency(*image, profile);
+    auto found = surface.textures.find(parameter.id);
+    if (!pinned || found == surface.textures.end() || !same_version(*pinned, found->second))
+      return false;
+  }
+  return true;
+}
+}
+
 caors::task<asset::result<material_input>>
 read_material(asset::manager& assets, asset::material_residency surface, std::size_t pass) {
   if (!surface.definition || pass >= surface.definition->passes.size() || !surface.instance)
     co_return caors::unexpected{asset::error::decode};
   auto& selected = surface.definition->passes[pass];
+  auto profile = surface.instance.profile();
+  auto base = surface.instance.pinned_dependency(surface.instance->base, profile);
+  if (!base || !same_version(*base, surface.definition) || !pinned_textures(surface, selected))
+    co_return caors::unexpected{asset::error::decode};
   auto shader = surface.definition->shader_for(selected);
   auto it = surface.shaders.find(shader.id());
-  if (it == surface.shaders.end() || it->second.reference() != shader)
+  auto archive = surface.definition.pinned_dependency(shader, profile);
+  if (!archive || it == surface.shaders.end() || !same_version(*archive, it->second))
     co_return caors::unexpected{asset::error::decode};
   auto data = co_await assets.read_chunk_async(it->second, 1);
   if (!data)
@@ -48,7 +81,7 @@ read_material(asset::manager& assets, asset::material_residency surface, std::si
     if (!version)
       co_return caors::unexpected{asset::error::decode};
     auto same = std::ranges::find_if(pixels, [&](const auto& pair) {
-      return surface.textures.at(pair.first).get() == version.get();
+      return same_version(surface.textures.at(pair.first), version);
     });
     if (same != pixels.end()) {
       pixels.emplace(id, same->second);
@@ -274,13 +307,8 @@ render::material_result<material_request> service::prepare_material(const materi
     auto& pixels = input.pixels.at(id);
     auto& selected = result.images_[id];
     std::erase_if(images_, [](auto& entry) { return entry->failure.has_value(); });
-    auto found = std::ranges::find_if(images_, [&](auto& entry) {
-      return entry->version.get() == version.get() &&
-             entry->version.reference() == version.reference() &&
-             entry->version.profile() == version.profile() &&
-             entry->version.revision() == version.revision() &&
-             entry->version.attempt() == version.attempt();
-    });
+    auto found = std::ranges::find_if(
+        images_, [&](auto& entry) { return same_version(entry->version, version); });
     if (found != images_.end()) {
       selected = *found;
       images_.erase(found);

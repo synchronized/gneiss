@@ -6,8 +6,20 @@
 #include <granit/rendering/material.h>
 
 namespace gneiss::rendering {
-// 控制域按固定版本读取，跨线程只交付自持有的快照和字节。
-struct material_input {
+// 控制域按固定版本读取。程序、快照和像素整体交付，调用方不能单独替换其中一项。
+class material_input {
+public:
+  [[nodiscard]] granit::gpu::shader_program shader() const { return program; }
+  [[nodiscard]] std::size_t texture_count() const { return pixels.size(); }
+
+private:
+  friend class service;
+  friend caors::task<asset::result<material_input>>
+  read_material(asset::manager&, asset::material_residency, std::size_t);
+  material_input(asset::material_residency source, std::size_t index,
+                 granit::gpu::shader_program selected, std::map<caors::guid, asset::chunk> data)
+      : surface(std::move(source)), pass(index), program(std::move(selected)),
+        pixels(std::move(data)) {}
   asset::material_residency surface;
   std::size_t pass;
   granit::gpu::shader_program program;

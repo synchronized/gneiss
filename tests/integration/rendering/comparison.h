@@ -99,6 +99,14 @@ class comparison {
     auto invalid =
         co_await rendering::read_material(assets, *surface, surface->definition->passes.size());
     CHECK(!invalid);
+    // 同一模板下默认纹理和实例覆盖都有效，但不能跨实例拼接固定依赖。
+    auto mixed = *surface;
+    mixed.textures.at(tinted::albedo) = inherited->textures.at(tinted::albedo);
+    auto wrong_texture = co_await rendering::read_material(assets, mixed, single.front());
+    CHECK(!wrong_texture && wrong_texture.error() == asset::error::decode);
+    mixed.textures.erase(tinted::albedo);
+    auto absent = co_await rendering::read_material(assets, mixed, single.front());
+    CHECK(!absent && absent.error() == asset::error::decode);
     std::vector<rendering::material_input> sequence;
     for (auto index : ordered) {
       auto input = co_await rendering::read_material(assets, *surface, index);
@@ -321,11 +329,8 @@ public:
         auto& input = shared      ? cooked_data->shared
                       : inherited ? cooked_data->inherited
                                   : cooked_data->sequence.at(index - std::size(pairs) - 3);
-        program = input.program;
-        auto invalid = input;
-        invalid.pixels.erase(tinted::albedo);
-        CHECK(input.pixels.size() == (cross ? 1u : 2u));
-        CHECK(!renderer.prepare_material(invalid));
+        program = input.shader();
+        CHECK(input.texture_count() == (cross ? 1u : 2u));
         auto request = renderer.prepare_material(input);
         CHECK(request);
         preparing.emplace(std::move(*request));
@@ -380,7 +385,7 @@ public:
       }
       started = true;
     }
-    if (sampled && !published) {
+    if (sampled && !published && !download) {
       auto result = preparing->poll();
       if (!result)
         return false;
@@ -470,6 +475,8 @@ public:
       CHECK(e.draw(pipeline->ref(), 3).ok() && e.end_pass().ok() && e.read_texture(target).ok());
       auto commands = std::move(e).finish();
       CHECK(commands.ok());
+      // 录制后即释放发布结果，最后一遍连缓存和输入也已释放。命令须独立保活到执行结束。
+      published.reset();
       download = device.default_queue().submit(commands.value()).download;
       CHECK(download);
     }
@@ -503,7 +510,6 @@ public:
     fragment.reset();
     layout.reset();
     group.reset();
-    published.reset();
     if (last_pass) {
       depth_view.reset();
       depth.reset();
