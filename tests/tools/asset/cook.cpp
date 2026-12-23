@@ -14,6 +14,7 @@
 #include <gneiss/function/scene/scene_instance.h>
 #include <gneiss/resource/audio/pcm.h>
 #include <gneiss/resource/media/residency.h>
+#include <gneiss/resource/scene/document.h>
 #include <iostream>
 #include <source_location>
 #include <thread>
@@ -505,6 +506,136 @@ void scene_packages(bool fixtures = false) {
     app.request_stop();
     drain();
   }
+}
+void nested_scene_package() {
+  using namespace scene;
+  using ref = asset::ref<prefab_asset>;
+  auto generation = build_generation();
+  check(static_cast<bool>(generation));
+  auto plan = generation->plan<caors::transform>();
+  check(static_cast<bool>(plan));
+  caors::transform pose;
+  pose.translation.x = 3.F;
+  auto value = plan->capture(caors::meta::make_any_ref(plan->root_type(), pose));
+  check(static_cast<bool>(value));
+  const auto type = plan->root_type().stable_id();
+  auto id = [](const char* name) { return caors::guid::v5(a, name); };
+  const auto m = id("M"), n = id("N"), r = id("R"), k = id("component");
+  const auto x = id("X"), y = id("Y"), z = id("Z"), w = id("W");
+  const auto local = id("local"), sibling = id("sibling"), outer = id("outer");
+  const auto level = id("scene");
+  object_graph light, gate, variant, doc;
+  light.objects = {{{{}, m}, {}, 0, "M", true, {{k, type, *value}}},
+                   {{{}, n}, object_address{{}, m}, 0, "N", true, {}}};
+  light.overrides.push_back({id("link"), {{}, m}, bind_reference{local, {{{}, n}, {}}}});
+  gate.objects.push_back({{{}, r}, {}, 0, "R", true, {}});
+  for (auto lamp : {z, w})
+    gate.prefab_instances.push_back({lamp, ref{a}, {object_address{{}, r}, 0}});
+  gate.overrides.push_back(
+      {id("peer"), {{w}, m}, bind_reference{sibling, {{{z}, m}, k}, reference_origin::document}});
+  variant.overrides.push_back(
+      {id("move"),
+       {{z}, m},
+       property_override{k,
+                         {caors::property_step{"translation"}, caors::property_step{"x"}},
+                         caors::value{5.F},
+                         type}});
+  doc.objects.push_back({{{}, c}, {}, 0, "C", true, {}});
+  for (auto door : {x, y})
+    doc.prefab_instances.push_back({door, ref{id("variant")}, {}});
+  doc.overrides.push_back({id("scene-link"),
+                           {{x, z}, m},
+                           bind_reference{outer, {{{}, c}, {}}, reference_origin::document}});
+
+  author_documents docs;
+  auto capture = [&](guid key, object_graph graph_data, ref base = {}) {
+    auto saved = capture_document(key == level ? document_kind::scene : document_kind::prefab,
+                                  std::move(graph_data), *generation, base);
+    check(static_cast<bool>(saved));
+    docs.emplace(key, std::move(*saved));
+  };
+  capture(a, light);
+  capture(b, gate);
+  capture(id("variant"), variant, ref{b});
+  auto library = migrate_library(docs, *generation);
+  check(static_cast<bool>(library));
+  capture(level, doc);
+  auto preview = resolve_overrides(docs, level);
+  check(preview && !preview->has_conflicts() && preview->objects().size() == 11);
+  auto expected = encode(scene_asset{preview->objects()});
+  if (!expected) {
+    check(false);
+    return;
+  }
+  auto json = caors::serialization::json::encode(*expected);
+  auto input = scene_source(id("source"), level, doc, *library);
+  check(input && input->dependencies.empty() && json &&
+        input->json == std::string_view(json->data(), json->size()));
+  // 只打包展开后的场景，运行时没有来源模板可供回查。
+  cooker tool{generation};
+  auto built = tool.cook(std::span{&*input, 1}, recipe{{4}, {}, {asset::encoding::messagepack}}, 1);
+  check(built && built->products.size() == 1);
+  application app;
+  check(app.start() == start_result::ready);
+  auto& host = *app.project();
+  auto& world = *host.create_world();
+  auto& data = world.entities();
+  auto drain = [&] {
+    for (int i = 0; i < 32; ++i)
+      app.poll();
+  };
+  auto opening = world.spawn(
+      asset::package::open_async(io::file_handle::memory(app.storage().state(), built->packed),
+                                 built->descriptor, built->packed_index));
+  drain();
+  check(opening && opening->ready());
+  auto package = std::move(*opening).get();
+  check(package && host.assets().install_package(*package));
+  auto load = [&] {
+    return prepared::instantiate_async(host, world, asset::ref<scene_asset>{level}, 4);
+  };
+  auto first = load();
+  auto second = load();
+  drain();
+  check(first && second && first->ready() && second->ready());
+  auto one = std::move(*first).get();
+  auto two = std::move(*second).get();
+  check(one && two);
+  check(app.tick(std::chrono::milliseconds{0}));
+  check(one->id() && two->id() && one->id() != two->id());
+  std::vector<ecs::entity_id> seen;
+  for (auto* live : {&*one, &*two}) {
+    for (const auto& obj : preview->objects()) {
+      auto entity = live->find(data, obj.address);
+      check(static_cast<bool>(entity));
+      check(std::ranges::find(seen, entity) == seen.end());
+      seen.push_back(entity);
+    }
+    for (auto door : {x, y}) {
+      for (auto lamp : {z, w}) {
+        object_address address{{door, lamp}, m};
+        auto entity = live->find(data, address);
+        auto target = live->bound(data, address, local);
+        check(target && target->entity == live->find(data, object_address{{door, lamp}, n}));
+        check(live->find(data, component_address{address, k}).has_value());
+        auto matrix = data.matrix(entity);
+        check(matrix && (*matrix)[3].x == (lamp == z ? 5.F : 3.F));
+      }
+      auto peer = live->bound(data, {{door, w}, m}, sibling);
+      check(peer && peer->entity == live->find(data, object_address{{door, z}, m}));
+    }
+    auto link = live->bound(data, {{x, z}, m}, outer);
+    check(link && link->entity == live->find(data, object_address{{}, c}) &&
+          !live->bound(data, {{y, z}, m}, outer));
+  }
+  check(seen.size() == 22);
+  check(one->unload(data));
+  for (std::size_t i = 0; i < 11; ++i)
+    check(!data.alive(seen[i]) && two->find(data, preview->objects()[i].address) == seen[i + 11] &&
+          data.alive(seen[i + 11]));
+  check(two->unload(data));
+  app.request_stop();
+  drain();
 }
 void shader_packages() {
   auto generation = build_generation();
@@ -1073,6 +1204,7 @@ int main(int argc, char** argv) {
   }
 #endif
   scene_packages();
+  nested_scene_package();
   audio_assets();
   shader_packages();
   streaming();

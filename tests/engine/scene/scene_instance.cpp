@@ -639,6 +639,20 @@ void history(application& app, world& world, const prefab_asset& prefab) {
   check(!encode(pair));
   auto resolved = resolve_prefab(asset::ref<prefab_asset>{right}, *library);
   check(bool(resolved));
+  // Base 仍在 v1，Variant 已单独升级到 v2。两条迁移路径应得到同一份展开图。
+  author_documents mixed{{left, base}, {right, persisted(*updated)}};
+  auto upgraded_library = migrate_library(mixed, generation, routes);
+  check(bool(upgraded_library));
+  auto mixed_result = resolve_prefab(asset::ref<prefab_asset>{right}, *upgraded_library);
+  check(mixed_result && mixed_result->objects == resolved->objects);
+  auto& broken = mixed.at(left).contents.objects.front().components.front();
+  caors::record_field invalid[] = {{"old_amount", caors::value{true}}};
+  broken.data = *caors::value::record(record.type, invalid);
+  auto before = broken.data;
+  auto rejected_value = migrate_library(mixed, generation, routes);
+  check(!encode(mixed.at(left)) && !rejected_value && rejected_value.error().source == left &&
+        rejected_value.error().reason == document_error::component && broken.data == before &&
+        *encode(mixed.at(right)) == *encode(*updated));
   auto pending = prepared::prepare(host, world, *resolved);
   auto& data = world.entities();
   check(pending && pending->commit(data));
@@ -649,8 +663,12 @@ void history(application& app, world& world, const prefab_asset& prefab) {
   auto removed = migrate_document(persisted(variant), generation, routes);
   check(!removed && removed.error().reason == document_error::removed &&
         removed.error().entry == root);
-  auto failed = migrate_library({{left, base}, {right, variant}}, generation, routes);
-  check(!failed && failed.error().source == right && failed.error().entry == root);
+  author_documents removed_path{{left, base}, {right, variant}};
+  auto prior_path = encode(variant);
+  auto failed = migrate_library(removed_path, generation, routes);
+  check(!failed && failed.error().source == right && failed.error().entry == root && prior_path &&
+        *encode(removed_path.at(right)) == *prior_path &&
+        *encode(removed_path.at(left)) == *encode(base));
   operations.push_back(operations.front());
   check(!encode(variant));
   variant.schemas.clear();
