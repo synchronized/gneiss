@@ -5,7 +5,7 @@
 #include <concepts>
 #include <gneiss/function/ecs/scheduler.h>
 #include <gneiss/function/scene/preparation.h>
-#include <gneiss/function/world/world_runtime.h>
+#include <gneiss/function/world/world.h>
 #include <gneiss/infrastructure/asset/manager.h>
 #include <gneiss/resource/scene/graph.h>
 #include <stop_token>
@@ -13,7 +13,7 @@
 namespace gneiss::scene {
 // 只在启动时借用项目服务。跨挂起点仅持有注册代、请求端点和由项目排空的资产操作。
 template <class T>
-concept scene_project = requires(T& p, const world_runtime& world) {
+concept scene_project = requires(T& p, const world& world) {
   { p.owns(world) } -> std::same_as<bool>;
   { p.reflection() } -> std::same_as<generation_ptr>;
   { p.assets() } -> std::same_as<asset::manager&>;
@@ -142,7 +142,7 @@ class prepared {
     co_return request->view();
   }
   template <class T>
-  static auto start(scene_project auto& project, world_runtime& world, asset::ref<T> source,
+  static auto start(scene_project auto& project, world& world, asset::ref<T> source,
                     asset::variant profile, const instance* old)
       -> caors::result<caors::join_handle<caors::result<instance, failure>>, caors::submit_error> {
     if (!project.owns(world) || world.stopping() || world.faulted() || source.empty() ||
@@ -159,7 +159,7 @@ public:
   [[nodiscard]] bool commit(ecs::scheduler&);
   template <class T>
     requires(std::is_same_v<T, scene_asset> || std::is_same_v<T, prefab_asset>)
-  static caors::result<prepared, failure> prepare(scene_project auto& project, world_runtime& world,
+  static caors::result<prepared, failure> prepare(scene_project auto& project, world& world,
                                                   const T& source) {
     if (!project.owns(world) || world.stopping() || world.faulted())
       return caors::unexpected{failure::wrong_world};
@@ -169,7 +169,7 @@ public:
   template <class T>
     requires(std::is_same_v<T, scene_asset> || std::is_same_v<T, prefab_asset>)
   static caors::result<prepared, failure> prepare_replacement(scene_project auto& project,
-                                                              world_runtime& world, const T& source,
+                                                              world& world, const T& source,
                                                               const instance& old) {
     if (!project.owns(world) || world.stopping() || world.faulted() || !old.id() ||
         world.entities().requests() != old.owner_)
@@ -179,8 +179,8 @@ public:
   }
   template <class T>
     requires(std::is_same_v<T, scene_asset> || std::is_same_v<T, prefab_asset>)
-  static auto instantiate_async(scene_project auto& project, world_runtime& world,
-                                asset::ref<T> source, asset::variant profile = 0)
+  static auto instantiate_async(scene_project auto& project, world& world, asset::ref<T> source,
+                                asset::variant profile = 0)
       -> caors::result<caors::join_handle<caors::result<instance, failure>>, caors::submit_error> {
     return start(project, world, source, profile, nullptr);
   }
@@ -188,7 +188,7 @@ public:
   /// 任务成功仅表示已入队，最终结果由返回实例的 status() 给出。
   template <class T>
     requires(std::is_same_v<T, scene_asset> || std::is_same_v<T, prefab_asset>)
-  static auto replace_async(scene_project auto& project, world_runtime& world, asset::ref<T> source,
+  static auto replace_async(scene_project auto& project, world& world, asset::ref<T> source,
                             const instance& old, asset::variant profile = 0) {
     return start(project, world, source, profile, &old);
   }

@@ -3,7 +3,7 @@
 
 #pragma once
 #include <gneiss/function/ecs/scheduler.h>
-#include <gneiss/function/world/world_runtime.h>
+#include <gneiss/function/world/world.h>
 #include <gneiss/infrastructure/asset/manager.h>
 
 namespace gneiss {
@@ -56,7 +56,7 @@ deliver_asset(ecs::endpoint inbox, std::shared_ptr<const ecs::stamp> expected, a
 // 在所属项目 Game 域提交。任务只带拥有型结果和邮箱，World 关闭不会取消共享生产者。
 template <class T>
 [[nodiscard]] caors::result<caors::join_handle<asset_delivery>, caors::submit_error>
-load_slot(world_runtime& world, asset::manager& assets, ecs::entity_id id, asset::ref<T> source,
+load_slot(world& world, asset::manager& assets, ecs::entity_id id, asset::ref<T> source,
           asset::variant profile = 0) {
   if (world.stopping() || world.faulted())
     return caors::unexpected{caors::submit_error::closed};

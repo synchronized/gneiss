@@ -12,11 +12,11 @@
 #include <map>
 #include <utility>
 namespace gneiss {
-class world_runtime;
+class world;
 class application;
 class audio_context final {
   friend class application;
-  using membership = caors::unique_function<bool(const world_runtime&)>;
+  using membership = caors::unique_function<bool(const world&)>;
   static constexpr std::uint32_t capacity = 1024;
   using clip = asset::snapshot<audio_clip>;
   static constexpr unsigned bus_count = 5, quantum = 128;
@@ -41,7 +41,7 @@ class audio_context final {
     void apply() noexcept;
     void sum(buses& input, std::span<float> out) noexcept;
   } mixer_;
-  std::map<world_runtime*, audio_pose> listeners_;
+  std::map<world*, audio_pose> listeners_;
   // 控制端唯一生产，混音端唯一消费。active 的释放写是访问权交接点。
   struct channel {
     struct command {
@@ -71,7 +71,7 @@ class audio_context final {
   };
   struct voice {
     std::uint64_t generation{};
-    world_runtime* world{};
+    gneiss::world* world{};
     std::optional<clip> source;
     voice_status status;
     channel::command desired{};
@@ -115,7 +115,7 @@ public:
   audio_context(const audio_context&) = delete;
   audio_context& operator=(const audio_context&) = delete;
   // 空 World 表示全局播放。拒绝时返回空句柄。接纳后由宿主 poll 预填数据。
-  [[nodiscard]] voice_id play(clip source, world_runtime* world = nullptr, bool loop = false,
+  [[nodiscard]] voice_id play(clip source, world* world = nullptr, bool loop = false,
                               float gain = 1);
   [[nodiscard]] std::optional<voice_status> status(voice_id id) noexcept;
   bool pause(voice_id id, bool paused) noexcept;
@@ -126,7 +126,7 @@ public:
   bool bus_volume(audio_bus bus, float target, std::uint32_t frames = 0) noexcept;
   bool mute(audio_bus bus, bool muted) noexcept;
   // 每个 World 只有一个活动监听位姿。传空发声体恢复非空间播放。
-  bool listener(world_runtime& world, const audio_pose& pose);
+  bool listener(world& world, const audio_pose& pose);
   bool emitter(voice_id id, std::optional<emitter_pose> pose) noexcept;
   bool seek(voice_id id, std::uint32_t frame) noexcept;
   bool stop(voice_id id) noexcept;

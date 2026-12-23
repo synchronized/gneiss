@@ -11,7 +11,7 @@ service::~service() {
   if (active_)
     stop(*active_);
 }
-bool service::attach(world_runtime& world) {
+bool service::attach(world& world) {
   if (world.stopping() || scenes_.contains(&world) || epoch_ == UINT64_MAX)
     return false;
   granit::rendering::scene scene{2};
@@ -20,24 +20,23 @@ bool service::attach(world_runtime& world) {
   scenes_.emplace(&world, world_scene{std::move(scene), {}});
   return true;
 }
-bool service::detach(world_runtime& world) { return scenes_.erase(&world) != 0; }
+bool service::detach(world& world) { return scenes_.erase(&world) != 0; }
 namespace render = granit::rendering;
-std::optional<render::sync_point> service::applied(world_runtime& world) const {
+std::optional<render::sync_point> service::applied(world& world) const {
   auto it = scenes_.find(&world);
   if (it == scenes_.end() || world.stopping())
     return {};
   return it->second.scene.applied();
 }
 render::scene_result<caors::vector<render::object_id>>
-service::apply(world_runtime& world, render::sync_point next,
-               std::span<const render::change> changes) {
+service::apply(world& world, render::sync_point next, std::span<const render::change> changes) {
   auto it = scenes_.find(&world);
   if (it == scenes_.end() || world.stopping())
     return caors::unexpected{render::scene_issue::invalid_epoch};
   return it->second.scene.apply(next, changes);
 }
 
-render::material_result<void> service::begin_forward(world_runtime& world, const observation& input,
+render::material_result<void> service::begin_forward(world& world, const observation& input,
                                                      const render::forward_renderer& renderer) {
   auto it = scenes_.find(&world);
   if (it == scenes_.end() || world.stopping())
@@ -61,7 +60,7 @@ render::material_result<void> service::begin_forward(world_runtime& world, const
   return result;
 }
 std::optional<render::material_result<render::forward_recipe>>
-service::take_forward(world_runtime& world, std::uint64_t id) {
+service::take_forward(world& world, std::uint64_t id) {
   auto it = scenes_.find(&world);
   if (it != scenes_.end() && !world.stopping()) {
     auto& views = it->second.views;
@@ -70,7 +69,7 @@ service::take_forward(world_runtime& world, std::uint64_t id) {
   }
   return caors::unexpected{render::material_issue::stale};
 }
-bool service::release_view(world_runtime& world, std::uint64_t id) {
+bool service::release_view(world& world, std::uint64_t id) {
   auto it = scenes_.find(&world);
   return it != scenes_.end() && it->second.views.erase(id) != 0;
 }
@@ -90,7 +89,7 @@ bool service::stop(gpu::capture_id capture) {
   return true;
 }
 
-std::optional<gpu::submission> service::clear(world_runtime& world, gpu::texture_view_ref target,
+std::optional<gpu::submission> service::clear(world& world, gpu::texture_view_ref target,
                                               std::uint64_t frame) {
   auto it = scenes_.find(&world);
   if (it == scenes_.end() || world.stopping())

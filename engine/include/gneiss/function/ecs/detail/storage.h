@@ -96,7 +96,7 @@ class storage {
   void erase(entity_id id);
   std::vector<entity_id> members(caors::guid group);
   bool propagate(bool publish);
-  bool move(entity_id id, entity_id parent, caors::guid group, preservation mode, bool transfer);
+  bool move(entity_id id, entity_id parent, caors::guid group, reparent_mode mode, bool transfer);
   std::optional<caors::mat4> compute(entity_id id) const;
   std::vector<entity_id> subtree(entity_id root) const;
   template <class T> static bool acceptable(const T& v) {
@@ -132,9 +132,9 @@ public:
   [[nodiscard]] std::vector<entity_id> children(entity_id id) const {
     return alive(id) ? info(id).children : std::vector<entity_id>{};
   }
-  bool reparent(entity_id id, entity_id parent, preservation mode = preservation::local);
+  bool reparent(entity_id id, entity_id parent, reparent_mode mode = reparent_mode::local);
   bool transfer(entity_id id, caors::guid group, entity_id parent = {},
-                preservation mode = preservation::local);
+                reparent_mode mode = reparent_mode::local);
   bool propagate();
   [[nodiscard]] std::optional<caors::mat4> matrix(entity_id id) const;
   [[nodiscard]] std::uint64_t pose_revision(entity_id id) const {

@@ -279,7 +279,7 @@ class comparison {
   }
 
 public:
-  void start(gneiss::application& app, gneiss::world_runtime& world) {
+  void start(gneiss::application& app, gneiss::world& world) {
     if (std::size(blue)) {
       auto job = world.spawn(open_asset(app));
       CHECK(job);

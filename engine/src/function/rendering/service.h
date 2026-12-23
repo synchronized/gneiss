@@ -5,7 +5,7 @@
 #include "lighting.h"
 #include "material_binding.h"
 #include <array>
-#include <gneiss/function/world/world_runtime.h>
+#include <gneiss/function/world/world.h>
 #include <granit/standard/forward/forward.h>
 #include <map>
 #include <optional>
@@ -31,12 +31,12 @@ public:
     std::uint64_t textures{}, samplers{};
   };
   resource_counts material_allocations() const { return allocations_; }
-  bool attach(world_runtime& world);
-  bool detach(world_runtime& world);
+  bool attach(world& world);
+  bool detach(world& world);
   // 在设备线程按世界基线提交变更。失败不推进序号，创建结果按输入顺序返回。
-  std::optional<granit::rendering::sync_point> applied(world_runtime& world) const;
+  std::optional<granit::rendering::sync_point> applied(world& world) const;
   granit::rendering::scene_result<caors::vector<granit::rendering::object_id>>
-  apply(world_runtime& world, granit::rendering::sync_point next,
+  apply(world& world, granit::rendering::sync_point next,
         std::span<const granit::rendering::change> changes);
 
   struct observation {
@@ -49,16 +49,16 @@ public:
   };
   // 同一世界的非零视图编号独占阴影缓存。换配置前释放视图。只在开始时读取当前快照。
   granit::rendering::material_result<void>
-  begin_forward(world_runtime& world, const observation& input,
+  begin_forward(world& world, const observation& input,
                 const granit::rendering::forward_renderer& renderer);
   // 空表示等待。配方由调用方追加输出并提交。释放视图或解绑世界会撤销未取出的结果。
   std::optional<granit::rendering::material_result<granit::rendering::forward_recipe>>
-  take_forward(world_runtime& world, std::uint64_t id);
-  bool release_view(world_runtime& world, std::uint64_t id);
+  take_forward(world& world, std::uint64_t id);
+  bool release_view(world& world, std::uint64_t id);
   std::optional<granit::gpu::capture_id> start();
   bool stop(granit::gpu::capture_id capture);
-  std::optional<granit::gpu::submission>
-  clear(world_runtime& world, granit::gpu::texture_view_ref target, std::uint64_t frame);
+  std::optional<granit::gpu::submission> clear(world& world, granit::gpu::texture_view_ref target,
+                                               std::uint64_t frame);
   struct timing {
     granit::gpu::capture_id capture;
     std::uint64_t scene_epoch, frame;
@@ -82,7 +82,7 @@ private:
     granit::rendering::scene scene;
     std::map<std::uint64_t, granit::rendering::forward_view_state> views;
   };
-  std::map<world_runtime*, world_scene> scenes_;
+  std::map<world*, world_scene> scenes_;
   std::uint64_t epoch_{};
   std::optional<granit::gpu::capture_id> active_;
   std::array<std::optional<association>, 64> pending_{};

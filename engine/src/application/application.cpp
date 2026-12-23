@@ -18,9 +18,8 @@ audio_context* application::audio(std::uint32_t rate) {
   if (!audio_)
     audio_.reset(
         new audio_context(project_->assets(), project_->project_, project_->game_,
-                          audio_context::membership{[host = project()](const world_runtime& world) {
-                            return host->owns(world);
-                          }},
+                          audio_context::membership{
+                              [host = project()](const world& world) { return host->owns(world); }},
                           rate));
   return audio_->rate_ == rate ? audio_.get() : nullptr;
 }
@@ -71,10 +70,10 @@ project_host::project_host(construction_key, caors::scope& root, caors::executor
     : generation_(std::move(generation)), game_(game), data_(data), project_(root.make_child()),
       assets_(project_.make_child()), manager_(generation_, files_, assets_, game_, data_) {}
 
-bool project_host::owns(const world_runtime& target) const noexcept {
+bool project_host::owns(const world& target) const noexcept {
   return !stopping_ && std::ranges::any_of(worlds_, [&](auto& world) { return &world == &target; });
 }
-world_runtime* project_host::create_world(simulation_config config) {
+world* project_host::create_world(simulation_config config) {
   if (stopping_ || !config.valid() || project_.get_stop_token().stop_requested())
     return nullptr;
   auto& world = worlds_.emplace_back(project_, game_, config);
@@ -266,7 +265,7 @@ void application::poll() {
 #endif
   // 手动事务和组件访问回调可以重入停止与轮询。任务域排空时仍可能有同步借用。
   if (phase_ == application_phase::stopping && drained &&
-      (!project_ || std::ranges::all_of(project_->worlds_, &world_runtime::stopped))) {
+      (!project_ || std::ranges::all_of(project_->worlds_, &world::stopped))) {
 #if GNEISS_HAS_OFFLINE_AUDIO
     audio_.reset();
 #endif

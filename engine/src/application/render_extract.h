@@ -9,7 +9,7 @@
 #include <vector>
 
 namespace gneiss {
-class world_runtime;
+class world;
 namespace extract {
 struct camera {
   float near_distance{0.1f}, far_distance{1000}, vertical_fov{1};
@@ -31,7 +31,7 @@ struct scene {
   std::vector<mesh_pose> meshes;
 };
 // 仅在 Game 线程提交姿态后调用。选择中的实体失效、姿态未传播或借用未结束时整批拒绝。
-std::optional<scene> read(world_runtime& world, ecs::entity_id observer, ecs::entity_id light,
+std::optional<scene> read(world& world, ecs::entity_id observer, ecs::entity_id light,
                           std::span<const ecs::entity_id> meshes);
 }
 }

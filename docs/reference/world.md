@@ -3,6 +3,10 @@
 
 # World 与 ECS
 
+项目通过 `project_host::create_world` 创建并持有 `gneiss::world`，返回值为空表示拒绝创建。
+借用只在宿主关闭完成前有效。独立 World 由调用方负责停止与排空。
+[独立消费者](../../tests/engine/headers/consumer.cpp)覆盖启动、创建、推进、层级读取和关闭。
+
 ## 宿主帧与等待
 
 由项目管理的 World 通过 `application::tick(delta)` 统一推进。宿主在运行第一个系统前确定参与本帧的
@@ -15,11 +19,11 @@ World 和已登记的等待。更新中创建的 World 从下一帧开始推进�
 - 停止 World 会取消未满足的等待，无需再产生一帧。其他 World 继续推进。
 
 跨 World 示例见[宿主测试](../../tests/engine/application/application.cpp)。独立使用
-`world_runtime::advance` 时，等待范围以该次调用入口为准。
+`world::advance` 时，等待范围以该次调用入口为准。
 
 ## 实体与系统
 
-[World](../../engine/include/gneiss/function/world/world_runtime.h) 使用固定的 EnTT 3.15.0 子模块。
+[World](../../engine/include/gneiss/function/world/world.h) 使用固定的 EnTT 3.15.0 子模块。
 包含 [scheduler.h](../../engine/include/gneiss/function/ecs/scheduler.h) 后，通过 `world.entities()` 在 Game 域配置。
 [集成用例](../../tests/engine/scene/ecs.cpp) 可用以下命令单独复核。
 
@@ -92,3 +96,30 @@ ctest --test-dir build/foundation -C Release -R gneiss_ecs_test --output-on-fail
 先检查 World 任务是否接纳，再从任务结果检查 `admitted`，最后核对 `completion.status()`。
 每个成功启动的新选择都会清空旧快照并更换槽修订。提交时校验 World、实体、实例和修订。
 已提交的加载失败会写入槽的 `failure`。邮箱拒绝时调用者可重新发起选择。
+
+## 层级与姿态
+
+包含 [hierarchy.h](../../engine/include/gneiss/function/transform/hierarchy.h) 和
+[scheduler.h](../../engine/include/gneiss/function/ecs/scheduler.h)。
+`gneiss::local_transform` 沿用 `caors::transform` 的组件和反射身份。
+`gneiss::world_transform` 是完整的 `caors::mat4`，由父矩阵与局部姿态相乘得到。
+把矩阵当成独立组件安装不会更新层级缓存。
+
+以下用例在 Game 线程的结构边界调整父子关系，`world` 为项目持有的世界引用。
+
+```cpp
+auto& data = world.entities();
+if (!data.reparent(child, parent, gneiss::reparent_mode::world))
+    return false;
+if (!data.propagate())
+    return false;
+auto state = gneiss::hierarchy::read(data, child);
+return state && state->parent() == parent;
+```
+
+默认 `reparent_mode::local` 保留局部姿态。`world` 模式遇到不可逆父矩阵或无法用 TRS 表示的结果时拒绝重挂，
+原关系和姿态保持不变。重挂和传播是两个操作，传播失败不撤销已经成功的重挂。
+
+只查矩阵用 `data.matrix(id)`。同时需要父节点、有序子列表、矩阵和姿态修订时用 `hierarchy::read`。
+该调用不推进模拟或隐式传播。实体失效、正在借用或路径上有未传播节点时返回空。
+快照复制子列表，开销随直接子节点数增长。重挂后旧快照仍保留原关系，但不延长实体寿命。

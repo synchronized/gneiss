@@ -3,11 +3,11 @@
 
 #include "render_extract.h"
 #include <gneiss/function/ecs/scheduler.h>
-#include <gneiss/function/world/world_runtime.h>
+#include <gneiss/function/world/world.h>
 #include <set>
 
 namespace gneiss::extract {
-std::optional<scene> read(world_runtime& world, ecs::entity_id observer, ecs::entity_id light,
+std::optional<scene> read(world& world, ecs::entity_id observer, ecs::entity_id light,
                           std::span<const ecs::entity_id> meshes) {
   auto& data = world.entities();
   if (!data.at_structural_boundary() || world.stopping() || world.faulted() ||

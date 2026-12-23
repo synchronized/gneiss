@@ -2,7 +2,23 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include <algorithm>
-#include <gneiss/function/ecs/detail/storage.h>
+#include <gneiss/function/ecs/scheduler.h>
+#include <gneiss/function/transform/hierarchy.h>
+
+namespace gneiss {
+hierarchy::hierarchy(const ecs::scheduler& data, ecs::entity_id id, const world_transform& pose)
+    : parent_(data.parent(id)), children_(data.children(id)), matrix_(pose),
+      revision_(data.pose_revision(id)) {}
+std::optional<hierarchy> hierarchy::read(const ecs::scheduler& data, ecs::entity_id id) {
+  if (!data.at_structural_boundary())
+    return {};
+  auto pose = data.matrix(id);
+  if (!pose)
+    return {};
+  return hierarchy(data, id, *pose);
+}
+}
+
 namespace gneiss::ecs {
 namespace {
 bool finite(const caors::mat4& m) {
@@ -26,7 +42,7 @@ std::optional<caors::mat4> storage::compute(entity_id id) const {
     return {};
   return result;
 }
-bool storage::move(entity_id id, entity_id parent, caors::guid group, preservation mode,
+bool storage::move(entity_id id, entity_id parent, caors::guid group, reparent_mode mode,
                    bool transfer) {
   if (!alive(id) || (parent && (!valid(parent) || info(parent).group != group)))
     return false;
@@ -39,7 +55,7 @@ bool storage::move(entity_id id, entity_id parent, caors::guid group, preservati
     return true;
   auto list = transfer ? subtree(id) : std::vector<entity_id>{};
   std::optional<caors::transform> next;
-  if (mode == preservation::world) {
+  if (mode == reparent_mode::world) {
     auto old = compute(id), base = compute(parent);
     if (!old || !base)
       return false;
@@ -77,10 +93,10 @@ bool storage::move(entity_id id, entity_id parent, caors::guid group, preservati
     info(e).group = group;
   return true;
 }
-bool storage::reparent(entity_id id, entity_id parent, preservation mode) {
+bool storage::reparent(entity_id id, entity_id parent, reparent_mode mode) {
   return alive(id) && move(id, parent, info(id).group, mode, false);
 }
-bool storage::transfer(entity_id id, caors::guid group, entity_id parent, preservation mode) {
+bool storage::transfer(entity_id id, caors::guid group, entity_id parent, reparent_mode mode) {
   return move(id, parent, group, mode, true);
 }
 std::optional<caors::mat4> storage::matrix(entity_id id) const {

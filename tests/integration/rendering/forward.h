@@ -48,7 +48,7 @@ class forward_case {
                                     0,      0,      1, 0, 0.75f, 0, 0,     0,      1};
   render::change caster;
   gneiss::ecs::entity_id observer, light, blocker;
-  void sample(gneiss::world_runtime& world) {
+  void sample(gneiss::world& world) {
     auto frame_data = gneiss::extract::read(world, observer, light, {});
     CHECK(frame_data);
     auto& s = *frame_data;
@@ -88,7 +88,7 @@ public:
     CHECK(candidate);
     prepared.emplace(std::move(*candidate));
   }
-  bool poll(service& host, gneiss::world_runtime& world, gpu::device& device) {
+  bool poll(service& host, gneiss::world& world, gpu::device& device) {
     if (!map) {
       auto next = environment->try_take(device);
       if (!next)

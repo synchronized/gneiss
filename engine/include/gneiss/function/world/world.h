@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#ifndef GNEISS_FUNCTION_WORLD_WORLD_RUNTIME_HPP_
-#define GNEISS_FUNCTION_WORLD_WORLD_RUNTIME_HPP_
+#ifndef GNEISS_FUNCTION_WORLD_WORLD_H_
+#define GNEISS_FUNCTION_WORLD_WORLD_H_
 
 #include <caors/async/completion.h>
 #include <cstddef>
@@ -17,14 +17,15 @@ namespace ecs {
 class scheduler;
 }
 
-// 每个 World 独占模拟时钟和任务域。父域与 Game 执行器由宿主持有，须活过本对象。
-// 在 Game 域推进、停止和提交结果。关闭后由宿主继续驱动执行器，排空后才能销毁。
-class world_runtime final {
+/// 每个 World 独占模拟时钟和任务域。父域与 Game 执行器由宿主持有，须活过本对象。
+/// 在 Game 域推进、停止和提交结果。关闭后由宿主继续驱动执行器，排空后才能销毁。
+class world final {
 public:
-  world_runtime(caors::scope& project, caors::executor_ref game, simulation_config config = {});
-  ~world_runtime();
-  world_runtime(const world_runtime&) = delete;
-  world_runtime& operator=(const world_runtime&) = delete;
+  world(caors::scope& project, caors::executor_ref game, simulation_config config = {});
+  ~world();
+  world(const world&) = delete;
+  world& operator=(const world&) = delete;
+  /// 借用本世界唯一的 ECS 调度器，生命周期止于世界销毁。
   ecs::scheduler& entities() noexcept { return *ecs_; }
 
   void set_paused(bool paused) noexcept { clock_.set_paused(paused); }

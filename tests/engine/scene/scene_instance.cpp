@@ -123,7 +123,7 @@ author_document persisted(const author_document& doc) {
   check(first && second && *encode(*first) == *encoded && *encode(*second) == *encoded);
   return std::move(*second);
 }
-void history(application& app, world_runtime& world, const prefab_asset& prefab) {
+void history(application& app, world& world, const prefab_asset& prefab) {
   auto& host = *app.project();
   auto& generation = *host.reflection();
   auto source = capture_document(document_kind::prefab, document{prefab.objects}, generation);
@@ -204,7 +204,7 @@ void history(application& app, world_runtime& world, const prefab_asset& prefab)
         loaded.contents.overrides.size() == 3 &&
         loaded.contents.overrides.back().dependencies == std::vector{child});
 }
-void composition(application& app, world_runtime& world, const prefab_asset& prefab) {
+void composition(application& app, world& world, const prefab_asset& prefab) {
   using ref = asset::ref<prefab_asset>;
   auto& host = *app.project();
   auto& data = world.entities();
@@ -279,7 +279,7 @@ void composition(application& app, world_runtime& world, const prefab_asset& pre
   library.erase(left);
   check(!resolve_scene(doc, library));
 }
-void additive(application& app, world_runtime& world, const scene_asset& source) {
+void additive(application& app, world& world, const scene_asset& source) {
   auto& host = *app.project();
   auto& data = world.entities();
   auto& other = host.create_world()->entities();
@@ -339,7 +339,7 @@ void additive(application& app, world_runtime& world, const scene_asset& source)
   check(second.unload(data) && data.alive(survivor) && data.destroy_group(left));
 }
 caors::task<bool> observe_stop(activity access) { co_return access.token().stop_requested(); }
-instance replace_loaded(application& app, world_runtime& world, const instance& old) {
+instance replace_loaded(application& app, world& world, const instance& old) {
   auto& host = *app.project();
   auto& data = world.entities();
   auto source = asset::ref<scene_asset>{left};
@@ -370,8 +370,7 @@ instance replace_loaded(application& app, world_runtime& world, const instance& 
   return *next;
 }
 
-void loading(application& app, world_runtime& world, const scene_asset& scene,
-             const prefab_asset& prefab) {
+void loading(application& app, world& world, const scene_asset& scene, const prefab_asset& prefab) {
   auto& host = *app.project();
   auto dynamic = scene;
   auto part = prefab.objects.front().components.front();

@@ -8,7 +8,7 @@
 
 namespace gneiss {
 class application;
-class world_runtime;
+class world;
 }
 namespace gneiss::ecs {
 class workers {
@@ -25,7 +25,7 @@ public:
 };
 enum class failure { none, dependency, missing_binding, submission, system, transform, stopped };
 class scheduler final : public storage {
-  friend class gneiss::world_runtime;
+  friend class gneiss::world;
   friend struct storage::guard;
   struct system {
     std::type_index type;

@@ -6,6 +6,7 @@
 #include <gneiss/application/application.h>
 #include <gneiss/function/ecs/component.h>
 #include <gneiss/function/ecs/scheduler.h>
+#include <gneiss/function/transform/hierarchy.h>
 #include <iostream>
 #include <limits>
 #include <source_location>
@@ -333,7 +334,7 @@ void lifetime() {
   check(!s.destroy(result.created()) && s.destroy(result.created(), true) &&
         !s.alive(result.created(1)));
 }
-void hierarchy() {
+void check_hierarchy() {
   fixture f;
   auto& s = f.open();
   auto p = s.create(), c = s.create(), d = s.create();
@@ -343,18 +344,25 @@ void hierarchy() {
   t.translation.x = 3;
   check(s.install(p, t) && s.reparent(c, p) && s.reparent(d, c) && !s.reparent(p, d) &&
         !s.reparent(c, foreign));
+  check(!hierarchy::read(s, d) && !hierarchy::read(s, {}));
   check(!s.matrix(d) && s.propagate() && (*s.matrix(d))[3].x == 3);
+  auto snapshot = hierarchy::read(s, c);
+  check(snapshot && snapshot->parent() == p && snapshot->children().size() == 1 &&
+        snapshot->children().front() == d && snapshot->matrix()[3].x == 3 &&
+        snapshot->pose_revision() == s.pose_revision(c));
+  check(s.inspect<local_transform>(p, [&](const auto&) { check(!hierarchy::read(s, c)); }));
   auto revision = s.pose_revision(d);
   check(s.propagate() && s.pose_revision(d) == revision);
-  check(s.reparent(c, {}, preservation::world) && s.propagate() && (*s.matrix(d))[3].x == 3);
+  check(s.reparent(c, {}, reparent_mode::world) && s.propagate() && (*s.matrix(d))[3].x == 3);
+  check(snapshot->parent() == p && !hierarchy::read(s, c)->parent());
   t.scale.x = 0;
-  check(s.replace(*s.version<caors::transform>(p), t) && !s.reparent(c, p, preservation::world) &&
+  check(s.replace(*s.version<caors::transform>(p), t) && !s.reparent(c, p, reparent_mode::world) &&
         !s.parent(c));
   t.scale.x = 2;
   check(s.replace(*s.version<caors::transform>(p), t));
   caors::transform angled;
   angled.rotation = glm::angleAxis(.7f, caors::vec3{0, 0, 1});
-  check(s.install(d, angled) && !s.reparent(d, p, preservation::world) && s.parent(d) == c);
+  check(s.install(d, angled) && !s.reparent(d, p, reparent_mode::world) && s.parent(d) == c);
   check(s.transfer(c, scene, foreign) && s.group(d) == scene &&
         s.children(foreign) == std::vector{c});
 }
@@ -555,7 +563,7 @@ void stop_during_inspect() {
 
 struct stop_candidate {
   int& live;
-  explicit stop_candidate(world_runtime* world, int* count) : live(*count) {
+  explicit stop_candidate(world* world, int* count) : live(*count) {
     world->request_stop();
     check(!world->stopped());
   }
@@ -741,7 +749,7 @@ int main() {
   publication_failure();
   post_commit_failure();
   lifetime();
-  hierarchy();
+  check_hierarchy();
   check(schedule(false) == schedule(true));
   authorization();
   drain();

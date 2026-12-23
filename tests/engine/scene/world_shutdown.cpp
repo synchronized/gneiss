@@ -4,7 +4,7 @@
 #include <caors/async/completion.h>
 #include <caors/execution/manual_executor.h>
 #include <caors/platform/detection.h>
-#include <gneiss/function/world/world_runtime.h>
+#include <gneiss/function/world/world.h>
 #if !CAORS_PLATFORM_WEB
 #include <barrier>
 #include <thread>
@@ -33,8 +33,8 @@ void shared_load(bool completion_first) {
   caors::async_runtime host;
   auto project = host.root_scope().make_child();
   auto assets = project.make_child();
-  gneiss::world_runtime a{project, caors::executor_ref{game}};
-  gneiss::world_runtime b{project, caors::executor_ref{game}};
+  gneiss::world a{project, caors::executor_ref{game}};
+  gneiss::world b{project, caors::executor_ref{game}};
   auto load = caors::make_completion<int>(assets);
   check(bool(load));
   a.set_paused(true);
@@ -77,8 +77,8 @@ caors::task<void> increment(int& runs) {
 void retry_rejected_task() {
   caors::manual_executor game{1};
   caors::async_runtime host;
-  gneiss::world_runtime a{host.root_scope(), caors::executor_ref{game}};
-  gneiss::world_runtime b{host.root_scope(), caors::executor_ref{game}};
+  gneiss::world a{host.root_scope(), caors::executor_ref{game}};
+  gneiss::world b{host.root_scope(), caors::executor_ref{game}};
   int runs = 0;
   auto queued = a.spawn(increment(runs));
   auto pending = increment(runs);
@@ -103,7 +103,7 @@ caors::task<void> resume_once(caors::shared_operation<void> wait, int& count) {
 void frame_waits() {
   caors::manual_executor game{4};
   caors::async_runtime host;
-  gneiss::world_runtime world{host.root_scope(), caors::executor_ref{game}, {.fixed_delta = 10ms}};
+  gneiss::world world{host.root_scope(), caors::executor_ref{game}, {.fixed_delta = 10ms}};
   world.set_paused(true);
   auto frame = world.next_frame();
   auto fixed = world.next_fixed_step();
@@ -164,7 +164,7 @@ void parent_cancel() {
   caors::manual_executor game{1};
   caors::async_runtime host;
   auto project = host.root_scope().make_child();
-  gneiss::world_runtime child{project, caors::executor_ref{game}};
+  gneiss::world child{project, caors::executor_ref{game}};
   project.request_cancel();
   check(child.stopped() && !child.advance(10ms));
   int runs = 0;

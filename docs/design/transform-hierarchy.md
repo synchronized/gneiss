@@ -5,6 +5,10 @@
 
 [目标设计](README.md) · [物理步、查询与写回](physics.md) · [动画采样、混合与蒙皮](animation.md) · [场景、预制体与实例替换](scene-prefab.md)
 
+按 v0.280 的领域约定，公开头归入 `engine/include/gneiss/function/transform/`，实现归入
+`engine/src/function/transform/`。公共名称为 `gneiss::local_transform`、`gneiss::world_transform`、
+`gneiss::hierarchy` 和 `gneiss::reparent_mode`。当前类型身份及使用方法见[层级与姿态](../reference/world.md#层级与姿态)。
+
 在重挂、跨层级迁移和物理步之间核对局部与世界变换的写入者。渲染提取应使用相容的姿态版本。
 
 - GTH01: 拆分旧 Object State

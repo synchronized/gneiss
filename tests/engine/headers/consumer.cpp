@@ -7,7 +7,9 @@
 #include <gneiss/function/ecs/entity.h>
 #include <gneiss/function/ecs/scheduler.h>
 #include <gneiss/function/scene/scene_instance.h>
+#include <gneiss/function/transform/hierarchy.h>
 #include <gneiss/function/world/simulation.h>
+#include <gneiss/function/world/world.h>
 #include <gneiss/infrastructure/asset/format.h>
 #include <gneiss/infrastructure/asset/policy.h>
 #include <gneiss/infrastructure/io/types.h>
@@ -42,9 +44,18 @@ int main() {
   if (app.start() != gneiss::start_result::ready)
     return 3;
   auto* project = app.project();
-  auto* world = project ? project->create_world() : nullptr;
-  const bool ok = world && project->owns(*world) && project->reflection() &&
-                  world->entities().create() && app.tick(std::chrono::milliseconds(16));
+  gneiss::world* world = project ? project->create_world() : nullptr;
+  const bool ok = world && project->owns(*world) && project->reflection() && [&] {
+    auto& data = world->entities();
+    auto parent = data.create(), child = data.create();
+    gneiss::local_transform pose;
+    pose.translation.x = 2;
+    if (!data.install(parent, pose) || !data.reparent(child, parent) ||
+        !app.tick(std::chrono::milliseconds(16)))
+      return false;
+    auto snapshot = gneiss::hierarchy::read(data, child);
+    return snapshot && snapshot->parent() == parent && snapshot->matrix()[3].x == 2;
+  }();
   app.request_stop();
   while (app.phase() != gneiss::application_phase::stopped)
     app.poll();

@@ -360,10 +360,10 @@ public:
     return add([=](storage& d) { return d.destroy(id, recursive); });
   }
   ticket transfer(entity_id id, caors::guid group, entity_id parent = {},
-                  preservation mode = preservation::local) {
+                  reparent_mode mode = reparent_mode::local) {
     return add([=](storage& d) { return d.transfer(id, group, parent, mode); });
   }
-  ticket reparent(entity_id id, entity_id parent, preservation mode = preservation::local) {
+  ticket reparent(entity_id id, entity_id parent, reparent_mode mode = reparent_mode::local) {
     return add([=](storage& d) { return d.reparent(id, parent, mode); });
   }
 };

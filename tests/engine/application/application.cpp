@@ -48,7 +48,7 @@ void bootstrap() {
 struct reentrant final : vfs::provider {
   application& app;
   project_host& project;
-  world_runtime& world;
+  gneiss::world& world;
   explicit reentrant(application& host)
       : app(host), project(*host.project()), world(*project.create_world()) {}
   ~reentrant() override {
@@ -136,8 +136,8 @@ void binary_scene() {
 }
 struct frame_probe {
   project_host& project;
-  world_runtime& current;
-  world_runtime& sibling;
+  world& current;
+  world& sibling;
   std::vector<caors::shared_operation<void>>& waits;
   void update() {
     if (!waits.empty())
@@ -180,7 +180,7 @@ caors::task<void> stop_before_update(application& host) {
   co_return;
 }
 
-caors::task<void> register_during_poll(world_runtime& world,
+caors::task<void> register_during_poll(world& world,
                                        std::optional<caors::shared_operation<void>>& wait) {
   wait = *world.next_frame();
   co_return;

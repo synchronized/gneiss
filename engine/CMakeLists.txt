@@ -72,7 +72,7 @@ if(NOT EXISTS "${entt_root}/entt/entity/registry.hpp")
   message(FATAL_ERROR "构建 World 需要 git submodule update --init 3rd/entt")
 endif()
 add_library(gneiss_world STATIC
-  src/function/world/world_runtime.cpp
+  src/function/world/world.cpp
   src/function/ecs/storage.cpp
   src/function/ecs/scheduler.cpp
   src/function/transform/hierarchy.cpp)

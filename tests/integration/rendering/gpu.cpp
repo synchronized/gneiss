@@ -30,7 +30,7 @@ namespace {
 struct probe {
 #ifdef GNEISS_SHADER_CASES
   shader_test::comparison shaders;
-  gneiss::world_runtime* scene{};
+  gneiss::world* scene{};
   std::optional<shader_test::forward_case> forward;
 #endif
   gneiss::application app;

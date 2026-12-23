@@ -77,6 +77,24 @@ tools/asset/
 ```
 公开与私有目录镜像原则、.h、顶层产品划分继续有效；旧平铺路径示例由本节覆盖，具体 include 路径与 Target 清单在 N9 核验，不创建空模块。
 
+### 从开发者调用核对公开入口
+
+按 [GC-A04 命名清单](naming.md)核对类型身份，再按下表确定声明归属。表中路径相对
+`engine/include/gneiss/`。所属领域不要求每个类型独立成文件，也不表示所有目标接口均已交付。
+
+| 调用方意图 | 公开领域 | 责任边界 |
+| --- | --- | --- |
+| 启动项目、创建及关闭世界 | `application/` | 宿主组合服务、推进项目与排空，独立世界仍可由显式宿主管理 |
+| 推进模拟、等待下一帧、停止世界 | `function/world/` | `gneiss::world` 持有本世界的时钟、任务域与 ECS，不能创建第二套实体身份 |
+| 配置系统、借用组件、提交结构变更 | `function/ecs/` | 由同一调度器检查访问与结构边界，业务代码不取得 EnTT 注册表 |
+| 重挂、迁移子树、读取已提交姿态 | `function/transform/` | [层级与变换](transform-hierarchy.md)定义关系和姿态语义，结构写入沿用 ECS 事务边界 |
+| 加载场景、实例化与卸载 | `resource/scene/`、`function/scene/` | 作者记录与解析独立于运行时实体，保持对象、实例与组件地址的区别 |
+| 选择材质、提交视图 | `resource/rendering/`、`function/rendering/` | 资源数据不持有设备对象，服务负责代理同步和设备资源，逻辑提取由上层组合 |
+
+审查时同时核对 [ADR-136](../engineering/decisions/ADR-136-native-cpp.md) 与
+[独立消费者](../../tests/engine/headers/consumer.cpp)。候选调用示例不冻结方法签名。
+对已确认的名称若发现现有对象职责不同，先核对所有者、身份和失败语义，不能靠增加同义入口掩盖差异。
+
 ## GC-A06 物理模块契约（Accepted，实施未验证）
 
 1. Layer、Domain、Target 不一一对应；按层与领域结合，逻辑细粒度、物理适度粗粒度。

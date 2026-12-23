@@ -6,7 +6,7 @@
 #include <bit>
 #include <cmath>
 #include <gneiss/function/audio/audio_context.h>
-#include <gneiss/function/world/world_runtime.h>
+#include <gneiss/function/world/world.h>
 #include <miniaudio.h>
 namespace gneiss {
 namespace {
@@ -41,7 +41,7 @@ audio_context::voice* audio_context::find(voice_id id) noexcept {
   v.sync();
   return !v.retiring && v.generation == id.generation ? &v : nullptr;
 }
-voice_id audio_context::play(clip source, world_runtime* world, bool loop, float gain) {
+voice_id audio_context::play(clip source, world* world, bool loop, float gain) {
   if (closed_ || !source || !valid_gain(gain))
     return {};
   if (world && (!owns_(*world) || world->stopping()))
@@ -225,7 +225,7 @@ bool audio_context::emitter(voice_id id, std::optional<emitter_pose> pose) noexc
   v->emitter = pose;
   return true;
 }
-bool audio_context::listener(world_runtime& world, const audio_pose& pose) {
+bool audio_context::listener(world& world, const audio_pose& pose) {
   auto normalized = pose;
   if (closed_ || world.stopping() || !normalize_pose(normalized) || !owns_(world))
     return false;

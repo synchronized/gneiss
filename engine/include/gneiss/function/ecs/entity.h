@@ -18,10 +18,14 @@ public:
   auto operator<=>(const entity_id&) const = default;
 };
 static_assert(sizeof(entity_id) == 8);
-enum class preservation { local, world };
 struct stamp {
   entity_id entity;
   std::uint64_t instance, revision;
   bool operator==(const stamp&) const = default;
 };
+}
+
+namespace gneiss {
+/// 调整父子关系或迁移子树时保留局部或世界姿态。无法表达的世界姿态会使操作失败。
+enum class reparent_mode { local, world };
 }

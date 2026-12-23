@@ -17,7 +17,7 @@
 #include <caors/execution/executor_lane.h>
 #include <caors/execution/manual_executor.h>
 #include <gneiss/application/status.h>
-#include <gneiss/function/world/world_runtime.h>
+#include <gneiss/function/world/world.h>
 #include <list>
 #include <stop_token>
 #include <string>
@@ -47,8 +47,8 @@ public:
                caors::executor_ref data, generation_ptr generation);
   [[nodiscard]] generation_ptr reflection() const { return generation_; }
   // 返回稳定借用，至宿主完成关闭为止。
-  [[nodiscard]] bool owns(const world_runtime& target) const noexcept;
-  [[nodiscard]] world_runtime* create_world(simulation_config config = {});
+  [[nodiscard]] bool owns(const world& target) const noexcept;
+  [[nodiscard]] world* create_world(simulation_config config = {});
   // 输入随任务移交，同一返回值可供多个 World 等待。队列拒绝时没有在途任务。
   [[nodiscard]] caors::result<shared_scene, caors::submit_error> load_scene(std::string json);
 
@@ -70,7 +70,7 @@ private:
   caors::scope project_;
   caors::scope assets_;
   std::shared_ptr<ecs::workers> workers_;
-  std::list<world_runtime> worlds_;
+  std::list<world> worlds_;
   vfs::mounts files_;
   asset::manager manager_;
 };
