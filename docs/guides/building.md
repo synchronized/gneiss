@@ -131,7 +131,7 @@ ctest --test-dir build/window -R "^gneiss_client_" --output-on-failure
 客户端按固定版本读取材质、模板和 Shader 归档，选择唯一的 `surface` 绘制遍，验证并发布标准表面的三个向量。
 Forward 使用 Granit 标准光照程序，接受默认绘制状态、标准常量和基色或完整贴图两种可选资源布局。
 [基色模板](../../runtime/client/sample/textured.json)使用 Granit 的 `base_color_map` 和 `base_color_sampler` 参数身份。
-独立 Shader 归档用于核对布局。绘制时由 Forward 选择光照程序，基色纹理按 sRGB 采样第 0 级并乘以线性基色。
+独立 Shader 归档用于核对布局。绘制时由 Forward 选择光照程序，基色纹理按 sRGB 采样并乘以线性基色，设备可选用已上传的各级 mip。
 贴图网格须提供 [UV0](../reference/cooking.md#构建并按块读取网格和纹理)。纯色材质可用仅含位置的网格。
 [完整贴图模板](../../runtime/client/sample/mapped.json)要求五对贴图和采样器，网格须提供位置、UV0 和法线。
 基色和自发光按 sRGB 采样，切线空间法线和其余数据按线性值采样。示例中的金属粗糙度和遮蔽槽共用
@@ -149,7 +149,7 @@ Forward 使用 Granit 标准光照程序，接受默认绘制状态、标准常�
 ```powershell
 $sample = "runtime/client/sample"
 $files = "scene.json", "crystal.obj", "sky.ppm", "surface.slang", "surface.json", "azure.json", "amber.json", "rose.json", "textured.slang", "textured.json", "azure.ppm",
-  "mapped.slang", "mapped.json", "albedo.ppm", "orm.ppm", "normal.ppm", "emission.ppm" | ForEach-Object { "$sample/$_" }
+  "mapped.slang", "mapped.json", "albedo.png", "orm.ppm", "normal.ppm", "emission.ppm" | ForEach-Object { "$sample/$_" }
 & ./build/window/runtime/client/gneiss_client_assetc.exe --slang (Get-Command spirv-val).Source (Get-Command tint).Source --split $files.Count 1 1 msgpack build/window/demo @files
 & ./build/window/runtime/client/RelWithDebInfo/gneiss_client.exe build/window/demo 6a45e7c2-648e-45a2-aef7-d3e22a3b84d9
 ```
@@ -303,6 +303,9 @@ JSON 和生成头仅供实验，未接入正式资产格式。反射数组大小
 
 ## 依赖与运行库
 
+- 宿主资产工具通过 CaorsBuild 获取 [stb_image 2.30](https://github.com/nothings/stb/tree/013ac3beddff3dbffafd5177e7972067cd2b5083)（MIT 或公有领域），
+  只启用 PNG 内存解码。离线构建需先缓存 [固定归档](../../tools/asset/CMakeLists.txt)。运行时和 Web 目标无需这个头文件，
+  只读取构建后的 RGBA8 块。无 PNG 需求时仍可使用 P6 PPM 输入。
 - 源码构建默认使用仓库 `vendor/cache`，锁等待 300 秒。可指定绝对路径 `CAORS_BUILD_CACHE_DIR`、
   非负秒数 `CAORS_BUILD_LOCK_TIMEOUT` 和 `CAORS_BUILD_OFFLINE=ON`。
   联网配置一次后，将 `archives` 中以名称和 SHA-256 命名的 caors-build、caors、glm 归档

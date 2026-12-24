@@ -77,7 +77,7 @@ read_material(asset::manager& assets, asset::material_residency surface, std::si
   });
   if (surface.textures.size() > 16)
     co_return caors::unexpected{asset::error::decode};
-  std::map<caors::guid, asset::chunk> pixels;
+  std::map<caors::guid, asset::texture_residency> pixels;
   for (auto& [id, version] : surface.textures) {
     if (!version)
       co_return caors::unexpected{asset::error::decode};
@@ -88,9 +88,12 @@ read_material(asset::manager& assets, asset::material_residency surface, std::si
       pixels.emplace(id, same->second);
       continue;
     }
-    auto block = co_await assets.read_chunk_async(version, 1);
+    auto block = co_await asset::load_mips(assets, version, 0);
     if (!block)
       co_return caors::unexpected{block.error()};
+    // 材质整组发布。精细级失败时保留已有材质，不把降级结果缓存为完整版本。
+    if (block->failure)
+      co_return caors::unexpected{*block->failure};
     pixels.emplace(id, std::move(*block));
   }
   co_return material_input{std::move(surface), pass, std::move(program), std::move(pixels)};
@@ -158,41 +161,53 @@ asset::result<std::optional<material_update>> material_watch::poll(world& scene,
 }
 
 // 快照本身保活描述符，同一资产重新加载即使 GUID 相同也不能命中旧表示。
-// 第 0 级与默认视图。相同像素按采样色彩空间隔离设备缓存。
+// 完整 mip 链与默认视图。相同像素按采样色彩空间隔离设备缓存。
 struct material_request::image_entry {
   gpu::texture_format format;
   asset::snapshot<texture> version;
-  std::optional<asset::chunk> pixels;
+  std::optional<asset::texture_residency> pixels;
   gpu::texture_request request;
   gpu::texture_view_request view_request;
   std::optional<gpu::texture> image;
   std::optional<gpu::texture_view> view;
   std::optional<issue> failure;
 
-  image_entry(gpu::device& device, asset::snapshot<texture> v, asset::chunk data,
-              gpu::texture_format f)
-      : format(f), version(std::move(v)), pixels(std::move(data)),
+  image_entry(gpu::device& device, asset::texture_residency data, gpu::texture_format f)
+      : format(f), version(data.version), pixels(std::move(data)),
         request(
-            device.request_texture({version->width, version->height, 1, 1, format,
+            device.request_texture({version->width, version->height, 1, version->levels, format,
                                     gpu::texture_usage::sampled | gpu::texture_usage::copy_dst})) {}
-  std::size_t bytes() const { return 4ull * version->width * version->height; }
+  std::size_t bytes() const {
+    std::size_t total{};
+    for (std::uint32_t i = 0; i < version->levels; ++i)
+      total += 4ull * std::max(1u, version->width >> i) * std::max(1u, version->height >> i);
+    return total;
+  }
   bool upload_pixels(gpu::device& device) {
-    // 按整行拆分，避免 RGBA8 展开后超过单批上传预算。同一队列保证上传先于绘制。
-    const std::size_t stride = version->width * 4u;
-    for (std::uint32_t y = 0; y < version->height;) {
+    // Granit 对未初始化的子资源要求首次写入覆盖整级。尽量合批，按从粗到细的顺序提交。
+    auto level = version->levels;
+    while (level) {
       auto upload = device.create_upload_batch();
       if (!upload)
         return false;
-      auto rows = static_cast<std::uint32_t>(
-          std::min<std::uint64_t>(version->height - y, upload->remaining().bytes / stride));
-      if (!rows || !upload->upload_texture(image->ref(), {0, 0, 0, y, version->width, rows}, {},
-                                           pixels->view().subspan(y * stride, rows * stride)))
+      const auto start = level;
+      while (level) {
+        const auto mip = level - 1;
+        const auto data = pixels->levels[mip]->view();
+        if (!upload->remaining().operations || data.size() > upload->remaining().bytes)
+          break;
+        const auto w = std::max(1u, version->width >> mip);
+        const auto h = std::max(1u, version->height >> mip);
+        if (!upload->upload_texture(image->ref(), {mip, 0, 0, 0, w, h}, {}, data))
+          return false;
+        --level;
+      }
+      if (start == level)
         return false;
       auto commands = std::move(*upload).finish();
       if (!commands ||
           device.default_queue().submit(*commands).status != gpu::submit_status::accepted)
         return false;
-      y += rows;
     }
     return true;
   }
@@ -227,7 +242,7 @@ struct material_request::sampler_entry {
   std::optional<gpu::sampler> sampler;
   bool failed{};
   sampler_entry(gpu::device& device, gpu::filter_mode mode)
-      : request(device.request_sampler({mode, mode})) {}
+      : request(device.request_sampler({mode, mode, mode})) {}
   render::material_result<bool> poll() {
     if (failed)
       return caors::unexpected{issue::allocation_failed};
@@ -321,7 +336,8 @@ service::prepare_material(const material_input& input, const gpu::shader_library
           return caors::unexpected{issue::invalid_resource};
         auto& desc = *image->second;
         if (!desc.width || !desc.height || desc.width > 4096 || desc.height > 4096 ||
-            pixels->second.view().size() != 4ull * desc.width * desc.height)
+            pixels->second.first || pixels->second.failure ||
+            !same_version(pixels->second.version, image->second))
           return caors::unexpected{issue::invalid_resource};
         ++image_count;
       } else {
@@ -356,7 +372,7 @@ service::prepare_material(const material_input& input, const gpu::shader_library
     const auto format = texture_format_for(id);
     auto caps = device_.query_format(format);
     if (!caps || !caps->filterable ||
-        !device_.check_texture({version->width, version->height, 1, 1, format,
+        !device_.check_texture({version->width, version->height, 1, version->levels, format,
                                 gpu::texture_usage::sampled | gpu::texture_usage::copy_dst}))
       return caors::unexpected{issue::incompatible};
   }
@@ -414,15 +430,18 @@ service::prepare_material(const material_input& input, const gpu::shader_library
       images_.erase(found);
     } else {
       // 只限制缓存持有的引用。淘汰不会撤回正在使用的请求或绑定。
-      auto used = pixels.view().size();
+      selected = std::make_shared<material_request::image_entry>(device_, pixels, format);
+      ++allocations_.textures;
+      auto used = selected->bytes();
+      constexpr std::size_t limit = 64u << 20;
+      if (used > limit)
+        continue;
       for (auto& entry : images_)
         used += entry->bytes();
-      while (!images_.empty() && (images_.size() >= 64 || used > (64u << 20))) {
+      while (!images_.empty() && (images_.size() >= 64 || used > limit)) {
         used -= images_.front()->bytes();
         images_.erase(images_.begin());
       }
-      selected = std::make_shared<material_request::image_entry>(device_, version, pixels, format);
-      ++allocations_.textures;
     }
     images_.push_back(selected);
   }

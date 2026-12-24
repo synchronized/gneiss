@@ -152,7 +152,7 @@ outcome<imported<mesh>> import_obj(std::string_view text) {
                                      io::bytes::copy(positions)});
   return result;
 }
-outcome<imported<texture>> import_ppm(std::string_view text) {
+static outcome<rgba_image> decode_ppm(std::string_view text) {
   std::uint32_t w{}, h{}, maxval{};
   if (token(text) != "P6" || !number(text, w) || !number(text, h) || !number(text, maxval) ||
       maxval != 255 || !w || !h || w > 4096 || h > 4096 || text.empty() ||
@@ -164,6 +164,14 @@ outcome<imported<texture>> import_ppm(std::string_view text) {
   std::vector<std::byte> pixels(w * h * 4, std::byte{255});
   for (std::size_t i = 0; i < text.size(); ++i)
     pixels[i / 3 * 4 + i % 3] = std::byte(static_cast<unsigned char>(text[i]));
+  return rgba_image{w, h, std::move(pixels)};
+}
+
+outcome<imported<texture>> import_texture(std::string_view data) {
+  auto decoded = data.starts_with("P6") ? decode_ppm(data) : decode_png(data);
+  if (!decoded)
+    return caors::unexpected{decoded.error()};
+  auto& [w, h, pixels] = *decoded;
   imported<texture> result{{w, h, 0}};
   for (;;) {
     result.chunks.push_back({semantic::rgba8, io::bytes::copy(pixels)});
@@ -175,7 +183,7 @@ outcome<imported<texture>> import_ppm(std::string_view text) {
     // 按整数区间分配样本，奇数尺寸的末行和末列也参与平均。
     for (unsigned y = 0; y < nh; ++y)
       for (unsigned x = 0; x < nw; ++x)
-        for (unsigned c = 0; c < 3; ++c) {
+        for (unsigned c = 0; c < 4; ++c) {
           unsigned sum{}, count{};
           for (unsigned j = y * h / nh; j < (y + 1) * h / nh; ++j)
             for (unsigned i = x * w / nw; i < (x + 1) * w / nw; ++i) {

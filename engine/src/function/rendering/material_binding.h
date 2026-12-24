@@ -18,13 +18,14 @@ private:
   friend caors::task<asset::result<material_input>>
   read_material(asset::manager&, asset::material_residency, std::size_t);
   material_input(asset::material_residency source, std::size_t index,
-                 granit::gpu::shader_program selected, std::map<caors::guid, asset::chunk> data)
+                 granit::gpu::shader_program selected,
+                 std::map<caors::guid, asset::texture_residency> data)
       : surface(std::move(source)), pass(index), program(std::move(selected)),
         pixels(std::move(data)) {}
   asset::material_residency surface;
   std::size_t pass;
   granit::gpu::shader_program program;
-  std::map<caors::guid, asset::chunk> pixels;
+  std::map<caors::guid, asset::texture_residency> pixels;
 };
 caors::task<asset::result<material_input>>
 read_material(asset::manager& assets, asset::material_residency surface, std::size_t pass);

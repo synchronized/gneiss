@@ -5,6 +5,8 @@
 
 ## 未发布
 
+- 宿主资产工具支持导入 8 位静态 PNG，保留透明度。材质会读取和上传[完整 mip 链](docs/reference/cooking.md#构建并按块读取网格和纹理)。
+
 - OBJ 支持独立的 UV0、法线索引与跨 LOD 接缝。原生窗口客户端可在同一场景绘制纯色、sRGB 基色贴图和完整 PBR 贴图模型。
   旧位置网格保持兼容，新增 `positions_uv0` 与 `positions_uv0_normal` 块需要新版读取器。
 

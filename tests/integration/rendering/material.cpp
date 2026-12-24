@@ -93,6 +93,9 @@ float4 fs() : SV_Target0 { return baseColor * maskColor * gainColor; }
   textured.json.insert(
       textured.json.find("baseColor *"),
       "albedo.Sample(pointFilter, float2(0.375, 0.5)) * "
+      // 粉黑两像素的第一级红色为 128。只有第零级时采样会钳制到纯红。
+      "(abs(detailMap.SampleLevel(pointFilter, float2(0.25, 0.5), 1).r - 0.502) < 0.01 ? 1.0 : "
+      "0.0) * "
       "detailMap.Sample(pointFilter, float2(0.25, 0.5)).r * "
       "(detailMap.Sample(smoothFilter, float2(0.375, 0.5)).r < 0.9 ? 1.0 : 0.0) * ");
   auto probe = compile_slang_program(textured, {}, {argv[1], argv[2]});

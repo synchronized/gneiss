@@ -65,7 +65,7 @@ set(sample "${CMAKE_CURRENT_SOURCE_DIR}/sample")
 set(data "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/scene")
 set(inputs)
 foreach(file IN ITEMS scene.json crystal.obj surface.slang surface.json azure.json amber.json rose.json sky.ppm azure.ppm textured.json textured.slang
-    mapped.json mapped.slang albedo.ppm orm.ppm normal.ppm emission.ppm)
+    mapped.json mapped.slang albedo.png orm.ppm normal.ppm emission.ppm)
   list(APPEND inputs "${sample}/${file}")
 endforeach()
 set(metadata ${inputs})

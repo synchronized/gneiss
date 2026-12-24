@@ -109,7 +109,7 @@ outcome<imported<shader_archive>> import_shader(const request& ctx) {
 }
 auto import_geometry(const request& ctx) { return import_obj(ctx.input.json); }
 auto import_audio(const request& ctx) { return import_wav(ctx.input.json); }
-auto import_image(const request& ctx) { return import_ppm(ctx.input.json); }
+auto import_image(const request& ctx) { return import_texture(ctx.input.json); }
 template <class T> outcome<logical_artifact> compile_input(const request& ctx, const T& value) {
   if constexpr (requires { value.chunks; }) {
     auto artifact = compile_record(ctx, value.descriptor);

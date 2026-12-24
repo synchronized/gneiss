@@ -725,7 +725,29 @@ void uv_seams() {
                     "f 1/1 2/2 4/3", "f 1/1 2/2 3/3\nf 1 2 3"})
     check(!import_obj(header + face));
 }
+void png_import() {
+  // 2×1，左侧不透明品红，右侧透明黑。
+  constexpr unsigned char image[] = {
+      137, 80,  78,  71,  13,  10, 26,  10,  0,   0,   0,   13, 73,  72,  68, 82, 0,   0,  0,
+      2,   0,   0,   0,   1,   8,  6,   0,   0,   0,   244, 34, 127, 138, 0,  0,  0,   16, 73,
+      68,  65,  84,  120, 156, 99, 248, 207, 240, 255, 63,  3,  16,  0,   0,  18, 246, 2,  254,
+      40,  114, 174, 240, 0,   0,  0,   0,   73,  69,  78,  68, 174, 66,  96, 130};
+  std::string data(reinterpret_cast<const char*>(image), sizeof(image));
+  auto result = import_texture(data);
+  check(result && result->descriptor.width == 2 && result->descriptor.height == 1 &&
+        result->descriptor.levels == 2 && result->chunks.size() == 2);
+  auto base = result->chunks[0].bytes.view();
+  auto mip = result->chunks[1].bytes.view();
+  check(base.size() == 8 && base[0] == std::byte{255} && base[3] == std::byte{255} &&
+        base[7] == std::byte{0});
+  check(mip.size() == 4 && mip[0] == std::byte{128} && mip[1] == std::byte{0} &&
+        mip[2] == std::byte{128} && mip[3] == std::byte{128});
+  check(!import_texture(data.substr(0, data.size() - 1)) && !import_texture(data + "!"));
+  data[29] ^= 1;
+  check(!import_texture(data));
+}
 void streaming() {
+  png_import();
   uv_seams();
   application app;
   check(app.start() == start_result::ready);

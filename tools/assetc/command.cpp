@@ -48,14 +48,15 @@ int run(int argc, char** argv, register_project extend, tools::shader_importer i
   const bool prefab = argc == 3 && std::string_view(argv[1]) == "--init-prefab";
   const bool wav = argc == 3 && std::string_view(argv[1]) == "--init-audio";
   const bool obj = argc == 3 && std::string_view(argv[1]) == "--init-mesh";
-  const bool ppm = argc == 3 && std::string_view(argv[1]) == "--init-texture";
+  const bool image_input = argc == 3 && std::string_view(argv[1]) == "--init-texture";
   const bool material = argc == 3 && std::string_view(argv[1]) == "--init-physics";
   if (argc == 3 &&
-      (graph || prefab || obj || ppm || wav || material || std::string_view(argv[1]) == "--init" ||
-       std::string_view(argv[1]) == "--recover")) {
+      (graph || prefab || obj || image_input || wav || material ||
+       std::string_view(argv[1]) == "--init" || std::string_view(argv[1]) == "--recover")) {
     auto path = fs::path(argv[2]);
     path += ".meta";
-    if (graph || prefab || obj || ppm || wav || material || std::string_view(argv[1]) == "--init") {
+    if (graph || prefab || obj || image_input || wav || material ||
+        std::string_view(argv[1]) == "--init") {
       auto json = tools::read_input(argv[2], 16u << 20);
       auto generation = build_generation(extend);
       if (!json || !generation ||
@@ -64,22 +65,22 @@ int run(int argc, char** argv, register_project extend, tools::shader_importer i
                            .find(graph ? scene::scene_asset::type : scene::prefab_asset::type)
                            ->ops.build()(*generation, std::as_bytes(std::span{*json}),
                                          asset::encoding::json))
-            : obj      ? bool(tools::import_obj(*json))
-            : wav      ? bool(tools::import_wav(*json))
-            : ppm      ? bool(tools::import_ppm(*json))
-            : material ? bool(read_material(*generation, std::as_bytes(std::span{*json}),
-                                            asset::encoding::json))
-                       : bool(read_scene(*generation, *json)))) {
+            : obj         ? bool(tools::import_obj(*json))
+            : wav         ? bool(tools::import_wav(*json))
+            : image_input ? bool(tools::import_texture(*json))
+            : material    ? bool(read_material(*generation, std::as_bytes(std::span{*json}),
+                                               asset::encoding::json))
+                          : bool(read_scene(*generation, *json)))) {
         std::cerr << "初始化需要与类型匹配的有效输入\n";
         return 1;
       }
-      const std::array<std::string, 1> keys{graph      ? "scene_graph"
-                                            : prefab   ? "prefab"
-                                            : obj      ? "mesh"
-                                            : wav      ? "audio"
-                                            : ppm      ? "texture"
-                                            : material ? "physics_material"
-                                                       : "scene"};
+      const std::array<std::string, 1> keys{graph         ? "scene_graph"
+                                            : prefab      ? "prefab"
+                                            : obj         ? "mesh"
+                                            : wav         ? "audio"
+                                            : image_input ? "texture"
+                                            : material    ? "physics_material"
+                                                          : "scene"};
       auto initial = tools::reconcile({}, keys);
       if (!initial || !tools::stage_identity(path, {}, *initial)) {
         std::cerr << "无法初始化身份，请检查已有文件或未完成的日志\n";
