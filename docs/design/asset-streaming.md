@@ -86,6 +86,26 @@
 | ASR47 | 首版不实现 Sparse / Virtual Texture |
 | ASR48 | 高级 Streaming 不阻塞基础 Chunk Service 实现 |
 
+## 虚拟纹理扩展边界
+
+ASR47 保持不变。首版按 ASR24–27 流送普通纹理，以下约束用于评审后续虚拟纹理（Virtual Texturing，VT）方案。
+首版无需为此增加页表、反馈通道或公共接口。
+
+- **资产身份**。同一材质槽始终引用逻辑纹理，例如 `asset::ref<texture>`。构建目标决定可用表示，
+  渲染服务选择兼容的采样路径。场景、ECS 和业务代码不持有物理页、页表或设备句柄。
+- **构建与寻址**。按 [SI08](asset-pipeline.md#子资产身份) 将页作为产物内部数据。
+  页可由产物身份、mip 层级和页坐标定位，无需独立 GUID。逻辑页、读取块和 GPU 物理槽分别寻址。
+  多页可以共用一个 Chunk。若允许块内独立读取，索引、范围和摘要须满足[局部读取要求](artifact-format.md)。
+- **需求与驻留**。纹理控制器聚合多视图需求，按预算请求数据。渲染服务管理 GPU 映射和物理槽。
+  多个纹理可共享物理缓存，按实际分配计费。淘汰页面只增加可复用槽位，不能据此扣减已分配显存。
+- **发布与回收**。先保证粗级回退可用。细页上传可安全采样后才能发布映射。缺页或读取失败时继续采样
+  已驻留的粗级。回收时先让新绘制避开旧映射，再等所有使用旧映射的 GPU 工作完成，最后复用物理槽。
+  按 SR19 核对产物版本、资源代次及页请求，迟到结果不得覆盖新映射。
+
+后续验收应覆盖同一材质切换普通与虚拟表示、两个视图同时请求同一页、细页损坏时回退、
+热重载后旧请求完成，以及旧帧仍在使用物理槽时触发淘汰。普通纹理路径应能在关闭 VT 时独立运行。
+页尺寸、边界扩展、反馈来源、软件页表与硬件稀疏驻留的取舍，以及 Granit 提供哪些通用能力，留待原型验证。
+
 ## 对象与 API 草案
 
 Project 拥有 Chunk Service，与 Asset Manager、Storage 并列。领域 Controller 聚合需求，不自行重复缓存。Artifact Snapshot 固定 descriptor、logical identity、resolved storage、lease 及必要 reader state；Chunk Snapshot 只保活字节，不强制保活 Asset Version 或 Cache Entry。访问权限和 storage context 必须兼容，缓存不能绕过接纳或权限。

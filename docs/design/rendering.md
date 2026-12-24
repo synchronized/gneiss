@@ -112,7 +112,9 @@ struct shadow_feature {
 ## RND56–59 Streaming
 
 - RND56：Base/Chunk/GPU 独立预算；Texture/Mesh Controller 使用 Project 共享 Chunk Service，持续需求与单次请求分离，详见 [Streaming](asset-streaming.md)。
-- RND57：mip tail 先，完整 Texture 分配仅减少 IO/upload 不保证显存节省；仅发布连续且已安全完成的采样 mip 范围；view/sampler 改变走 Material 版本。后续尺寸重建双份预算，Sparse/Virtual 后续。
+- RND57：普通纹理先准备最粗的 mip。完整分配下，部分上传只减少读取和上传量，不保证节省显存。
+  只发布连续且可安全采样的 mip 范围。改变视图或采样器须发布新材质版本。按尺寸重建时计入新旧分配的重叠预算。
+  逻辑纹理与 GPU 纹理无需一一对应，后续分页表示遵循[虚拟纹理扩展边界](asset-streaming.md#虚拟纹理扩展边界)。
 - RND58：独立 LOD Buffer，低精度先，按最后使用回收；Meshlet/Virtual Geometry 后续。
 - RND59：current/candidate/retired/staging/transient/reserved 分别计费，物理 backing 一次；软驻留、硬上传准入，实际值不可得则标估算。
 

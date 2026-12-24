@@ -37,6 +37,7 @@
 - SI06 删除保留 Tombstone，GUID 不分配给其他资产；可靠原身份或显式恢复才恢复旧 GUID。持久 Ref 保留，Registry 报 Removed/Missing；既有 Snapshot 正常保活，Handle 为 Removed 且不能取得 Current Snapshot；开发期仅由领域 Binding 显式保留旧内容并标明状态。Tombstone 不要求保留 Artifact。
 - SI07 Split/Merge 显式选择身份继承，一对一；身份迁移与项目引用重写分离，不自动猜测或默认永久 GUID Alias。
 - SI08 独立可引用 Generated Asset 使用 Asset GUID；内部 LOD/Mip/Meshlet 等使用所属 Artifact 的内部 Key/Chunk ID。
+  后续[虚拟纹理](asset-streaming.md#虚拟纹理扩展边界)的切页与边界扩展设置参与构建指纹，调整这些设置不改变源纹理身份。
 - SI09 Generated Asset 使用稳定 Producer Instance、来源资产及语义输出角色；不依赖 Stage 顺序、算法版本或内容 Hash；多输出必须可区分。
 - SI10 Imported Prefab 同时保持 Asset GUID、Game Object GUID、Component Instance GUID；源对象 Key 映射对象身份，组件角色辅助映射组件身份；删除后新增同类型不能无条件继承。
 - SI11 Importer 管理生成 Prefab，用户修改通过独立 Variant/Instance Override；重导入只更新生成资产，失效覆盖按既有 Rebase/Conflict 契约保留。
