@@ -9,7 +9,7 @@ namespace gneiss {
 struct shader_archive {
   std::uint32_t bytes{};
 };
-/// 位置在块 1，第 i 级三角形索引在块 i+2。indices 为第 0 级数量。
+/// 块 1 为位置或位置与 UV0 交错数据。第 i 级索引在块 i+2，indices 为第 0 级数量。
 struct mesh {
   std::uint32_t vertices{}, indices{};
 };

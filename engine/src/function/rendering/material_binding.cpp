@@ -4,6 +4,7 @@
 #include "service.h"
 #include "shader.h"
 #include <gneiss/resource/media/material_io.h>
+#include <granit/standard/material/surface.h>
 
 namespace gneiss::rendering {
 namespace gpu = granit::gpu;
@@ -157,8 +158,9 @@ asset::result<std::optional<material_update>> material_watch::poll(world& scene,
 }
 
 // 快照本身保活描述符，同一资产重新加载即使 GUID 相同也不能命中旧表示。
-// 当前表示固定为 RGBA8、仅第 0 级和默认视图。
+// 第 0 级与默认视图。相同像素按采样色彩空间隔离设备缓存。
 struct material_request::image_entry {
+  gpu::texture_format format;
   asset::snapshot<texture> version;
   std::optional<asset::chunk> pixels;
   gpu::texture_request request;
@@ -167,11 +169,12 @@ struct material_request::image_entry {
   std::optional<gpu::texture_view> view;
   std::optional<issue> failure;
 
-  image_entry(gpu::device& device, asset::snapshot<texture> v, asset::chunk data)
-      : version(std::move(v)), pixels(std::move(data)),
-        request(device.request_texture(
-            {version->width, version->height, 1, 1, gpu::texture_format::rgba8_unorm,
-             gpu::texture_usage::sampled | gpu::texture_usage::copy_dst})) {}
+  image_entry(gpu::device& device, asset::snapshot<texture> v, asset::chunk data,
+              gpu::texture_format f)
+      : format(f), version(std::move(v)), pixels(std::move(data)),
+        request(
+            device.request_texture({version->width, version->height, 1, 1, format,
+                                    gpu::texture_usage::sampled | gpu::texture_usage::copy_dst})) {}
   std::size_t bytes() const { return 4ull * version->width * version->height; }
   bool upload_pixels(gpu::device& device) {
     // 按整行拆分，避免 RGBA8 展开后超过单批上传预算。同一队列保证上传先于绘制。
@@ -247,7 +250,8 @@ void service::clear_material_cache() {
   samplers_.clear();
 }
 
-render::material_result<material_request> service::prepare_material(const material_input& input) {
+render::material_result<material_request>
+service::prepare_material(const material_input& input, const gpu::shader_library* forward) {
   auto& surface = input.surface;
   if (!surface.definition || !surface.instance || input.pass >= surface.definition->passes.size() ||
       surface.definition.reference() != surface.instance->base || !input.program ||
@@ -341,13 +345,15 @@ render::material_result<material_request> service::prepare_material(const materi
       modes.size() > 16 || image_count != surface.textures.size() ||
       image_count != input.pixels.size())
     return caors::unexpected{issue::invalid_resource};
+  const bool textured = forward && image_count;
+  const auto format =
+      textured ? gpu::texture_format::rgba8_unorm_srgb : gpu::texture_format::rgba8_unorm;
   if (image_count) {
-    auto caps = device_.query_format(gpu::texture_format::rgba8_unorm);
+    auto caps = device_.query_format(format);
     if (!caps || !caps->filterable)
       return caors::unexpected{issue::incompatible};
     for (auto& [id, version] : surface.textures)
-      if (!device_.check_texture({version->width, version->height, 1, 1,
-                                  gpu::texture_format::rgba8_unorm,
+      if (!device_.check_texture({version->width, version->height, 1, 1, format,
                                   gpu::texture_usage::sampled | gpu::texture_usage::copy_dst}))
         return caors::unexpected{issue::incompatible};
   }
@@ -359,8 +365,30 @@ render::material_result<material_request> service::prepare_material(const materi
                                                                   .group = block->group});
   if (!layout)
     return caors::unexpected{layout.error()};
+  if (textured) {
+    // 独立归档验证作者入口。标准光照程序从组 1 取材质，按稳定参数身份移交值。
+    using standard = render::standard_surface;
+    if (image_count != 1 || !surface.textures.contains(standard::base_color_map) ||
+        modes.size() != 1 || !modes.contains(standard::base_color_sampler) ||
+        parameters.size() != 3)
+      return caors::unexpected{issue::incompatible};
+    edits.clear();
+    for (const auto& expected : standard::description().parameters) {
+      auto field = std::ranges::find(parameters, expected.id, &render::parameter_desc::id);
+      auto value = surface.value(expected.id);
+      if (field == parameters.end() || field->member != expected.member || !value ||
+          !std::holds_alternative<caors::vec4>(*value))
+        return caors::unexpected{issue::incompatible};
+      edits.push_back({expected.id, std::get<caors::vec4>(*value)});
+    }
+    layout = standard::create(*forward, render::forward_inputs::textured);
+    if (!layout)
+      return caors::unexpected{layout.error()};
+  }
   material_request result(device_, std::move(*layout));
-  result.program_ = input.program;
+  // 组 1 的实际光照程序由 Forward 按视图选择，不能配对独立的组 0 程序。
+  if (!textured)
+    result.program_ = input.program;
   result.state_ = pass.state;
   auto edited = result.instance_.edit(edits);
   if (!edited)
@@ -369,8 +397,9 @@ render::material_result<material_request> service::prepare_material(const materi
     auto& pixels = input.pixels.at(id);
     auto& selected = result.images_[id];
     std::erase_if(images_, [](auto& entry) { return entry->failure.has_value(); });
-    auto found = std::ranges::find_if(
-        images_, [&](auto& entry) { return same_version(entry->version, version); });
+    auto found = std::ranges::find_if(images_, [&](auto& entry) {
+      return entry->format == format && same_version(entry->version, version);
+    });
     if (found != images_.end()) {
       selected = *found;
       images_.erase(found);
@@ -383,7 +412,7 @@ render::material_result<material_request> service::prepare_material(const materi
         used -= images_.front()->bytes();
         images_.erase(images_.begin());
       }
-      selected = std::make_shared<material_request::image_entry>(device_, version, pixels);
+      selected = std::make_shared<material_request::image_entry>(device_, version, pixels, format);
       ++allocations_.textures;
     }
     images_.push_back(selected);

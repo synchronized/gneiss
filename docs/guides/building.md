@@ -77,10 +77,12 @@ ctest --test-dir build/foundation -C Release --output-on-failure --no-tests=erro
 | CLIENT、EDITOR | Vulkan | Windows、Linux 原生目标 |
 | WEB | WebGPU | Emscripten 浏览器，需要 emdawnwebgpu Port，禁用原生音频设备 |
 
-[依赖声明](../../cmake/dependencies/granit.cmake)固定 Granit v0.87.0 预发布源码及摘要，沿用父工程的缓存、
+[依赖声明](../../cmake/dependencies/granit.cmake)固定 Granit v0.88.0 预发布源码及摘要，沿用父工程的缓存、
 Caors 0.20.x 与可选 Tracy 目标。选择源码是为了让 Clang 构建和 CPU 插桩共享同一运行库。
-升级至 Granit 0.87.0 时同步重编宿主、插件与 Shader 工具，重新生成 Shader 归档和绘制样本。
-新版统一纹理绑定类型，Gneiss 材质仍只接收可过滤的二维浮点采样和普通采样器。
+升级至 Granit 0.88.0 时同步重编宿主、插件与 Shader 工具，重新生成 Shader 归档和绘制样本。
+标准 Forward 光照入口将视图资源放在组 0、材质放在组 1。独立材质入口仍使用组 0。
+窗口只编译 `forward-renderer,base-color,post` 所需程序。双后端测试使用全量标准归档，检查基色贴图与完整贴图模板的绑定组和资源槽。
+切换版本后先重建宿主的 `gneiss_shader_cases`，再编译使用这些样本的 CLIENT 和 WEB。
 静态 Caors 配静态 Granit。预编译 SDK 不包含 Tracy Client，本入口不额外加载 SDK。
 图形库只用于构建树，当前安装包仍提供无图形的基础接口。切换产品建议使用独立目录。
 
@@ -120,14 +122,17 @@ ctest --test-dir build/window -R "^gneiss_client_" --output-on-failure
 
 启动后可看到三颗旋转的晶体，它们共享网格，各自引用独立材质，转速由场景指定。调整窗口大小会重配交换链，最小化暂停绘制，按 Esc 或关闭窗口退出。
 传入 `--smoke preview.png` 可保存首帧的 sRGB 读回图，检查示例中三个位置在缩放前后的颜色并自动退出。
-测试还会验证清单损坏、缺少方向光、缺少材质实例和缺少环境纹理时的错误退出路径。
+测试还会验证清单损坏、缺少方向光、缺少材质实例、基色贴图缺少 UV0 和缺少环境纹理时的错误退出路径。
 
 也可传入两个参数 `分包目录 场景GUID`。当前只读取目标 1 的单分包，目录中须有 `manifest.txt`、
 `assets.gnms` 和 `part-0.gnpk`。清单与分包一起读取，只检查一致性。分包整包读入内存，上限 64 MiB。
 入口使用 `scene_graph`。客户端用场景事务恢复对象层级和组件，选择一个启用的透视相机、一个启用的方向光及至少一个启用的模型。
 这些对象都需要变换组件。模型引用单级网格和材质实例，并指定绕局部 Y 轴的转速（弧度每秒）。
 客户端按固定版本读取材质、模板和 Shader 归档，选择唯一的 `surface` 绘制遍，验证并发布标准表面的三个向量。
-Forward 使用 Granit 标准光照程序，只接受默认绘制状态和标准常量布局。自定义片元程序和模型表面贴图不在这条路径内。
+Forward 使用 Granit 标准光照程序，接受默认绘制状态、标准常量和可选的基色贴图与采样器。
+[基色模板](../../runtime/client/sample/textured.json)使用 Granit 的 `base_color_map` 和 `base_color_sampler` 参数身份。
+独立 Shader 归档用于核对布局。绘制时由 Forward 选择光照程序，基色纹理按 sRGB 采样第 0 级并乘以线性基色。
+贴图网格须提供 [UV0](../reference/cooking.md#构建并按块读取网格和纹理)。纯色材质可用仅含位置的网格。
 同一场景的模型按 GUID 共享已上传的网格和已发布的材质。既有内嵌表面和 `scene_record` 单网格包仍可预览。
 
 可选的环境组件引用一张 2×12 的线性 RGB 纹理。按 +X、−X、+Y、−Y、+Z、−Z 从上到下排列六个 2×2 面。
@@ -140,8 +145,8 @@ Forward 使用 Granit 标准光照程序，只接受默认绘制状态和标准�
 
 ```powershell
 $sample = "runtime/client/sample"
-$files = "scene.json", "crystal.obj", "sky.ppm", "surface.slang", "surface.json", "azure.json", "amber.json", "rose.json" | ForEach-Object { "$sample/$_" }
-& ./build/window/runtime/client/gneiss_client_assetc.exe --slang (Get-Command spirv-val).Source (Get-Command tint).Source --split 8 1 1 msgpack build/window/demo @files
+$files = "scene.json", "crystal.obj", "sky.ppm", "surface.slang", "surface.json", "azure.json", "amber.json", "rose.json", "textured.slang", "textured.json", "azure.ppm" | ForEach-Object { "$sample/$_" }
+& ./build/window/runtime/client/gneiss_client_assetc.exe --slang (Get-Command spirv-val).Source (Get-Command tint).Source --split $files.Count 1 1 msgpack build/window/demo @files
 & ./build/window/runtime/client/RelWithDebInfo/gneiss_client.exe build/window/demo 6a45e7c2-648e-45a2-aef7-d3e22a3b84d9
 ```
 
@@ -302,7 +307,7 @@ JSON 和生成头仅供实验，未接入正式资产格式。反射数组大小
   自动生成的源码归档不能通过该摘要。EnTT、miniaudio 和 miniz 仍按 Git 子模块固定，离线前按需初始化。
 - 已有安装包可分别指定 `CaorsBuild_DIR` 和 `caors_DIR`，两者均指向相应 Config 文件的目录。
   也可用 `CAORS_TOOLS_ARCHIVE` 指定固定工具归档的绝对路径。切换源码和安装包时使用新构建目录。
-- 父工程先加载兼容的 CaorsBuild 0.3.0 至 0.4 之前的版本（构建 Granit 0.87.0 时必须为 0.3.0），调用 `caors_configure_dependencies` 设置全局策略，
+- 父工程先加载兼容的 CaorsBuild 0.3.0 至 0.4 之前的版本（构建 Granit 0.88.0 时必须为 0.3.0），调用 `caors_configure_dependencies` 设置全局策略，
   再用 `caors_declare_dependency` 精确锁定 `caors` 和可选的 `libuv`。Gneiss 仅提供目录默认值，
   接受 0.20.x 的 core 和 1.52.1 至 2.0 之前的 libuv。相同版本须匹配摘要。
   多个子工程共享时建议由父工程先 `caors_add_dependency(caors ...)`，再 `add_subdirectory`。

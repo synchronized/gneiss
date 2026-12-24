@@ -3,6 +3,7 @@
 
 #include "document_store.h"
 #include "identity.h"
+#include "media_import.h"
 #include "writer.h"
 #include <algorithm>
 #include <caors/integration/math_type_declaration.h>
@@ -701,7 +702,22 @@ void shader_packages() {
   header->parts.front().usage = asset::semantic::rgba8;
   check(!ops.layout()(&shape, header->parts));
 }
+void uv_seams() {
+  const std::string header = "v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 1\nvt 1 0\nvt 0 0\n";
+  auto split = import_obj(header + "g lod0\nf 1/1 2/2 3/3\ng lod1\nf 1/2 2/2 3/3\n");
+  check(split && split->descriptor.vertices == 4 && split->chunks.size() == 3);
+  auto data = split->chunks[0].bytes.view();
+  check(data.size() == 80 && split->chunks[0].usage == asset::semantic::positions_uv0);
+  // 两个角位置相同，V 翻转后分别是 0、1，较粗一级的索引指向拆分后的顶点。
+  check(std::equal(data.begin(), data.begin() + 12, data.begin() + 60) &&
+        data[19] == std::byte{0} && data[79] == std::byte{0x3f} &&
+        split->chunks[2].bytes.view()[0] == std::byte{3});
+  for (auto face : {"f 1/1 2/2 3", "f 1/0 2/2 3/3", "f 1/4 2/2 3/3", "f 1/1/1 2/2 3/3",
+                    "f 1/1 2/2 4/3", "f 1/1 2/2 3/3\nf 1 2 3"})
+    check(!import_obj(header + face));
+}
 void streaming() {
+  uv_seams();
   application app;
   check(app.start() == start_result::ready);
   auto& w = *app.project()->create_world();

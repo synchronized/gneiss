@@ -4,7 +4,7 @@
 # 复用锁定 Granit 的 SDK 解析规则，优先使用父工程或安装包。
 enable_language(C)
 if(NOT COMMAND granit_resolve_sdl3 OR NOT TARGET granit_shader_compiler OR NOT TARGET gneiss_assetc)
-  message(FATAL_ERROR "窗口宿主需要 Granit 0.87 源码和 GNEISS_BUILD_SHADER_TOOLS=ON、GNEISS_BUILD_ASSET_TOOLS=ON")
+  message(FATAL_ERROR "窗口宿主需要 Granit 0.88 源码和 GNEISS_BUILD_SHADER_TOOLS=ON、GNEISS_BUILD_ASSET_TOOLS=ON")
 endif()
 set(granit_defaults DEFAULTS)
 granit_resolve_sdl3(sdl ALLOW_SOURCE)
@@ -24,7 +24,7 @@ if(WIN32 AND TARGET Tracy::TracyClient AND gneiss_profile_backend STREQUAL "TRAC
   endif()
 endif()
 add_custom_command(OUTPUT "${archive}"
-  COMMAND granit_shader_compiler standard --target vulkan "${headers}" "${archive}" "${gneiss_validator}"
+  COMMAND granit_shader_compiler standard --features forward-renderer,base-color,post --target vulkan "${headers}" "${archive}" "${gneiss_validator}"
   DEPENDS ${compiler_deps} ${programs} "${gneiss_validator}" VERBATIM)
 
 add_library(gneiss_client_components STATIC components.cpp)
@@ -64,7 +64,7 @@ endif()
 set(sample "${CMAKE_CURRENT_SOURCE_DIR}/sample")
 set(data "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/scene")
 set(inputs)
-foreach(file IN ITEMS scene.json crystal.obj surface.slang surface.json azure.json amber.json rose.json sky.ppm)
+foreach(file IN ITEMS scene.json crystal.obj surface.slang surface.json azure.json amber.json rose.json sky.ppm azure.ppm textured.json textured.slang)
   list(APPEND inputs "${sample}/${file}")
 endforeach()
 set(metadata ${inputs})

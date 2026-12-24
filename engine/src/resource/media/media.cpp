@@ -53,8 +53,9 @@ bool words(std::span<const std::byte> data, std::uint32_t bound) {
 }
 bool geometry(const mesh& m, std::span<stream_part> parts) {
   if (!m.vertices || !m.indices || m.indices % 3 || parts.size() < 2 ||
-      parts[0].usage != semantic::positions || parts[1].usage != semantic::indices ||
-      parts[0].decoded != 12ull * m.vertices || parts[1].decoded != 4ull * m.indices)
+      !((parts[0].usage == semantic::positions && parts[0].decoded == 12ull * m.vertices) ||
+        (parts[0].usage == semantic::positions_uv0 && parts[0].decoded == 20ull * m.vertices)) ||
+      parts[1].usage != semantic::indices || parts[1].decoded != 4ull * m.indices)
     return false;
   parts[0].validate = words;
   auto previous = parts[1].decoded;

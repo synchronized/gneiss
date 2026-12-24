@@ -5,6 +5,9 @@
 
 ## 未发布
 
+- OBJ 支持独立的 UV0 索引与跨 LOD 接缝。原生窗口客户端可在同一场景绘制纯色和 sRGB 基色贴图模型。
+  旧位置网格保持兼容，新增 `positions_uv0` 块需要新版读取器。
+
 - 新增可选的 [SDL3 窗口客户端](docs/guides/building.md#运行原生窗口客户端)，支持场景图实例化、Forward 绘制、窗口缩放与首帧读回。场景可引用独立的网格、材质和环境纹理，材质通过模板关联 Shader 归档。
 
 - 修复[场景覆盖](docs/reference/scene.md#撤销与写回覆盖)在实例身份复用后误写旧模板、查询或撤销旧操作的问题。
@@ -31,7 +34,7 @@
   `tick` 在更新 World 前轮询已排队的工作。帧内新增的 World 与等待从下一帧起参与推进。
 
 - 重建根工程提供原生 C++20 接口。使用 `<gneiss/...>` 和 `gneiss::engine`，见[构建与接入](docs/guides/building.md)。旧 API、二进制接口及资产格式不承诺兼容。
-- 升级至 CaorsBuild 0.3.0、caors-core 0.20.2 和 Granit 0.87.0。标准 Shader 归档改用 `standard --target both` 生成，需重新构建双目标样本。移除宿主工具的源码复制和 CMake 改写，改由父工程选择 Granit 组件。宿主 Shader 编译改用 Granit 的 Slang SDK 接口，保留 DXC 和 Slang 经 GLSL 的对照路径。运行库、宿主和插件需要同步重编译。
+- 升级至 CaorsBuild 0.3.0、caors-core 0.20.2 和 Granit 0.88.0。标准 Forward 光照入口的材质移至第 1 组。标准 Shader 归档改用 `standard --target both` 生成，需重新构建双目标样本。移除宿主工具的源码复制和 CMake 改写，改由父工程选择 Granit 组件。宿主 Shader 编译改用 Granit 的 Slang SDK 接口，保留 DXC 和 Slang 经 GLSL 的对照路径。运行库、宿主和插件需要同步重编译。
 
 ## 历史查询
 

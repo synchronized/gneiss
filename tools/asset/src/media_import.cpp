@@ -6,6 +6,7 @@
 #include <bit>
 #include <charconv>
 #include <cmath>
+#include <map>
 namespace gneiss::asset::tools {
 namespace {
 std::string_view token(std::string_view& text) {
@@ -31,6 +32,9 @@ void word(std::vector<std::byte>& dst, std::uint32_t v) {
 outcome<imported<mesh>> import_obj(std::string_view text) {
   std::vector<std::byte> positions, indices;
   std::uint32_t vertices{}, max_index{};
+  std::vector<std::byte> uv, combined;
+  std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint32_t> corners;
+  std::optional<bool> textured;
   imported<mesh> result;
   bool grouped = false;
   auto flush = [&] {
@@ -63,13 +67,43 @@ outcome<imported<mesh>> import_obj(std::string_view text) {
         word(positions, std::bit_cast<std::uint32_t>(v));
       }
       ++vertices;
+    } else if (tag == "vt") {
+      float u{}, v{};
+      if (!number(line, u) || !number(line, v) || !std::isfinite(u) || !std::isfinite(v))
+        return caors::unexpected{problem::invalid_input};
+      word(uv, std::bit_cast<std::uint32_t>(u));
+      word(uv, std::bit_cast<std::uint32_t>(1.f - v));
     } else if (tag == "f") {
       for (int j = 0; j < 3; ++j) {
         std::uint32_t index{};
-        if (!number(line, index) || !index)
+        auto corner = token(line);
+        auto split = corner.find('/');
+        bool mapped = split != corner.npos;
+        if (textured && *textured != mapped)
+          return caors::unexpected{problem::invalid_input};
+        textured = mapped;
+        auto pos = corner.substr(0, split);
+        if (!number(pos, index) || !index)
           return caors::unexpected{problem::invalid_input};
         max_index = std::max(index, max_index);
-        word(indices, index - 1);
+        if (!mapped) {
+          word(indices, index - 1);
+          continue;
+        }
+        auto coord = corner.substr(split + 1);
+        std::uint32_t tex{};
+        if (!number(coord, tex) || !tex || tex > uv.size() / 8 || index > vertices)
+          return caors::unexpected{problem::invalid_input};
+        // 顶点与 UV 独立编号。跨 LOD 共用同一张表，接缝两侧保留不同顶点。
+        auto [it, inserted] =
+            corners.try_emplace(std::pair{index, tex}, static_cast<std::uint32_t>(corners.size()));
+        if (inserted) {
+          auto xyz = positions.data() + 12ull * (index - 1);
+          auto st = uv.data() + 8ull * (tex - 1);
+          combined.insert(combined.end(), xyz, xyz + 12);
+          combined.insert(combined.end(), st, st + 8);
+        }
+        word(indices, it->second);
       }
     } else
       return caors::unexpected{problem::invalid_input};
@@ -80,10 +114,16 @@ outcome<imported<mesh>> import_obj(std::string_view text) {
     return caors::unexpected{problem::invalid_input};
   if (!flush())
     return caors::unexpected{problem::invalid_input};
+  if (!corners.empty()) {
+    positions = std::move(combined);
+    vertices = static_cast<std::uint32_t>(corners.size());
+  }
   result.descriptor = {vertices,
                        static_cast<std::uint32_t>(result.chunks.front().bytes.view().size() / 4)};
-  result.chunks.insert(result.chunks.begin(),
-                       logical_chunk{semantic::positions, io::bytes::copy(positions)});
+  result.chunks.insert(
+      result.chunks.begin(),
+      logical_chunk{corners.empty() ? semantic::positions : semantic::positions_uv0,
+                    io::bytes::copy(positions)});
   return result;
 }
 outcome<imported<texture>> import_ppm(std::string_view text) {

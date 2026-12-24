@@ -13,6 +13,7 @@ enum class semantic : std::uint32_t {
   indices,
   rgba8,
   pcm_s16,
-  shader_library
+  shader_library,
+  positions_uv0
 };
 }

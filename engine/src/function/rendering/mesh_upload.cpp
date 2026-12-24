@@ -33,26 +33,34 @@ asset::result<service::flat_mesh> service::prepare_flat_mesh(const asset::mesh_r
   const auto positions = geometry.positions.view();
   const auto indices = level->view();
   const auto full_size = 4ULL * geometry.version->indices;
-  if (positions.size() != 12ULL * geometry.version->vertices || indices.empty() ||
+  const bool uv0 = positions.size() == 20ull * geometry.version->vertices;
+  const auto stride = uv0 ? 20ull : 12ull;
+  const auto width = uv0 ? 8u : 6u;
+  if (positions.size() != stride * geometry.version->vertices || indices.empty() ||
       indices.size() % 12 != 0 || indices.size() > full_size ||
       (lod == 0 && indices.size() != full_size)) {
     return caors::unexpected{asset::error::decode};
   }
   // 每个角展开为位置和面法线。限制单次展开的暂存空间，避免高复用索引放大内存。
-  if (indices.size() > (64U << 20U) / 6) {
+  if (indices.size() > (64U << 20U) / width) {
     return caors::unexpected{asset::error::budget};
   }
   flat_mesh out;
+  out.uv0 = uv0;
   out.source.emplace(geometry.version, lod);
-  out.vertices.reserve(indices.size() / 4 * 6);
+  out.vertices.reserve(indices.size() / 4 * width);
   for (std::size_t triangle = 0; triangle < indices.size(); triangle += 12) {
     std::array<caors::vec3, 3> points;
+    std::array<caors::vec2, 3> coords{};
     for (std::size_t i = 0; i < points.size(); ++i) {
       const auto index = word(indices, triangle + (i * 4));
       if (index >= geometry.version->vertices) {
         return caors::unexpected{asset::error::bounds};
       }
-      const auto position = positions.subspan(12ULL * index, 12);
+      const auto position = positions.subspan(stride * index, stride);
+      if (uv0)
+        coords[i] = {std::bit_cast<float>(word(position, 12)),
+                     std::bit_cast<float>(word(position, 16))};
       for (int j = 0; j < 3; ++j) {
         points[i][j] = std::bit_cast<float>(word(position, sizeof(float) * j));
       }
@@ -64,8 +72,11 @@ asset::result<service::flat_mesh> service::prepare_flat_mesh(const asset::mesh_r
       return caors::unexpected{asset::error::decode};
     }
     normal /= length;
-    for (const auto& p : points) {
+    for (std::size_t i = 0; i < points.size(); ++i) {
+      const auto& p = points[i];
       out.vertices.insert(out.vertices.end(), {p.x, p.y, p.z, normal.x, normal.y, normal.z});
+      if (uv0)
+        out.vertices.insert(out.vertices.end(), {coords[i].x, coords[i].y});
     }
   }
   return out;
@@ -80,22 +91,24 @@ render::scene_issue upload_issue(caors::error error) {
 
 service::mesh_upload::mesh_upload(gpu::device& device, flat_mesh data)
     : device_(device), radius_(data.radius), source_(std::move(data.source)) {
-  constexpr std::size_t width = 6;
+  const std::size_t width = data.uv0 ? 8 : 6;
   if (data.vertices.empty() || data.vertices.size() % (3 * width) != 0 ||
       data.vertices.size() / width > UINT32_MAX || !(radius_ > 0) || !std::isfinite(radius_)) {
     return;
   }
   const render::vertex_data stream{.bytes = std::as_bytes(std::span{data.vertices}),
-                                   .stride = width * sizeof(float)};
+                                   .stride = static_cast<std::uint32_t>(width * sizeof(float))};
   constexpr std::array attributes{
       render::vertex_attribute{.location = 0, .format = gpu::vertex_format::float3},
       render::vertex_attribute{
           .location = 1, .offset = 3 * sizeof(float), .format = gpu::vertex_format::float3},
+      render::vertex_attribute{
+          .location = 2, .offset = 6 * sizeof(float), .format = gpu::vertex_format::float2},
   };
   auto request = render::geometry_upload_request::begin(
       device_, {.vertex_count = static_cast<std::uint32_t>(data.vertices.size() / width),
                 .streams = {&stream, 1},
-                .attributes = attributes});
+                .attributes = std::span{attributes}.first(data.uv0 ? 3 : 2)});
   if (request) {
     request_.emplace(std::move(*request));
   } else {
@@ -141,16 +154,17 @@ bool service::mesh_resources::install(caors::guid id, geometry base,
     if (!positions) {
       return false;
     }
+    const auto width = positions->decoded == 20ull * version->vertices ? 8u : 6u;
     for (std::uint32_t i = 0; i + 1 < distances.size(); ++i) {
       const auto indices = version.chunk_size(i + 2);
       if (!indices || indices->stored > UINT64_MAX - positions->stored ||
-          indices->decoded > UINT64_MAX / 6) {
+          indices->decoded > UINT64_MAX / width) {
         return false;
       }
-      // 每个 32 位索引展开为六个 float。只计算精细级，最粗级随基础网格常驻。
+      // 每个索引展开为位置、法线和可选 UV。只计算精细级，最粗级随基础网格常驻。
       entry.details.push_back({
           .read_bytes = std::uint64_t{positions->stored} + indices->stored,
-          .vertex_bytes = std::uint64_t{indices->decoded} * 6,
+          .vertex_bytes = std::uint64_t{indices->decoded} * width,
       });
     }
     entry.version = version;

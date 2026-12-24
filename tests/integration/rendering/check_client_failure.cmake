@@ -42,12 +42,20 @@ set(no_sky ${inputs})
 list(REMOVE_ITEM no_sky "${sample}/sky.ppm")
 check_missing(texture "环境纹理加载失败" ${no_sky})
 
+# 原有纯位置网格可以正常打包，但不允许给贴图模型伪造 UV。
+set(no_uv ${inputs})
+list(REMOVE_ITEM no_uv "${sample}/crystal.obj")
+file(WRITE "${broken}/plain.obj" "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")
+file(COPY_FILE "${sample}/crystal.obj.meta" "${broken}/plain.obj.meta")
+check_missing(uv "应用网格变更失败" "${broken}/plain.obj" ${no_uv})
+
 # 模板对 Shader 是强依赖，缺失时构建阶段就必须拒绝发布。
 set(no_shader ${inputs})
 list(REMOVE_ITEM no_shader "${sample}/surface.slang")
 string(RANDOM LENGTH 16 nonce)
 set(output "${broken}/shader-${nonce}")
-execute_process(COMMAND "${tool}" --slang "${validator}" "${tint}" --split 8 1 1 msgpack
+list(LENGTH no_shader count)
+execute_process(COMMAND "${tool}" --slang "${validator}" "${tint}" --split "${count}" 1 1 msgpack
   "${output}" ${no_shader} RESULT_VARIABLE code ERROR_VARIABLE detail ENCODING UTF-8)
 if(NOT code STREQUAL "1" OR NOT detail MATCHES "缺少输入或必需依赖" OR EXISTS "${output}")
   message(FATAL_ERROR "缺失 Shader 时未按预期拒绝发布 (${code}) ${detail}")

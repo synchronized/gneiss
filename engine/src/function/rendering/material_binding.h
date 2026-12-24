@@ -53,6 +53,7 @@ private:
 
 // 同一绘制项的固定状态与绑定共同发布。附件的清除和保留策略由绘制顺序决定。
 struct published_material {
+  // 独立绘制使用此程序。Forward 贴图绑定由标准管线选程序，此处为空。
   granit::gpu::shader_program program;
   granit::rendering::material binding;
   granit::gpu::depth_state depth;

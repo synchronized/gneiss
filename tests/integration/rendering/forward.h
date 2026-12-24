@@ -190,6 +190,14 @@ public:
     auto shaders = gpu::shader_library::load_archive(bytes);
     CHECK(shaders);
     library = *shaders;
+    // 双目标样本必须用当前编译器重新生成。旧归档只含纯色程序，不能充当贴图模板。
+    for (auto input : {render::forward_inputs::textured, render::forward_inputs::mapped}) {
+      auto definition = render::standard_surface::create(library, input);
+      CHECK(definition && render::standard_surface::matches(*definition));
+      CHECK(definition->group_index() == 1);
+      CHECK(definition->resource_parameters().size() ==
+            (input == render::forward_inputs::textured ? 2u : 10u));
+    }
     std::array<caors::vec3, 24> faces;
     faces.fill({1, 1, 1});
     auto baked = render::environment_asset::bake(2, faces, 16);
@@ -208,8 +216,7 @@ public:
     }
     // 无宿主资产工具的独立 Shader 测试仍覆盖原有标准材质路径。
     vertices.emplace(host.upload({{std::begin(triangle), std::end(triangle)}, 1.1f}));
-    auto definition = render::standard_surface::create(
-        library.find_program({"standard", "mesh_unlit", gpu::target_shader_format()}));
+    auto definition = render::standard_surface::create(library, render::forward_inputs::basic);
     CHECK(definition);
     surface.emplace(*definition);
     CHECK(surface->set(render::standard_surface::base_color, caors::vec4{1, 0, 0, 1}));

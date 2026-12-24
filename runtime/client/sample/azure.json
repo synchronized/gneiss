@@ -11,39 +11,6 @@
           [
             {
               "$kind": "guid",
-              "$value": "11a06555-0ee9-4bc8-94b9-a738c855aa01"
-            },
-            {
-              "$kind": "tagged",
-              "$domain": "a53d4efa-e03c-4721-b829-0fb8708aad94",
-              "$case": 2,
-              "$value": {
-                "$kind": "sequence",
-                "$mode": "positional",
-                "$value": [
-                  {
-                    "$kind": "f32",
-                    "$value": 0.08
-                  },
-                  {
-                    "$kind": "f32",
-                    "$value": 0.65
-                  },
-                  {
-                    "$kind": "f32",
-                    "$value": 0.82
-                  },
-                  {
-                    "$kind": "f32",
-                    "$value": 1
-                  }
-                ]
-              }
-            }
-          ],
-          [
-            {
-              "$kind": "guid",
               "$value": "11a06555-0ee9-4bc8-94b9-a738c855aa02"
             },
             {
@@ -111,7 +78,7 @@
       },
       "template": {
         "$kind": "guid",
-        "$value": "adac64c4-e9f2-49cc-bdaa-49a4554e3f3c"
+        "$value": "4f2524f4-e7fa-4d0a-aa6d-8bbacd5803e9"
       }
     }
   }

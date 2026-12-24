@@ -66,10 +66,17 @@ render::scene_result<void> service::apply_meshes(world& world, render::sync_poin
         !render::standard_surface::matches(surface->second.definition())) {
       return caors::unexpected{issue::invalid_object};
     }
+    auto count = surface->second.definition().resource_parameters().size();
+    auto inputs = count == 0   ? render::forward_inputs::basic
+                  : count == 2 ? render::forward_inputs::textured
+                               : render::forward_inputs::mapped;
     for (const auto& level : shape->second.levels) {
       if (level.resident &&
-          std::ranges::any_of(level.resident->primitives(),
-                              [&](const auto& part) { return !part.source.valid_for(device_); })) {
+          std::ranges::any_of(level.resident->primitives(), [&](const auto& part) {
+            return !part.source.valid_for(device_) ||
+                   render::check_forward_layout(part.source, inputs) !=
+                       render::forward_layout_issue::none;
+          })) {
         return caors::unexpected{issue::invalid_object};
       }
     }

@@ -22,8 +22,10 @@ public:
   service(const service&) = delete;
   ~service();
   // 同设备上的请求共享准备中或已就绪的资源。设备需比请求和发布结果长寿。
+  // forward 仅在调用期间借用，为基色贴图选择标准组 1 模板。省略时使用资产的独立程序。
   granit::rendering::material_result<material_request>
-  prepare_material(const material_input& input);
+  prepare_material(const material_input& input,
+                   const granit::gpu::shader_library* forward = nullptr);
   // 释放缓存持有的引用，已开始的请求和已发布的绑定继续有效。
   void clear_material_cache();
   // 在设备线程准备光照组。调用方保活三张输入纹理直到最后一次绘制提交。
@@ -50,6 +52,7 @@ public:
     std::vector<float> vertices;
     float radius{};
     std::optional<mesh_level> source{};
+    bool uv0{};
   };
   static asset::result<flat_mesh> prepare_flat_mesh(const asset::mesh_residency& geometry,
                                                     std::size_t lod);

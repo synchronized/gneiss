@@ -246,8 +246,7 @@ rd::forward_renderer renderer(host& h, gpu::device& d, const gpu::shader_library
 rd::material material_for(host& h, gpu::device& d, const gpu::shader_library& library,
                           const client_scene::model& m) {
   auto definition =
-      take(rd::standard_surface::create(library.find_program("standard", "mesh_unlit")),
-           "标准材质程序缺失");
+      take(rd::standard_surface::create(library, rd::forward_inputs::basic), "标准材质程序缺失");
   rd::material_instance item(definition);
   require(rd::standard_surface::apply(item, {.base_color = {m.color.x, m.color.y, m.color.z, 1},
                                              .metallic = m.metallic,
@@ -343,7 +342,8 @@ bool present(host& h, gpu::device& d, gpu::swapchain& chain,
   return true;
 }
 
-rd::material load_surface(host& h, world& owner, service& graphics, asset::ref<material> ref) {
+rd::material load_surface(host& h, world& owner, service& graphics, asset::ref<material> ref,
+                          const gpu::shader_library& library) {
   auto& manager = h.app.project()->assets();
   auto source =
       take(h.await_asset(owner, asset::load_material(manager, ref, 1)), "材质或固定依赖加载失败");
@@ -355,7 +355,7 @@ rd::material load_surface(host& h, world& owner, service& graphics, asset::ref<m
   auto input = take(
       h.await_asset(owner, rendering::read_material(manager, std::move(source), passes.front())),
       "读取材质程序失败");
-  auto request = take(graphics.prepare_material(input), "准备材质绑定失败");
+  auto request = take(graphics.prepare_material(input, &library), "准备材质绑定失败");
   auto published = h.wait([&] { return request.poll(); }, "发布材质绑定失败");
   require(rd::standard_surface::matches(published.binding.definition()),
           "材质与标准 Forward 布局不兼容");
@@ -392,7 +392,8 @@ struct stage {
       require(!m.surface.empty() && !m.geometry.empty() && std::isfinite(m.spin),
               "无效的模型资产引用或转速");
       if (!resources.materials.contains(m.surface.id()))
-        resources.materials.emplace(m.surface.id(), load_surface(h, owner, graphics, m.surface));
+        resources.materials.emplace(m.surface.id(),
+                                    load_surface(h, owner, graphics, m.surface, library));
       if (uploaded.insert(m.geometry.id()).second) {
         auto geometry =
             take(h.await_asset(owner, manager.load_async(m.geometry, 1)), "场景网格加载失败");
