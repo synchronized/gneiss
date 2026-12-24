@@ -3,6 +3,7 @@
 
 #include "media_import.h"
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <charconv>
 #include <cmath>
@@ -32,9 +33,9 @@ void word(std::vector<std::byte>& dst, std::uint32_t v) {
 outcome<imported<mesh>> import_obj(std::string_view text) {
   std::vector<std::byte> positions, indices;
   std::uint32_t vertices{}, max_index{};
-  std::vector<std::byte> uv, combined;
-  std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint32_t> corners;
-  std::optional<bool> textured;
+  std::vector<std::byte> uv, normals, combined;
+  std::map<std::array<std::uint32_t, 3>, std::uint32_t> corners;
+  std::optional<bool> textured, authored;
   imported<mesh> result;
   bool grouped = false;
   auto flush = [&] {
@@ -67,6 +68,15 @@ outcome<imported<mesh>> import_obj(std::string_view text) {
         word(positions, std::bit_cast<std::uint32_t>(v));
       }
       ++vertices;
+    } else if (tag == "vn") {
+      float x{}, y{}, z{};
+      if (!number(line, x) || !number(line, y) || !number(line, z))
+        return caors::unexpected{problem::invalid_input};
+      auto length = std::hypot(x, y, z);
+      if (!(length > 0) || !std::isfinite(length))
+        return caors::unexpected{problem::invalid_input};
+      for (float value : {x, y, z})
+        word(normals, std::bit_cast<std::uint32_t>(value / length));
     } else if (tag == "vt") {
       float u{}, v{};
       if (!number(line, u) || !number(line, v) || !std::isfinite(u) || !std::isfinite(v))
@@ -91,17 +101,32 @@ outcome<imported<mesh>> import_obj(std::string_view text) {
           continue;
         }
         auto coord = corner.substr(split + 1);
-        std::uint32_t tex{};
+        auto separator = coord.find('/');
+        const bool has_normal = separator != coord.npos;
+        if (authored && *authored != has_normal)
+          return caors::unexpected{problem::invalid_input};
+        authored = has_normal;
+        std::uint32_t tex{}, normal{};
+        if (has_normal) {
+          auto suffix = coord.substr(separator + 1);
+          if (!number(suffix, normal) || !normal || normal > normals.size() / 12)
+            return caors::unexpected{problem::invalid_input};
+          coord = coord.substr(0, separator);
+        }
         if (!number(coord, tex) || !tex || tex > uv.size() / 8 || index > vertices)
           return caors::unexpected{problem::invalid_input};
-        // 顶点与 UV 独立编号。跨 LOD 共用同一张表，接缝两侧保留不同顶点。
-        auto [it, inserted] =
-            corners.try_emplace(std::pair{index, tex}, static_cast<std::uint32_t>(corners.size()));
+        // 位置、UV 和法线独立编号。跨 LOD 共用同一张表，接缝两侧保留不同顶点。
+        auto [it, inserted] = corners.try_emplace(std::array{index, tex, normal},
+                                                  static_cast<std::uint32_t>(corners.size()));
         if (inserted) {
           auto xyz = positions.data() + 12ull * (index - 1);
           auto st = uv.data() + 8ull * (tex - 1);
           combined.insert(combined.end(), xyz, xyz + 12);
           combined.insert(combined.end(), st, st + 8);
+          if (normal) {
+            auto n = normals.data() + 12ull * (normal - 1);
+            combined.insert(combined.end(), n, n + 12);
+          }
         }
         word(indices, it->second);
       }
@@ -120,10 +145,11 @@ outcome<imported<mesh>> import_obj(std::string_view text) {
   }
   result.descriptor = {vertices,
                        static_cast<std::uint32_t>(result.chunks.front().bytes.view().size() / 4)};
-  result.chunks.insert(
-      result.chunks.begin(),
-      logical_chunk{corners.empty() ? semantic::positions : semantic::positions_uv0,
-                    io::bytes::copy(positions)});
+  result.chunks.insert(result.chunks.begin(),
+                       logical_chunk{corners.empty()            ? semantic::positions
+                                     : authored.value_or(false) ? semantic::positions_uv0_normal
+                                                                : semantic::positions_uv0,
+                                     io::bytes::copy(positions)});
   return result;
 }
 outcome<imported<texture>> import_ppm(std::string_view text) {

@@ -49,14 +49,22 @@ file(WRITE "${broken}/plain.obj" "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")
 file(COPY_FILE "${sample}/crystal.obj.meta" "${broken}/plain.obj.meta")
 check_missing(uv "应用网格变更失败" "${broken}/plain.obj" ${no_uv})
 
-# 模板对 Shader 是强依赖，缺失时构建阶段就必须拒绝发布。
-set(no_shader ${inputs})
-list(REMOVE_ITEM no_shader "${sample}/surface.slang")
-string(RANDOM LENGTH 16 nonce)
-set(output "${broken}/shader-${nonce}")
-list(LENGTH no_shader count)
-execute_process(COMMAND "${tool}" --slang "${validator}" "${tint}" --split "${count}" 1 1 msgpack
-  "${output}" ${no_shader} RESULT_VARIABLE code ERROR_VARIABLE detail ENCODING UTF-8)
-if(NOT code STREQUAL "1" OR NOT detail MATCHES "缺少输入或必需依赖" OR EXISTS "${output}")
-  message(FATAL_ERROR "缺失 Shader 时未按预期拒绝发布 (${code}) ${detail}")
-endif()
+# UV0 可供基色贴图使用，但完整贴图要求有效切线。
+file(WRITE "${broken}/plain.obj" "v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nf 1/1 2/2 3/3\n")
+check_missing(tangent "应用网格变更失败" "${broken}/plain.obj" ${no_uv})
+file(WRITE "${broken}/plain.obj" "v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvn 0 0 1\nf 1/1/1 2/1/1 3/1/1\n")
+check_missing(degenerate "网格基础级无效" "${broken}/plain.obj" ${no_uv})
+
+# 模板的固定依赖不完整时，构建阶段就必须拒绝发布。
+foreach(missing IN ITEMS surface.slang normal.ppm)
+  set(incomplete ${inputs})
+  list(REMOVE_ITEM incomplete "${sample}/${missing}")
+  string(RANDOM LENGTH 16 nonce)
+  set(output "${broken}/incomplete-${nonce}")
+  list(LENGTH incomplete count)
+  execute_process(COMMAND "${tool}" --slang "${validator}" "${tint}" --split "${count}" 1 1 msgpack
+    "${output}" ${incomplete} RESULT_VARIABLE code ERROR_VARIABLE detail ENCODING UTF-8)
+  if(NOT code STREQUAL "1" OR NOT detail MATCHES "缺少输入或必需依赖" OR EXISTS "${output}")
+    message(FATAL_ERROR "缺失 ${missing} 时未按预期拒绝发布 (${code}) ${detail}")
+  endif()
+endforeach()

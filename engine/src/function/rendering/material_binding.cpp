@@ -346,16 +346,19 @@ service::prepare_material(const material_input& input, const gpu::shader_library
       image_count != input.pixels.size())
     return caors::unexpected{issue::invalid_resource};
   const bool textured = forward && image_count;
-  const auto format =
-      textured ? gpu::texture_format::rgba8_unorm_srgb : gpu::texture_format::rgba8_unorm;
-  if (image_count) {
+  using standard = render::standard_surface;
+  auto texture_format_for = [textured](caors::guid id) {
+    return textured && (id == standard::base_color_map || id == standard::emission_map)
+               ? gpu::texture_format::rgba8_unorm_srgb
+               : gpu::texture_format::rgba8_unorm;
+  };
+  for (auto& [id, version] : surface.textures) {
+    const auto format = texture_format_for(id);
     auto caps = device_.query_format(format);
-    if (!caps || !caps->filterable)
+    if (!caps || !caps->filterable ||
+        !device_.check_texture({version->width, version->height, 1, 1, format,
+                                gpu::texture_usage::sampled | gpu::texture_usage::copy_dst}))
       return caors::unexpected{issue::incompatible};
-    for (auto& [id, version] : surface.textures)
-      if (!device_.check_texture({version->width, version->height, 1, 1, format,
-                                  gpu::texture_usage::sampled | gpu::texture_usage::copy_dst}))
-        return caors::unexpected{issue::incompatible};
   }
   auto family = surface.instance->base.id().string();
   auto layout = render::material_template::create(input.program, {.family = family,
@@ -367,11 +370,16 @@ service::prepare_material(const material_input& input, const gpu::shader_library
     return caors::unexpected{layout.error()};
   if (textured) {
     // 独立归档验证作者入口。标准光照程序从组 1 取材质，按稳定参数身份移交值。
-    using standard = render::standard_surface;
-    if (image_count != 1 || !surface.textures.contains(standard::base_color_map) ||
-        modes.size() != 1 || !modes.contains(standard::base_color_sampler) ||
-        parameters.size() != 3)
+    const auto inputs =
+        image_count == 1 ? render::forward_inputs::textured : render::forward_inputs::mapped;
+    const auto slots_expected = image_count == 1 ? standard::textured_description().resources
+                                                 : standard::mapped_description().resources;
+    if (parameters.size() != 3 || modes.size() + image_count != slots_expected.size())
       return caors::unexpected{issue::incompatible};
+    for (const auto& slot : slots_expected)
+      if (slot.kind == gpu::binding_kind::texture ? !surface.textures.contains(slot.id)
+                                                  : !modes.contains(slot.id))
+        return caors::unexpected{issue::incompatible};
     edits.clear();
     for (const auto& expected : standard::description().parameters) {
       auto field = std::ranges::find(parameters, expected.id, &render::parameter_desc::id);
@@ -381,7 +389,7 @@ service::prepare_material(const material_input& input, const gpu::shader_library
         return caors::unexpected{issue::incompatible};
       edits.push_back({expected.id, std::get<caors::vec4>(*value)});
     }
-    layout = standard::create(*forward, render::forward_inputs::textured);
+    layout = standard::create(*forward, inputs);
     if (!layout)
       return caors::unexpected{layout.error()};
   }
@@ -394,6 +402,7 @@ service::prepare_material(const material_input& input, const gpu::shader_library
   if (!edited)
     return caors::unexpected{edited.error()};
   for (auto& [id, version] : surface.textures) {
+    const auto format = texture_format_for(id);
     auto& pixels = input.pixels.at(id);
     auto& selected = result.images_[id];
     std::erase_if(images_, [](auto& entry) { return entry->failure.has_value(); });

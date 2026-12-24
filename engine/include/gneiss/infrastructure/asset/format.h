@@ -14,6 +14,7 @@ enum class semantic : std::uint32_t {
   rgba8,
   pcm_s16,
   shader_library,
-  positions_uv0
+  positions_uv0,
+  positions_uv0_normal
 };
 }

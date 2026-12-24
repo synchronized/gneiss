@@ -22,7 +22,7 @@ public:
   service(const service&) = delete;
   ~service();
   // 同设备上的请求共享准备中或已就绪的资源。设备需比请求和发布结果长寿。
-  // forward 仅在调用期间借用，为基色贴图选择标准组 1 模板。省略时使用资产的独立程序。
+  // forward 仅在调用期间借用，为基色或完整贴图选择标准组 1 模板。省略时使用资产的独立程序。
   granit::rendering::material_result<material_request>
   prepare_material(const material_input& input,
                    const granit::gpu::shader_library* forward = nullptr);
@@ -52,7 +52,7 @@ public:
     std::vector<float> vertices;
     float radius{};
     std::optional<mesh_level> source{};
-    bool uv0{};
+    std::uint32_t vertex_width{6};
   };
   static asset::result<flat_mesh> prepare_flat_mesh(const asset::mesh_residency& geometry,
                                                     std::size_t lod);

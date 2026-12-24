@@ -12,6 +12,14 @@ namespace gpu = granit::gpu;
 namespace render = granit::rendering;
 
 namespace {
+// 以 float 为单位，包含上传时生成的面法线或切线。预算与上传共用同一布局。
+std::uint32_t upload_width(std::uint64_t bytes, std::uint32_t vertices) {
+  if (bytes == 32ull * vertices)
+    return 12;
+  if (bytes == 20ull * vertices)
+    return 8;
+  return 6;
+}
 std::uint32_t word(std::span<const std::byte> bytes, std::size_t offset) {
   std::uint32_t value{};
   for (unsigned i = 0; i < 4; ++i) {
@@ -33,25 +41,27 @@ asset::result<service::flat_mesh> service::prepare_flat_mesh(const asset::mesh_r
   const auto positions = geometry.positions.view();
   const auto indices = level->view();
   const auto full_size = 4ULL * geometry.version->indices;
-  const bool uv0 = positions.size() == 20ull * geometry.version->vertices;
-  const auto stride = uv0 ? 20ull : 12ull;
-  const auto width = uv0 ? 8u : 6u;
+  const auto width = upload_width(positions.size(), geometry.version->vertices);
+  const bool authored = width == 12;
+  const bool uv0 = width >= 8;
+  const auto stride = authored ? 32ull : uv0 ? 20ull : 12ull;
   if (positions.size() != stride * geometry.version->vertices || indices.empty() ||
       indices.size() % 12 != 0 || indices.size() > full_size ||
       (lod == 0 && indices.size() != full_size)) {
     return caors::unexpected{asset::error::decode};
   }
-  // 每个角展开为位置和面法线。限制单次展开的暂存空间，避免高复用索引放大内存。
+  // 按角展开。限制单次展开的暂存空间，避免高复用索引放大内存。
   if (indices.size() > (64U << 20U) / width) {
     return caors::unexpected{asset::error::budget};
   }
   flat_mesh out;
-  out.uv0 = uv0;
+  out.vertex_width = width;
   out.source.emplace(geometry.version, lod);
   out.vertices.reserve(indices.size() / 4 * width);
   for (std::size_t triangle = 0; triangle < indices.size(); triangle += 12) {
     std::array<caors::vec3, 3> points;
     std::array<caors::vec2, 3> coords{};
+    std::array<caors::vec3, 3> normals{};
     for (std::size_t i = 0; i < points.size(); ++i) {
       const auto index = word(indices, triangle + (i * 4));
       if (index >= geometry.version->vertices) {
@@ -62,6 +72,8 @@ asset::result<service::flat_mesh> service::prepare_flat_mesh(const asset::mesh_r
         coords[i] = {std::bit_cast<float>(word(position, 12)),
                      std::bit_cast<float>(word(position, 16))};
       for (int j = 0; j < 3; ++j) {
+        if (authored)
+          normals[i][j] = std::bit_cast<float>(word(position, 20 + sizeof(float) * j));
         points[i][j] = std::bit_cast<float>(word(position, sizeof(float) * j));
       }
       out.radius = std::max(out.radius, glm::length(points[i]));
@@ -72,11 +84,37 @@ asset::result<service::flat_mesh> service::prepare_flat_mesh(const asset::mesh_r
       return caors::unexpected{asset::error::decode};
     }
     normal /= length;
+    // 按翻转后的 UV 计算每个三角形的切线基。镜像 UV 通过切线的 w 分量保留方向。
+    glm::dvec3 tangent{}, bitangent{};
+    if (authored) {
+      auto u = glm::dvec2(coords[1]) - glm::dvec2(coords[0]);
+      auto v = glm::dvec2(coords[2]) - glm::dvec2(coords[0]);
+      auto det = u.x * v.y - u.y * v.x;
+      if (!std::isfinite(det) || det == 0)
+        return caors::unexpected{asset::error::decode};
+      auto a = glm::dvec3(points[1]) - glm::dvec3(points[0]);
+      auto b = glm::dvec3(points[2]) - glm::dvec3(points[0]);
+      tangent = (a * v.y - b * u.y) / det;
+      bitangent = (b * u.x - a * v.x) / det;
+    }
     for (std::size_t i = 0; i < points.size(); ++i) {
       const auto& p = points[i];
+      caors::vec4 direction{};
+      if (authored) {
+        const auto n = glm::normalize(glm::dvec3(normals[i]));
+        const auto projected = tangent - n * glm::dot(n, tangent);
+        const auto hand = glm::dot(glm::cross(n, tangent), bitangent);
+        if (!std::isfinite(hand) || hand == 0 || !(glm::length(projected) > 0))
+          return caors::unexpected{asset::error::decode};
+        normal = caors::vec3(n);
+        direction = caors::vec4(caors::vec3(glm::normalize(projected)), hand < 0 ? -1.f : 1.f);
+      }
       out.vertices.insert(out.vertices.end(), {p.x, p.y, p.z, normal.x, normal.y, normal.z});
       if (uv0)
         out.vertices.insert(out.vertices.end(), {coords[i].x, coords[i].y});
+      if (authored)
+        out.vertices.insert(out.vertices.end(),
+                            {direction.x, direction.y, direction.z, direction.w});
     }
   }
   return out;
@@ -91,9 +129,10 @@ render::scene_issue upload_issue(caors::error error) {
 
 service::mesh_upload::mesh_upload(gpu::device& device, flat_mesh data)
     : device_(device), radius_(data.radius), source_(std::move(data.source)) {
-  const std::size_t width = data.uv0 ? 8 : 6;
-  if (data.vertices.empty() || data.vertices.size() % (3 * width) != 0 ||
-      data.vertices.size() / width > UINT32_MAX || !(radius_ > 0) || !std::isfinite(radius_)) {
+  const std::size_t width = data.vertex_width;
+  if ((width != 6 && width != 8 && width != 12) || data.vertices.empty() ||
+      data.vertices.size() % (3 * width) != 0 || data.vertices.size() / width > UINT32_MAX ||
+      !(radius_ > 0) || !std::isfinite(radius_)) {
     return;
   }
   const render::vertex_data stream{.bytes = std::as_bytes(std::span{data.vertices}),
@@ -104,11 +143,15 @@ service::mesh_upload::mesh_upload(gpu::device& device, flat_mesh data)
           .location = 1, .offset = 3 * sizeof(float), .format = gpu::vertex_format::float3},
       render::vertex_attribute{
           .location = 2, .offset = 6 * sizeof(float), .format = gpu::vertex_format::float2},
+      render::vertex_attribute{
+          .location = 3, .offset = 8 * sizeof(float), .format = gpu::vertex_format::float4},
   };
   auto request = render::geometry_upload_request::begin(
       device_, {.vertex_count = static_cast<std::uint32_t>(data.vertices.size() / width),
                 .streams = {&stream, 1},
-                .attributes = std::span{attributes}.first(data.uv0 ? 3 : 2)});
+                .attributes = std::span{attributes}.first(width == 12  ? 4
+                                                          : width == 8 ? 3
+                                                                       : 2)});
   if (request) {
     request_.emplace(std::move(*request));
   } else {
@@ -154,14 +197,14 @@ bool service::mesh_resources::install(caors::guid id, geometry base,
     if (!positions) {
       return false;
     }
-    const auto width = positions->decoded == 20ull * version->vertices ? 8u : 6u;
+    const auto width = upload_width(positions->decoded, version->vertices);
     for (std::uint32_t i = 0; i + 1 < distances.size(); ++i) {
       const auto indices = version.chunk_size(i + 2);
       if (!indices || indices->stored > UINT64_MAX - positions->stored ||
           indices->decoded > UINT64_MAX / width) {
         return false;
       }
-      // 每个索引展开为位置、法线和可选 UV。只计算精细级，最粗级随基础网格常驻。
+      // 每个索引展开为位置、法线和可选 UV、切线。只计算精细级，最粗级随基础网格常驻。
       entry.details.push_back({
           .read_bytes = std::uint64_t{positions->stored} + indices->stored,
           .vertex_bytes = std::uint64_t{indices->decoded} * width,

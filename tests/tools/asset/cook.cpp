@@ -712,6 +712,15 @@ void uv_seams() {
   check(std::equal(data.begin(), data.begin() + 12, data.begin() + 60) &&
         data[19] == std::byte{0} && data[79] == std::byte{0x3f} &&
         split->chunks[2].bytes.view()[0] == std::byte{3});
+  const auto normals = header + "vn 0 0 2\nvn 0 0 -1\n";
+  auto hard = import_obj(normals + "f 1/1/1 2/2/1 3/3/1\nf 1/1/2 3/3/1 2/2/1");
+  check(hard && hard->descriptor.vertices == 4 &&
+        hard->chunks[0].usage == asset::semantic::positions_uv0_normal);
+  auto bytes = hard->chunks[0].bytes.view();
+  check(bytes.size() == 128 && bytes[31] == std::byte{0x3f} && bytes[127] == std::byte{0xbf} &&
+        hard->chunks[1].bytes.view()[12] == std::byte{3});
+  for (auto face : {"f 1/1/3 2/2/1 3/3/1", "f 1/1/1 2/2 3/3", "vn 0 0 0\nf 1/1/3 2/2/1 3/3/1"})
+    check(!import_obj(normals + face));
   for (auto face : {"f 1/1 2/2 3", "f 1/0 2/2 3/3", "f 1/4 2/2 3/3", "f 1/1/1 2/2 3/3",
                     "f 1/1 2/2 4/3", "f 1/1 2/2 3/3\nf 1 2 3"})
     check(!import_obj(header + face));

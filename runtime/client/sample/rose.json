@@ -56,15 +56,15 @@
                 "$value": [
                   {
                     "$kind": "f32",
-                    "$value": 0
+                    "$value": 0.04
                   },
                   {
                     "$kind": "f32",
-                    "$value": 0
+                    "$value": 0.01
                   },
                   {
                     "$kind": "f32",
-                    "$value": 0
+                    "$value": 0.03
                   },
                   {
                     "$kind": "f32",
@@ -111,7 +111,7 @@
       },
       "template": {
         "$kind": "guid",
-        "$value": "adac64c4-e9f2-49cc-bdaa-49a4554e3f3c"
+        "$value": "e5db5d33-db0e-4ccb-b3d3-44e4de61da7c"
       }
     }
   }
