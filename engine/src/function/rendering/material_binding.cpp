@@ -241,8 +241,22 @@ struct material_request::sampler_entry {
   gpu::sampler_request request;
   std::optional<gpu::sampler> sampler;
   bool failed{};
-  sampler_entry(gpu::device& device, gpu::filter_mode mode)
-      : request(device.request_sampler({mode, mode, mode})) {}
+  static gpu::sampler_desc backend(const sampler_desc& d) {
+    auto filter = [](sampler_filter f) {
+      return f == sampler_filter::nearest ? gpu::filter_mode::nearest : gpu::filter_mode::linear;
+    };
+    auto address = [](sampler_address a) {
+      if (a == sampler_address::repeat)
+        return gpu::address_mode::repeat;
+      if (a == sampler_address::mirror_repeat)
+        return gpu::address_mode::mirror_repeat;
+      return gpu::address_mode::clamp_to_edge;
+    };
+    return {filter(d.min_filter), filter(d.mag_filter), filter(d.mip_filter), address(d.address_u),
+            address(d.address_v)};
+  }
+  sampler_entry(gpu::device& device, const sampler_desc& mode)
+      : request(device.request_sampler(backend(mode))) {}
   render::material_result<bool> poll() {
     if (failed)
       return caors::unexpected{issue::allocation_failed};
@@ -301,7 +315,7 @@ service::prepare_material(const material_input& input, const gpu::shader_library
   std::vector<render::parameter_desc> parameters;
   std::vector<render::resource_parameter_desc> resources;
   std::vector<render::parameter_edit> edits;
-  std::map<caors::guid, gpu::filter_mode> modes;
+  std::map<caors::guid, sampler_desc> modes;
   std::size_t image_count = 0;
   for (auto& p : surface.definition->parameters) {
     auto path = pass.path(p);
@@ -313,7 +327,7 @@ service::prepare_material(const material_input& input, const gpu::shader_library
     if (value->index() != p.initial.index())
       return caors::unexpected{issue::invalid_parameter};
     auto ref = std::get_if<asset::ref<texture>>(value);
-    auto filter = std::get_if<sampler_filter>(value);
+    auto filter = std::get_if<sampler_desc>(value);
     if (ref || filter) {
       auto kind = ref ? gpu::binding_kind::texture : gpu::binding_kind::sampler;
       auto slot = slots.end();
@@ -341,10 +355,9 @@ service::prepare_material(const material_input& input, const gpu::shader_library
           return caors::unexpected{issue::invalid_resource};
         ++image_count;
       } else {
-        if (*filter != sampler_filter::nearest && *filter != sampler_filter::linear)
+        if (!filter->valid())
           return caors::unexpected{issue::invalid_resource};
-        modes.emplace(p.id, *filter == sampler_filter::nearest ? gpu::filter_mode::nearest
-                                                               : gpu::filter_mode::linear);
+        modes.emplace(p.id, *filter);
       }
     } else {
       auto numeric = [](const material_value& v) -> render::parameter_value {

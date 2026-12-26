@@ -13,8 +13,8 @@ bool valid_value(const material_value& value) {
     return std::isfinite(*f);
   if (auto image = std::get_if<ref<texture>>(&value))
     return !image->empty();
-  if (auto filter = std::get_if<sampler_filter>(&value))
-    return *filter == sampler_filter::nearest || *filter == sampler_filter::linear;
+  if (auto filter = std::get_if<sampler_desc>(&value))
+    return filter->valid();
   auto& v = std::get<caors::vec4>(value);
   return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z) && std::isfinite(v.w);
 }
@@ -112,7 +112,7 @@ resolve_material(caors::guid template_id, const material_template& definition,
     for (auto& p : definition.parameters) {
       auto name = p.name ? std::string_view(*p.name) : std::string_view{};
       if (std::holds_alternative<ref<texture>>(p.initial) ||
-          std::holds_alternative<sampler_filter>(p.initial)) {
+          std::holds_alternative<sampler_desc>(p.initial)) {
         auto it = resources.find(p.field);
         auto kind = std::holds_alternative<ref<texture>>(p.initial) ? gpu::binding_kind::texture
                                                                     : gpu::binding_kind::sampler;

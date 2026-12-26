@@ -70,7 +70,8 @@ class comparison {
     CHECK(set && assets.install_package(*set));
     auto inherited = co_await asset::load_material(assets, asset::ref<material>{tinted::inherited});
     CHECK(inherited && inherited->textures.at(tinted::albedo).reference().id() == tinted::green);
-    CHECK(inherited->value(tinted::filter) == material_value{sampler_filter::linear});
+    CHECK(inherited->value(tinted::filter) ==
+          material_value{sampler_desc::uniform(sampler_filter::linear)});
     CHECK(!inherited->value(tinted::green));
     auto surface = co_await asset::load_material(assets, asset::ref<material>{tinted::surface});
     CHECK(surface && surface->instance.revision() == 2 && surface->definition.revision() == 2 &&

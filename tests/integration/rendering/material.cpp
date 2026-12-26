@@ -213,13 +213,37 @@ float4 fs() : SV_Target0 { return baseColor * maskColor * gainColor; }
   sampled.parameters.front().initial = caors::vec4{1};
   sampled.parameters.push_back(
       {tinted::albedo, "Albedo", "albedo", asset::ref<texture>{tinted::green}});
-  sampled.parameters.push_back({tinted::filter, "Filter", "pointFilter", sampler_filter::linear});
+  sampled.parameters.push_back(
+      {tinted::filter, "Filter", "pointFilter", sampler_desc::uniform(sampler_filter::linear)});
   sampled.parameters.push_back(
       {tinted::detail_map, "Detail", "detailMap", asset::ref<texture>{tinted::pink}});
-  sampled.parameters.push_back({tinted::smooth, "Smooth", "smoothFilter", sampler_filter::linear});
+  sampled.parameters.push_back(
+      {tinted::smooth, "Smooth", "smoothFilter", sampler_desc::uniform(sampler_filter::linear)});
   auto override_image = instance;
   override_image.overrides[tinted::albedo] = asset::ref<texture>{tinted::pink};
-  override_image.overrides[tinted::filter] = sampler_filter::nearest;
+  override_image.overrides[tinted::filter] = sampler_desc::uniform(sampler_filter::nearest);
+  // 模板和覆盖应保留独立的过滤与寻址配置。
+  auto mixed = sampler_desc::uniform(sampler_filter::linear);
+  mixed.address_u = sampler_address::repeat;
+  mixed.address_v = sampler_address::mirror_repeat;
+  mixed.mip_filter = sampler_filter::nearest;
+  auto extended = sampled;
+  extended.parameters.back().initial = mixed;
+  auto encoded_template = encode_material(extended);
+  check(bool(encoded_template));
+  auto decoded_template = decode_material_template(*encoded_template);
+  check(decoded_template &&
+        std::get<sampler_desc>(decoded_template->parameters.back().initial) == mixed);
+  auto custom = override_image;
+  custom.overrides[tinted::filter] = mixed;
+  auto encoded_instance = encode_material(custom);
+  check(bool(encoded_instance));
+  auto decoded_instance = decode_material(*encoded_instance);
+  check(decoded_instance &&
+        std::get<sampler_desc>(decoded_instance->overrides.at(tinted::filter)) == mixed);
+  mixed.address_u = static_cast<sampler_address>(99);
+  custom.overrides[tinted::filter] = mixed;
+  check(!encode_material(custom));
   auto cooked = sampled;
   auto selected = resolve_material(tinted::base, sampled, override_image, *probe,
                                    &cooked.passes.front().bindings);
@@ -270,7 +294,7 @@ float4 fs() : SV_Target0 { return baseColor * maskColor * gainColor; }
   auto bad_layout = sampled;
   std::swap(bad_layout.parameters[3].field, bad_layout.parameters[4].field);
   check(!resolve_material(tinted::base, bad_layout, instance, *probe));
-  bad_layout.parameters.back().initial = static_cast<sampler_filter>(99);
+  bad_layout.parameters.back().initial = sampler_desc::uniform(static_cast<sampler_filter>(99));
   check(!encode_material(bad_layout));
   bad_layout.parameters.back().initial = asset::ref<texture>{};
   check(!encode_material(bad_layout));
@@ -446,7 +470,7 @@ float4 fs() : SV_Target0 {
     surface.json = json(instance);
     write("inherited.json", "material", surface, tinted::inherited);
     auto shared = instance;
-    shared.overrides[tinted::filter] = sampler_filter::nearest;
+    shared.overrides[tinted::filter] = sampler_desc::uniform(sampler_filter::nearest);
     surface.json = json(shared);
     write("shared.json", "material", surface, tinted::shared);
     using standard = tinted::standard_ids;

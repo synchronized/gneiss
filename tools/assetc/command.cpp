@@ -96,7 +96,7 @@ int run(int argc, char** argv, register_project extend, tools::shader_importer i
     if (!group) {
       std::cerr << "GLB 输入或身份匹配失败 " << explain(group.error()) << "\n";
       if (pbr_template || previous.pbr_template)
-        std::cerr << "请检查不透明单面金属粗糙度材质、UV0、边缘钳制与过滤方式\n";
+        std::cerr << "请检查不透明单面金属粗糙度材质、UV0、寻址与过滤方式\n";
       if (sync)
         std::cerr << "可用 --inspect-glb 检查当前版本，确认每个 ? 对应的旧资产 GUID 或 "
                      "new，删除须显式填写 remove GUID\n";

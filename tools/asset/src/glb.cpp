@@ -202,23 +202,59 @@ std::optional<pbr_source> read_surface(const cgltf_data& doc, const cgltf_materi
     }
     const auto& map = *view.texture;
     const auto* s = map.sampler;
-    // 当前 AF05 只支持 UV0、边缘钳制和统一的放大、缩小、Mip 过滤。
     if (view.texcoord || view.has_transform || !map.image || map.has_basisu || map.has_webp ||
-        map.extensions_count || !s || s->wrap_s != cgltf_wrap_mode_clamp_to_edge ||
-        s->wrap_t != cgltf_wrap_mode_clamp_to_edge)
+        map.extensions_count)
       return false;
-    auto linear =
-        s->mag_filter == cgltf_filter_type_linear || s->mag_filter == cgltf_filter_type_undefined;
-    if (!(linear && (s->min_filter == cgltf_filter_type_linear_mipmap_linear ||
-                     s->min_filter == cgltf_filter_type_undefined)) &&
-        !(s->mag_filter == cgltf_filter_type_nearest &&
-          s->min_filter == cgltf_filter_type_nearest_mipmap_nearest))
+    auto address = [](cgltf_wrap_mode mode) {
+      switch (mode) {
+      case cgltf_wrap_mode_clamp_to_edge:
+        return sampler_address::clamp_to_edge;
+      case cgltf_wrap_mode_repeat:
+        return sampler_address::repeat;
+      case cgltf_wrap_mode_mirrored_repeat:
+        return sampler_address::mirror_repeat;
+      default:
+        return sampler_address{};
+      }
+    };
+    // glTF 省略采样器时两轴重复，未指定过滤时选择三线性。
+    auto desc = sampler_desc::uniform(sampler_filter::linear);
+    desc.address_u = s ? address(s->wrap_s) : sampler_address::repeat;
+    desc.address_v = s ? address(s->wrap_t) : sampler_address::repeat;
+    if (s) {
+      if (s->mag_filter == cgltf_filter_type_nearest)
+        desc.mag_filter = sampler_filter::nearest;
+      else if (s->mag_filter != cgltf_filter_type_linear &&
+               s->mag_filter != cgltf_filter_type_undefined)
+        return false;
+      switch (s->min_filter) {
+      case cgltf_filter_type_nearest_mipmap_nearest:
+        desc.min_filter = desc.mip_filter = sampler_filter::nearest;
+        break;
+      case cgltf_filter_type_linear_mipmap_nearest:
+        desc.mip_filter = sampler_filter::nearest;
+        break;
+      case cgltf_filter_type_nearest_mipmap_linear:
+        desc.min_filter = sampler_filter::nearest;
+        break;
+      case cgltf_filter_type_linear_mipmap_linear:
+      case cgltf_filter_type_undefined:
+        break;
+      // 仅采样基础级需要限制 LOD，最近点 Mip 仍可能读取低分辨率级。
+      default:
+        return false;
+      }
+    }
+    if (!desc.valid())
       return false;
     auto index = cgltf_image_index(&doc, map.image);
     result.images.emplace(image, index);
-    values.emplace(sampler, linear ? sampler_filter::linear : sampler_filter::nearest);
+    values.emplace(sampler, desc);
     append(evidence, static_cast<std::uint32_t>(index + 1));
-    append(evidence, linear ? 1u : 0u);
+    for (auto filter : {desc.min_filter, desc.mag_filter, desc.mip_filter})
+      append(evidence, static_cast<std::uint32_t>(filter));
+    append(evidence, static_cast<std::uint32_t>(desc.address_u));
+    append(evidence, static_cast<std::uint32_t>(desc.address_v));
     return true;
   };
   if (!bind(pbr.base_color_texture, id::literal("11a06555-0ee9-4bc8-94b9-a738c855aa10"),

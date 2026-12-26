@@ -3,6 +3,7 @@
 
 #pragma once
 #include <caors/math/types.h>
+#include <compare>
 #include <cstddef>
 #include <gneiss/infrastructure/asset/ref.h>
 #include <gneiss/resource/media/layout.h>
@@ -15,10 +16,33 @@
 #include <vector>
 
 namespace gneiss {
-/// 非比较采样，边缘钳制。缩小和放大使用相同过滤方式。
+/// 非比较采样的过滤方式。
 enum class sampler_filter : std::uint32_t { nearest = 1, linear = 2 };
+enum class sampler_address : std::uint32_t { clamp_to_edge = 1, repeat = 2, mirror_repeat = 3 };
+/// 二维纹理的独立过滤与寻址。默认最近点采样、边缘钳制，不持有设备资源。
+struct sampler_desc {
+  sampler_filter min_filter{sampler_filter::nearest}, mag_filter{sampler_filter::nearest},
+      mip_filter{sampler_filter::nearest};
+  sampler_address address_u{sampler_address::clamp_to_edge},
+      address_v{sampler_address::clamp_to_edge};
+  constexpr auto operator<=>(const sampler_desc&) const = default;
+  [[nodiscard]] constexpr bool valid() const noexcept {
+    auto filter = [](sampler_filter f) {
+      return f == sampler_filter::nearest || f == sampler_filter::linear;
+    };
+    auto address = [](sampler_address a) {
+      return a >= sampler_address::clamp_to_edge && a <= sampler_address::mirror_repeat;
+    };
+    return filter(min_filter) && filter(mag_filter) && filter(mip_filter) && address(address_u) &&
+           address(address_v);
+  }
+  /// 兼容原有单一过滤方式的钳制采样。
+  [[nodiscard]] static constexpr sampler_desc uniform(sampler_filter mode) noexcept {
+    return {mode, mode, mode};
+  }
+};
 /// 参数按模板内的 GUID 关联，纹理保存资产身份，设备对象由渲染端持有。
-using material_value = std::variant<float, caors::vec4, asset::ref<texture>, sampler_filter>;
+using material_value = std::variant<float, caors::vec4, asset::ref<texture>, sampler_desc>;
 /// 公开名可省略，字段路径独立于公开名，不用字段名替代参数身份。
 struct material_parameter {
   caors::guid id;

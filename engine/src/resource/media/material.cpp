@@ -45,10 +45,19 @@ std::optional<value> pack(const material_value& v) {
       return {};
     return *value::tagged(caors::scoped_tag{domain, 3}, value{image->id()});
   }
-  if (auto filter = std::get_if<sampler_filter>(&v)) {
-    if (*filter != sampler_filter::nearest && *filter != sampler_filter::linear)
+  if (auto d = std::get_if<sampler_desc>(&v)) {
+    if (!d->valid())
       return {};
-    return *value::tagged(caors::scoped_tag{domain, 4}, value{static_cast<std::uint64_t>(*filter)});
+    if (*d == sampler_desc::uniform(d->min_filter))
+      return *value::tagged(caors::scoped_tag{domain, 4},
+                            value{static_cast<std::uint64_t>(d->min_filter)});
+    caors::sequence_element fields[5]{};
+    fields[0].content = value{static_cast<std::uint64_t>(d->min_filter)};
+    fields[1].content = value{static_cast<std::uint64_t>(d->mag_filter)};
+    fields[2].content = value{static_cast<std::uint64_t>(d->mip_filter)};
+    fields[3].content = value{static_cast<std::uint64_t>(d->address_u)};
+    fields[4].content = value{static_cast<std::uint64_t>(d->address_v)};
+    return *value::tagged(caors::scoped_tag{domain, 5}, *value::sequence(positional, fields));
   }
   const auto& vec = std::get<caors::vec4>(v);
   caors::sequence_element elements[4]{};
@@ -82,9 +91,27 @@ std::optional<material_value> unpack(const value& v) {
     auto mode = t->content.get_if<std::uint64_t>();
     if (!mode || (*mode != 1 && *mode != 2))
       return {};
-    return static_cast<sampler_filter>(*mode);
+    return sampler_desc::uniform(static_cast<sampler_filter>(*mode));
   }
   auto seq = t->content.as_sequence();
+  if (tag->id == 5) {
+    if (!seq || seq->mode != positional || seq->elements.size() != 5)
+      return {};
+    std::uint32_t fields[5]{};
+    std::size_t i = 0;
+    for (auto& item : seq->elements) {
+      auto n = item.content.get_if<std::uint64_t>();
+      if (!n || *n > UINT32_MAX)
+        return {};
+      fields[i++] = static_cast<std::uint32_t>(*n);
+    }
+    sampler_desc d{static_cast<sampler_filter>(fields[0]), static_cast<sampler_filter>(fields[1]),
+                   static_cast<sampler_filter>(fields[2]), static_cast<sampler_address>(fields[3]),
+                   static_cast<sampler_address>(fields[4])};
+    if (!d.valid())
+      return {};
+    return d;
+  }
   if (tag->id != 2 || !seq || seq->mode != positional || seq->elements.size() != 4)
     return {};
   caors::vec4 result{};
@@ -265,7 +292,7 @@ std::optional<material_template> decode_material_template(const value& root) {
     auto path = text(field(v, "field"));
     auto initial = unpack(field(v, "initial"));
     bool resource = initial && (std::holds_alternative<asset::ref<texture>>(*initial) ||
-                                std::holds_alternative<sampler_filter>(*initial));
+                                std::holds_alternative<sampler_desc>(*initial));
 
     auto mapped = v.find_field("spirv") || v.find_field("wgsl");
     if (mapped) {
@@ -309,7 +336,7 @@ std::optional<material_template> decode_material_template(const value& root) {
         ++local;
       used.insert(p.id);
       if (std::holds_alternative<asset::ref<texture>>(p.initial) ||
-          std::holds_alternative<sampler_filter>(p.initial)) {
+          std::holds_alternative<sampler_desc>(p.initial)) {
         if (!pass.bindings.empty() && !pass.bindings.contains(p.id))
           return {};
         ++resources;

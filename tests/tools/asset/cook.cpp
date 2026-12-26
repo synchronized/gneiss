@@ -1260,10 +1260,32 @@ int main(int argc, char** argv) {
     auto image = std::get<asset::ref<texture>>(
         field(caors::guid::literal("11a06555-0ee9-4bc8-94b9-a738c855aa10")));
     check(image.id() == (*group)->images.begin()->first);
-    check(std::get<sampler_filter>(field(caors::guid::literal(
-              "11a06555-0ee9-4bc8-94b9-a738c855aa11"))) == sampler_filter::linear);
+    check(std::get<sampler_desc>(
+              field(caors::guid::literal("11a06555-0ee9-4bc8-94b9-a738c855aa11"))) ==
+          sampler_desc::uniform(sampler_filter::linear));
+    auto changed = *data;
+    changed.replace(changed.find("33071"), 5, "10497");
+    changed.replace(changed.find("33071"), 5, "33648");
+    changed.replace(changed.find("9987"), 4, "9985");
+    auto sample = [&](const std::string& input) {
+      auto imported = import_glb(input, tagged);
+      check(bool(imported));
+      return std::get<sampler_desc>((*imported)->materials.at(body).overrides.at(
+          caors::guid::literal("11a06555-0ee9-4bc8-94b9-a738c855aa11")));
+    };
+    auto mixed = sample(changed);
+    check(mixed.address_u == sampler_address::repeat &&
+          mixed.address_v == sampler_address::mirror_repeat &&
+          mixed.min_filter == sampler_filter::linear &&
+          mixed.mag_filter == sampler_filter::linear &&
+          mixed.mip_filter == sampler_filter::nearest);
+    auto defaults = *data;
+    defaults.replace(defaults.find(R"("sampler")"), 9, R"("ignored")");
+    auto implicit = sample(defaults);
+    check(implicit.address_u == sampler_address::repeat &&
+          implicit.address_v == sampler_address::repeat);
     auto unsupported = *data;
-    unsupported.replace(unsupported.find("33071"), 5, "10497");
+    unsupported.replace(unsupported.find("9987"), 4, "9729");
     check(!import_glb(unsupported, tagged) && import_glb(unsupported, (*group)->metadata));
     auto bad_factor = *data;
     bad_factor.replace(bad_factor.find("0.18", bad_factor.find("metallicFactor")), 4, "1.18");

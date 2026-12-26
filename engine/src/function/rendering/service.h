@@ -181,7 +181,7 @@ private:
   };
   granit::gpu::device& device_;
   std::vector<std::shared_ptr<material_request::image_entry>> images_;
-  std::map<granit::gpu::filter_mode, std::shared_ptr<material_request::sampler_entry>> samplers_;
+  std::map<sampler_desc, std::shared_ptr<material_request::sampler_entry>> samplers_;
   resource_counts allocations_;
   struct world_scene {
     granit::rendering::scene scene;
