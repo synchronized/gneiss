@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #include "writer.h"
+#include "media_import.h"
 #include <algorithm>
 #ifdef GNEISS_DEFLATE
 #include <miniz.h>
@@ -49,7 +50,12 @@ caors::sha256_digest fingerprint(const source_input& input, const recipe& settin
   out.u32(settings.importer.require_geometry ? 1 : 0);
   out.u32(code(settings.compiler.format));
   out.u32(settings.compiler.deflate ? 1u : 0u);
-  out.bytes(*caors::sha256(std::as_bytes(std::span{input.json})));
+  if (input.group) {
+    out.text("glb-group-v1");
+    out.bytes(input.group->source_digest);
+    out.bytes(input.group->metadata_digest);
+  } else
+    out.bytes(*caors::sha256(std::as_bytes(std::span{input.json})));
   out.u32(static_cast<std::uint32_t>(ordered.size()));
   out.deps(ordered);
   for (auto& digest : pinned)

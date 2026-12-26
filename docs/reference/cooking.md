@@ -26,7 +26,7 @@ $scene = Join-Path $work.FullName "scene.json"
 
 - 首次显式初始化产生 `scene.json.meta`，随源文件提交和移动。日常构建只读已有身份，拒绝缺失、重复、未完成提交或未知映射。
   [身份处理](../../tools/asset/src/identity.cpp) 通过稳定局部键保留资产 GUID，删除的键保留墓碑，不按路径、顺序或内容自动分配旧身份。
-  每份输入只有一个活动键，支持 `scene`、`physics_material`、`mesh`、`texture` 和 `audio`。子资产映射在库中验证。
+  通常每份输入只有一个活动键。[多资产 GLB](#从一份-glb-构建多个资产) 使用同一来源下的多个活动键。
 - 在本地单写者窗口初始化或更新身份。若中断留下 `.meta.pending`，使用 `& $assetc --recover $scene`。
   仅当旧内容匹配时继续替换，若新内容已就位则清理日志。遇到其他内容保留现场。仅覆盖进程中断，不保证断电持久性或跨进程互斥。
 - 支持 `json` 和 `msgpack`，可以连续给出多个场景、物理材质、网格、纹理和音频路径。单源上限 16 MiB，输入合计 128 MiB，包上限 256 MiB。
@@ -247,6 +247,27 @@ $material = Join-Path $work.FullName "rubber.json"
 例如掩码 1 请求第 0 级，`select(i)` 优先选第 i 级，缺失时寻找最近的更粗级。
 基础数据失败、关闭或取消会使请求失败。部分成功时检查 `failure` 或 `failures`。
 结果持有块，释放后缓存可驱逐。此流程尚未聚合逐帧需求。
+
+### 从一份 GLB 构建多个资产
+
+把[示例文件](../../tests/tools/asset/collection.glb)复制到工作目录，在该目录执行以下命令。
+
+```powershell
+& $assetc --init-glb collection.glb
+& $assetc 7 1 msgpack collection-1 collection.glb
+```
+
+- 这条路径提取所有静态网格和内嵌 PNG。示例生成两个网格和一张纹理。节点层级、变换、材质和采样器仍需另行指定。
+  单网格入口 `--init-mesh` 继续只取几何，两种身份文件不能互换。
+- 每个 mesh 和 image 的 `extras` 须包含顶层持久标识，例如 `{"gneiss_id":"11111111-1111-4111-8111-111111111111"}`。
+  导出方须保持非零 GUID 在同类对象中唯一且跨导出稳定。工具按 `glb.mesh.` 和 `glb.image.` 分开匹配。
+  场景与材质引用 `.meta` 行末的资产 GUID。源对象标识、数组下标和名称都不能直接用作资产 GUID。
+- 重排或修改内容后直接构建到新目录。新增对象时先执行 `& $assetc --sync-glb collection.glb`。
+  同步只补新键，重复执行保留修订号。原对象消失、标识冲突或图片损坏时拒绝同步，保留旧映射。
+  不支持自动删除、拆分、合并或继承旧身份。
+- 同一源文件只列一次。上限为 4096 个对象，128 MiB 输入预算同时计入 GLB 原始字节与提取后的数据块。
+  整组复用同一次解析，任一输出无效都不能发布。修改 GLB 或身份映射会使整组构建指纹失效。
+  `--split` 按输出条数计数。
 
 ## WAV 导入和按帧读取
 

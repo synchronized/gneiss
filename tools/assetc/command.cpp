@@ -44,6 +44,51 @@ std::string_view explain(tools::problem p) {
   return "未知错误";
 }
 int run(int argc, char** argv, register_project extend, tools::shader_importer importer) {
+  const bool sync = argc == 3 && std::string_view(argv[1]) == "--sync-glb";
+  if (sync || (argc == 3 && std::string_view(argv[1]) == "--init-glb")) {
+    auto path = fs::path(argv[2]);
+    path += ".meta";
+    tools::identities previous;
+    if (sync) {
+      auto bytes = tools::read_input(path, 1u << 20);
+      auto old = bytes ? tools::parse_identities(*bytes) : std::nullopt;
+      if (!old || fs::exists(path.string() + ".pending") || old->entries.empty() ||
+          !std::ranges::all_of(old->entries, [](const auto& row) {
+            return row.first.starts_with("glb.mesh.") || row.first.starts_with("glb.image.");
+          })) {
+        std::cerr << "同步需要已有的 GLB 多资产身份文件\n";
+        return 1;
+      }
+      previous = std::move(*old);
+    }
+    auto data = tools::read_input(argv[2], 16u << 20);
+    if (!data)
+      return 1;
+    auto group = tools::import_glb(*data, previous);
+    if (!group) {
+      std::cerr << "GLB 解析失败，请检查内嵌 PNG 和各网格、图像的唯一 extras.gneiss_id，"
+                << explain(group.error()) << "\n";
+      return 1;
+    }
+    const auto& next = (*group)->metadata;
+    for (auto& [key, row] : previous.entries)
+      if (!row.removed && next.entries.at(key).removed) {
+        std::cerr << "原有子资产消失，需明确删除或迁移身份 " << key << "\n";
+        return 1;
+      }
+    // 日志核对旧映射。写入前另行核对解析期间源文件没有变化。
+    if (tools::read_input(argv[2], data->size()) != data) {
+      std::cerr << "导入期间 GLB 已变化，请重试\n";
+      return 1;
+    }
+    if (next == previous)
+      return 0;
+    if (!tools::stage_identity(path, previous, next) || !tools::recover_identity(path)) {
+      std::cerr << "无法写入 GLB 身份，请检查已有文件或未完成的日志\n";
+      return 1;
+    }
+    return 0;
+  }
   const bool graph = argc == 3 && std::string_view(argv[1]) == "--init-scene";
   const bool prefab = argc == 3 && std::string_view(argv[1]) == "--init-prefab";
   const bool wav = argc == 3 && std::string_view(argv[1]) == "--init-audio";
@@ -138,6 +183,29 @@ int run(int argc, char** argv, register_project extend, tools::shader_importer i
         {"material_template", tools::kind::render_template},
         {"shader", tools::kind::shader}};
     auto active = [](const auto& row) { return !row.second.removed; };
+    if (json && identity && !fs::exists(meta + ".pending") &&
+        std::ranges::any_of(identity->entries,
+                            [](const auto& pair) { return pair.first.starts_with("glb."); })) {
+      auto group = tools::import_glb(*json, *identity);
+      if (!group || (*group)->metadata != *identity) {
+        std::cerr << "GLB 子资产与身份文件不一致或输入无效 " << argv[i] << "\n";
+        return 1;
+      }
+      if ((*group)->bytes > budget)
+        return 1;
+      budget -= (*group)->bytes;
+      inputs.push_back({argv[i], (*group)->source_digest, tools::digest(*sidecar)});
+      for (auto& [key, row] : identity->entries)
+        if (!row.removed)
+          sources.push_back(
+              {identity->source,
+               row.asset,
+               {},
+               {},
+               key.starts_with("glb.mesh.") ? tools::kind::geometry : tools::kind::image,
+               *group});
+      continue;
+    }
     if (!json || !identity || fs::exists(meta + ".pending") ||
         std::ranges::count_if(identity->entries, active) != 1) {
       std::cerr << "无法读取完整资产或身份文件 " << argv[i] << "\n";

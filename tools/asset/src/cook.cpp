@@ -107,9 +107,17 @@ outcome<imported<shader_archive>> import_shader(const request& ctx) {
   return imported<shader_archive>{{static_cast<std::uint32_t>(size)},
                                   {{semantic::shader_library, std::move(*bytes)}}};
 }
-auto import_geometry(const request& ctx) { return import_mesh(ctx.input.json); }
+outcome<imported<mesh>> import_geometry(const request& ctx) {
+  if (ctx.input.group)
+    return ctx.input.group->meshes.at(ctx.input.asset_id);
+  return import_mesh(ctx.input.json);
+}
 auto import_audio(const request& ctx) { return import_wav(ctx.input.json); }
-auto import_image(const request& ctx) { return import_texture(ctx.input.json); }
+outcome<imported<texture>> import_image(const request& ctx) {
+  if (ctx.input.group)
+    return ctx.input.group->images.at(ctx.input.asset_id);
+  return import_texture(ctx.input.json);
+}
 template <class T> outcome<logical_artifact> compile_input(const request& ctx, const T& value) {
   if constexpr (requires { value.chunks; }) {
     auto artifact = compile_record(ctx, value.descriptor);
@@ -208,7 +216,9 @@ bool scan(const source_input& in, variant profile, const reflection_generation& 
 outcome<std::vector<std::size_t>> validate(std::span<const source_input> inputs, variant profile,
                                            const reflection_generation& generation,
                                            documents& docs) {
-  std::set<caors::guid> sources;
+  // 同一物理源只接纳一次。共享来源仅允许同一次导入的完整输出组。
+  std::map<caors::guid, const media_outputs*> sources;
+  std::map<const media_outputs*, std::size_t> counts;
   std::map<key, std::size_t> ids;
   std::vector<std::vector<std::size_t>> children(inputs.size());
   std::vector<std::size_t> degree(inputs.size()), ready;
@@ -218,14 +228,32 @@ outcome<std::vector<std::size_t>> validate(std::span<const source_input> inputs,
     if (!resolve(generation, in.domain) || !in.source_id || !in.asset_id ||
         in.asset_id == in.source_id || !valid_dependencies(in.dependencies))
       return caors::unexpected{problem::invalid_input};
-    if (!sources.insert(in.source_id).second || !ids.emplace(key{in.asset_id, profile}, i).second)
+    auto [source, first] = sources.emplace(in.source_id, in.group.get());
+    if ((!first && (!in.group || source->second != in.group.get())) ||
+        !ids.emplace(key{in.asset_id, profile}, i).second)
       return caors::unexpected{problem::duplicate};
+    if (in.group) {
+      auto& group = *in.group;
+      if (group.metadata.source != in.source_id || !in.json.empty() || !in.dependencies.empty() ||
+          !((in.domain == kind::geometry && group.meshes.contains(in.asset_id)) ||
+            (in.domain == kind::image && group.images.contains(in.asset_id))))
+        return caors::unexpected{problem::invalid_input};
+      if (first) {
+        if (group.bytes > remaining)
+          return caors::unexpected{problem::oversized};
+        remaining -= group.bytes;
+      }
+      ++counts[&group];
+    }
     if (in.json.size() > remaining || in.json.size() > (16u << 20))
       return caors::unexpected{problem::oversized};
     remaining -= in.json.size();
     if (!scan(in, profile, generation, docs))
       return caors::unexpected{problem::invalid_input};
   }
+  for (auto& [group, count] : counts)
+    if (count != group->images.size() + group->meshes.size())
+      return caors::unexpected{problem::missing_port};
   for (std::size_t i = 0; i < inputs.size(); ++i) {
     for (auto& dep : docs.edges[i]) {
       auto found = ids.find(dep.target);

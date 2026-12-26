@@ -24,11 +24,14 @@ enum class kind {
   render_template,
   render_material
 };
+struct media_outputs;
 struct source_input {
   caors::guid source_id, asset_id;
   std::string json; // 原始源文件字节，图像可含零字节。
   std::vector<dependency> dependencies{};
   kind domain{kind::scene};
+  // 多输出输入共享一次解析得到的只读候选，单文件输入继续使用 json。
+  std::shared_ptr<const media_outputs> group{};
 };
 // 作者文档展开成规范输入，构建指纹随实际合成内容变化。模板源不进入运行依赖表。
 [[nodiscard]] caors::result<source_input, scene::diagnostic>

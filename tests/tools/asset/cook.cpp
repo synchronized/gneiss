@@ -1234,6 +1234,53 @@ void builds() {
 }
 }
 int main(int argc, char** argv) {
+  if (argc == 3 && std::string_view(argv[1]) == "--check-collection") {
+    auto data = read_input(argv[2], 16u << 20);
+    check(data && !import_mesh(*data));
+    auto group = import_glb(*data, {});
+    check(group && (*group)->meshes.size() == 2 && (*group)->images.size() == 1);
+    const auto& meta = (*group)->metadata;
+    auto id = meta.entries.at("glb.mesh.11111111-1111-4111-8111-111111111111").asset;
+    check((*group)->meshes.at(id).descriptor.vertices == 96);
+    // 夹具将双图元晶体和独立尖端放在同一 BIN 中，交换完整对象而不修改其标识。
+    auto first = data->find(R"({"primitives":)");
+    auto second = data->find(R"({"primitives":)", first + 1);
+    auto end = data->find("}}]", second);
+    check(first < second && second < end && end != data->npos);
+    auto reordered = data->substr(0, first) + data->substr(second, end + 2 - second) + "," +
+                     data->substr(first, second - first - 1) + data->substr(end + 2);
+    auto again = import_glb(reordered, meta);
+    check(again && (*again)->metadata == meta && (*again)->meshes.at(id).descriptor.vertices == 96);
+    auto duplicate = *data;
+    duplicate.replace(data->find("author_id"), 9, "gneiss_id");
+    check(!import_glb(duplicate, meta));
+    duplicate = *data;
+    duplicate.replace(data->rfind("22222222-"), 36, "11111111-1111-4111-8111-111111111111");
+    check(!import_glb(duplicate, meta));
+    auto missing = *data;
+    missing[missing.find("gneiss_id")] = 'x';
+    check(!import_glb(missing, meta));
+    auto broken = *data;
+    broken[broken.find("\x89PNG")] = 0;
+    check(!import_glb(broken, meta));
+    application app;
+    check(app.start() == start_result::ready);
+    cooker tool{app.project()->reflection()};
+    std::vector<source_input> rows;
+    for (auto& [key, row] : meta.entries)
+      rows.push_back({meta.source,
+                      row.asset,
+                      {},
+                      {},
+                      key.starts_with("glb.mesh.") ? kind::geometry : kind::image,
+                      *group});
+    check(bool(tool.cook(rows, recipe{{7}}, 1)));
+    rows.back().group = *again;
+    check(!tool.cook(rows, recipe{{7}}, 2));
+    rows.pop_back();
+    check(!tool.cook(rows, recipe{{7}}, 2));
+    return 0;
+  }
   if (argc == 3 && std::string_view(argv[1]) == "--check-glb") {
     auto data = read_input(argv[2], 16u << 20);
     check(data && data->size() > 28);
