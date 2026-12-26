@@ -1249,6 +1249,45 @@ int main(int argc, char** argv) {
     check(first < second && second < end && end != data->npos);
     auto reordered = data->substr(0, first) + data->substr(second, end + 2 - second) + "," +
                      data->substr(first, second - first - 1) + data->substr(end + 2);
+    // 模拟无持久 ID 的第三方导出，两份文件具有同样的几何和图像，但网格顺序相反。
+    auto untagged = [](std::string bytes) {
+      for (auto pos = bytes.find("gneiss_id"); pos != bytes.npos; pos = bytes.find("gneiss_id"))
+        bytes.replace(pos, 9, "export_id");
+      return bytes;
+    };
+    auto plain = untagged(*data);
+    auto moved = untagged(reordered);
+    auto folder = std::filesystem::path(argv[2]).parent_path();
+    check(bool(std::ofstream(folder / "plain.glb", std::ios::binary) << plain));
+    check(bool(std::ofstream(folder / "moved.glb", std::ios::binary) << moved));
+    auto original = import_glb(plain, {});
+    check(bool(original));
+    const auto& before = (*original)->metadata;
+    check(parse_identities(encode_identities(before)) == before);
+    auto guid = [&](const char* locator) {
+      return before.entries.at(before.locations.keys.at(locator).key).asset;
+    };
+    check(!import_glb(moved, before));
+    auto report = inspect_glb(moved, before);
+    check(report && report->find("# current mesh.1 " + before.locations.keys.at("mesh.0").hint) !=
+                        report->npos);
+    auto header = report->substr(0, report->find('\n') + 1);
+    auto a = guid("mesh.0").string(), b = guid("mesh.1").string(), c = guid("image.0").string();
+    auto choice = [&](auto x, auto y, auto z) {
+      return header + "mesh.0 " + x + "\nmesh.1 " + y + "\nimage.0 " + z + "\n";
+    };
+    check(!import_glb(moved, before, *report));
+    check(!import_glb(moved, before, choice(a, a, c)));
+    check(!import_glb(moved, before, choice(c, a, b)));
+    check(!import_glb(moved, before, choice("new", a, c)));
+    check(!import_glb(plain, before, choice(b, a, c)));
+    auto mapped = import_glb(moved, before, choice(b, a, c));
+    check(mapped && (*mapped)->meshes.at(guid("mesh.0")).descriptor.vertices == 96 &&
+          (*mapped)->metadata.entries == before.entries && (*mapped)->metadata.revision == 2);
+    check(!import_glb(moved, (*mapped)->metadata, choice(b, a, c)));
+    auto replaced = import_glb(moved, before, choice("new", a, c) + "remove " + b + "\n");
+    check(replaced &&
+          (*replaced)->metadata.entries.at(before.locations.keys.at("mesh.1").key).removed);
     auto again = import_glb(reordered, meta);
     check(again && (*again)->metadata == meta && (*again)->meshes.at(id).descriptor.vertices == 96);
     auto duplicate = *data;
@@ -1260,6 +1299,7 @@ int main(int argc, char** argv) {
     auto missing = *data;
     missing[missing.find("gneiss_id")] = 'x';
     check(!import_glb(missing, meta));
+    check(bool(import_glb(missing, {})));
     auto broken = *data;
     broken[broken.find("\x89PNG")] = 0;
     check(!import_glb(broken, meta));

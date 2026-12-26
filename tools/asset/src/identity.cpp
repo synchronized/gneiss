@@ -36,6 +36,21 @@ bool valid(const identities& value) {
       if (!value.programs.contains(program))
         return false;
   }
+  const auto& [digest, keys] = value.locations;
+  if (digest.empty() != keys.empty() ||
+      (!digest.empty() &&
+       (digest.size() != 64 || digest.find_first_not_of("0123456789abcdef") != digest.npos)))
+    return false;
+  std::set<std::string> located;
+  for (auto& [locator, location] : keys) {
+    auto& [key, hint] = location;
+    if (hint.size() != 16 || hint.find_first_not_of("0123456789abcdef") != hint.npos)
+      return false;
+    auto entry = value.entries.find(key);
+    if (!valid_key(locator) || entry == value.entries.end() || entry->second.removed ||
+        !located.insert(key).second)
+      return false;
+  }
   std::set<caors::guid> used{value.source};
   for (auto& [k, v] : value.entries)
     if (!valid_key(k) || !v.asset || !used.insert(v.asset).second)
@@ -58,11 +73,13 @@ bool transition(const identities& old, const identities& next) {
   return true;
 }
 }
-outcome<identities> reconcile(const identities& previous, std::span<const std::string> keys) {
+outcome<identities> reconcile(const identities& previous, std::span<const std::string> keys,
+                              source_locations locations) {
   if ((previous != identities{} && !valid(previous)) || previous.revision == UINT64_MAX ||
       keys.size() > 4096)
     return caors::unexpected{problem::invalid_input};
   auto next = previous;
+  next.locations = std::move(locations);
   if (!next.source) {
     auto id = caors::guid::v4();
     if (!id)
@@ -102,6 +119,10 @@ std::string encode_identities(const identities& value) {
   auto text = "GNMETA1 " + value.source.string() + " " + std::to_string(value.revision) + "\n";
   for (auto& [k, v] : value.entries)
     text += (v.removed ? "- " : "+ ") + k + " " + v.asset.string() + "\n";
+  if (!value.locations.keys.empty())
+    text += "S " + value.locations.digest + "\n";
+  for (auto& [locator, location] : value.locations.keys)
+    text += "L " + locator + " " + location.key + " " + location.hint + "\n";
   for (auto& [key, pair] : value.programs)
     text += "P " + key + " " + pair.vertex + " " + pair.fragment + "\n";
   for (auto& [key, pair] : value.programs)
@@ -132,6 +153,27 @@ std::optional<identities> parse_identities(std::string_view text) {
     return {};
   auto rest = text.substr(end + 1);
   while (!rest.empty()) {
+    if (rest.starts_with("S ") || rest.starts_with("L ")) {
+      auto nl = rest.find('\n');
+      if (nl == rest.npos)
+        return {};
+      auto line = rest.substr(2, nl - 2);
+      if (rest.front() == 'S')
+        value.locations.digest = line;
+      else {
+        auto sep = line.find(' ');
+        auto last = line.rfind(' ');
+        if (sep == last ||
+            !value.locations.keys
+                 .emplace(line.substr(0, sep),
+                          source_location{std::string(line.substr(sep + 1, last - sep - 1)),
+                                          std::string(line.substr(last + 1))})
+                 .second)
+          return {};
+      }
+      rest.remove_prefix(nl + 1);
+      continue;
+    }
     if (rest.starts_with("R ")) {
       auto nl = rest.find('\n');
       if (nl == rest.npos)

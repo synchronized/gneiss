@@ -15,7 +15,7 @@ std::optional<std::string> read_input(const fs::path& path, std::size_t limit) {
     return {};
   return bytes;
 }
-static std::string hex(const caors::sha256_digest& digest) {
+std::string hex(const caors::sha256_digest& digest) {
   std::string text;
   for (auto v : digest) {
     auto n = std::to_integer<unsigned>(v);

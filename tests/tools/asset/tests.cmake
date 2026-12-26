@@ -12,5 +12,7 @@ if(TARGET gneiss_asset_tools)
   add_test(NAME gneiss_cook_test COMMAND gneiss_cook_test)
   add_test(NAME gneiss_assetc_cli COMMAND "${CMAKE_COMMAND}"
            "-Dfixtures=$<TARGET_FILE:gneiss_cook_test>" "-Dtool=$<TARGET_FILE:gneiss_assetc>" "-Ddeflate=${GNEISS_DEFLATE}" -P "${CMAKE_CURRENT_LIST_DIR}/assetc.cmake")
-  set_tests_properties(gneiss_cook_test gneiss_assetc_cli PROPERTIES TIMEOUT 15 LABELS "asset;tools;integration")
+  add_test(NAME gneiss_glb_cli COMMAND "${CMAKE_COMMAND}"
+           "-Dfixtures=$<TARGET_FILE:gneiss_cook_test>" "-Dtool=$<TARGET_FILE:gneiss_assetc>" -Dcheck_glb=ON -P "${CMAKE_CURRENT_LIST_DIR}/assetc.cmake")
+  set_tests_properties(gneiss_cook_test gneiss_assetc_cli gneiss_glb_cli PROPERTIES TIMEOUT 15 LABELS "asset;tools;integration")
 endif()

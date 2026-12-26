@@ -30,17 +30,29 @@ struct shader_feature {
   std::set<std::string> programs;
   bool operator==(const shader_feature&) const = default;
 };
+// 定位信息只对已确认的源文件版本有效，不参与资产身份生成。
+struct source_location {
+  std::string key, hint;
+  bool operator==(const source_location&) const = default;
+};
+struct source_locations {
+  std::string digest;
+  std::map<std::string, source_location> keys;
+  bool operator==(const source_locations&) const = default;
+};
 struct identities {
   caors::guid source;
   std::uint64_t revision{};
   std::map<std::string, mapping> entries;
   program_settings programs{};
   std::map<caors::guid, shader_feature> features{};
+  source_locations locations{};
   bool operator==(const identities&) const = default;
 };
 // 仅接受提供方保证稳定的局部键。消失的键留墓碑，再出现须由上层显式处理。
 [[nodiscard]] outcome<identities> reconcile(const identities& previous,
-                                            std::span<const std::string> keys);
+                                            std::span<const std::string> keys,
+                                            source_locations locations = {});
 [[nodiscard]] std::optional<identities> parse_identities(std::string_view text);
 [[nodiscard]] std::string encode_identities(const identities& value);
 // 宿主须在单写者窗口内串行提交。恢复只接受与日志中旧、新内容之一精确匹配的现场。

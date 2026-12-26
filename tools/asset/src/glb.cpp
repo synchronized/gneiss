@@ -3,10 +3,13 @@
 
 #include "media_import.h"
 #include "publish.h"
+#include <algorithm>
 #include <bit>
 #include <caors/serialization/json/value.h>
 #include <cmath>
 #include <memory>
+#include <sstream>
+#include <variant>
 #define CGLTF_IMPLEMENTATION
 #include <cgltf.h>
 
@@ -152,23 +155,230 @@ outcome<imported<mesh>> geometry(const cgltf_mesh& source) {
   return out;
 }
 
-// 只接受导出方显式提供的稳定标识。名称、索引、内容和数组顺序均不参与匹配。
-std::optional<std::string> object_key(const cgltf_data& doc, const cgltf_extras& extras,
-                                      std::string_view prefix) {
-  // cgltf 1.15 对 mesh 只记录 JSON 区间。两类对象统一读取原始区间。
-  if (!doc.json || extras.start_offset >= extras.end_offset || extras.end_offset > doc.json_size)
-    return {};
-  std::string_view text(doc.json + extras.start_offset, extras.end_offset - extras.start_offset);
-  auto object = caors::serialization::json::parse(text);
-  auto* field = object ? object->find_field("gneiss_id") : nullptr;
-  auto* value = field ? field->content.as_string() : nullptr;
-  if (!value || value->size() != 36)
-    return {};
-  auto id = caors::guid::parse(std::string_view(value->data(), value->size()));
-  if (!id || !*id)
-    return {};
-  return std::string(prefix) + id->string();
+struct source_object {
+  std::string locator, key;
+  const char* name;
+  std::string hint{};
+  std::variant<imported<mesh>, imported<texture>> content{};
+};
+
+// 未声明 ID 时仅提供定位信息。损坏、重复或空的显式 ID 不允许降级。
+outcome<std::vector<source_object>> objects(const cgltf_data& doc, std::size_t& bytes) {
+  std::vector<source_object> result;
+  auto add = [&](const auto& item, std::string kind, std::size_t index) {
+    auto& row = result.emplace_back(kind + "." + std::to_string(index), "", item.name);
+    auto& extras = item.extras;
+    if (!extras.end_offset)
+      return true;
+    // cgltf 对 mesh 只记录 JSON 区间。
+    if (!doc.json || extras.start_offset >= extras.end_offset || extras.end_offset > doc.json_size)
+      return false;
+    auto object = caors::serialization::json::parse(
+        std::string_view(doc.json + extras.start_offset, extras.end_offset - extras.start_offset));
+    if (!object)
+      return false;
+    auto* field = object->find_field("gneiss_id");
+    if (!field)
+      return true;
+    auto* value = field->content.as_string();
+    if (!value || value->size() != 36)
+      return false;
+    auto id = caors::guid::parse(std::string_view(value->data(), value->size()));
+    if (!id || !*id)
+      return false;
+    row.key = "glb." + kind + "." + id->string();
+    return true;
+  };
+  const auto invalid = caors::unexpected{problem::invalid_input};
+  if (doc.meshes_count + doc.images_count > 4096)
+    return invalid;
+  for (std::size_t i = 0; i < doc.meshes_count; ++i)
+    if (!add(doc.meshes[i], "mesh", i))
+      return invalid;
+  for (std::size_t i = 0; i < doc.images_count; ++i) {
+    const auto& image = doc.images[i];
+    if (!add(image, "image", i) || image.uri || !image.buffer_view || !image.mime_type ||
+        std::string_view(image.mime_type) != "image/png")
+      return invalid;
+  }
+  auto store = [&](std::size_t i, auto value) {
+    auto& row = result[i];
+    std::string hashes;
+    for (auto& part : value.chunks) {
+      bytes += part.bytes.view().size();
+      if (bytes > (128u << 20))
+        return false;
+      if (row.key.empty())
+        hashes += hex(*caors::sha256(part.bytes.view()));
+    }
+    // 仅供人对照的短摘要，绝不据此选择旧身份。
+    if (row.key.empty())
+      row.hint = hex(digest(hashes)).substr(0, 16);
+    row.content = std::move(value);
+    return true;
+  };
+  for (std::size_t i = 0; i < doc.meshes_count; ++i) {
+    auto model = geometry(doc.meshes[i]);
+    if (!model)
+      return caors::unexpected{model.error()};
+    if (!store(i, std::move(*model)))
+      return caors::unexpected{problem::oversized};
+  }
+  for (std::size_t i = 0; i < doc.images_count; ++i) {
+    auto view = doc.images[i].buffer_view;
+    std::string_view png(reinterpret_cast<const char*>(cgltf_buffer_view_data(view)), view->size);
+    if (!png.starts_with("\x89PNG"))
+      return invalid;
+    auto image = import_texture(png);
+    if (!image)
+      return caors::unexpected{image.error()};
+    if (!store(doc.meshes_count + i, std::move(*image)))
+      return caors::unexpected{problem::oversized};
+  }
+  return result;
 }
+
+std::string header(const identities& previous, const std::string& version) {
+  return "GNMAP1 " + version + " " + hex(digest(encode_identities(previous)));
+}
+
+struct choices {
+  std::map<std::string, std::string> assignments;
+  std::set<std::string> removed;
+};
+std::optional<choices> read_choices(std::string_view text, const std::string& expected) {
+  if (text.starts_with("\xef\xbb\xbf"))
+    text.remove_prefix(3);
+  std::istringstream input{std::string(text)};
+  std::string line;
+  if (!std::getline(input, line))
+    return {};
+  if (line.ends_with('\r'))
+    line.pop_back();
+  if (line != expected)
+    return {};
+  choices result;
+  while (std::getline(input, line)) {
+    std::istringstream fields(line);
+    std::string locator, value, extra;
+    if (!(fields >> locator) || locator.starts_with('#'))
+      continue;
+    if (!(fields >> value) || (fields >> extra))
+      return {};
+    if (locator == "remove") {
+      if (!result.removed.insert(value).second)
+        return {};
+    } else if (!result.assignments.emplace(locator, value).second)
+      return {};
+  }
+  return result;
+}
+
+outcome<identities> match_objects(const std::vector<source_object>& rows,
+                                  const identities& previous, const std::string& version,
+                                  std::optional<std::string_view> confirmation,
+                                  std::vector<std::string>& keys) {
+  const auto invalid = caors::unexpected{problem::invalid_input};
+  choices selected;
+  if (confirmation) {
+    auto parsed = read_choices(*confirmation, header(previous, version));
+    if (!parsed || !previous.source)
+      return invalid;
+    selected = std::move(*parsed);
+  }
+  std::map<std::string, std::string> old;
+  for (auto& [key, row] : previous.entries)
+    if (!row.removed)
+      old.emplace(row.asset.string(), key);
+  source_locations locations;
+  for (auto& row : rows) {
+    if (!row.key.empty()) {
+      keys.push_back(row.key);
+      continue;
+    }
+    auto prefix = row.locator.starts_with("mesh.") ? "glb.mesh.local." : "glb.image.local.";
+    std::string key;
+    if (previous.locations.digest == version) {
+      auto it = previous.locations.keys.find(row.locator);
+      if (it == previous.locations.keys.end())
+        return invalid;
+      key = it->second.key;
+    } else {
+      if (previous.source) {
+        auto choice = selected.assignments.extract(row.locator);
+        if (!choice)
+          return invalid;
+        if (choice.mapped() != "new") {
+          auto found = old.find(choice.mapped());
+          if (found == old.end())
+            return invalid;
+          key = found->second;
+        }
+      }
+      if (key.empty()) {
+        auto id = caors::guid::v4();
+        if (!id)
+          return caors::unexpected{problem::invalid_output};
+        key = prefix + id->string();
+      }
+    }
+    if (!key.starts_with(prefix))
+      return invalid;
+    locations.digest = version;
+    locations.keys.emplace(row.locator,
+                           source_location{key, previous.locations.digest == version
+                                                    ? previous.locations.keys.at(row.locator).hint
+                                                    : row.hint});
+    keys.push_back(key);
+  }
+  if (!selected.assignments.empty())
+    return invalid;
+  auto next = reconcile(previous, keys, std::move(locations));
+  if (!next)
+    return caors::unexpected{next.error()};
+  for (auto& [key, row] : previous.entries)
+    if (!row.removed && next->entries.at(key).removed &&
+        !selected.removed.erase(row.asset.string()))
+      return invalid;
+  if (!selected.removed.empty())
+    return invalid;
+  return next;
+}
+}
+
+outcome<std::string> inspect_glb(const std::string& data, const identities& previous) {
+  auto parsed = parse_glb(data);
+  if (!parsed)
+    return caors::unexpected{parsed.error()};
+  auto bytes = data.size();
+  auto rows = objects(**parsed, bytes);
+  if (!rows)
+    return caors::unexpected{rows.error()};
+  auto version = hex(digest(data));
+  auto text = header(previous, version) + "\n";
+  std::map<std::string, std::string> locators;
+  for (auto& [locator, location] : previous.locations.keys)
+    locators.emplace(location.key, locator + " " + location.hint);
+  for (auto& [key, row] : previous.entries)
+    if (!row.removed)
+      text += "# old " + (locators.contains(key) ? locators.at(key) : key) + " " +
+              row.asset.string() + "\n";
+  for (auto& row : *rows) {
+    std::string_view name_view = row.name ? row.name : "";
+    auto limit = std::min<std::size_t>(name_view.size(), 64);
+    while (limit && limit < name_view.size() &&
+           (static_cast<unsigned char>(name_view[limit]) & 0xc0) == 0x80)
+      --limit;
+    std::string name(name_view.substr(0, limit));
+    for (auto& c : name)
+      if (static_cast<unsigned char>(c) < 32)
+        c = ' ';
+    text += "# current " + row.locator + " " + (row.key.empty() ? row.hint : row.key) + " " + name +
+            "\n";
+    if (row.key.empty() && previous.locations.digest != version)
+      text += row.locator + " ?\n";
+  }
+  return text;
 }
 
 outcome<imported<mesh>> import_mesh(std::string_view data) {
@@ -179,61 +389,34 @@ outcome<imported<mesh>> import_mesh(std::string_view data) {
     return caors::unexpected{problem::invalid_input};
   return geometry((*model)->meshes[0]);
 }
-outcome<std::shared_ptr<const media_outputs>> import_glb(const std::string& data,
-                                                         const identities& previous) {
+outcome<std::shared_ptr<const media_outputs>>
+import_glb(const std::string& data, const identities& previous,
+           std::optional<std::string_view> confirmation) {
   auto parsed = parse_glb(data);
-  const auto invalid = caors::unexpected{problem::invalid_input};
   if (!parsed)
-    return invalid;
+    return caors::unexpected{parsed.error()};
   const auto& doc = **parsed;
-  if (doc.meshes_count + doc.images_count > 4096)
-    return invalid;
+  auto bytes = data.size();
+  auto rows = objects(doc, bytes);
+  if (!rows)
+    return caors::unexpected{rows.error()};
   std::vector<std::string> keys;
-  for (std::size_t i = 0; i < doc.meshes_count; ++i) {
-    auto key = object_key(doc, doc.meshes[i].extras, "glb.mesh.");
-    if (!key)
-      return invalid;
-    keys.push_back(*key);
-  }
-  for (std::size_t i = 0; i < doc.images_count; ++i) {
-    const auto& image = doc.images[i];
-    auto key = object_key(doc, image.extras, "glb.image.");
-    if (!key || image.uri || !image.buffer_view || !image.mime_type ||
-        std::string_view(image.mime_type) != "image/png")
-      return invalid;
-    keys.push_back(*key);
-  }
-  auto next = reconcile(previous, keys);
+  auto source = digest(data);
+  auto next = match_objects(*rows, previous, hex(source), confirmation, keys);
   if (!next)
     return caors::unexpected{next.error()};
   auto result = std::make_shared<media_outputs>();
   result->metadata = std::move(*next);
-  result->source_digest = digest(data);
+  result->source_digest = source;
   result->metadata_digest = digest(encode_identities(result->metadata));
-  result->bytes = data.size();
-  auto add = [&](auto& outputs, std::size_t i, auto value) {
-    for (auto& part : value.chunks)
-      result->bytes += part.bytes.view().size();
-    outputs.emplace(result->metadata.entries.at(keys[i]).asset, std::move(value));
-    return result->bytes <= (128u << 20);
-  };
-  for (std::size_t i = 0; i < doc.meshes_count; ++i) {
-    auto model = geometry(doc.meshes[i]);
-    if (!model)
-      return caors::unexpected{model.error()};
-    if (!add(result->meshes, i, std::move(*model)))
-      return caors::unexpected{problem::oversized};
-  }
-  for (std::size_t i = 0; i < doc.images_count; ++i) {
-    auto view = doc.images[i].buffer_view;
-    std::string_view bytes(reinterpret_cast<const char*>(cgltf_buffer_view_data(view)), view->size);
-    if (!bytes.starts_with("\x89PNG"))
-      return invalid;
-    auto image = import_texture(bytes);
-    if (!image)
-      return caors::unexpected{image.error()};
-    if (!add(result->images, doc.meshes_count + i, std::move(*image)))
-      return caors::unexpected{problem::oversized};
+  result->bytes = bytes;
+  for (std::size_t i = 0; i < rows->size(); ++i) {
+    auto asset = result->metadata.entries.at(keys[i]).asset;
+    auto& content = (*rows)[i].content;
+    if (auto* model = std::get_if<imported<mesh>>(&content))
+      result->meshes.emplace(asset, std::move(*model));
+    else
+      result->images.emplace(asset, std::move(std::get<imported<texture>>(content)));
   }
   return std::shared_ptr<const media_outputs>(std::move(result));
 }

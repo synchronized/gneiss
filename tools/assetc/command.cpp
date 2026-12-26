@@ -44,12 +44,13 @@ std::string_view explain(tools::problem p) {
   return "未知错误";
 }
 int run(int argc, char** argv, register_project extend, tools::shader_importer importer) {
-  const bool sync = argc == 3 && std::string_view(argv[1]) == "--sync-glb";
-  if (sync || (argc == 3 && std::string_view(argv[1]) == "--init-glb")) {
+  const bool inspect = argc == 3 && std::string_view(argv[1]) == "--inspect-glb";
+  const bool sync = (argc == 3 || argc == 4) && std::string_view(argv[1]) == "--sync-glb";
+  if (inspect || sync || (argc == 3 && std::string_view(argv[1]) == "--init-glb")) {
     auto path = fs::path(argv[2]);
     path += ".meta";
     tools::identities previous;
-    if (sync) {
+    if (sync || inspect) {
       auto bytes = tools::read_input(path, 1u << 20);
       auto old = bytes ? tools::parse_identities(*bytes) : std::nullopt;
       if (!old || fs::exists(path.string() + ".pending") || old->entries.empty() ||
@@ -64,18 +65,28 @@ int run(int argc, char** argv, register_project extend, tools::shader_importer i
     auto data = tools::read_input(argv[2], 16u << 20);
     if (!data)
       return 1;
-    auto group = tools::import_glb(*data, previous);
+    if (inspect) {
+      auto report = tools::inspect_glb(*data, previous);
+      if (!report)
+        return 1;
+      std::cout << *report;
+      return std::cout ? 0 : 1;
+    }
+    std::optional<std::string> mapping;
+    if (argc == 4) {
+      mapping = tools::read_input(argv[3], 1u << 20);
+      if (!mapping)
+        return 1;
+    }
+    auto group = tools::import_glb(*data, previous, mapping);
     if (!group) {
-      std::cerr << "GLB 解析失败，请检查内嵌 PNG 和各网格、图像的唯一 extras.gneiss_id，"
-                << explain(group.error()) << "\n";
+      std::cerr << "GLB 输入或身份匹配失败 " << explain(group.error()) << "\n";
+      if (sync)
+        std::cerr << "可用 --inspect-glb 检查当前版本，确认每个 ? 对应的旧资产 GUID 或 "
+                     "new，删除须显式填写 remove GUID\n";
       return 1;
     }
     const auto& next = (*group)->metadata;
-    for (auto& [key, row] : previous.entries)
-      if (!row.removed && next.entries.at(key).removed) {
-        std::cerr << "原有子资产消失，需明确删除或迁移身份 " << key << "\n";
-        return 1;
-      }
     // 日志核对旧映射。写入前另行核对解析期间源文件没有变化。
     if (tools::read_input(argv[2], data->size()) != data) {
       std::cerr << "导入期间 GLB 已变化，请重试\n";

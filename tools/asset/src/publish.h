@@ -12,6 +12,7 @@ struct captured {
 };
 [[nodiscard]] std::optional<std::string> read_input(const std::filesystem::path&,
                                                     std::size_t limit);
+[[nodiscard]] std::string hex(const caors::sha256_digest& digest);
 [[nodiscard]] caors::sha256_digest digest(const std::string& input);
 [[nodiscard]] bool unchanged(std::span<const captured> inputs);
 [[nodiscard]] bool publish(const std::filesystem::path& destination, const bundle& built,

@@ -9,5 +9,6 @@
 - [World 与 ECS](world.md)
 - [Scene 与 Prefab 实例化](scene.md)
 - [离线构建资产](cooking.md)
+- [确认普通 GLB 的重导入](glb-reimport.md)
 - [项目资产与版本读取](assets.md)
 - [文件读取与挂载](io.md)
