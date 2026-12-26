@@ -10,7 +10,7 @@ extern "C" const void* plugin_resource() noexcept;
 #endif
 
 int main() {
-  static_assert(caors::k_version.major == 0 && caors::k_version.minor == 20);
+  static_assert(caors::k_version.major == 0 && caors::k_version.minor == 22);
   if (caors::get_version() != caors::k_version || !gneiss::build_generation())
     return 1;
 #ifdef PROBE_PLUGIN

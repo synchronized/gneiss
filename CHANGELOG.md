@@ -5,6 +5,9 @@
 
 ## 未发布
 
+- 升级至 caors-core 0.22.0 和 Granit 0.89.0。父工程需提供 Caors 0.22.x，并同步重编宿主和插件。
+  离线构建 Granit Shader 编译器需额外准备 [CLI11](docs/guides/building.md)。
+
 - 宿主资产工具支持导入 8 位静态 PNG，保留透明度。材质会读取和上传[完整 mip 链](docs/reference/cooking.md#构建并按块读取网格和纹理)。
 
 - OBJ 支持独立的 UV0、法线索引与跨 LOD 接缝。原生窗口客户端可在同一场景绘制纯色、sRGB 基色贴图和完整 PBR 贴图模型。

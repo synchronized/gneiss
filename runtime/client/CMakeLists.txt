@@ -4,7 +4,7 @@
 # 复用锁定 Granit 的 SDK 解析规则，优先使用父工程或安装包。
 enable_language(C)
 if(NOT COMMAND granit_resolve_sdl3 OR NOT TARGET granit_shader_compiler OR NOT TARGET gneiss_assetc)
-  message(FATAL_ERROR "窗口宿主需要 Granit 0.88 源码和 GNEISS_BUILD_SHADER_TOOLS=ON、GNEISS_BUILD_ASSET_TOOLS=ON")
+  message(FATAL_ERROR "窗口宿主需要 Granit 0.89 源码和 GNEISS_BUILD_SHADER_TOOLS=ON、GNEISS_BUILD_ASSET_TOOLS=ON")
 endif()
 set(granit_defaults DEFAULTS)
 granit_resolve_sdl3(sdl ALLOW_SOURCE)
