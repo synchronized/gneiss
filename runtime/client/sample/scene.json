@@ -737,11 +737,21 @@
                           "$value": {
                             "geometry": {
                               "$kind": "guid",
-                              "$value": "cffd9813-9b88-4785-b96c-6fe813d46ef6"
+                              "$value": "f2ecd456-2fce-4ce3-8dc7-b9f956aa0da6"
                             },
                             "surface": {
                               "$kind": "guid",
                               "$value": "b6e25031-f5a9-4c6e-9784-6e97766613a8"
+                            },
+                            "additional_surfaces": {
+                              "$kind": "sequence",
+                              "$mode": "positional",
+                              "$value": [
+                                {
+                                  "$kind": "guid",
+                                  "$value": "25fa0fc1-b0be-407d-b8f6-33f82a44d578"
+                                }
+                              ]
                             },
                             "spin": {
                               "$kind": "f32",

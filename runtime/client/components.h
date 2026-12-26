@@ -4,12 +4,14 @@
 #pragma once
 #include "render_extract.h"
 #include <caors/meta/registry_builder.h>
+#include <vector>
 
 namespace gneiss::client_scene {
 struct mesh_instance {
   asset::ref<mesh> geometry;
   asset::ref<material> surface;
   float spin;
+  std::vector<asset::ref<material>> additional_surfaces{};
 };
 struct environment {
   asset::ref<texture> faces;

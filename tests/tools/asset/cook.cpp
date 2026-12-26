@@ -4,6 +4,7 @@
 #include "document_store.h"
 #include "identity.h"
 #include "media_import.h"
+#include "publish.h"
 #include "writer.h"
 #include <algorithm>
 #include <caors/integration/math_type_declaration.h>
@@ -1233,6 +1234,32 @@ void builds() {
 }
 }
 int main(int argc, char** argv) {
+  if (argc == 3 && std::string_view(argv[1]) == "--check-glb") {
+    auto data = read_input(argv[2], 16u << 20);
+    check(data && data->size() > 28);
+    auto model = import_mesh(*data);
+    check(model && model->descriptor.vertices == 96 && model->descriptor.indices == 96 &&
+          model->chunks.size() == 2);
+    auto v = model->chunks[0].bytes.view();
+    auto i = model->chunks[1].bytes.view();
+    check(model->chunks[0].usage == asset::semantic::positions_uv0_normal_tangent &&
+          model->chunks[1].usage == asset::semantic::section_indices);
+    // 保留首个顶点的 V=0 与切线 w=-1。第二图元从局部索引 0 重定位到 72。
+    check(v.size() == 96 * 48 && v[19] == std::byte{0} && v[47] == std::byte{0xbf});
+    check(i.size() == 98 * 4 && i[72 * 4] == std::byte{72} && i[96 * 4] == std::byte{72} &&
+          i[97 * 4] == std::byte{96});
+    auto bad_index = *data;
+    bad_index.back() = 1;
+    check(!import_mesh(bad_index));
+    auto bad_tangent = *data;
+    auto bin = bad_tangent.find(std::string_view{"BIN\0", 4});
+    check(bin != std::string::npos && bin + 52 <= bad_tangent.size());
+    bad_tangent[bin + 4 + 47] = 0;
+    check(!import_mesh(bad_tangent));
+    data->pop_back();
+    check(!import_mesh(*data));
+    return 0;
+  }
   if (argc == 2 && std::string_view(argv[1]) == "--write-graphs") {
     scene_packages(true);
     return 0;

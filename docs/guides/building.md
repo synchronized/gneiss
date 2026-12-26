@@ -122,14 +122,17 @@ ctest --test-dir build/window -R "^gneiss_client_" --output-on-failure
 离线源码构建还需缓存该归档。窗口与事件由 SDL3 处理，Surface、交换链和呈现由 Granit 处理。
 构建时嵌入标准 Shader 库，使用 `gneiss_client_assetc` 将[示例场景和渲染资产](../../runtime/client/sample)打包到程序旁的 `scene` 目录。
 
-启动后可看到三颗旋转的晶体，它们共享网格，各自引用独立材质，转速由场景指定。调整窗口大小会重配交换链，最小化暂停绘制，按 Esc 或关闭窗口退出。
-传入 `--smoke preview.png` 可保存首帧的 sRGB 读回图，检查示例中三个位置在缩放前后的颜色并自动退出。
-测试还会验证清单损坏、缺少方向光、缺少材质实例、贴图缺少 UV0、完整贴图缺少切线、UV 退化和缺少环境纹理时的错误退出路径。
+启动后可看到三颗旋转的晶体。左侧和中间共享 OBJ 网格，右侧使用[双图元 GLB](../../runtime/client/sample/faceted.glb)，主体为玫红色，尖端为琥珀色。转速由场景指定。
+调整窗口大小会重配交换链，最小化暂停绘制，按 Esc 或关闭窗口退出。
+传入 `--smoke preview.png` 可保存首帧的 sRGB 读回图，检查示例中四个位置在缩放前后的颜色并自动退出。
+测试还会验证清单损坏、缺少方向光、缺少材质实例、槽数不符、贴图缺少 UV0、完整贴图缺少切线、UV 退化和缺少环境纹理时的错误退出路径。
 
 也可传入两个参数 `分包目录 场景GUID`。当前只读取目标 1 的单分包，目录中须有 `manifest.txt`、
 `assets.gnms` 和 `part-0.gnpk`。清单与分包一起读取，只检查一致性。分包整包读入内存，上限 64 MiB。
 入口使用 `scene_graph`。客户端用场景事务恢复对象层级和组件，选择一个启用的透视相机、一个启用的方向光及至少一个启用的模型。
 这些对象都需要变换组件。模型引用单级网格和材质实例，并指定绕局部 Y 轴的转速（弧度每秒）。
+[场景示例](../../runtime/client/sample/scene.json)中的 `surface` 绑定第一个图元，
+可选的 `additional_surfaces` 按顺序绑定后续图元。槽数须与图元数相同，多个槽可以引用同一材质。
 客户端按固定版本读取材质、模板和 Shader 归档，选择唯一的 `surface` 绘制遍，验证并发布标准表面的三个向量。
 Forward 使用 Granit 标准光照程序，接受默认绘制状态、标准常量和基色或完整贴图两种可选资源布局。
 [基色模板](../../runtime/client/sample/textured.json)使用 Granit 的 `base_color_map` 和 `base_color_sampler` 参数身份。
@@ -150,7 +153,7 @@ Forward 使用 Granit 标准光照程序，接受默认绘制状态、标准常�
 
 ```powershell
 $sample = "runtime/client/sample"
-$files = "scene.json", "crystal.obj", "sky.ppm", "surface.slang", "surface.json", "azure.json", "amber.json", "rose.json", "textured.slang", "textured.json", "azure.ppm",
+$files = "scene.json", "crystal.obj", "faceted.glb", "sky.ppm", "surface.slang", "surface.json", "azure.json", "amber.json", "rose.json", "textured.slang", "textured.json", "azure.ppm",
   "mapped.slang", "mapped.json", "albedo.png", "orm.ppm", "normal.ppm", "emission.ppm" | ForEach-Object { "$sample/$_" }
 & ./build/window/runtime/client/gneiss_client_assetc.exe --slang (Get-Command spirv-val).Source (Get-Command tint).Source --split $files.Count 1 1 msgpack build/window/demo @files
 & ./build/window/runtime/client/RelWithDebInfo/gneiss_client.exe build/window/demo 6a45e7c2-648e-45a2-aef7-d3e22a3b84d9
@@ -285,7 +288,7 @@ F 2d066040-cf04-4082-810d-a8f372a04f32 Mode COLOR_MODE 0 2 0 0 1 9 swap
 在 `--package revision` 后可重复追加 `--template base.json`、`--material surface.json` 和 `--texture color.ppm`，
 文件路径相对当前工作目录或使用绝对路径。相邻的 `.meta` 分别需要有效的 `material_template`、`material` 和 `texture` 身份。纹理使用二进制 P6。
 同一分包还可用 `--mesh triangle.obj` 追加网格，要求相邻的 `.meta` 包含有效的 `mesh` 身份，
-沿用[资产构建工具](../reference/cooking.md)的 OBJ 导入规则。
+沿用[资产构建工具](../reference/cooking.md#构建并按块读取网格和纹理)的 OBJ 与静态 GLB 导入规则。
 同一源码目录中的其他 Shader 可在分包模式下用 `--shader other.slang` 追加，分别读取自己的身份文件与 Program 配对。
 所有根源码共用已声明的模块集合，各自按实际使用的模块构建。
 绘制测试从分包读取三个材质、一个模板、两个 Shader 和两张纹理。通过引擎准备并发布材质后释放请求，
@@ -305,6 +308,8 @@ JSON 和生成头仅供实验，未接入正式资产格式。反射数组大小
 
 ## 依赖与运行库
 
+- 宿主资产工具通过 CaorsBuild 获取 [cgltf 1.15](https://github.com/jkuhlmann/cgltf/tree/360db1a95480fe102ae9c69b27c5d101167ff5ba)（MIT）。
+  离线构建需先缓存[锁定归档](../../tools/asset/CMakeLists.txt)。它只用于[静态 GLB 网格导入](../reference/cooking.md#构建并按块读取网格和纹理)，运行时不解析 GLB。
 - 宿主资产工具通过 CaorsBuild 获取 [stb_image 2.30](https://github.com/nothings/stb/tree/013ac3beddff3dbffafd5177e7972067cd2b5083)（MIT 或公有领域），
   只启用 PNG 内存解码。离线构建需先缓存 [固定归档](../../tools/asset/CMakeLists.txt)。运行时和 Web 目标无需这个头文件，
   只读取构建后的 RGBA8 块。无 PNG 需求时仍可使用 P6 PPM 输入。

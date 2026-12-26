@@ -15,6 +15,8 @@ enum class semantic : std::uint32_t {
   pcm_s16,
   shader_library,
   positions_uv0,
-  positions_uv0_normal
+  positions_uv0_normal,
+  positions_uv0_normal_tangent,
+  section_indices
 };
 }

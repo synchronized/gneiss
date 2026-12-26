@@ -9,16 +9,23 @@ caors_cache_source(stb_src NAME stb VERSION_RANGE "2.30...<3" MARKER stb_image.h
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${stb_src}/stb_image.h")
 file(SHA256 "${stb_src}/stb_image.h" stb_digest)
 
-add_library(gneiss_asset_tools STATIC src/png.cpp src/publish.cpp src/audio_import.cpp src/media_import.cpp src/cook.cpp src/writer.cpp src/identity.cpp src/journal.cpp src/document_store.cpp)
+caors_declare_dependency(cgltf DEFAULTS VERSION 1.15
+  URL "https://codeload.github.com/jkuhlmann/cgltf/tar.gz/360db1a95480fe102ae9c69b27c5d101167ff5ba"
+  SHA256 445d135cf793232ae6a585ca1404e4ff28d4f4dbca070689034fe780370ac84a)
+caors_cache_source(cgltf_src NAME cgltf VERSION_RANGE "1.15...<2" MARKER cgltf.h)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${cgltf_src}/cgltf.h")
+file(SHA256 "${cgltf_src}/cgltf.h" cgltf_digest)
+
+add_library(gneiss_asset_tools STATIC src/glb.cpp src/png.cpp src/publish.cpp src/audio_import.cpp src/media_import.cpp src/cook.cpp src/writer.cpp src/identity.cpp src/journal.cpp src/document_store.cpp)
 target_include_directories(gneiss_asset_tools PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_include_directories(gneiss_asset_tools SYSTEM PRIVATE "${stb_src}")
+target_include_directories(gneiss_asset_tools SYSTEM PRIVATE "${stb_src}" "${cgltf_src}")
 target_link_libraries(gneiss_asset_tools PUBLIC gneiss_scene_data gneiss_artifact PRIVATE gneiss_miniaudio)
 gneiss_compile_options(gneiss_asset_tools)
 # 工具实现变化自动使旧构建键失效。只记录内容摘要，不记录宿主路径。
-set(implementation "${gneiss_core_identity}${stb_digest}")
+set(implementation "${gneiss_core_identity}${stb_digest}${cgltf_digest}")
 foreach(input IN ITEMS src/journal.cpp src/journal.h src/document_store.cpp src/document_store.h src/identity.cpp src/identity.h
                        src/audio_import.cpp ../../3rd/miniaudio/miniaudio.h ../../3rd/miniaudio/miniaudio.c
-                       src/png.cpp src/media_import.cpp src/media_import.h src/cook.cpp src/cook.h
+                       src/glb.cpp src/png.cpp src/media_import.cpp src/media_import.h src/cook.cpp src/cook.h
                        src/writer.cpp src/writer.h src/pipeline.h
                        ../../engine/include/gneiss/resource/audio/clip.h
                        ../../engine/include/gneiss/resource/media/layout.h

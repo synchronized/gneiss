@@ -14,7 +14,7 @@ namespace render = granit::rendering;
 namespace {
 // 以 float 为单位，包含上传时生成的面法线或切线。预算与上传共用同一布局。
 std::uint32_t upload_width(std::uint64_t bytes, std::uint32_t vertices) {
-  if (bytes == 32ull * vertices)
+  if (bytes == 48ull * vertices || bytes == 32ull * vertices)
     return 12;
   if (bytes == 20ull * vertices)
     return 8;
@@ -39,12 +39,29 @@ asset::result<service::flat_mesh> service::prepare_flat_mesh(const asset::mesh_r
     return caors::unexpected{asset::error::missing};
   }
   const auto positions = geometry.positions.view();
-  const auto indices = level->view();
+  auto indices = level->view();
   const auto full_size = 4ULL * geometry.version->indices;
+  flat_mesh out;
+  if (indices.size() > full_size && lod == 0) {
+    auto ranges = indices.subspan(full_size);
+    std::uint32_t first{};
+    while (ranges.size() >= 4) {
+      auto end = word(ranges, 0);
+      if (end <= first || end % 3 || end > geometry.version->indices)
+        return caors::unexpected{asset::error::decode};
+      out.ends.push_back(end);
+      first = end;
+      ranges = ranges.subspan(4);
+    }
+    if (!ranges.empty() || first != geometry.version->indices)
+      return caors::unexpected{asset::error::decode};
+    indices = indices.first(full_size);
+  }
   const auto width = upload_width(positions.size(), geometry.version->vertices);
   const bool authored = width == 12;
   const bool uv0 = width >= 8;
-  const auto stride = authored ? 32ull : uv0 ? 20ull : 12ull;
+  const bool supplied = positions.size() == 48ull * geometry.version->vertices;
+  const auto stride = supplied ? 48ull : authored ? 32ull : uv0 ? 20ull : 12ull;
   if (positions.size() != stride * geometry.version->vertices || indices.empty() ||
       indices.size() % 12 != 0 || indices.size() > full_size ||
       (lod == 0 && indices.size() != full_size)) {
@@ -54,7 +71,6 @@ asset::result<service::flat_mesh> service::prepare_flat_mesh(const asset::mesh_r
   if (indices.size() > (64U << 20U) / width) {
     return caors::unexpected{asset::error::budget};
   }
-  flat_mesh out;
   out.vertex_width = width;
   out.source.emplace(geometry.version, lod);
   out.vertices.reserve(indices.size() / 4 * width);
@@ -62,12 +78,16 @@ asset::result<service::flat_mesh> service::prepare_flat_mesh(const asset::mesh_r
     std::array<caors::vec3, 3> points;
     std::array<caors::vec2, 3> coords{};
     std::array<caors::vec3, 3> normals{};
+    std::array<caors::vec4, 3> tangents{};
     for (std::size_t i = 0; i < points.size(); ++i) {
       const auto index = word(indices, triangle + (i * 4));
       if (index >= geometry.version->vertices) {
         return caors::unexpected{asset::error::bounds};
       }
       const auto position = positions.subspan(stride * index, stride);
+      if (supplied)
+        for (int j = 0; j < 4; ++j)
+          tangents[i][j] = std::bit_cast<float>(word(position, 32 + sizeof(float) * j));
       if (uv0)
         coords[i] = {std::bit_cast<float>(word(position, 12)),
                      std::bit_cast<float>(word(position, 16))};
@@ -86,7 +106,7 @@ asset::result<service::flat_mesh> service::prepare_flat_mesh(const asset::mesh_r
     normal /= length;
     // 按翻转后的 UV 计算每个三角形的切线基。镜像 UV 通过切线的 w 分量保留方向。
     glm::dvec3 tangent{}, bitangent{};
-    if (authored) {
+    if (authored && !supplied) {
       auto u = glm::dvec2(coords[1]) - glm::dvec2(coords[0]);
       auto v = glm::dvec2(coords[2]) - glm::dvec2(coords[0]);
       auto det = u.x * v.y - u.y * v.x;
@@ -102,9 +122,12 @@ asset::result<service::flat_mesh> service::prepare_flat_mesh(const asset::mesh_r
       caors::vec4 direction{};
       if (authored) {
         const auto n = glm::normalize(glm::dvec3(normals[i]));
+        if (supplied)
+          tangent = glm::dvec3(tangents[i]);
         const auto projected = tangent - n * glm::dot(n, tangent);
-        const auto hand = glm::dot(glm::cross(n, tangent), bitangent);
-        if (!std::isfinite(hand) || hand == 0 || !(glm::length(projected) > 0))
+        const auto hand = supplied ? tangents[i].w : glm::dot(glm::cross(n, tangent), bitangent);
+        if (!std::isfinite(hand) || hand == 0 || (supplied && std::abs(hand) != 1) ||
+            !(glm::length(projected) > 0))
           return caors::unexpected{asset::error::decode};
         normal = caors::vec3(n);
         direction = caors::vec4(caors::vec3(glm::normalize(projected)), hand < 0 ? -1.f : 1.f);
@@ -128,7 +151,8 @@ render::scene_issue upload_issue(caors::error error) {
 }
 
 service::mesh_upload::mesh_upload(gpu::device& device, flat_mesh data)
-    : device_(device), radius_(data.radius), source_(std::move(data.source)) {
+    : device_(device), radius_(data.radius), source_(std::move(data.source)),
+      ends_(std::move(data.ends)) {
   const std::size_t width = data.vertex_width;
   if ((width != 6 && width != 8 && width != 12) || data.vertices.empty() ||
       data.vertices.size() % (3 * width) != 0 || data.vertices.size() / width > UINT32_MAX ||
@@ -172,7 +196,15 @@ service::mesh_upload::poll() {
   if (!*shape) {
     return caors::unexpected{upload_issue(shape->error())};
   }
-  auto mesh = render::mesh::create(device_, **shape);
+  std::vector<render::primitive> parts;
+  std::uint32_t first{};
+  for (auto end : ends_) {
+    parts.push_back({**shape, first, end - first, static_cast<std::uint32_t>(parts.size())});
+    first = end;
+  }
+  auto mesh = parts.empty()
+                  ? render::mesh::create(device_, **shape)
+                  : render::mesh::create(device_, parts, static_cast<std::uint32_t>(parts.size()));
   if (!mesh) {
     return caors::unexpected{upload_issue(mesh.error())};
   }
@@ -183,7 +215,8 @@ service::mesh_upload::poll() {
 bool service::mesh_resources::install(caors::guid id, geometry base,
                                       std::span<const float> distances) {
   if (!id || distances.empty() || distances.size() > 15 || distances.front() != 0 ||
-      base.value.material_slots() != 1 || !(base.radius > 0) || !std::isfinite(base.radius)) {
+      !base.value.material_slots() || (distances.size() > 1 && base.value.material_slots() != 1) ||
+      !(base.radius > 0) || !std::isfinite(base.radius)) {
     return false;
   }
   resident_mesh entry;

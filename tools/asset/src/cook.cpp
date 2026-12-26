@@ -107,7 +107,7 @@ outcome<imported<shader_archive>> import_shader(const request& ctx) {
   return imported<shader_archive>{{static_cast<std::uint32_t>(size)},
                                   {{semantic::shader_library, std::move(*bytes)}}};
 }
-auto import_geometry(const request& ctx) { return import_obj(ctx.input.json); }
+auto import_geometry(const request& ctx) { return import_mesh(ctx.input.json); }
 auto import_audio(const request& ctx) { return import_wav(ctx.input.json); }
 auto import_image(const request& ctx) { return import_texture(ctx.input.json); }
 template <class T> outcome<logical_artifact> compile_input(const request& ctx, const T& value) {

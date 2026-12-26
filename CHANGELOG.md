@@ -5,6 +5,9 @@
 
 ## 未发布
 
+- 支持[静态 GLB 网格](docs/reference/cooking.md#构建并按块读取网格和纹理)的作者切线和多材质绘制。旧 OBJ 和单槽场景继续可用。
+  新增的顶点及分段索引块需新版读取器。离线构建宿主工具需缓存 cgltf。
+
 - 升级至 caors-core 0.22.0 和 Granit 0.89.0。父工程需提供 Caors 0.22.x，并同步重编宿主和插件。
   离线构建 Granit Shader 编译器需额外准备 [CLI11](docs/guides/building.md)。
 

@@ -56,10 +56,43 @@ bool geometry(const mesh& m, std::span<stream_part> parts) {
       !((parts[0].usage == semantic::positions && parts[0].decoded == 12ull * m.vertices) ||
         (parts[0].usage == semantic::positions_uv0 && parts[0].decoded == 20ull * m.vertices) ||
         (parts[0].usage == semantic::positions_uv0_normal &&
-         parts[0].decoded == 32ull * m.vertices)) ||
-      parts[1].usage != semantic::indices || parts[1].decoded != 4ull * m.indices)
+         parts[0].decoded == 32ull * m.vertices) ||
+        (parts[0].usage == semantic::positions_uv0_normal_tangent &&
+         parts[0].decoded == 48ull * m.vertices)) ||
+      parts[1].decoded < 4ull * m.indices)
     return false;
   parts[0].validate = words;
+  if (parts[1].usage == semantic::section_indices) {
+    // 单级网格的三角形索引之后，按材质槽顺序保存每段的结束位置。
+    auto extra = parts[1].decoded - 4ull * m.indices;
+    if (parts.size() != 2 || extra % 4 || extra < 8 || extra / 4 > m.indices / 3 || extra / 4 > 256)
+      return false;
+    parts[1].bound = m.vertices;
+    parts[1].validate = [](std::span<const std::byte> data, std::uint32_t vertices) {
+      if (data.size() < 12)
+        return false;
+      std::uint32_t count{};
+      for (unsigned i = 0; i < 4; ++i)
+        count |= std::to_integer<std::uint32_t>(data.last(4)[i]) << (8 * i);
+      if (data.size() <= 4ull * count || !words(data.first(4ull * count), vertices))
+        return false;
+      auto ends = data.subspan(4ull * count);
+      std::uint32_t previous{};
+      while (ends.size() >= 4) {
+        std::uint32_t end{};
+        for (unsigned i = 0; i < 4; ++i)
+          end |= std::to_integer<std::uint32_t>(ends[i]) << (8 * i);
+        if (end <= previous || end % 3 || end > count)
+          return false;
+        previous = end;
+        ends = ends.subspan(4);
+      }
+      return ends.empty() && previous == count;
+    };
+    return true;
+  }
+  if (parts[1].decoded != 4ull * m.indices)
+    return false;
   auto previous = parts[1].decoded;
   for (auto& part : parts.subspan(1)) {
     if (part.usage != semantic::indices || !part.decoded || part.decoded % 12 ||

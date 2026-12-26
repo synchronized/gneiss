@@ -277,6 +277,9 @@ void verify_frame(host& h, gpu::readback_data image) {
   require(left[0] > left[1] && left[1] > left[2] && middle[1] > middle[0] + 20 &&
               middle[2] > middle[0] + 20 && right[0] > right[2] && right[2] > right[1],
           "场景模型颜色或位置不符");
+  // 右侧 GLB 的下部图元绑定琥珀色，中心图元保持玫红色。
+  auto tip = rgb(center + 4 * offset + 4ull * image.width * (image.height / 10));
+  require(tip[0] > tip[1] && tip[1] > tip[2], "GLB 第二材质槽颜色不符");
   if (h.capture) {
     std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> pixels{
         SDL_CreateSurface(static_cast<int>(image.width), static_cast<int>(image.height),
@@ -391,9 +394,14 @@ struct stage {
       }
       require(!m.surface.empty() && !m.geometry.empty() && std::isfinite(m.spin),
               "无效的模型资产引用或转速");
-      if (!resources.materials.contains(m.surface.id()))
-        resources.materials.emplace(m.surface.id(),
-                                    load_surface(h, owner, graphics, m.surface, library));
+      auto bind = [&](asset::ref<material> ref) {
+        require(!ref.empty(), "材质槽引用为空");
+        if (!resources.materials.contains(ref.id()))
+          resources.materials.emplace(ref.id(), load_surface(h, owner, graphics, ref, library));
+      };
+      bind(m.surface);
+      for (auto ref : m.additional_surfaces)
+        bind(ref);
       if (uploaded.insert(m.geometry.id()).second) {
         auto geometry =
             take(h.await_asset(owner, manager.load_async(m.geometry, 1)), "场景网格加载失败");
@@ -406,7 +414,8 @@ struct stage {
         require(resources.install(m.geometry.id(), std::move(ready), std::array{0.f}),
                 "窗口样例需要单级网格");
       }
-      require(entities.install(id, extract::mesh_renderer{m.geometry, m.surface}),
+      require(entities.install(id, extract::mesh_renderer{m.geometry, m.surface,
+                                                          std::move(m.additional_surfaces)}),
               "安装模型材质失败");
     }
     require(graphics.attach(owner), "无法绑定渲染世界");

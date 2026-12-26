@@ -46,6 +46,7 @@ bool register_types(caors::meta::registry_builder& types) {
               caors::stable_type_id::literal("bd12bbb6-3cd5-4bfe-a61f-bb69cb89f196"))
           .property<&mesh_instance::geometry>("geometry")(field{.required = true})
           .property<&mesh_instance::surface>("surface")(field{.required = true})
+          .property<&mesh_instance::additional_surfaces>("additional_surfaces")(field{})
           .property<&mesh_instance::spin>("spin")(field{.required = true})
           .capability<ecs::component>({ecs::component_adapter::describe<mesh_instance>(
               ecs::component_role::authoring, true)})

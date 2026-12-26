@@ -47,15 +47,15 @@ int run(int argc, char** argv, register_project extend, tools::shader_importer i
   const bool graph = argc == 3 && std::string_view(argv[1]) == "--init-scene";
   const bool prefab = argc == 3 && std::string_view(argv[1]) == "--init-prefab";
   const bool wav = argc == 3 && std::string_view(argv[1]) == "--init-audio";
-  const bool obj = argc == 3 && std::string_view(argv[1]) == "--init-mesh";
+  const bool mesh_input = argc == 3 && std::string_view(argv[1]) == "--init-mesh";
   const bool image_input = argc == 3 && std::string_view(argv[1]) == "--init-texture";
   const bool material = argc == 3 && std::string_view(argv[1]) == "--init-physics";
   if (argc == 3 &&
-      (graph || prefab || obj || image_input || wav || material ||
+      (graph || prefab || mesh_input || image_input || wav || material ||
        std::string_view(argv[1]) == "--init" || std::string_view(argv[1]) == "--recover")) {
     auto path = fs::path(argv[2]);
     path += ".meta";
-    if (graph || prefab || obj || image_input || wav || material ||
+    if (graph || prefab || mesh_input || image_input || wav || material ||
         std::string_view(argv[1]) == "--init") {
       auto json = tools::read_input(argv[2], 16u << 20);
       auto generation = build_generation(extend);
@@ -65,7 +65,7 @@ int run(int argc, char** argv, register_project extend, tools::shader_importer i
                            .find(graph ? scene::scene_asset::type : scene::prefab_asset::type)
                            ->ops.build()(*generation, std::as_bytes(std::span{*json}),
                                          asset::encoding::json))
-            : obj         ? bool(tools::import_obj(*json))
+            : mesh_input  ? bool(tools::import_mesh(*json))
             : wav         ? bool(tools::import_wav(*json))
             : image_input ? bool(tools::import_texture(*json))
             : material    ? bool(read_material(*generation, std::as_bytes(std::span{*json}),
@@ -76,7 +76,7 @@ int run(int argc, char** argv, register_project extend, tools::shader_importer i
       }
       const std::array<std::string, 1> keys{graph         ? "scene_graph"
                                             : prefab      ? "prefab"
-                                            : obj         ? "mesh"
+                                            : mesh_input  ? "mesh"
                                             : wav         ? "audio"
                                             : image_input ? "texture"
                                             : material    ? "physics_material"

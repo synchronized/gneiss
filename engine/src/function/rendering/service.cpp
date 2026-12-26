@@ -60,27 +60,38 @@ render::scene_result<void> service::apply_meshes(world& world, render::sync_poin
       return caors::unexpected{issue::invalid_id};
     }
     auto shape = ready.meshes.find(item.resources.geometry.id());
-    auto surface = ready.materials.find(item.resources.surface.id());
-    if (item.resources.geometry.empty() || item.resources.surface.empty() ||
-        shape == ready.meshes.end() || surface == ready.materials.end() ||
-        !render::standard_surface::matches(surface->second.definition())) {
+    if (item.resources.geometry.empty() || shape == ready.meshes.end())
       return caors::unexpected{issue::invalid_object};
-    }
-    auto count = surface->second.definition().resource_parameters().size();
-    auto inputs = count == 0   ? render::forward_inputs::basic
-                  : count == 2 ? render::forward_inputs::textured
-                               : render::forward_inputs::mapped;
-    for (const auto& level : shape->second.levels) {
-      if (level.resident &&
-          std::ranges::any_of(level.resident->primitives(), [&](const auto& part) {
-            return !part.source.valid_for(device_) ||
-                   render::check_forward_layout(part.source, inputs) !=
-                       render::forward_layout_issue::none;
-          })) {
+    auto& change = changes.emplace_back();
+    auto& materials = change.value.materials;
+    auto bind = [&](asset::ref<material> ref) {
+      auto found = ready.materials.find(ref.id());
+      if (ref.empty() || found == ready.materials.end() ||
+          !render::standard_surface::matches(found->second.definition()))
+        return false;
+      materials.push_back(found->second);
+      return true;
+    };
+    if (!bind(item.resources.surface))
+      return caors::unexpected{issue::invalid_object};
+    for (auto ref : item.resources.additional_surfaces)
+      if (!bind(ref))
         return caors::unexpected{issue::invalid_object};
+    for (const auto& level : shape->second.levels) {
+      if (!level.resident)
+        continue;
+      if (level.resident->material_slots() != materials.size())
+        return caors::unexpected{issue::invalid_object};
+      for (const auto& part : level.resident->primitives()) {
+        auto count = materials[part.material_slot].definition().resource_parameters().size();
+        auto inputs = count == 0   ? render::forward_inputs::basic
+                      : count == 2 ? render::forward_inputs::textured
+                                   : render::forward_inputs::mapped;
+        if (!part.source.valid_for(device_) ||
+            render::check_forward_layout(part.source, inputs) != render::forward_layout_issue::none)
+          return caors::unexpected{issue::invalid_object};
       }
     }
-    auto& change = changes.emplace_back();
     if (auto found = ids.find(item.source); found != ids.end()) {
       change.op = render::operation::update;
       change.id = found->second;
@@ -106,7 +117,6 @@ render::scene_result<void> service::apply_meshes(world& world, render::sync_poin
     object.bounds = caors::math::sphere{{center.x, center.y, center.z},
                                         shape->second.radius * std::sqrt(bound)};
     object.levels = shape->second.levels;
-    object.materials.push_back(surface->second);
   }
   // 对象身份由 apply 返回。先用无效身份预分配节点，避免提交后分配失败使两个索引分离。
   auto& versions = scene->second.versions;

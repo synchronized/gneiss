@@ -47,12 +47,13 @@ public:
     mesh_priority priority{mesh_priority::visible};
     std::uint32_t importance{};
   };
-  // 仅用于显式选择平面着色的位置索引网格。每次准备一个已驻留 LOD。
+  // 按角展开已驻留的一个 LOD，优先使用作者提供的法线与切线。
   struct flat_mesh {
     std::vector<float> vertices;
     float radius{};
     std::optional<mesh_level> source{};
     std::uint32_t vertex_width{6};
+    std::vector<std::uint32_t> ends{};
   };
   static asset::result<flat_mesh> prepare_flat_mesh(const asset::mesh_residency& geometry,
                                                     std::size_t lod);
@@ -109,6 +110,7 @@ public:
     granit::gpu::device& device_;
     float radius_;
     std::optional<mesh_level> source_;
+    std::vector<std::uint32_t> ends_;
     std::optional<granit::rendering::geometry_upload_request> request_;
     granit::rendering::scene_issue failure_{granit::rendering::scene_issue::invalid_object};
   };

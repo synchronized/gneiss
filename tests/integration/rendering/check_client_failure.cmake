@@ -49,7 +49,16 @@ file(WRITE "${broken}/plain.obj" "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")
 file(COPY_FILE "${sample}/crystal.obj.meta" "${broken}/plain.obj.meta")
 check_missing(uv "应用网格变更失败" "${broken}/plain.obj" ${no_uv})
 
-# UV0 可供基色贴图使用，但完整贴图要求有效切线。
+# 两个图元必须提供两个槽。去掉第二个槽后，旧版单槽文档仍能打包。
+string(JSON single REMOVE "${original}" "$value" "$value" objects "$value" 4 "$value"
+  components "$value" 1 "$value" "$value" data "$value" additional_surfaces)
+file(WRITE "${broken}/scene.json" "${single}")
+check_missing(slots "应用网格变更失败" "${broken}/scene.json" ${no_light})
+
+# 用单槽网格替换右侧模型，单独验证完整贴图要求有效切线。
+set(no_uv ${no_light} "${broken}/scene.json")
+list(REMOVE_ITEM no_uv "${sample}/faceted.glb")
+file(COPY_FILE "${sample}/faceted.glb.meta" "${broken}/plain.obj.meta")
 file(WRITE "${broken}/plain.obj" "v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nf 1/1 2/2 3/3\n")
 check_missing(tangent "应用网格变更失败" "${broken}/plain.obj" ${no_uv})
 file(WRITE "${broken}/plain.obj" "v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvn 0 0 1\nf 1/1/1 2/1/1 3/1/1\n")
