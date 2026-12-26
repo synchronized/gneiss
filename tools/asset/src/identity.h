@@ -47,12 +47,14 @@ struct identities {
   program_settings programs{};
   std::map<caors::guid, shader_feature> features{};
   source_locations locations{};
+  caors::guid pbr_template{};
   bool operator==(const identities&) const = default;
 };
 // 仅接受提供方保证稳定的局部键。消失的键留墓碑，再出现须由上层显式处理。
 [[nodiscard]] outcome<identities> reconcile(const identities& previous,
                                             std::span<const std::string> keys,
-                                            source_locations locations = {});
+                                            source_locations locations = {},
+                                            caors::guid pbr_template = {});
 [[nodiscard]] std::optional<identities> parse_identities(std::string_view text);
 [[nodiscard]] std::string encode_identities(const identities& value);
 // 宿主须在单写者窗口内串行提交。恢复只接受与日志中旧、新内容之一精确匹配的现场。

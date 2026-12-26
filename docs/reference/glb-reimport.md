@@ -1,7 +1,9 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- Copyright (c) 2026 Gneiss contributors -->
 
-# 确认普通 GLB 的重导入
+# GLB 材质与重导入
+
+## 确认普通 GLB 的重导入
 
 使用 [多资产导入](cooking.md#从一份-glb-构建多个资产) 的 `--init-glb` 创建身份文件后，随源文件保管 `.meta`。
 以下示例使用 PowerShell 7，`$assetc` 指向 [gneiss_assetc](../../tools/assetc/command.cpp) 可执行文件。
@@ -13,7 +15,7 @@
 & $assetc --inspect-glb car.glb | Set-Content -Encoding utf8 car.map
 ```
 
-保留首行的 `GNMAP1` 和两个摘要。对照 `# old` 的原定位符、短摘要及资产 GUID 和 `# current` 的当前定位符、摘要或持久键与名称。
+保留完整的 `GNMAP1` 首行，包括两个摘要及可选的模板 GUID。对照 `# old` 的原定位符、短摘要及资产 GUID 和 `# current` 的当前定位符、摘要或持久键与名称。
 位置、名称和短摘要仅供辅助核对。若两个网格交换了顺序，把 `mesh.0 ?` 中的问号替换为旧 `mesh.1` 的资产 GUID，
 把 `mesh.1 ?` 中的问号替换为旧 `mesh.0` 的资产 GUID。每个问号都需要处理，包括未改动的图片。
 
@@ -27,3 +29,32 @@
 & $assetc --sync-glb car.glb car.map
 if ($LASTEXITCODE -eq 0) { & $assetc 7 2 msgpack car-2 car.glb }
 ```
+
+## 导入不透明 PBR 材质
+
+首次导入时使用 `--pbr 模板资产GUID` 为同一 GLB 的所有显式材质选择一个项目模板。
+以下示例使用[测试模型](../../tests/tools/asset/collection.glb)和客户端的[基础色贴图模板](../../runtime/client/sample/textured.json)。
+将模型复制到可写目录，使用尚未初始化的副本。
+
+```powershell
+$template = "4f2524f4-e7fa-4d0a-aa6d-8bbacd5803e9"
+& $assetc --pbr $template --init-glb collection.glb
+```
+
+- 不加该选项时只导入网格和图片。已有多资产 GLB 可用 `--pbr $template --sync-glb collection.glb` 启用材质。
+  无持久标识的新增材质需要在 `--inspect-glb` 和 `--sync-glb` 前都加同一组 `--pbr $template`，在确认清单中填写 `new`。
+- 身份文件的 `T` 行保存模板 GUID，`glb.material.` 键对应独立实例。普通构建不再传模板参数。
+  重导入不能直接替换模板，旧工具无法读取带有 `T` 行的文件。场景仍按图元顺序引用生成的材质 GUID。
+- 构建时使用[带 Shader 支持的宿主](../../runtime/client/assetc.cpp)，同时提供 GLB、项目模板、Shader 和默认纹理。
+  所有实例沿用普通材质的模板参数检查和依赖固定规则。示例见[构建测试](../../tests/integration/rendering/check_glb_material.cmake)。
+
+### 转换范围
+
+仅接收不透明、单面、金属粗糙度材质。基础色按不透明处理，发光 RGB 与金属度共用一组参数，粗糙度、遮蔽强度和法线缩放写入表面参数。
+渲染状态由项目模板提供。透明混合、遮罩、双面及扩展材质会使这次导入失败。
+
+基础色、金属粗糙度、法线、遮蔽和发光贴图引用同一 GLB 中的 PNG 资产，使用标准表面参数 GUID。
+未提供的贴图继承模板默认值。请选用与源材质相容的模板并检查默认贴图，工具不会生成中性贴图。
+
+贴图仅支持 UV0、无变换、两个方向均为边缘钳制。放大与缩小过滤支持最近点配最近点 Mip，或线性配三线性 Mip。
+省略过滤参数时按线性处理。省略采样器或寻址参数时 glTF 默认重复寻址，当前导入器会拒绝该材质。

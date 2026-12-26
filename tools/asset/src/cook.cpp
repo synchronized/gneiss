@@ -35,8 +35,9 @@ struct request {
   const material_template* compiled;
 };
 outcome<caors::value> import_graph(const request& ctx) {
-  if (ctx.compiled) {
-    auto value = encode_material(*ctx.compiled);
+  if (ctx.compiled || (ctx.input.group && ctx.input.domain == kind::render_material)) {
+    auto value = ctx.compiled ? encode_material(*ctx.compiled)
+                              : encode_material(ctx.input.group->materials.at(ctx.input.asset_id));
     if (!value)
       return caors::unexpected{problem::invalid_input};
     return std::move(*value);
@@ -171,9 +172,6 @@ bool scan(const source_input& in, variant profile, const reflection_generation& 
     return true;
   if (!deps.empty())
     return false;
-  auto root = caors::serialization::json::decode(in.json);
-  if (!root)
-    return false;
   auto pin = [&](caors::guid id, kind domain) {
     deps.push_back({{id, profile},
                     resolve(generation, domain),
@@ -187,6 +185,9 @@ bool scan(const source_input& in, variant profile, const reflection_generation& 
       pin(id->id(), kind::image);
   };
   if (in.domain == kind::render_template) {
+    auto root = caors::serialization::json::decode(in.json);
+    if (!root)
+      return false;
     auto value = decode_material_template(*root);
     if (!value)
       return false;
@@ -202,7 +203,11 @@ bool scan(const source_input& in, variant profile, const reflection_generation& 
       image(p.initial);
     docs.definitions.emplace(in.asset_id, std::move(*value));
   } else {
-    auto value = decode_material(*root);
+    std::optional<material> value;
+    if (in.group)
+      value = in.group->materials.at(in.asset_id);
+    else if (auto root = caors::serialization::json::decode(in.json))
+      value = decode_material(*root);
     if (!value)
       return false;
     pin(value->base.id(), kind::render_template);
@@ -236,7 +241,8 @@ outcome<std::vector<std::size_t>> validate(std::span<const source_input> inputs,
       auto& group = *in.group;
       if (group.metadata.source != in.source_id || !in.json.empty() || !in.dependencies.empty() ||
           !((in.domain == kind::geometry && group.meshes.contains(in.asset_id)) ||
-            (in.domain == kind::image && group.images.contains(in.asset_id))))
+            (in.domain == kind::image && group.images.contains(in.asset_id)) ||
+            (in.domain == kind::render_material && group.materials.contains(in.asset_id))))
         return caors::unexpected{problem::invalid_input};
       if (first) {
         if (group.bytes > remaining)
@@ -252,7 +258,7 @@ outcome<std::vector<std::size_t>> validate(std::span<const source_input> inputs,
       return caors::unexpected{problem::invalid_input};
   }
   for (auto& [group, count] : counts)
-    if (count != group->images.size() + group->meshes.size())
+    if (count != group->images.size() + group->meshes.size() + group->materials.size())
       return caors::unexpected{problem::missing_port};
   for (std::size_t i = 0; i < inputs.size(); ++i) {
     for (auto& dep : docs.edges[i]) {

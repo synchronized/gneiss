@@ -1239,6 +1239,35 @@ int main(int argc, char** argv) {
     check(data && !import_mesh(*data));
     auto group = import_glb(*data, {});
     check(group && (*group)->meshes.size() == 2 && (*group)->images.size() == 1);
+    check((*group)->materials.empty());
+    constexpr auto base = caors::guid::literal("4f2524f4-e7fa-4d0a-aa6d-8bbacd5803e9");
+    auto pbr = import_glb(*data, (*group)->metadata, {}, base);
+    check(pbr && (*pbr)->materials.size() == 2 && (*pbr)->metadata.revision == 2);
+    const auto& tagged = (*pbr)->metadata;
+    check(parse_identities(encode_identities(tagged)) == tagged);
+    auto body = tagged.entries.at("glb.material.44444444-4444-4444-8444-444444444444").asset;
+    const auto& instance = (*pbr)->materials.at(body);
+    check(instance.base.id() == base && instance.overrides.size() == 5);
+    auto field = [&](caors::guid key) -> const material_value& {
+      return instance.overrides.at(key);
+    };
+    check(std::get<caors::vec4>(field(caors::guid::literal(
+              "11a06555-0ee9-4bc8-94b9-a738c855aa01"))) == caors::vec4(.05f, .75f, 1.f, 1.f));
+    check(std::get<caors::vec4>(field(caors::guid::literal(
+              "11a06555-0ee9-4bc8-94b9-a738c855aa02"))) == caors::vec4(0.f, .01f, 0.f, .18f));
+    check(std::get<caors::vec4>(field(caors::guid::literal(
+              "11a06555-0ee9-4bc8-94b9-a738c855aa03"))) == caors::vec4(.32f, 1.f, 1.f, 0.f));
+    auto image = std::get<asset::ref<texture>>(
+        field(caors::guid::literal("11a06555-0ee9-4bc8-94b9-a738c855aa10")));
+    check(image.id() == (*group)->images.begin()->first);
+    check(std::get<sampler_filter>(field(caors::guid::literal(
+              "11a06555-0ee9-4bc8-94b9-a738c855aa11"))) == sampler_filter::linear);
+    auto unsupported = *data;
+    unsupported.replace(unsupported.find("33071"), 5, "10497");
+    check(!import_glb(unsupported, tagged) && import_glb(unsupported, (*group)->metadata));
+    auto bad_factor = *data;
+    bad_factor.replace(bad_factor.find("0.18", bad_factor.find("metallicFactor")), 4, "1.18");
+    check(!import_glb(bad_factor, tagged));
     const auto& meta = (*group)->metadata;
     auto id = meta.entries.at("glb.mesh.11111111-1111-4111-8111-111111111111").asset;
     check((*group)->meshes.at(id).descriptor.vertices == 96);
@@ -1260,6 +1289,9 @@ int main(int argc, char** argv) {
     auto folder = std::filesystem::path(argv[2]).parent_path();
     check(bool(std::ofstream(folder / "plain.glb", std::ios::binary) << plain));
     check(bool(std::ofstream(folder / "moved.glb", std::ios::binary) << moved));
+    auto ordinary_pbr = import_glb(plain, {}, {}, base);
+    check(ordinary_pbr && (*ordinary_pbr)->metadata.locations.keys.contains("material.0"));
+    check(!import_glb(moved, (*ordinary_pbr)->metadata));
     auto original = import_glb(plain, {});
     check(bool(original));
     const auto& before = (*original)->metadata;
@@ -1288,6 +1320,9 @@ int main(int argc, char** argv) {
     auto replaced = import_glb(moved, before, choice("new", a, c) + "remove " + b + "\n");
     check(replaced &&
           (*replaced)->metadata.entries.at(before.locations.keys.at("mesh.1").key).removed);
+    auto stable = import_glb(reordered, tagged);
+    check(stable && (*stable)->metadata == tagged &&
+          (*stable)->materials.at(body).base == instance.base);
     auto again = import_glb(reordered, meta);
     check(again && (*again)->metadata == meta && (*again)->meshes.at(id).descriptor.vertices == 96);
     auto duplicate = *data;

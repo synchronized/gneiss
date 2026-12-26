@@ -78,6 +78,11 @@ add_custom_target(gneiss_client_scene DEPENDS "${data}/assets.gnms" "${data}/par
 add_dependencies(gneiss_client gneiss_client_scene)
 set_target_properties(gneiss_client PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>")
 if(GNEISS_BUILD_TESTS)
+  add_test(NAME gneiss_glb_material COMMAND "${CMAKE_COMMAND}"
+    "-Dtool=$<TARGET_FILE:gneiss_client_assetc>" "-Dsample=${sample}"
+    "-Dvalidator=${gneiss_validator}" "-Dtint=${GRANIT_TINT_EXECUTABLE}"
+    -P "${gneiss_SOURCE_DIR}/tests/integration/rendering/check_glb_material.cmake")
+  set_tests_properties(gneiss_glb_material PROPERTIES LABELS "asset;shader;integration" TIMEOUT 60)
   add_test(NAME gneiss_client_present COMMAND gneiss_client --smoke)
   add_test(NAME gneiss_client_invalid_scene COMMAND "${CMAKE_COMMAND}"
     "-Dclient=$<TARGET_FILE:gneiss_client>" "-Dscene=${data}"

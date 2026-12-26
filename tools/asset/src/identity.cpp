@@ -3,6 +3,7 @@
 
 #include "identity.h"
 #include "journal.h"
+#include <algorithm>
 #include <charconv>
 #include <set>
 #include <sstream>
@@ -36,6 +37,12 @@ bool valid(const identities& value) {
       if (!value.programs.contains(program))
         return false;
   }
+  if (value.pbr_template && (value.pbr_template == value.source || value.entries.empty() ||
+                             !std::ranges::all_of(value.entries, [&](const auto& pair) {
+                               return pair.first.starts_with("glb.") &&
+                                      pair.second.asset != value.pbr_template;
+                             })))
+    return false;
   const auto& [digest, keys] = value.locations;
   if (digest.empty() != keys.empty() ||
       (!digest.empty() &&
@@ -74,12 +81,14 @@ bool transition(const identities& old, const identities& next) {
 }
 }
 outcome<identities> reconcile(const identities& previous, std::span<const std::string> keys,
-                              source_locations locations) {
+                              source_locations locations, caors::guid pbr_template) {
   if ((previous != identities{} && !valid(previous)) || previous.revision == UINT64_MAX ||
       keys.size() > 4096)
     return caors::unexpected{problem::invalid_input};
   auto next = previous;
   next.locations = std::move(locations);
+  if (pbr_template)
+    next.pbr_template = pbr_template;
   if (!next.source) {
     auto id = caors::guid::v4();
     if (!id)
@@ -119,6 +128,8 @@ std::string encode_identities(const identities& value) {
   auto text = "GNMETA1 " + value.source.string() + " " + std::to_string(value.revision) + "\n";
   for (auto& [k, v] : value.entries)
     text += (v.removed ? "- " : "+ ") + k + " " + v.asset.string() + "\n";
+  if (value.pbr_template)
+    text += "T " + value.pbr_template.string() + "\n";
   if (!value.locations.keys.empty())
     text += "S " + value.locations.digest + "\n";
   for (auto& [locator, location] : value.locations.keys)
@@ -153,6 +164,16 @@ std::optional<identities> parse_identities(std::string_view text) {
     return {};
   auto rest = text.substr(end + 1);
   while (!rest.empty()) {
+    if (rest.starts_with("T ")) {
+      if (rest.size() < 39 || rest[38] != '\n')
+        return {};
+      auto guid = caors::guid::parse(rest.substr(2, 36));
+      if (!guid || !*guid)
+        return {};
+      value.pbr_template = *guid;
+      rest.remove_prefix(39);
+      continue;
+    }
     if (rest.starts_with("S ") || rest.starts_with("L ")) {
       auto nl = rest.find('\n');
       if (nl == rest.npos)

@@ -5,6 +5,7 @@
 
 ## 未发布
 
+- 可按[项目模板](docs/reference/glb-reimport.md#导入不透明-pbr-材质)从 GLB 提取不透明 PBR 材质实例及内嵌图片引用。
 - 支持从[同一份 GLB](docs/reference/cooking.md#从一份-glb-构建多个资产)提取多个静态网格与内嵌 PNG，提供持久标识自动匹配和普通 GLB 的[显式重导入确认](docs/reference/glb-reimport.md)。
 - 支持[静态 GLB 网格](docs/reference/cooking.md#构建并按块读取网格和纹理)的作者切线和多材质绘制。旧 OBJ 和单槽场景继续可用。
   新增的顶点及分段索引块需新版读取器。离线构建宿主工具需缓存 cgltf。

@@ -44,6 +44,15 @@ std::string_view explain(tools::problem p) {
   return "未知错误";
 }
 int run(int argc, char** argv, register_project extend, tools::shader_importer importer) {
+  caors::guid pbr_template{};
+  if (argc >= 3 && std::string_view(argv[1]) == "--pbr") {
+    auto id = caors::guid::parse(argv[2]);
+    if (!id || !*id)
+      return 2;
+    pbr_template = *id;
+    argc -= 2;
+    argv += 2;
+  }
   const bool inspect = argc == 3 && std::string_view(argv[1]) == "--inspect-glb";
   const bool sync = (argc == 3 || argc == 4) && std::string_view(argv[1]) == "--sync-glb";
   if (inspect || sync || (argc == 3 && std::string_view(argv[1]) == "--init-glb")) {
@@ -55,18 +64,23 @@ int run(int argc, char** argv, register_project extend, tools::shader_importer i
       auto old = bytes ? tools::parse_identities(*bytes) : std::nullopt;
       if (!old || fs::exists(path.string() + ".pending") || old->entries.empty() ||
           !std::ranges::all_of(old->entries, [](const auto& row) {
-            return row.first.starts_with("glb.mesh.") || row.first.starts_with("glb.image.");
+            return row.first.starts_with("glb.mesh.") || row.first.starts_with("glb.image.") ||
+                   row.first.starts_with("glb.material.");
           })) {
         std::cerr << "同步需要已有的 GLB 多资产身份文件\n";
         return 1;
       }
       previous = std::move(*old);
     }
+    if (previous.pbr_template && pbr_template && previous.pbr_template != pbr_template) {
+      std::cerr << "不能在重导入时替换既有 PBR 模板\n";
+      return 1;
+    }
     auto data = tools::read_input(argv[2], 16u << 20);
     if (!data)
       return 1;
     if (inspect) {
-      auto report = tools::inspect_glb(*data, previous);
+      auto report = tools::inspect_glb(*data, previous, pbr_template);
       if (!report)
         return 1;
       std::cout << *report;
@@ -78,9 +92,11 @@ int run(int argc, char** argv, register_project extend, tools::shader_importer i
       if (!mapping)
         return 1;
     }
-    auto group = tools::import_glb(*data, previous, mapping);
+    auto group = tools::import_glb(*data, previous, mapping, pbr_template);
     if (!group) {
       std::cerr << "GLB 输入或身份匹配失败 " << explain(group.error()) << "\n";
+      if (pbr_template || previous.pbr_template)
+        std::cerr << "请检查不透明单面金属粗糙度材质、UV0、边缘钳制与过滤方式\n";
       if (sync)
         std::cerr << "可用 --inspect-glb 检查当前版本，确认每个 ? 对应的旧资产 GUID 或 "
                      "new，删除须显式填写 remove GUID\n";
@@ -100,6 +116,8 @@ int run(int argc, char** argv, register_project extend, tools::shader_importer i
     }
     return 0;
   }
+  if (pbr_template)
+    return 2;
   const bool graph = argc == 3 && std::string_view(argv[1]) == "--init-scene";
   const bool prefab = argc == 3 && std::string_view(argv[1]) == "--init-prefab";
   const bool wav = argc == 3 && std::string_view(argv[1]) == "--init-audio";
@@ -208,13 +226,14 @@ int run(int argc, char** argv, register_project extend, tools::shader_importer i
       inputs.push_back({argv[i], (*group)->source_digest, tools::digest(*sidecar)});
       for (auto& [key, row] : identity->entries)
         if (!row.removed)
-          sources.push_back(
-              {identity->source,
-               row.asset,
-               {},
-               {},
-               key.starts_with("glb.mesh.") ? tools::kind::geometry : tools::kind::image,
-               *group});
+          sources.push_back({identity->source,
+                             row.asset,
+                             {},
+                             {},
+                             key.starts_with("glb.mesh.")       ? tools::kind::geometry
+                             : key.starts_with("glb.material.") ? tools::kind::render_material
+                                                                : tools::kind::image,
+                             *group});
       continue;
     }
     if (!json || !identity || fs::exists(meta + ".pending") ||

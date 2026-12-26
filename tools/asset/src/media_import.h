@@ -14,14 +14,16 @@ struct media_outputs {
   caors::sha256_digest source_digest, metadata_digest;
   std::map<caors::guid, imported<mesh>> meshes;
   std::map<caors::guid, imported<texture>> images;
+  std::map<caors::guid, material> materials;
   std::size_t bytes{};
 };
 // 只生成候选映射。调用者显式决定是否提交，常规打包要求候选与已有映射相同。
 outcome<std::shared_ptr<const media_outputs>>
 import_glb(const std::string& data, const identities& previous,
-           std::optional<std::string_view> confirmation = {});
+           std::optional<std::string_view> confirmation = {}, caors::guid pbr_template = {});
 // 输出绑定到当前文件和旧映射的确认模板，不修改源文件。
-outcome<std::string> inspect_glb(const std::string& data, const identities& previous);
+outcome<std::string> inspect_glb(const std::string& data, const identities& previous,
+                                 caors::guid pbr_template = {});
 outcome<imported<audio_clip>> import_wav(std::string_view data);
 outcome<imported<mesh>> import_mesh(std::string_view data);
 outcome<imported<mesh>> import_obj(std::string_view text);

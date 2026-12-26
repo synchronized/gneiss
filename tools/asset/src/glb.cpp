@@ -155,15 +155,97 @@ outcome<imported<mesh>> geometry(const cgltf_mesh& source) {
   return out;
 }
 
+// 标准表面约定由项目模板选择。离线工具只使用参数 GUID，无需 Granit 设备或运行库。
+struct pbr_source {
+  material instance;
+  std::map<caors::guid, std::size_t> images;
+};
+std::optional<pbr_source> read_surface(const cgltf_data& doc, const cgltf_material& source,
+                                       caors::guid base, std::string& hint) {
+  using id = caors::guid;
+  const auto& pbr = source.pbr_metallic_roughness;
+  auto unit = [](float v) { return v >= 0 && v <= 1; };
+  if (source.alpha_mode != cgltf_alpha_mode_opaque || source.double_sided || source.unlit ||
+      source.has_pbr_specular_glossiness || source.has_clearcoat || source.has_transmission ||
+      source.has_volume || source.has_ior || source.has_specular || source.has_sheen ||
+      source.has_emissive_strength || source.has_iridescence || source.has_diffuse_transmission ||
+      source.has_anisotropy || source.has_dispersion || source.extensions_count ||
+      !std::ranges::all_of(pbr.base_color_factor, unit) ||
+      !std::ranges::all_of(source.emissive_factor, unit) || !unit(pbr.metallic_factor) ||
+      !unit(pbr.roughness_factor))
+    return {};
+  auto strength = source.occlusion_texture.texture ? source.occlusion_texture.scale : 1.f;
+  auto normal = source.normal_texture.texture ? source.normal_texture.scale : 1.f;
+  if (!unit(strength) || !std::isfinite(normal))
+    return {};
+  pbr_source result;
+  result.instance.base = ref<material_template>{base};
+  auto& values = result.instance.overrides;
+  auto* color = pbr.base_color_factor;
+  auto* emission = source.emissive_factor;
+  std::vector<std::byte> evidence;
+  auto constant = [&](id parameter, caors::vec4 v) {
+    values.emplace(parameter, v);
+    for (int i = 0; i < 4; ++i)
+      append(evidence, std::bit_cast<std::uint32_t>(v[i]));
+  };
+  constant(id::literal("11a06555-0ee9-4bc8-94b9-a738c855aa01"),
+           {color[0], color[1], color[2], 1.f});
+  constant(id::literal("11a06555-0ee9-4bc8-94b9-a738c855aa02"),
+           {emission[0], emission[1], emission[2], pbr.metallic_factor});
+  constant(id::literal("11a06555-0ee9-4bc8-94b9-a738c855aa03"),
+           {pbr.roughness_factor, strength, normal, 0.f});
+  auto bind = [&](const cgltf_texture_view& view, id image, id sampler) {
+    if (!view.texture) {
+      append(evidence, 0);
+      return true;
+    }
+    const auto& map = *view.texture;
+    const auto* s = map.sampler;
+    // 当前 AF05 只支持 UV0、边缘钳制和统一的放大、缩小、Mip 过滤。
+    if (view.texcoord || view.has_transform || !map.image || map.has_basisu || map.has_webp ||
+        map.extensions_count || !s || s->wrap_s != cgltf_wrap_mode_clamp_to_edge ||
+        s->wrap_t != cgltf_wrap_mode_clamp_to_edge)
+      return false;
+    auto linear =
+        s->mag_filter == cgltf_filter_type_linear || s->mag_filter == cgltf_filter_type_undefined;
+    if (!(linear && (s->min_filter == cgltf_filter_type_linear_mipmap_linear ||
+                     s->min_filter == cgltf_filter_type_undefined)) &&
+        !(s->mag_filter == cgltf_filter_type_nearest &&
+          s->min_filter == cgltf_filter_type_nearest_mipmap_nearest))
+      return false;
+    auto index = cgltf_image_index(&doc, map.image);
+    result.images.emplace(image, index);
+    values.emplace(sampler, linear ? sampler_filter::linear : sampler_filter::nearest);
+    append(evidence, static_cast<std::uint32_t>(index + 1));
+    append(evidence, linear ? 1u : 0u);
+    return true;
+  };
+  if (!bind(pbr.base_color_texture, id::literal("11a06555-0ee9-4bc8-94b9-a738c855aa10"),
+            id::literal("11a06555-0ee9-4bc8-94b9-a738c855aa11")) ||
+      !bind(pbr.metallic_roughness_texture, id::literal("11a06555-0ee9-4bc8-94b9-a738c855aa12"),
+            id::literal("11a06555-0ee9-4bc8-94b9-a738c855aa13")) ||
+      !bind(source.normal_texture, id::literal("11a06555-0ee9-4bc8-94b9-a738c855aa14"),
+            id::literal("11a06555-0ee9-4bc8-94b9-a738c855aa15")) ||
+      !bind(source.occlusion_texture, id::literal("11a06555-0ee9-4bc8-94b9-a738c855aa16"),
+            id::literal("11a06555-0ee9-4bc8-94b9-a738c855aa17")) ||
+      !bind(source.emissive_texture, id::literal("11a06555-0ee9-4bc8-94b9-a738c855aa18"),
+            id::literal("11a06555-0ee9-4bc8-94b9-a738c855aa19")))
+    return {};
+  hint = hex(*caors::sha256(evidence)).substr(0, 16);
+  return result;
+}
+
 struct source_object {
   std::string locator, key;
   const char* name;
   std::string hint{};
-  std::variant<imported<mesh>, imported<texture>> content{};
+  std::variant<imported<mesh>, imported<texture>, pbr_source> content{};
 };
 
 // 未声明 ID 时仅提供定位信息。损坏、重复或空的显式 ID 不允许降级。
-outcome<std::vector<source_object>> objects(const cgltf_data& doc, std::size_t& bytes) {
+outcome<std::vector<source_object>> objects(const cgltf_data& doc, std::size_t& bytes,
+                                            caors::guid base) {
   std::vector<source_object> result;
   auto add = [&](const auto& item, std::string kind, std::size_t index) {
     auto& row = result.emplace_back(kind + "." + std::to_string(index), "", item.name);
@@ -190,7 +272,7 @@ outcome<std::vector<source_object>> objects(const cgltf_data& doc, std::size_t& 
     return true;
   };
   const auto invalid = caors::unexpected{problem::invalid_input};
-  if (doc.meshes_count + doc.images_count > 4096)
+  if (doc.meshes_count + doc.images_count + (base ? doc.materials_count : 0) > 4096)
     return invalid;
   for (std::size_t i = 0; i < doc.meshes_count; ++i)
     if (!add(doc.meshes[i], "mesh", i))
@@ -235,11 +317,22 @@ outcome<std::vector<source_object>> objects(const cgltf_data& doc, std::size_t& 
     if (!store(doc.meshes_count + i, std::move(*image)))
       return caors::unexpected{problem::oversized};
   }
+  if (base) {
+    for (std::size_t i = 0; i < doc.materials_count; ++i) {
+      if (!add(doc.materials[i], "material", i))
+        return invalid;
+      auto surface = read_surface(doc, doc.materials[i], base, result.back().hint);
+      if (!surface)
+        return invalid;
+      result.back().content = std::move(*surface);
+    }
+  }
   return result;
 }
 
-std::string header(const identities& previous, const std::string& version) {
-  return "GNMAP1 " + version + " " + hex(digest(encode_identities(previous)));
+std::string header(const identities& previous, const std::string& version, caors::guid base) {
+  return "GNMAP1 " + version + " " + hex(digest(encode_identities(previous))) +
+         (base ? " " + base.string() : "");
 }
 
 struct choices {
@@ -277,11 +370,11 @@ std::optional<choices> read_choices(std::string_view text, const std::string& ex
 outcome<identities> match_objects(const std::vector<source_object>& rows,
                                   const identities& previous, const std::string& version,
                                   std::optional<std::string_view> confirmation,
-                                  std::vector<std::string>& keys) {
+                                  std::vector<std::string>& keys, caors::guid base) {
   const auto invalid = caors::unexpected{problem::invalid_input};
   choices selected;
   if (confirmation) {
-    auto parsed = read_choices(*confirmation, header(previous, version));
+    auto parsed = read_choices(*confirmation, header(previous, version, base));
     if (!parsed || !previous.source)
       return invalid;
     selected = std::move(*parsed);
@@ -296,12 +389,10 @@ outcome<identities> match_objects(const std::vector<source_object>& rows,
       keys.push_back(row.key);
       continue;
     }
-    auto prefix = row.locator.starts_with("mesh.") ? "glb.mesh.local." : "glb.image.local.";
+    auto prefix = "glb." + row.locator.substr(0, row.locator.find('.')) + ".local.";
     std::string key;
-    if (previous.locations.digest == version) {
+    if (previous.locations.digest == version && previous.locations.keys.contains(row.locator)) {
       auto it = previous.locations.keys.find(row.locator);
-      if (it == previous.locations.keys.end())
-        return invalid;
       key = it->second.key;
     } else {
       if (previous.source) {
@@ -325,15 +416,16 @@ outcome<identities> match_objects(const std::vector<source_object>& rows,
     if (!key.starts_with(prefix))
       return invalid;
     locations.digest = version;
-    locations.keys.emplace(row.locator,
-                           source_location{key, previous.locations.digest == version
-                                                    ? previous.locations.keys.at(row.locator).hint
-                                                    : row.hint});
+    locations.keys.emplace(
+        row.locator, source_location{key, previous.locations.digest == version &&
+                                                  previous.locations.keys.contains(row.locator)
+                                              ? previous.locations.keys.at(row.locator).hint
+                                              : row.hint});
     keys.push_back(key);
   }
   if (!selected.assignments.empty())
     return invalid;
-  auto next = reconcile(previous, keys, std::move(locations));
+  auto next = reconcile(previous, keys, std::move(locations), base);
   if (!next)
     return caors::unexpected{next.error()};
   for (auto& [key, row] : previous.entries)
@@ -346,16 +438,19 @@ outcome<identities> match_objects(const std::vector<source_object>& rows,
 }
 }
 
-outcome<std::string> inspect_glb(const std::string& data, const identities& previous) {
+outcome<std::string> inspect_glb(const std::string& data, const identities& previous,
+                                 caors::guid base) {
+  if (!base)
+    base = previous.pbr_template;
   auto parsed = parse_glb(data);
   if (!parsed)
     return caors::unexpected{parsed.error()};
   auto bytes = data.size();
-  auto rows = objects(**parsed, bytes);
+  auto rows = objects(**parsed, bytes, base);
   if (!rows)
     return caors::unexpected{rows.error()};
   auto version = hex(digest(data));
-  auto text = header(previous, version) + "\n";
+  auto text = header(previous, version, base) + "\n";
   std::map<std::string, std::string> locators;
   for (auto& [locator, location] : previous.locations.keys)
     locators.emplace(location.key, locator + " " + location.hint);
@@ -375,7 +470,8 @@ outcome<std::string> inspect_glb(const std::string& data, const identities& prev
         c = ' ';
     text += "# current " + row.locator + " " + (row.key.empty() ? row.hint : row.key) + " " + name +
             "\n";
-    if (row.key.empty() && previous.locations.digest != version)
+    if (row.key.empty() &&
+        (previous.locations.digest != version || !previous.locations.keys.contains(row.locator)))
       text += row.locator + " ?\n";
   }
   return text;
@@ -391,18 +487,22 @@ outcome<imported<mesh>> import_mesh(std::string_view data) {
 }
 outcome<std::shared_ptr<const media_outputs>>
 import_glb(const std::string& data, const identities& previous,
-           std::optional<std::string_view> confirmation) {
+           std::optional<std::string_view> confirmation, caors::guid base) {
+  if (!base)
+    base = previous.pbr_template;
+  if (previous.pbr_template && previous.pbr_template != base)
+    return caors::unexpected{problem::invalid_input};
   auto parsed = parse_glb(data);
   if (!parsed)
     return caors::unexpected{parsed.error()};
   const auto& doc = **parsed;
   auto bytes = data.size();
-  auto rows = objects(doc, bytes);
+  auto rows = objects(doc, bytes, base);
   if (!rows)
     return caors::unexpected{rows.error()};
   std::vector<std::string> keys;
   auto source = digest(data);
-  auto next = match_objects(*rows, previous, hex(source), confirmation, keys);
+  auto next = match_objects(*rows, previous, hex(source), confirmation, keys, base);
   if (!next)
     return caors::unexpected{next.error()};
   auto result = std::make_shared<media_outputs>();
@@ -415,8 +515,17 @@ import_glb(const std::string& data, const identities& previous,
     auto& content = (*rows)[i].content;
     if (auto* model = std::get_if<imported<mesh>>(&content))
       result->meshes.emplace(asset, std::move(*model));
-    else
-      result->images.emplace(asset, std::move(std::get<imported<texture>>(content)));
+    else if (auto* image = std::get_if<imported<texture>>(&content))
+      result->images.emplace(asset, std::move(*image));
+    else {
+      auto& surface = std::get<pbr_source>(content);
+      for (auto& [parameter, index] : surface.images) {
+        auto image_key = keys[doc.meshes_count + index];
+        surface.instance.overrides.emplace(
+            parameter, ref<texture>{result->metadata.entries.at(image_key).asset});
+      }
+      result->materials.emplace(asset, std::move(surface.instance));
+    }
   }
   return std::shared_ptr<const media_outputs>(std::move(result));
 }
