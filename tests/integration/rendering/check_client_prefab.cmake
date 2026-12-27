@@ -20,7 +20,53 @@ execute_process(COMMAND "${tool}" --slang "${validator}" "${tint}" --split 16 1 
   "${work}/bundle" "${source}" "${sample}/textured.json" "${sample}/textured.slang"
   "${sample}/azure.ppm" COMMAND_ERROR_IS_FATAL ANY)
 execute_process(COMMAND "${client}" --smoke "${work}/bundle" "${entry}"
-  TIMEOUT 25 COMMAND_ERROR_IS_FATAL ANY)
+  TIMEOUT 25 COMMAND_ERROR_IS_FATAL ANY OUTPUT_VARIABLE full_log)
+if(NOT full_log MATCHES "surface_defaults=0[\r\n]")
+  message(FATAL_ERROR "完整基色布局发生了额外分配 ${full_log}")
+endif()
+
+# 同一设备上的两个材质仅声明基色与遮蔽。其余标准槽由 Granit 补齐。
+file(READ "${sample}/textured.json" partial)
+file(READ "${sample}/textured.slang" shader)
+foreach(index IN ITEMS 3 4)
+  string(JSON field GET "${partial}" "$value" "$value" parameters "$value" ${index})
+  string(REPLACE "base_color_" "occlusion_" field "${field}")
+  string(REPLACE "aa10" "aa16" field "${field}")
+  string(REPLACE "aa11" "aa17" field "${field}")
+  math(EXPR next "${index} + 2")
+  string(JSON partial SET "${partial}" "$value" "$value" parameters "$value" ${next} "${field}")
+endforeach()
+string(REPLACE "[shader(\"fragment\")]" [=[
+[[vk::binding(7,0)]] Texture2D<float4> occlusion_map;
+[[vk::binding(8,0)]] SamplerState occlusion_sampler;
+[shader("fragment")]]=] shader "${shader}")
+string(REPLACE "tint.rgb *" "occlusion_map.Sample(occlusion_sampler, float2(0,0)).r * tint.rgb *"
+  shader "${shader}")
+file(WRITE "${work}/partial.json" "${partial}")
+file(WRITE "${work}/partial.slang" "${shader}")
+foreach(ext IN ITEMS json slang)
+  file(COPY_FILE "${sample}/textured.${ext}.meta" "${work}/partial.${ext}.meta")
+endforeach()
+execute_process(COMMAND "${tool}" --slang "${validator}" "${tint}" --split 16 1 1 msgpack
+  "${work}/partial" "${source}" "${work}/partial.json" "${work}/partial.slang"
+  "${sample}/azure.ppm" COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${client}" --smoke "${work}/partial" "${entry}"
+  TIMEOUT 20 COMMAND_ERROR_IS_FATAL ANY OUTPUT_VARIABLE partial_log)
+if(NOT partial_log MATCHES "surface_defaults=1[\r\n]")
+  message(FATAL_ERROR "两个材质没有复用同一组中性资源 ${partial_log}")
+endif()
+
+# 保留绑定名和类型，只把遮蔽采样器的身份改成自发光采样器。不可用默认值掩盖错误。
+string(REPLACE "aa17" "aa19" mismatched "${partial}")
+file(WRITE "${work}/partial.json" "${mismatched}")
+execute_process(COMMAND "${tool}" --slang "${validator}" "${tint}" --split 16 1 1 msgpack
+  "${work}/mismatch" "${source}" "${work}/partial.json" "${work}/partial.slang"
+  "${sample}/azure.ppm" COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${client}" --smoke "${work}/mismatch" "${entry}"
+  TIMEOUT 15 RESULT_VARIABLE code ERROR_VARIABLE detail ENCODING UTF-8)
+if(NOT code STREQUAL "1" OR NOT detail MATCHES "准备材质绑定失败")
+  message(FATAL_ERROR "未拒绝错误的采样器身份 ${code} ${detail}")
+endif()
 
 # 作者场景先于 GLB 输入。仅第一份实例覆盖子节点，重排改名后复用原文档。
 execute_process(COMMAND "${fixtures}" --write-import-scene "${work}" COMMAND_ERROR_IS_FATAL ANY)

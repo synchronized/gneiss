@@ -394,7 +394,23 @@ rd::material load_surface(host& h, world& owner, service& graphics, asset::ref<m
   auto input = take(
       h.await_asset(owner, rendering::read_material(manager, std::move(source), passes.front())),
       "读取材质程序失败");
-  auto request = take(graphics.prepare_material(input, &library), "准备材质绑定失败");
+  auto preparing =
+      take(owner.spawn(graphics.prepare_surface(input, library)), "World 未接纳材质任务");
+  // 任务借用设备和输入。关闭窗口时也要先排空，再退出当前作用域。
+  try {
+    while (!preparing.ready()) {
+      h.pump();
+      SDL_Delay(1);
+    }
+  } catch (...) {
+    while (!preparing.ready()) {
+      h.root.poll();
+      h.app.poll();
+      SDL_Delay(1);
+    }
+    throw;
+  }
+  auto request = take(std::move(preparing).get(), "准备材质绑定失败");
   auto published = h.wait([&] { return request.poll(); }, "发布材质绑定失败");
   require(rd::standard_surface::matches(published.binding.definition()),
           "材质与标准 Forward 布局不兼容");
@@ -535,6 +551,9 @@ void run(host& h, const fs::path& folder, caors::guid entry, bool smoke) {
         filter(h, device, library, rd::post_effect::encode_srgb, gpu::texture_format::rgba8_unorm);
   }
   stage scene(h, *owner, graphics, std::move(data), device, library);
+  if (smoke)
+    std::printf("surface_defaults=%llu\n",
+                static_cast<unsigned long long>(graphics.material_allocations().surface_defaults));
   auto forward = renderer(h, device, library, *owner, scene.selected.sky);
   auto config = [&](gpu::pixel_extent extent) {
     auto caps = take(device.query_surface(surface.ref()), "查询 Surface 失败");

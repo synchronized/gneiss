@@ -22,10 +22,13 @@ public:
   service(const service&) = delete;
   ~service();
   // 同设备上的请求共享准备中或已就绪的资源。设备需比请求和发布结果长寿。
-  // forward 仅在调用期间借用，为基色或完整贴图选择标准组 1 模板。省略时使用资产的独立程序。
   granit::rendering::material_result<material_request>
-  prepare_material(const material_input& input,
-                   const granit::gpu::shader_library* forward = nullptr);
+  prepare_material(const material_input& input) {
+    return build_material(input, nullptr);
+  }
+  // 在设备线程执行。服务、输入和标准归档借用至任务结束。仅缺省的标准槽需要中性资源。
+  caors::task<granit::rendering::material_result<material_request>>
+  prepare_surface(const material_input& input, const granit::gpu::shader_library& forward);
   // 释放缓存持有的引用，已开始的请求和已发布的绑定继续有效。
   void clear_material_cache();
   // 在设备线程准备光照组。调用方保活三张输入纹理直到最后一次绘制提交。
@@ -33,7 +36,7 @@ public:
   prepare_lighting(const granit::gpu::shader_program& program, granit::gpu::texture_ref layers,
                    granit::gpu::texture_ref environment, granit::gpu::texture_ref shadow);
   struct resource_counts {
-    std::uint64_t textures{}, samplers{};
+    std::uint64_t textures{}, samplers{}, surface_defaults{};
   };
   resource_counts material_allocations() const { return allocations_; }
   bool attach(world& world);
@@ -169,6 +172,9 @@ public:
   std::size_t unmatched() const { return unmatched_; }
 
 private:
+  granit::rendering::material_result<material_request>
+  build_material(const material_input& input, const granit::gpu::shader_library* forward);
+  std::shared_ptr<const granit::rendering::surface_default_resources> defaults_;
   void advance_mesh(world& owner, asset::manager& assets, mesh_resources& ready,
                     const mesh_level& target, mesh_budget budget, mesh_progress& out);
   static std::vector<const mesh_level*>

@@ -142,14 +142,14 @@ Prefab 入口使用 `.meta` 中 `glb.prefab.*` 行末的资产 GUID。相机和�
 [场景示例](../../runtime/client/sample/scene.json)中的 `surface` 绑定第一个图元，
 可选的 `additional_surfaces` 按顺序绑定后续图元。槽数须与图元数相同，多个槽可以引用同一材质。
 客户端按固定版本读取材质、模板和 Shader 归档，选择唯一的 `surface` 绘制遍，验证并发布标准表面的三个向量。
-Forward 使用 Granit 标准光照程序，接受默认绘制状态、标准常量和基色或完整贴图两种可选资源布局。
+Forward 使用 Granit 标准光照程序，接受默认绘制状态、标准常量和[成对声明的标准贴图](../reference/cooking.md#标准贴图省略规则)。
 [基色模板](../../runtime/client/sample/textured.json)使用 Granit 的 `base_color_map` 和 `base_color_sampler` 参数身份。
 独立 Shader 归档用于核对布局。绘制时由 Forward 选择光照程序，基色纹理按 sRGB 采样并乘以线性基色，设备可选用已上传的各级 mip。
 贴图网格须提供 [UV0](../reference/cooking.md#构建并按块读取网格和纹理)。纯色材质可用仅含位置的网格。
 [完整贴图模板](../../runtime/client/sample/mapped.json)要求五对贴图和采样器，网格须提供位置、UV0 和法线。
-标准 Forward 也接受移除法线贴图和对应采样器的四对资源布局（`mapped_no_normal`），该布局无需切线。
+没有法线贴图时，含金属粗糙度、遮蔽或自发光贴图的材质使用 `mapped_no_normal`，无需切线。
 基色和自发光按 sRGB 采样，切线空间法线和其余数据按线性值采样。示例中的金属粗糙度和遮蔽槽共用
-`orm.ppm`，R 为遮蔽，G 为粗糙度，B 为金属度。缺少任一槽或无法生成切线时，客户端拒绝绘制。
+`orm.ppm`，R 为遮蔽，G 为粗糙度，B 为金属度。声明了法线贴图但无法提供有效切线时，客户端拒绝绘制。
 同一场景的模型按 GUID 共享已上传的网格和已发布的材质。既有内嵌表面和 `scene_record` 单网格包仍可预览。
 
 可选的环境组件引用一张 2×12 的线性 RGB 纹理。按 +X、−X、+Y、−Y、+Z、−Z 从上到下排列六个 2×2 面。

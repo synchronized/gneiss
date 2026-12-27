@@ -4,7 +4,7 @@
 #include "service.h"
 #include "shader.h"
 #include <gneiss/resource/media/material_io.h>
-#include <granit/standard/material/surface.h>
+#include <granit/integrations/caors/standard_async.h>
 
 namespace gneiss::rendering {
 namespace gpu = granit::gpu;
@@ -281,10 +281,32 @@ struct material_request::sampler_entry {
 void service::clear_material_cache() {
   images_.clear();
   samplers_.clear();
+  defaults_.reset();
+}
+
+caors::task<render::material_result<material_request>>
+service::prepare_surface(const material_input& input, const gpu::shader_library& forward) {
+  auto result = build_material(input, &forward);
+  if (!result || result->instance_.definition().resource_parameters().size() ==
+                     result->images_.size() + result->samplers_.size())
+    co_return std::move(result);
+  if (!defaults_) {
+    auto created = co_await render::create_surface_defaults(device_);
+    if (!created) {
+      auto error = std::get_if<issue>(&created.error());
+      co_return caors::unexpected{error ? *error : issue::allocation_failed};
+    }
+    ++allocations_.surface_defaults;
+    if (!defaults_)
+      defaults_ = std::make_shared<render::surface_default_resources>(std::move(*created));
+  }
+  // 即使服务清空缓存，候选也要保活默认资源直到发布。
+  result->defaults_ = defaults_;
+  co_return std::move(result);
 }
 
 render::material_result<material_request>
-service::prepare_material(const material_input& input, const gpu::shader_library* forward) {
+service::build_material(const material_input& input, const gpu::shader_library* forward) {
   auto& surface = input.surface;
   if (!surface.definition || !surface.instance || input.pass >= surface.definition->passes.size() ||
       surface.definition.reference() != surface.instance->base || !input.program ||
@@ -421,12 +443,18 @@ service::prepare_material(const material_input& input, const gpu::shader_library
         : inputs == render::forward_inputs::mapped_no_normal
             ? standard::mapped_no_normal_description().resources
             : standard::mapped_description().resources;
-    if (parameters.size() != 3 || modes.size() + image_count != slots_expected.size())
+    // 标准布局按贴图与采样器成对排列。只补整对省略的槽，拒绝错配和未知参数。
+    if (parameters.size() != 3 || modes.size() != image_count)
       return caors::unexpected{issue::incompatible};
-    for (const auto& slot : slots_expected)
-      if (slot.kind == gpu::binding_kind::texture ? !surface.textures.contains(slot.id)
-                                                  : !modes.contains(slot.id))
+    std::size_t matched = 0;
+    for (std::size_t i = 0; i < slots_expected.size(); i += 2) {
+      bool present = surface.textures.contains(slots_expected[i].id);
+      if (present != modes.contains(slots_expected[i + 1].id))
         return caors::unexpected{issue::incompatible};
+      matched += present;
+    }
+    if (matched != image_count)
+      return caors::unexpected{issue::incompatible};
     edits.clear();
     for (const auto& expected : standard::description().parameters) {
       auto field = std::ranges::find(parameters, expected.id, &render::parameter_desc::id);
@@ -523,7 +551,8 @@ std::optional<render::material_result<published_material>> material_request::pol
       if (!edited)
         return fail(edited.error());
     }
-    auto next = instance_.prepare(device_);
+    auto next = defaults_ ? render::standard_surface::prepare(device_, instance_, defaults_->refs())
+                          : instance_.prepare(device_);
     if (!next)
       return fail(next.error());
     pending_.emplace(std::move(*next));

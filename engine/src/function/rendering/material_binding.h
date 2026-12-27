@@ -5,6 +5,7 @@
 #include <gneiss/function/world/world.h>
 #include <gneiss/resource/media/residency.h>
 #include <granit/rendering/material.h>
+#include <granit/standard/material/surface.h>
 
 namespace gneiss::rendering {
 class service;
@@ -85,6 +86,7 @@ private:
   std::optional<granit::rendering::prepared_material> pending_;
   std::map<caors::guid, std::shared_ptr<image_entry>> images_;
   std::map<caors::guid, std::shared_ptr<sampler_entry>> samplers_;
+  std::shared_ptr<const granit::rendering::surface_default_resources> defaults_;
   material_state state_;
   bool finished_{};
 };
