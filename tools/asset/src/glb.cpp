@@ -335,7 +335,7 @@ struct source_object {
 
 // 未声明 ID 时仅提供定位信息。损坏、重复或空的显式 ID 不允许降级。
 outcome<std::vector<source_object>> objects(const cgltf_data& doc, std::size_t& bytes,
-                                            caors::guid base) {
+                                            caors::guid base, std::string* detail) {
   std::vector<source_object> result;
   auto add = [&](const auto& item, std::string kind, std::size_t index) {
     auto& row = result.emplace_back(kind + "." + std::to_string(index), "", item.name);
@@ -384,13 +384,21 @@ outcome<std::vector<source_object>> objects(const cgltf_data& doc, std::size_t& 
     std::set<caors::guid> unique;
     for (std::size_t j = 0; j < mesh.primitives_count; ++j) {
       auto id = stable_id(doc, mesh.primitives[j].extras, "gneiss_slot_id");
-      if (!id || (*id && !unique.insert(*id).second))
+      if (!id || (*id && !unique.insert(*id).second)) {
+        if (detail)
+          *detail = result[i].locator + " 图元 " + std::to_string(j) +
+                    (id ? " 重复的 gneiss_slot_id " + id->string() : " 无效的 gneiss_slot_id");
         return invalid;
+      }
       if (*id)
         slots.push_back(*id);
     }
-    if (!slots.empty() && slots.size() != mesh.primitives_count)
+    if (!slots.empty() && slots.size() != mesh.primitives_count) {
+      if (detail)
+        *detail = result[i].locator + " 仅有 " + std::to_string(slots.size()) + "/" +
+                  std::to_string(mesh.primitives_count) + " 个图元提供了 gneiss_slot_id";
       return invalid;
+    }
     if (!store(i, std::move(*model)))
       return caors::unexpected{problem::oversized};
   }
@@ -553,10 +561,27 @@ std::optional<choices> read_choices(std::string_view text, const std::string& ex
   return result;
 }
 
+// 同一个材质可绑定多个槽。差异只依据同一网格内的槽 GUID，重排不构成冲突。
+std::string slot_conflict(const source_object& row, const identities& previous,
+                          const std::string& key) {
+  auto old = previous.slots.find(key);
+  if (old == previous.slots.end() || std::ranges::is_permutation(row.slots, old->second))
+    return {};
+  auto text = row.locator + " 网格 " + previous.entries.at(key).asset.string();
+  for (auto id : old->second)
+    if (std::ranges::find(row.slots, id) == row.slots.end())
+      text += " 缺少 " + id.string();
+  for (auto id : row.slots)
+    if (std::ranges::find(old->second, id) == old->second.end())
+      text += " 新增 " + id.string();
+  return text;
+}
+
 outcome<identities> match_objects(const std::vector<source_object>& rows,
                                   const identities& previous, const std::string& version,
                                   std::optional<std::string_view> confirmation,
-                                  std::vector<std::string>& keys, caors::guid base) {
+                                  std::vector<std::string>& keys, caors::guid base,
+                                  std::string* detail) {
   const auto invalid = caors::unexpected{problem::invalid_input};
   choices selected;
   if (confirmation) {
@@ -611,16 +636,23 @@ outcome<identities> match_objects(const std::vector<source_object>& rows,
   }
   slot_orders additions;
   for (std::size_t i = 0; i < rows.size(); ++i) {
-    auto found = previous.slots.find(keys[i]);
     const auto& slots = rows[i].slots;
-    if (found != previous.slots.end()) {
-      if (!std::ranges::is_permutation(slots, found->second))
+    if (previous.slots.contains(keys[i])) {
+      auto conflict = slot_conflict(rows[i], previous, keys[i]);
+      if (!conflict.empty()) {
+        if (detail)
+          *detail = std::move(conflict);
         return invalid;
+      }
     } else if (!slots.empty()) {
       if (previous.entries.contains(keys[i])) {
         auto choice = selected.assignments.extract("slots." + rows[i].locator);
-        if (!choice || choice.mapped() != "accept")
+        if (!choice || choice.mapped() != "accept") {
+          if (detail)
+            *detail = "首次补齐 gneiss_slot_id，请用 --inspect-glb 核对槽序后填写 slots." +
+                      rows[i].locator + " accept";
           return invalid;
+        }
       }
       additions.emplace(keys[i], slots);
     }
@@ -641,14 +673,16 @@ outcome<identities> match_objects(const std::vector<source_object>& rows,
 }
 
 outcome<std::string> inspect_glb(const std::string& data, const identities& previous,
-                                 caors::guid base) {
+                                 caors::guid base, std::string* detail) {
+  if (detail)
+    detail->clear();
   if (!base)
     base = previous.pbr_template;
   auto parsed = parse_glb(data);
   if (!parsed)
     return caors::unexpected{parsed.error()};
   auto bytes = data.size();
-  auto rows = objects(**parsed, bytes, base);
+  auto rows = objects(**parsed, bytes, base, detail);
   if (!rows)
     return caors::unexpected{rows.error()};
   auto version = hex(digest(data));
@@ -693,6 +727,9 @@ outcome<std::string> inspect_glb(const std::string& data, const identities& prev
     for (std::size_t i = 0; i < doc.meshes_count; ++i) {
       const auto& mesh = doc.meshes[i];
       const auto& row = rows->at(i);
+      // 无持久网格键时，须等确认清单选定旧网格后才能比较。
+      if (auto conflict = slot_conflict(row, previous, row.key); !conflict.empty())
+        text += "# slot-conflict " + conflict + "\n";
       if (!row.slots.empty()) {
         text += "# slot-ids " + row.locator;
         for (auto id : row.slots)
@@ -732,7 +769,9 @@ outcome<imported<mesh>> import_mesh(std::string_view data) {
 }
 outcome<std::shared_ptr<const media_outputs>>
 import_glb(const std::string& data, const identities& previous,
-           std::optional<std::string_view> confirmation, caors::guid base) {
+           std::optional<std::string_view> confirmation, caors::guid base, std::string* detail) {
+  if (detail)
+    detail->clear();
   if (!base)
     base = previous.pbr_template;
   if (previous.pbr_template && previous.pbr_template != base)
@@ -742,12 +781,12 @@ import_glb(const std::string& data, const identities& previous,
     return caors::unexpected{parsed.error()};
   const auto& doc = **parsed;
   auto bytes = data.size();
-  auto rows = objects(doc, bytes, base);
+  auto rows = objects(doc, bytes, base, detail);
   if (!rows)
     return caors::unexpected{rows.error()};
   std::vector<std::string> keys;
   auto source = digest(data);
-  auto next = match_objects(*rows, previous, hex(source), confirmation, keys, base);
+  auto next = match_objects(*rows, previous, hex(source), confirmation, keys, base, detail);
   if (!next)
     return caors::unexpected{next.error()};
   // 同步恢复图元几何和默认材质顺序。只调整本次解析的副本，覆盖文档保持原样。

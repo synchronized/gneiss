@@ -1525,14 +1525,25 @@ int main(int argc, char** argv) {
         for (std::size_t i = 0; i < model.chunks.size(); ++i)
           check(std::ranges::equal(model.chunks[i].bytes.view(), rebuilt.chunks[i].bytes.view()));
       }
-      check(!import_glb(tree, baseline));
+      std::string detail;
+      check(!import_glb(tree, baseline, {}, {}, &detail) &&
+            detail.find("缺少 40000000-aaaa") != std::string::npos &&
+            detail.find("缺少 90000000-aaaa") != std::string::npos);
+      auto report = inspect_glb(reversed, baseline, {}, &detail);
+      check(report && detail.empty() && report->find("# slot-conflict") == std::string::npos);
       auto bad = stable;
       bad[bad.find("90000000-aaaa")] = '4';
-      check(!import_glb(bad, {}, {}, tagged.pbr_template));
+      check(!inspect_glb(bad, baseline, {}, &detail) &&
+            detail.find("mesh.0 图元 1 重复的 gneiss_slot_id 40000000-aaaa") != std::string::npos);
       bad[bad.find("40000000-aaaa")] = '8';
-      check(!import_glb(bad, baseline));
+      check(!import_glb(bad, baseline, {}, {}, &detail) &&
+            detail.find("缺少 90000000-aaaa") != std::string::npos &&
+            detail.find("新增 80000000-aaaa") != std::string::npos &&
+            detail.find("40000000-aaaa") == std::string::npos);
+      check(bool(std::ofstream(dir / "slot-conflict.glb", std::ios::binary) << bad));
       bad.replace(bad.find("gneiss_slot_id"), 14, "ignore_slot_id");
-      check(!import_glb(bad, {}, {}, tagged.pbr_template));
+      check(!import_glb(bad, {}, {}, tagged.pbr_template, &detail) &&
+            detail.find("mesh.0 仅有 1/2") != std::string::npos);
       auto prefab_id = (*first)->prefabs.begin()->first;
       auto generation = build_generation();
       auto read = [&](const media_outputs& model) {

@@ -274,10 +274,13 @@ int run(int argc, char** argv, register_project extend, tools::shader_factory fa
     auto data = tools::read_input(args[0], 16u << 20);
     if (!data)
       return 1;
+    std::string detail;
     if (inspect) {
-      auto report = tools::inspect_glb(*data, previous, pbr_template);
-      if (!report)
+      auto report = tools::inspect_glb(*data, previous, pbr_template, &detail);
+      if (!report) {
+        std::cerr << "GLB 检查失败 " << (detail.empty() ? explain(report.error()) : detail) << "\n";
         return 1;
+      }
       std::cout << *report;
       return std::cout ? 0 : 1;
     }
@@ -287,8 +290,12 @@ int run(int argc, char** argv, register_project extend, tools::shader_factory fa
       if (!mapping)
         return 1;
     }
-    auto group = tools::import_glb(*data, previous, mapping, pbr_template);
+    auto group = tools::import_glb(*data, previous, mapping, pbr_template, &detail);
     if (!group) {
+      if (!detail.empty()) {
+        std::cerr << "GLB 材质槽校验失败 " << detail << "\n";
+        return 1;
+      }
       std::cerr << "GLB 输入或身份匹配失败 " << explain(group.error()) << "\n";
       if (pbr_template || previous.pbr_template)
         std::cerr << "请检查单面金属粗糙度材质、遮罩限制、UV0、寻址与过滤方式\n";
@@ -394,9 +401,10 @@ int run(int argc, char** argv, register_project extend, tools::shader_factory fa
     if (json && identity && !fs::exists(meta + ".pending") &&
         std::ranges::any_of(identity->entries,
                             [](const auto& pair) { return pair.first.starts_with("glb."); })) {
-      auto group = tools::import_glb(*json, *identity);
+      std::string detail;
+      auto group = tools::import_glb(*json, *identity, {}, {}, &detail);
       if (!group || (*group)->metadata != *identity) {
-        std::cerr << "GLB 子资产与身份文件不一致或输入无效 " << args[i] << "\n";
+        std::cerr << "GLB 子资产与身份文件不一致或输入无效 " << args[i] << " " << detail << "\n";
         return 1;
       }
       if ((*group)->bytes > budget)
