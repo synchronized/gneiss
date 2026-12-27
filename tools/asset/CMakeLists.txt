@@ -34,6 +34,7 @@ foreach(input IN ITEMS src/journal.cpp src/journal.h src/document_store.cpp src/
                        ../../engine/include/gneiss/infrastructure/asset/policy.h
                        ../../engine/src/resource/media/material.cpp
                        ../../engine/include/gneiss/resource/media/material.h
+                       ../../engine/include/gneiss/resource/media/mesh_renderer_description.h
                        ../../engine/include/gneiss/resource/media/material_io.h
                        ../../engine/src/resource/media/media.cpp
                        ../../engine/include/gneiss/resource/media/media.h

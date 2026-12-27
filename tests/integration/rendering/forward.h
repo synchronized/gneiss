@@ -274,8 +274,8 @@ public:
       CHECK(!read(world, observer, light, {&blocker, 1}));
       CHECK(ecs.propagate());
       CHECK(!read(world, observer, light, {&blocker, 1}));
-      mesh_renderer refs{gneiss::asset::ref<gneiss::mesh>{shape_id},
-                         gneiss::asset::ref<gneiss::material>{surface_id}};
+      gneiss::mesh_renderer_description refs{gneiss::asset::ref<gneiss::mesh>{shape_id},
+                                             gneiss::asset::ref<gneiss::material>{surface_id}};
       CHECK(ecs.install(receiver, refs) && ecs.install(blocker, refs) && ecs.propagate());
       sample(world);
       auto frozen = read(world, observer, light, {&blocker, 1});

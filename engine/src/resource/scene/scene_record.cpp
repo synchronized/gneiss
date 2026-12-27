@@ -6,6 +6,7 @@
 #include <caors/serialization/json.h>
 #include <caors/serialization/messagepack.h>
 #include <gneiss/resource/media/material.h>
+#include <gneiss/resource/media/mesh_renderer_description.h>
 #include <gneiss/resource/physics/material_io.h>
 #include <gneiss/resource/scene/graph.h>
 #include <gneiss/resource/scene/scene_record.h>
@@ -120,6 +121,15 @@ generation_ptr build_generation(register_project extend, register_project runtim
           .failed()) {
     return {};
   }
+  using mesh_data = mesh_renderer_description;
+  if (types.type<mesh_data>(mesh_data::schema)
+          .property<&mesh_data::geometry>("geometry")(ser::field{.required = true})
+          .property<&mesh_data::surface>("surface")(ser::field{.required = true})
+          .property<&mesh_data::additional_surfaces>("additional_surfaces")(ser::field{})
+          .metadata(ser::record{})
+          .commit()
+          .failed())
+    return {};
   if (!scene::register_graphs(types) || !register_material(types) || !register_media(types))
     return {};
   if (!(runtime ? runtime(types) : scene::register_transforms(types)))
@@ -146,7 +156,8 @@ generation_ptr build_generation(register_project extend, register_project runtim
   auto components = ecs::component_catalog::derive(*registry, builder);
   if (!components)
     return {};
-  if (!runtime && builder.add_root<caors::transform>(operations).failed())
+  if (!runtime && (builder.add_root<caors::transform>(operations).failed() ||
+                   builder.add_root<mesh_data>(operations).failed()))
     return {};
   auto plans = builder.build();
   if (!plans)
@@ -171,8 +182,9 @@ generation_ptr build_generation(register_project extend, register_project runtim
   for (const auto& entry : components->entries())
     if (entry.ops.persistent() && !collect(entry.description))
       return {};
-  // 离线工具不装配 ECS 适配器，仍须能保存和迁移变换。
-  if (!runtime && !collect(registry->resolve<caors::transform>()))
+  // 离线工具不装配 ECS 适配器，仍须能保存和迁移变换与网格描述。
+  if (!runtime &&
+      (!collect(registry->resolve<caors::transform>()) || !collect(registry->resolve<mesh_data>())))
     return {};
   auto loaders = asset::catalog::build(*registry, *plans, roots);
   if (!loaders)

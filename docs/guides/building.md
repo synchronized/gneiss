@@ -130,7 +130,10 @@ ctest --test-dir build/window -R "^gneiss_client_" --output-on-failure
 也可传入两个参数 `分包目录 场景GUID`。当前只读取目标 1 的单分包，目录中须有 `manifest.txt`、
 `assets.gnms` 和 `part-0.gnpk`。清单与分包一起读取，只检查一致性。分包整包读入内存，上限 64 MiB。
 入口使用 `scene_graph`。客户端用场景事务恢复对象层级和组件，选择一个启用的透视相机、一个启用的方向光及至少一个启用的模型。
-这些对象都需要变换组件。模型引用单级网格和材质实例，并指定绕局部 Y 轴的转速（弧度每秒）。
+这些对象都需要变换组件。场景和 Prefab 通过引擎组件 `gneiss::mesh_renderer` 引用单级网格和材质实例。
+`mesh_renderer_description` 保存资产 GUID。异步实例化按目标取得资产句柄，未登记或类型错误会导致准备失败。
+句柄不保证内容已就绪，客户端仍需在绘制前检查加载结果。
+示例用独立的 `rotation_speed` 组件指定绕局部 Y 轴的转速（弧度每秒），省略时静止。旧版 `mesh_instance` 仍由客户端读取。
 [场景示例](../../runtime/client/sample/scene.json)中的 `surface` 绑定第一个图元，
 可选的 `additional_surfaces` 按顺序绑定后续图元。槽数须与图元数相同，多个槽可以引用同一材质。
 客户端按固定版本读取材质、模板和 Shader 归档，选择唯一的 `surface` 绘制遍，验证并发布标准表面的三个向量。

@@ -4,20 +4,12 @@
 #pragma once
 #include <caors/math/transform.h>
 #include <gneiss/function/ecs/entity.h>
-#include <gneiss/infrastructure/asset/ref.h>
-#include <gneiss/resource/media/material.h>
-#include <vector>
+#include <gneiss/resource/media/mesh_renderer_description.h>
 
 namespace gneiss::extract {
-// 首槽及后续材质按图元顺序排列。逻辑层只保存资产身份，设备表示由渲染服务解析。
-struct mesh_renderer {
-  asset::ref<mesh> geometry;
-  asset::ref<material> surface;
-  std::vector<asset::ref<material>> additional_surfaces{};
-};
 struct mesh_pose {
   ecs::entity_id source;
   caors::mat4 world;
-  mesh_renderer resources;
+  mesh_renderer_description resources;
 };
 }

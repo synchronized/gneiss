@@ -7,6 +7,7 @@
 #include <caors/serialization/json.h>
 #include <caors/serialization/messagepack.h>
 #include <gneiss/infrastructure/math/detail/pose.h>
+#include <gneiss/resource/media/mesh_renderer_description.h>
 #include <gneiss/resource/scene/graph.h>
 #include <set>
 
@@ -289,9 +290,11 @@ bool scan_components(const graph& objects, const reflection_generation& generati
         continue;
       }
       auto* entry = generation.components.find(c.type);
-      if (!entry || !entry->ops.persistent())
+      if ((!entry && c.type != mesh_renderer_description::component_type) ||
+          (entry && !entry->ops.persistent()))
         return false;
-      auto description = generation.plans.find(entry->description);
+      auto description = generation.plans.find(
+          entry ? entry->description : generation.registry.resolve<mesh_renderer_description>());
       if (!description)
         return false;
       auto hits = description->scan_references(c.data);

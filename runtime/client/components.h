@@ -7,6 +7,10 @@
 #include <vector>
 
 namespace gneiss::client_scene {
+struct rotation_speed {
+  float spin{};
+};
+// 仅供读取旧版客户端场景。
 struct mesh_instance {
   asset::ref<mesh> geometry;
   asset::ref<material> surface;

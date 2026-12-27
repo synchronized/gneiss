@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <gneiss/application/application.h>
+#include <gneiss/function/scene/mesh_renderer.h>
 #include <gneiss/function/scene/scene_instance.h>
 #include <gneiss/resource/audio/pcm.h>
 #include <gneiss/resource/media/residency.h>
@@ -508,6 +509,73 @@ void scene_packages(bool fixtures = false) {
     app.request_stop();
     drain();
   }
+}
+void mesh_prefab() {
+  auto generation = build_generation();
+  check(bool(generation));
+  auto plan = generation->plan<mesh_renderer_description>();
+  check(bool(plan));
+  auto extra = caors::guid::v5(c, "extra");
+  mesh_renderer_description d{
+      asset::ref<mesh>{b}, asset::ref<material>{c}, {asset::ref<material>{extra}}};
+  auto data = plan->capture(caors::meta::make_any_ref(plan->root_type(), d));
+  check(bool(data));
+  scene::prefab_library library;
+  library[a].contents.objects.push_back(
+      {{{}, a}, {}, 0, "unit", true, {{b, mesh_renderer_description::component_type, *data}}});
+  asset::ref<scene::prefab_asset> ref{a};
+  auto hits = scene::scan_references(library[a].contents.objects, *generation);
+  check(hits && hits->components.size() == 3);
+  for (auto expected : {b, c, extra})
+    check(std::ranges::any_of(hits->components, [&](const auto& hit) {
+      return hit.from.component_id == b && hit.occurrence.id == expected;
+    }));
+  auto unit = prefab_source(caors::guid::v5(a, "unit"), ref, library);
+  check(bool(unit));
+  source_input inputs[] = {
+      *unit,
+      {caors::guid::v5(b, "mesh"), b, "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n", {}, kind::geometry}};
+  cooker tool{generation};
+  auto built = tool.cook(inputs, recipe{{4}, {}, {asset::encoding::messagepack}}, 1);
+  check(bool(built));
+  application app;
+  check(app.start() == start_result::ready);
+  auto& host = *app.project();
+  auto& world = *host.create_world();
+  auto drain = [&] {
+    for (int i = 0; i < 64; ++i)
+      app.poll();
+  };
+  auto opening = world.spawn(
+      asset::package::open_async(io::file_handle::memory(app.storage().state(), built->packed),
+                                 built->descriptor, built->packed_index));
+  drain();
+  check(opening && opening->ready());
+  auto package = std::move(*opening).get();
+  check(package && host.assets().install_package(*package));
+  // 准备阶段只要求登记正确类型的资产，材质内容可以稍后就绪。
+  auto type = generation->registry.resolve<material>().stable_id();
+  check(bool(host.assets().set_source(c, {type, 1, "res://first", 128, asset::encoding::json, 4})));
+  auto missing = scene::prepared::instantiate_async(host, world, ref, 4);
+  drain();
+  check(missing && missing->ready() && !std::move(*missing).get());
+  check(bool(
+      host.assets().set_source(extra, {type, 1, "res://second", 128, asset::encoding::json, 4})));
+  auto spawning = scene::prepared::instantiate_async(host, world, ref, 4);
+  drain();
+  check(spawning && spawning->ready());
+  auto live = std::move(*spawning).get();
+  check(live && app.tick(std::chrono::milliseconds{0}));
+  auto& entities = world.entities();
+  auto id = live->find(entities, scene::object_address{{}, a});
+  check(id && entities.inspect<mesh_renderer>(id, [&](const auto& component) {
+    auto saved = ecs::component_traits<mesh_renderer>::capture(component);
+    check(saved.geometry.id() == b && saved.surface.id() == c &&
+          saved.additional_surfaces.size() == 1 && saved.additional_surfaces.front().id() == extra);
+  }));
+  check(live->unload(entities));
+  app.request_stop();
+  drain();
 }
 void nested_scene_package() {
   using namespace scene;
@@ -1450,6 +1518,7 @@ int main(int argc, char** argv) {
   }
 #endif
   scene_packages();
+  mesh_prefab();
   nested_scene_package();
   audio_assets();
   shader_packages();

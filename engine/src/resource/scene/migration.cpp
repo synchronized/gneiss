@@ -4,6 +4,7 @@
 #include "graph_codec.h"
 #include <algorithm>
 #include <caors/integration/math_type_declaration.h>
+#include <gneiss/resource/media/mesh_renderer_description.h>
 #include <set>
 
 namespace gneiss::scene {
@@ -12,6 +13,12 @@ namespace ser = caors::serialization;
 using schema = ser::data_schema;
 using type_id = caors::stable_type_id;
 std::optional<schema> current(const reflection_generation& generation, type_id id) {
+  if (id == mesh_renderer_description::component_type) {
+    auto it = generation.description_schemas.find(mesh_renderer_description::schema);
+    if (it == generation.description_schemas.end())
+      return {};
+    return it->second;
+  }
   auto* entry = generation.components.find(id);
   if (!entry && id != caors::declared_stable_type_id<caors::transform>())
     return {};

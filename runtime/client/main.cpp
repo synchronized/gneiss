@@ -17,6 +17,7 @@
 #include <fstream>
 #include <gneiss/application/application.h>
 #include <gneiss/function/ecs/entity_store.h>
+#include <gneiss/function/scene/mesh_renderer.h>
 #include <gneiss/function/scene/scene_instance.h>
 #include <granit/gpu/shader_library.h>
 #include <granit/integrations/sdl3/gpu_surface.h>
@@ -83,13 +84,15 @@ struct host {
     }
   }
 
-  template <class T> auto await_asset(world& owner, T task) {
-    auto handle = take(owner.spawn(std::move(task)), "World 未接纳加载任务");
+  template <class T> auto await_result(T handle) {
     while (!handle.ready()) {
       pump();
       SDL_Delay(1);
     }
     return std::move(handle).get();
+  }
+  template <class T> auto await_asset(world& owner, T task) {
+    return await_result(take(owner.spawn(std::move(task)), "World 未接纳加载任务"));
   }
   gpu::pixel_extent pixels() const {
     int width{}, height{};
@@ -178,9 +181,12 @@ selection load_scene(host& h, world& owner, const fs::path& folder, caors::guid 
     return result;
   }
   require(bool(graph), "目标 1 的场景图加载失败");
-  auto batch = take(scene::prepared::prepare(*h.app.project(), owner, **graph), "场景组件恢复失败");
-  require(batch.commit(entities), "场景事务提交失败");
-  result.instance = batch.view();
+  auto preparing = take(scene::prepared::instantiate_async(*h.app.project(), owner, source, 1),
+                        "场景任务未接纳");
+  result.instance = take(h.await_result(std::move(preparing)), "场景组件恢复失败");
+  require(h.app.tick(std::chrono::milliseconds{0}) &&
+              result.instance->status() == ecs::outcome::committed,
+          "场景事务提交失败");
   for (const auto& object : (*graph)->objects) {
     if (!object.enabled)
       continue;
@@ -203,8 +209,9 @@ selection load_scene(host& h, world& owner, const fs::path& folder, caors::guid 
     }
     bool embedded = bool(entities.version<client_scene::model>(id));
     bool linked = bool(entities.version<client_scene::mesh_instance>(id));
-    require(!(embedded && linked), "模型重复声明表面");
-    if (embedded || linked)
+    bool native = bool(entities.version<mesh_renderer>(id));
+    require(int(embedded) + int(linked) + int(native) <= 1, "模型重复声明表面");
+    if (embedded || linked || native)
       result.models.push_back(id);
   }
   require(result.observer && result.light && !result.models.empty(), "场景缺少相机、方向光或模型");
@@ -377,23 +384,29 @@ struct stage {
     auto& manager = h.app.project()->assets();
     std::set<caors::guid> uploaded;
     for (auto id : selected.models) {
-      client_scene::mesh_instance m{};
+      mesh_renderer_description m{};
+      bool native = bool(entities.version<mesh_renderer>(id));
       if (entities.version<client_scene::model>(id)) {
         client_scene::model legacy{};
         require(entities.inspect<client_scene::model>(id, [&](const auto& v) { legacy = v; }),
                 "内嵌模型无效");
         m.geometry = legacy.geometry;
-        m.spin = legacy.spin;
+        require(std::isfinite(legacy.spin), "转速无效");
         auto slot = take(caors::guid::v4(), "无法分配临时材质身份");
         m.surface = asset::ref<material>{slot};
         require(resources.materials.emplace(slot, material_for(h, device, library, legacy)).second,
                 "内嵌材质身份重复");
+      } else if (native) {
+        require(
+            entities.inspect<mesh_renderer>(
+                id, [&](const auto& v) { m = ecs::component_traits<mesh_renderer>::capture(v); }),
+            "网格组件无效");
       } else {
-        require(entities.inspect<client_scene::mesh_instance>(id, [&](const auto& v) { m = v; }),
+        require(entities.inspect<client_scene::mesh_instance>(
+                    id, [&](const auto& v) { m = {v.geometry, v.surface, v.additional_surfaces}; }),
                 "模型无效");
       }
-      require(!m.surface.empty() && !m.geometry.empty() && std::isfinite(m.spin),
-              "无效的模型资产引用或转速");
+      require(!m.surface.empty() && !m.geometry.empty(), "无效的模型资产引用");
       auto bind = [&](asset::ref<material> ref) {
         require(!ref.empty(), "材质槽引用为空");
         if (!resources.materials.contains(ref.id()))
@@ -414,9 +427,8 @@ struct stage {
         require(resources.install(m.geometry.id(), std::move(ready), std::array{0.f}),
                 "窗口样例需要单级网格");
       }
-      require(entities.install(id, extract::mesh_renderer{m.geometry, m.surface,
-                                                          std::move(m.additional_surfaces)}),
-              "安装模型材质失败");
+      if (!native)
+        require(entities.install(id, std::move(m)), "安装模型材质失败");
     }
     require(graphics.attach(owner), "无法绑定渲染世界");
   }
@@ -425,9 +437,11 @@ struct stage {
     for (auto id : selected.models) {
       float spin{};
       auto read_spin = [&](const auto& m) { spin = m.spin; };
-      require(entities.inspect<client_scene::mesh_instance>(id, read_spin) ||
-                  entities.inspect<client_scene::model>(id, read_spin),
-              "模型已失效");
+      if (!entities.inspect<client_scene::rotation_speed>(id, read_spin) &&
+          !entities.inspect<client_scene::mesh_instance>(id, read_spin) &&
+          !entities.inspect<client_scene::model>(id, read_spin))
+        continue;
+      require(std::isfinite(spin), "转速无效");
       if (!spin)
         continue;
       caors::transform pose;

@@ -435,11 +435,11 @@
                       "$value": {
                         "type": {
                           "$kind": "guid",
-                          "$value": "bd12bbb6-3cd5-4bfe-a61f-bb69cb89f196"
+                          "$value": "dfd1a24b-c8e4-43b4-8d06-56ebd708387b"
                         },
                         "data": {
                           "$kind": "record",
-                          "$type": "bd12bbb6-3cd5-4bfe-a61f-bb69cb89f196",
+                          "$type": "aedcd196-537d-4125-935f-bc29228bea58",
                           "$value": {
                             "geometry": {
                               "$kind": "guid",
@@ -448,7 +448,25 @@
                             "surface": {
                               "$kind": "guid",
                               "$value": "548e0eb3-2ef2-4370-adb4-7501b24e142d"
-                            },
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "$id": "2795faa5-eb01-4a0e-99b2-6a5dedb49465",
+                    "$value": {
+                      "$kind": "record",
+                      "$value": {
+                        "type": {
+                          "$kind": "guid",
+                          "$value": "e3d38a4b-802d-4a84-994e-a077a8ef72e8"
+                        },
+                        "data": {
+                          "$kind": "record",
+                          "$type": "e3d38a4b-802d-4a84-994e-a077a8ef72e8",
+                          "$value": {
                             "spin": {
                               "$kind": "f32",
                               "$value": 0.6
@@ -582,11 +600,11 @@
                       "$value": {
                         "type": {
                           "$kind": "guid",
-                          "$value": "bd12bbb6-3cd5-4bfe-a61f-bb69cb89f196"
+                          "$value": "dfd1a24b-c8e4-43b4-8d06-56ebd708387b"
                         },
                         "data": {
                           "$kind": "record",
-                          "$type": "bd12bbb6-3cd5-4bfe-a61f-bb69cb89f196",
+                          "$type": "aedcd196-537d-4125-935f-bc29228bea58",
                           "$value": {
                             "geometry": {
                               "$kind": "guid",
@@ -595,7 +613,25 @@
                             "surface": {
                               "$kind": "guid",
                               "$value": "25fa0fc1-b0be-407d-b8f6-33f82a44d578"
-                            },
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "$id": "911c8c9a-ed3d-4219-989d-902615b6f89c",
+                    "$value": {
+                      "$kind": "record",
+                      "$value": {
+                        "type": {
+                          "$kind": "guid",
+                          "$value": "e3d38a4b-802d-4a84-994e-a077a8ef72e8"
+                        },
+                        "data": {
+                          "$kind": "record",
+                          "$type": "e3d38a4b-802d-4a84-994e-a077a8ef72e8",
+                          "$value": {
                             "spin": {
                               "$kind": "f32",
                               "$value": -0.8
@@ -729,11 +765,11 @@
                       "$value": {
                         "type": {
                           "$kind": "guid",
-                          "$value": "bd12bbb6-3cd5-4bfe-a61f-bb69cb89f196"
+                          "$value": "dfd1a24b-c8e4-43b4-8d06-56ebd708387b"
                         },
                         "data": {
                           "$kind": "record",
-                          "$type": "bd12bbb6-3cd5-4bfe-a61f-bb69cb89f196",
+                          "$type": "aedcd196-537d-4125-935f-bc29228bea58",
                           "$value": {
                             "geometry": {
                               "$kind": "guid",
@@ -752,7 +788,25 @@
                                   "$value": "25fa0fc1-b0be-407d-b8f6-33f82a44d578"
                                 }
                               ]
-                            },
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "$id": "1a6a29d3-89fb-43a6-af10-11dfd4fbeca9",
+                    "$value": {
+                      "$kind": "record",
+                      "$value": {
+                        "type": {
+                          "$kind": "guid",
+                          "$value": "e3d38a4b-802d-4a84-994e-a077a8ef72e8"
+                        },
+                        "data": {
+                          "$kind": "record",
+                          "$type": "e3d38a4b-802d-4a84-994e-a077a8ef72e8",
+                          "$value": {
                             "spin": {
                               "$kind": "f32",
                               "$value": 0.8

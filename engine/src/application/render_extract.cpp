@@ -3,6 +3,7 @@
 
 #include "render_extract.h"
 #include <gneiss/function/ecs/scheduler.h>
+#include <gneiss/function/scene/mesh_renderer.h>
 #include <gneiss/function/world/world.h>
 #include <set>
 
@@ -40,12 +41,17 @@ std::optional<scene> read(world& world, ecs::entity_id observer, ecs::entity_id 
     auto pose = data.matrix(id);
     if (!pose || !seen.insert(id).second)
       return {};
-    mesh_renderer refs;
-    if (!data.inspect<mesh_renderer>(id, [&](const auto& value) { refs = value; }) ||
-        refs.geometry.empty() || refs.surface.empty()) {
+    mesh_renderer_description refs;
+    if (!data.inspect<mesh_renderer>(id,
+                                     [&](const auto& value) {
+                                       refs = ecs::component_traits<mesh_renderer>::capture(value);
+                                     }) &&
+        !data.inspect<mesh_renderer_description>(id, [&](const auto& value) { refs = value; }))
+      return {};
+    if (refs.geometry.empty() || refs.surface.empty()) {
       return {};
     }
-    out.meshes.push_back({id, *pose, refs});
+    out.meshes.push_back({id, *pose, std::move(refs)});
   }
   return out;
 }
