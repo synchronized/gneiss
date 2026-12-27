@@ -647,6 +647,34 @@ outcome<std::string> inspect_glb(const std::string& data, const identities& prev
         (previous.locations.digest != version || !previous.locations.keys.contains(row.locator)))
       text += row.locator + " ?\n";
   }
+  if (base) {
+    // 按源顺序列出绑定。持久键可跨导出对照，定位符仅在本次报告内有效。
+    const auto& doc = **parsed;
+    auto label = [&](std::size_t index) -> const std::string& {
+      const auto& row = rows->at(index);
+      return row.key.empty() ? row.locator : row.key;
+    };
+    const auto start = text.size();
+    for (std::size_t i = 0; i < doc.meshes_count; ++i) {
+      const auto& mesh = doc.meshes[i];
+      text += "# slots " + label(i);
+      for (std::size_t j = 0; j < mesh.primitives_count; ++j) {
+        auto* mat = mesh.primitives[j].material;
+        text += ' ';
+        if (mat)
+          text += label(doc.meshes_count + doc.images_count + (mat - doc.materials));
+        else
+          text += '-';
+      }
+      text += '\n';
+      // 确认文件上限为 1 MiB，预留换行转换、填写 GUID 和删除条目的空间。
+      if (text.size() > (512u << 10)) {
+        text.resize(start);
+        text += "# slots omitted: report too large\n";
+        break;
+      }
+    }
+  }
   return text;
 }
 

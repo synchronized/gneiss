@@ -1462,11 +1462,24 @@ int main(int argc, char** argv) {
         return file;
       };
       auto tree = hierarchy(false, body.string());
-      check(bool(
-          std::ofstream(std::filesystem::path(argv[2]).parent_path() / "tree.glb", std::ios::binary)
-          << tree));
-      auto renamed_tree = hierarchy(true, body.string());
       auto dir = std::filesystem::path(argv[2]).parent_path();
+      check(bool(std::ofstream(dir / "tree.glb", std::ios::binary) << tree));
+      // 交换两个完整图元，网格与材质的持久键和槽数都不变。
+      auto swapped_tree = tree;
+      auto begin = swapped_tree.find(R"({"attributes":)");
+      auto middle = swapped_tree.find(R"(,{"attributes":)", begin);
+      auto end = swapped_tree.find(']', middle);
+      swapped_tree.replace(begin, end - begin,
+                           tree.substr(middle + 1, end - middle - 1) + "," +
+                               tree.substr(begin, middle - begin));
+      check(bool(std::ofstream(dir / "swapped.glb", std::ios::binary) << swapped_tree));
+      auto repeated = tree;
+      repeated.replace(repeated.find(R"("material":1)"), 12, R"("material":0)");
+      auto repeated_report = inspect_glb(repeated, tagged);
+      const std::string first_material = "glb.material.44444444-4444-4444-8444-444444444444";
+      check(repeated_report && repeated_report->find(first_material + " " + first_material +
+                                                     "\n") != std::string::npos);
+      auto renamed_tree = hierarchy(true, body.string());
       check(bool(std::ofstream(dir / "renamed.glb", std::ios::binary) << renamed_tree));
       renamed_tree.replace(renamed_tree.find("22222222-aaaa"), 8, "99999999");
       check(bool(std::ofstream(dir / "removed.glb", std::ios::binary) << renamed_tree));
