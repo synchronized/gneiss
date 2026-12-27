@@ -65,7 +65,7 @@ int run(int argc, char** argv, register_project extend, tools::shader_importer i
       if (!old || fs::exists(path.string() + ".pending") || old->entries.empty() ||
           !std::ranges::all_of(old->entries, [](const auto& row) {
             return row.first.starts_with("glb.mesh.") || row.first.starts_with("glb.image.") ||
-                   row.first.starts_with("glb.material.");
+                   row.first.starts_with("glb.material.") || row.first.starts_with("glb.prefab.");
           })) {
         std::cerr << "同步需要已有的 GLB 多资产身份文件\n";
         return 1;
@@ -230,7 +230,8 @@ int run(int argc, char** argv, register_project extend, tools::shader_importer i
                              row.asset,
                              {},
                              {},
-                             key.starts_with("glb.mesh.")       ? tools::kind::geometry
+                             key.starts_with("glb.prefab.")     ? tools::kind::prefab
+                             : key.starts_with("glb.mesh.")     ? tools::kind::geometry
                              : key.starts_with("glb.material.") ? tools::kind::render_material
                                                                 : tools::kind::image,
                              *group});

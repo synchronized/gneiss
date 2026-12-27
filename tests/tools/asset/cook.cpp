@@ -1312,11 +1312,87 @@ int main(int argc, char** argv) {
     auto pbr = import_glb(*data, (*group)->metadata, {}, base);
     check(pbr && (*pbr)->materials.size() == 2 && (*pbr)->metadata.revision == 2);
     const auto& tagged = (*pbr)->metadata;
+    check((*pbr)->prefabs.empty());
     check(parse_identities(encode_identities(tagged)) == tagged);
     auto body = tagged.entries.at("glb.material.44444444-4444-4444-8444-444444444444").asset;
     const auto& instance = (*pbr)->materials.at(body);
     auto tip = tagged.entries.at("glb.material.55555555-5555-4555-8555-555555555555").asset;
     const auto& translucent = (*pbr)->materials.at(tip);
+    {
+      auto hierarchy = [&](bool reorder, std::string renderer) {
+        auto file = *data;
+        constexpr std::string_view old = R"("nodes":[{"mesh":0}],"scenes":[{"nodes":[0]}])";
+        std::string parent =
+            R"({"extras":{"gneiss_id":"11111111-aaaa-4111-8111-111111111111"},"children":[)" +
+            std::to_string(reorder ? 0 : 1) + "]}";
+        std::string child =
+            R"({"mesh":0,"translation":[1,2,3],"extras":{"gneiss_id":"22222222-aaaa-4222-8222-222222222222","gneiss_renderer_id":")" +
+            renderer + R"("},"name":")" + (reorder ? "new" : "old") + R"("})";
+        std::string replacement =
+            R"("nodes":[)" + (reorder ? child + "," + parent : parent + "," + child) +
+            R"(],"scenes":[{"extras":{"gneiss_prefab_id":"33333333-aaaa-4333-8333-333333333333"},"nodes":[)" +
+            std::to_string(reorder ? 1 : 0) + "]}]";
+        while ((replacement.size() - old.size()) % 4)
+          replacement += ' ';
+        file.replace(file.find(old), old.size(), replacement);
+        for (unsigned offset : {8u, 12u}) {
+          std::uint32_t length{};
+          for (unsigned i = 0; i < 4; ++i)
+            length |= std::uint32_t(static_cast<unsigned char>(file[offset + i])) << (8 * i);
+          length += static_cast<std::uint32_t>(replacement.size() - old.size());
+          for (unsigned i = 0; i < 4; ++i)
+            file[offset + i] = static_cast<char>(length >> (8 * i));
+        }
+        return file;
+      };
+      auto tree = hierarchy(false, body.string());
+      check(bool(
+          std::ofstream(std::filesystem::path(argv[2]).parent_path() / "tree.glb", std::ios::binary)
+          << tree));
+      auto first = import_glb(tree, tagged);
+      check(first && (*first)->prefabs.size() == 1);
+      auto prefab_id = (*first)->prefabs.begin()->first;
+      auto generation = build_generation();
+      auto read = [&](const media_outputs& model) {
+        auto json = caors::serialization::json::decode(model.prefabs.at(prefab_id));
+        check(bool(json));
+        auto restored = generation->plan<scene::prefab_asset>()->construct(*json);
+        check(restored && restored->try_cast<scene::prefab_asset>());
+        auto& records = restored->try_cast<scene::prefab_asset>()->objects;
+        check(records.size() == 2 && records[1].parent == records[0].address &&
+              records[1].components.size() == 2);
+        auto restore = [&]<class T>(T& value, std::size_t index) {
+          auto plan = generation->plan<T>();
+          check(plan && plan->restore_into(caors::meta::make_any_ref(plan->root_type(), value),
+                                           records[1].components[index].data));
+        };
+        caors::transform pose;
+        restore(pose, 0);
+        check(pose.translation == caors::vec3{1, 2, 3});
+        mesh_renderer_description model_data{};
+        restore(model_data, 1);
+        check(model_data.geometry.id() ==
+                  tagged.entries.at("glb.mesh.11111111-1111-4111-8111-111111111111").asset &&
+              model_data.surface.id() == body && model_data.additional_surfaces.size() == 1 &&
+              model_data.additional_surfaces.front().id() == tip);
+        auto scan = scene::scan_references(records, *generation);
+        check(scan && scan->components.size() == 3);
+        return records[1];
+      };
+      auto original_node = read(**first);
+      auto reordered = import_glb(hierarchy(true, body.string()), (*first)->metadata);
+      check(reordered && (*reordered)->metadata == (*first)->metadata);
+      auto renamed = read(**reordered);
+      check(renamed.name == "new" && renamed.address == original_node.address &&
+            renamed.components == original_node.components);
+      auto replaced = import_glb(hierarchy(true, tip.string()), (*first)->metadata);
+      check(bool(replaced));
+      auto changed_node = read(**replaced);
+      check(changed_node.address == renamed.address &&
+            changed_node.components[0] == renamed.components[0] &&
+            changed_node.components[1].instance_id != renamed.components[1].instance_id);
+      check(!import_glb(hierarchy(false, ""), (*first)->metadata));
+    }
     auto color_id = caors::guid::literal("11a06555-0ee9-4bc8-94b9-a738c855aa01");
     check(instance.alpha == surface_alpha::opaque && translucent.alpha == surface_alpha::blend &&
           std::get<caors::vec4>(translucent.overrides.at(color_id)).w == 0.5f);

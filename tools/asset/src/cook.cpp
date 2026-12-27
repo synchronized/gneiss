@@ -42,11 +42,14 @@ outcome<caors::value> import_graph(const request& ctx) {
       return caors::unexpected{problem::invalid_input};
     return std::move(*value);
   }
+  const auto& json = ctx.input.group && ctx.input.domain == kind::prefab
+                         ? ctx.input.group->prefabs.at(ctx.input.asset_id)
+                         : ctx.input.json;
   auto* descriptor = ctx.generation.loaders.find(ctx.type);
-  if (!descriptor || !descriptor->ops.build()(
-                         ctx.generation, std::as_bytes(std::span{ctx.input.json}), encoding::json))
+  if (!descriptor ||
+      !descriptor->ops.build()(ctx.generation, std::as_bytes(std::span{json}), encoding::json))
     return caors::unexpected{problem::invalid_input};
-  auto decoded = caors::serialization::json::decode(ctx.input.json);
+  auto decoded = caors::serialization::json::decode(json);
   if (!decoded)
     return caors::unexpected{problem::invalid_input};
   return std::move(*decoded);
@@ -242,6 +245,7 @@ outcome<std::vector<std::size_t>> validate(std::span<const source_input> inputs,
       if (group.metadata.source != in.source_id || !in.json.empty() || !in.dependencies.empty() ||
           !((in.domain == kind::geometry && group.meshes.contains(in.asset_id)) ||
             (in.domain == kind::image && group.images.contains(in.asset_id)) ||
+            (in.domain == kind::prefab && group.prefabs.contains(in.asset_id)) ||
             (in.domain == kind::render_material && group.materials.contains(in.asset_id))))
         return caors::unexpected{problem::invalid_input};
       if (first) {
@@ -258,7 +262,8 @@ outcome<std::vector<std::size_t>> validate(std::span<const source_input> inputs,
       return caors::unexpected{problem::invalid_input};
   }
   for (auto& [group, count] : counts)
-    if (count != group->images.size() + group->meshes.size() + group->materials.size())
+    if (count != group->images.size() + group->meshes.size() + group->materials.size() +
+                     group->prefabs.size())
       return caors::unexpected{problem::missing_port};
   for (std::size_t i = 0; i < inputs.size(); ++i) {
     for (auto& dep : docs.edges[i]) {

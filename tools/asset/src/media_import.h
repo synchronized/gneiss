@@ -15,6 +15,7 @@ struct media_outputs {
   std::map<caors::guid, imported<mesh>> meshes;
   std::map<caors::guid, imported<texture>> images;
   std::map<caors::guid, material> materials;
+  std::map<caors::guid, std::string> prefabs;
   std::size_t bytes{};
 };
 // 只生成候选映射。调用者显式决定是否提交，常规打包要求候选与已有映射相同。

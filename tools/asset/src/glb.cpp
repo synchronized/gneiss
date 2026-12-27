@@ -5,8 +5,11 @@
 #include "publish.h"
 #include <algorithm>
 #include <bit>
+#include <caors/integration/math_type_declaration.h>
 #include <caors/serialization/json/value.h>
 #include <cmath>
+#include <gneiss/resource/media/mesh_renderer_description.h>
+#include <gneiss/resource/scene/document.h>
 #include <memory>
 #include <sstream>
 #include <variant>
@@ -291,6 +294,29 @@ std::optional<pbr_source> read_surface(const cgltf_data& doc, const cgltf_materi
   return result;
 }
 
+// 缺失字段返回空 GUID，显式但无效的字段拒绝导入。
+std::optional<caors::guid> stable_id(const cgltf_data& doc, const cgltf_extras& extras,
+                                     const char* key) {
+  if (!extras.end_offset)
+    return caors::guid{};
+  if (!doc.json || extras.start_offset >= extras.end_offset || extras.end_offset > doc.json_size)
+    return {};
+  auto object = caors::serialization::json::parse(
+      std::string_view(doc.json + extras.start_offset, extras.end_offset - extras.start_offset));
+  if (!object)
+    return {};
+  auto* field = object->find_field(key);
+  if (!field)
+    return caors::guid{};
+  auto* value = field->content.as_string();
+  if (!value || value->size() != 36)
+    return {};
+  auto id = caors::guid::parse(std::string_view(value->data(), value->size()));
+  if (!id || !*id)
+    return {};
+  return *id;
+}
+
 struct source_object {
   std::string locator, key;
   const char* name;
@@ -304,25 +330,11 @@ outcome<std::vector<source_object>> objects(const cgltf_data& doc, std::size_t& 
   std::vector<source_object> result;
   auto add = [&](const auto& item, std::string kind, std::size_t index) {
     auto& row = result.emplace_back(kind + "." + std::to_string(index), "", item.name);
-    auto& extras = item.extras;
-    if (!extras.end_offset)
+    auto id = stable_id(doc, item.extras, "gneiss_id");
+    if (!id)
+      return false;
+    if (!*id)
       return true;
-    // cgltf 对 mesh 只记录 JSON 区间。
-    if (!doc.json || extras.start_offset >= extras.end_offset || extras.end_offset > doc.json_size)
-      return false;
-    auto object = caors::serialization::json::parse(
-        std::string_view(doc.json + extras.start_offset, extras.end_offset - extras.start_offset));
-    if (!object)
-      return false;
-    auto* field = object->find_field("gneiss_id");
-    if (!field)
-      return true;
-    auto* value = field->content.as_string();
-    if (!value || value->size() != 36)
-      return false;
-    auto id = caors::guid::parse(std::string_view(value->data(), value->size()));
-    if (!id || !*id)
-      return false;
     row.key = "glb." + kind + "." + id->string();
     return true;
   };
@@ -381,6 +393,17 @@ outcome<std::vector<source_object>> objects(const cgltf_data& doc, std::size_t& 
         return invalid;
       result.back().content = std::move(*surface);
     }
+    for (std::size_t i = 0; i < doc.scenes_count; ++i) {
+      auto id = stable_id(doc, doc.scenes[i].extras, "gneiss_prefab_id");
+      if (!id)
+        return invalid;
+      if (*id) {
+        if (doc.scenes_count != 1 || doc.scenes[i].nodes_count != 1 || !doc.nodes_count ||
+            doc.nodes_count > 4096)
+          return invalid;
+        result.emplace_back("prefab.0", "glb.prefab." + id->string(), doc.scenes[i].name);
+      }
+    }
   }
   return result;
 }
@@ -388,6 +411,93 @@ outcome<std::vector<source_object>> objects(const cgltf_data& doc, std::size_t& 
 std::string header(const identities& previous, const std::string& version, caors::guid base) {
   return "GNMAP1 " + version + " " + hex(digest(encode_identities(previous))) +
          (base ? " " + base.string() : "");
+}
+
+// 单场景、显式源身份。只按数组下标读取本次引用，持久身份不依赖顺序和名称。
+bool make_prefab(const cgltf_data& doc, const std::vector<std::string>& keys, caors::guid asset,
+                 media_outputs& output) {
+  auto generation = build_generation();
+  if (!generation)
+    return false;
+  scene::prefab_library library;
+  auto& records = library[asset].contents.objects;
+  std::set<caors::guid> objects, renderers;
+  std::size_t slots = 0;
+  auto lookup = [&](size_t index) { return output.metadata.entries.at(keys[index]).asset; };
+  auto visit = [&](auto&& self, const cgltf_node& node, std::optional<scene::object_address> parent,
+                   std::uint32_t order, unsigned depth) -> bool {
+    auto key = stable_id(doc, node.extras, "gneiss_id");
+    if (!key || !*key || depth > 128 || !objects.insert(*key).second || node.has_matrix ||
+        node.camera || node.light || node.has_mesh_gpu_instancing || node.weights_count)
+      return false;
+    auto id = caors::guid::v5(asset, key->string());
+    scene::object_address address{{}, id};
+    scene::object_record record{
+        address, parent, order, node.name && *node.name ? node.name : "Node", true, {}};
+    auto append_component = [&]<class T>(T& value, caors::guid instance,
+                                         caors::stable_type_id type) {
+      auto plan = generation->plan<T>();
+      if (!plan)
+        return false;
+      auto captured = plan->capture(caors::meta::make_any_ref(plan->root_type(), value));
+      if (!captured)
+        return false;
+      record.components.push_back({instance, type, std::move(*captured)});
+      return true;
+    };
+    caors::transform pose;
+    auto t = node.translation;
+    auto q = node.rotation;
+    auto s = node.scale;
+    pose.translation = {t[0], t[1], t[2]};
+    pose.rotation = {q[3], q[0], q[1], q[2]};
+    pose.scale = {s[0], s[1], s[2]};
+    if (!append_component(pose, caors::guid::v5(id, "transform"),
+                          caors::declared_stable_type_id<caors::transform>()))
+      return false;
+    if (node.mesh) {
+      auto renderer = stable_id(doc, node.extras, "gneiss_renderer_id");
+      if (!renderer || !*renderer || !renderers.insert(*renderer).second)
+        return false;
+      // 同一网格可被大量节点复用，限制展开前的引用总数。
+      slots += node.mesh->primitives_count;
+      if (slots > 65536)
+        return false;
+      mesh_renderer_description d{};
+      d.geometry = ref<mesh>{lookup(node.mesh - doc.meshes)};
+      for (size_t i = 0; i < node.mesh->primitives_count; ++i) {
+        auto mat = node.mesh->primitives[i].material;
+        if (!mat)
+          return false;
+        auto slot =
+            ref<material>{lookup(doc.meshes_count + doc.images_count + (mat - doc.materials))};
+        if (i)
+          d.additional_surfaces.push_back(slot);
+        else
+          d.surface = slot;
+      }
+      if (!append_component(d, caors::guid::v5(id, "renderer." + renderer->string()),
+                            mesh_renderer_description::component_type))
+        return false;
+    }
+    records.push_back(std::move(record));
+    for (size_t i = 0; i < node.children_count; ++i)
+      if (!self(self, *node.children[i], address, static_cast<std::uint32_t>(i), depth + 1))
+        return false;
+    return true;
+  };
+  auto& scene_root = doc.scenes[0];
+  for (size_t i = 0; i < scene_root.nodes_count; ++i)
+    if (!visit(visit, *scene_root.nodes[i], {}, static_cast<std::uint32_t>(i), 0))
+      return false;
+  if (records.size() != doc.nodes_count || !scene::scan_references(records, *generation))
+    return false;
+  auto source = prefab_source(output.metadata.source, ref<scene::prefab_asset>{asset}, library);
+  if (!source || source->json.size() > (16u << 20))
+    return false;
+  output.bytes += source->json.size();
+  output.prefabs.emplace(asset, std::move(source->json));
+  return output.bytes <= (128u << 20);
 }
 
 struct choices {
@@ -567,6 +677,11 @@ import_glb(const std::string& data, const identities& previous,
   result->bytes = bytes;
   for (std::size_t i = 0; i < rows->size(); ++i) {
     auto asset = result->metadata.entries.at(keys[i]).asset;
+    if (keys[i].starts_with("glb.prefab.")) {
+      if (!make_prefab(doc, keys, asset, *result))
+        return caors::unexpected{problem::invalid_input};
+      continue;
+    }
     auto& content = (*rows)[i].content;
     if (auto* model = std::get_if<imported<mesh>>(&content))
       result->meshes.emplace(asset, std::move(*model));
