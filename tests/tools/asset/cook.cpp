@@ -1327,6 +1327,24 @@ void write_import_scene(const std::filesystem::path& folder) {
                                 {caors::property_step{"translation"}, caors::property_step{"x"}},
                                 caors::value{5.f},
                                 pose.type}});
+  // 首槽按属性覆盖，附加槽整组覆盖，禁止将图元下标当作持久身份。
+  const auto& renderer = child.components.at(1);
+  auto plan = types->plan<mesh_renderer_description>();
+  mesh_renderer_description model_data{};
+  check(plan && plan->restore_into(caors::meta::make_any_ref(plan->root_type(), model_data),
+                                   renderer.data));
+  check(model_data.additional_surfaces.size() == 1);
+  std::swap(model_data.surface, model_data.additional_surfaces.front());
+  auto swapped = plan->capture(caors::meta::make_any_ref(plan->root_type(), model_data));
+  check(bool(swapped));
+  for (auto name : {"surface", "additional_surfaces"}) {
+    caors::value_path path{caors::property_step{name}};
+    auto value = caors::read_path(*swapped, path);
+    check(bool(value));
+    level.prefab_instances.front().overrides.push_back(
+        {caors::guid::v5(c, name), child.address,
+         scene::property_override{renderer.instance_id, path, *value, renderer.type}});
+  }
   auto doc = scene::capture_document(scene::document_kind::scene, std::move(level), *types);
   auto path = folder / "level.json";
   check(doc && stage_document(path, "", *doc) && recover_document(path));
@@ -1365,6 +1383,19 @@ void check_import_scene(const std::filesystem::path& folder, caors::guid level, 
   auto right = live->find(entities, scene::object_address{{b}, child});
   check(left && right && left != right && entities.version<mesh_renderer>(left) &&
         entities.version<mesh_renderer>(right));
+  auto bindings = [&](ecs::entity_id entity) {
+    mesh_renderer_description saved{};
+    check(entities.inspect<mesh_renderer>(entity, [&](const auto& value) {
+      saved = ecs::component_traits<mesh_renderer>::capture(value);
+    }));
+    check(saved.additional_surfaces.size() == 1);
+    return saved;
+  };
+  auto changed = bindings(left), original = bindings(right);
+  check(original.surface.id() != original.additional_surfaces.front().id() &&
+        changed.surface.id() == original.additional_surfaces.front().id() &&
+        changed.additional_surfaces.front().id() == original.surface.id() &&
+        changed.geometry.id() == original.geometry.id());
   check(entities.matrix(left) && (*entities.matrix(left))[3].x == 4.f && entities.matrix(right) &&
         (*entities.matrix(right))[3].x == 0.f);
   check(live->unload(entities));
@@ -1439,6 +1470,9 @@ int main(int argc, char** argv) {
       check(bool(std::ofstream(dir / "renamed.glb", std::ios::binary) << renamed_tree));
       renamed_tree.replace(renamed_tree.find("22222222-aaaa"), 8, "99999999");
       check(bool(std::ofstream(dir / "removed.glb", std::ios::binary) << renamed_tree));
+      auto single = tree;
+      single.replace(single.find(R"("mesh":0)"), 8, R"("mesh":1)");
+      check(bool(std::ofstream(dir / "single.glb", std::ios::binary) << single));
       auto first = import_glb(tree, tagged);
       check(first && (*first)->prefabs.size() == 1);
       auto prefab_id = (*first)->prefabs.begin()->first;
@@ -1475,7 +1509,9 @@ int main(int argc, char** argv) {
       auto renamed = read(**reordered);
       check(renamed.name == "new" && renamed.address == original_node.address &&
             renamed.components == original_node.components);
-      auto replaced = import_glb(hierarchy(true, tip.string()), (*first)->metadata);
+      auto new_renderer = hierarchy(true, tip.string());
+      check(bool(std::ofstream(dir / "replaced.glb", std::ios::binary) << new_renderer));
+      auto replaced = import_glb(new_renderer, (*first)->metadata);
       check(bool(replaced));
       auto changed_node = read(**replaced);
       check(changed_node.address == renamed.address &&

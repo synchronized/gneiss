@@ -691,9 +691,10 @@ import_glb(const std::string& data, const identities& previous,
       continue;
     }
     auto& content = (*rows)[i].content;
-    if (auto* model = std::get_if<imported<mesh>>(&content))
+    if (auto* model = std::get_if<imported<mesh>>(&content)) {
       result->meshes.emplace(asset, std::move(*model));
-    else if (auto* image = std::get_if<imported<texture>>(&content))
+      result->material_slots.emplace(asset, doc.meshes[i].primitives_count);
+    } else if (auto* image = std::get_if<imported<texture>>(&content))
       result->images.emplace(asset, std::move(*image));
     else {
       auto& surface = std::get<pbr_source>(content);

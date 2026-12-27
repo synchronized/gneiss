@@ -13,6 +13,8 @@ struct media_outputs {
   identities metadata;
   caors::sha256_digest source_digest, metadata_digest;
   std::map<caors::guid, imported<mesh>> meshes;
+  // 从源网格保留图元数，用于打包前核对场景覆盖。
+  std::map<caors::guid, std::size_t> material_slots;
   std::map<caors::guid, imported<texture>> images;
   std::map<caors::guid, material> materials;
   std::map<caors::guid, std::string> prefabs;

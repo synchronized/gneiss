@@ -294,6 +294,10 @@ caors::result<source_input, scene::diagnostic> scene_source(caors::guid source, 
                                                             const scene::prefab_library& library) {
   return make_source(source, id, kind::scene_graph, scene::resolve_scene(doc, library));
 }
+caors::result<source_input, scene::diagnostic> scene_source(caors::guid source, caors::guid id,
+                                                            scene::scene_asset expanded) {
+  return make_source<scene::scene_asset>(source, id, kind::scene_graph, std::move(expanded));
+}
 caors::result<source_input, scene::diagnostic> prefab_source(caors::guid source,
                                                              asset::ref<scene::prefab_asset> ref,
                                                              const scene::prefab_library& library) {

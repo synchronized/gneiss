@@ -37,6 +37,9 @@ struct source_input {
 [[nodiscard]] caors::result<source_input, scene::diagnostic>
 scene_source(caors::guid source, caors::guid asset, const scene::object_graph&,
              const scene::prefab_library&);
+// 允许宿主在展开后核对本批输入的网格等约束，再编码同一份结果。
+[[nodiscard]] caors::result<source_input, scene::diagnostic>
+scene_source(caors::guid source, caors::guid asset, scene::scene_asset expanded);
 [[nodiscard]] caors::result<source_input, scene::diagnostic>
 prefab_source(caors::guid source, asset::ref<scene::prefab_asset>, const scene::prefab_library&);
 struct import_settings {

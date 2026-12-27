@@ -11,6 +11,7 @@
 #include <caors/serialization/json.h>
 #include <charconv>
 #include <filesystem>
+#include <gneiss/resource/media/mesh_renderer_description.h>
 #include <gneiss/resource/scene/document.h>
 #include <iostream>
 
@@ -56,6 +57,88 @@ std::optional<scene::author_document> author_scene(const std::string& bytes) {
   return std::move(*doc);
 }
 
+// 覆盖 ID 在作者文档内唯一。源模板缺失时没有覆盖 ID，仍输出模板资产身份。
+void report_conflict(caors::guid level, const scene::object_graph& doc, scene::diagnostic error) {
+  std::cerr << "场景展开失败，场景 " << level.string();
+  if (error.source)
+    std::cerr << "，来源 " << error.source.string();
+  if (error.entry) {
+    std::cerr << "，条目 " << error.entry.string();
+    auto describe = [&](const scene::override_entry& op) {
+      for (auto id : op.target.instance_path)
+        std::cerr << "，实例 " << id.string();
+      std::cerr << "，对象 " << op.target.object_id.string();
+      if (auto* patch = std::get_if<scene::property_override>(&op.action)) {
+        std::cerr << "，组件 " << patch->component.string() << "，路径";
+        for (const auto& step : patch->path)
+          if (auto* field = std::get_if<caors::property_step>(&step))
+            std::cerr << "/" << std::string_view(field->name);
+          else if (auto* id = std::get_if<caors::identity_step>(&step))
+            std::cerr << "/" << id->identity.string();
+      }
+    };
+    if (!error.source) {
+      for (const auto& op : doc.overrides)
+        if (op.id == error.entry)
+          describe(op);
+      for (const auto& instance : doc.prefab_instances)
+        for (const auto& op : instance.overrides)
+          if (op.id == error.entry) {
+            std::cerr << "，模板 " << instance.source.id().string() << "，实例 "
+                      << instance.instance_id.string();
+            describe(op);
+          }
+    }
+  }
+  switch (error.reason) {
+  case scene::conflict::missing:
+    std::cerr << "，缺少模板、对象或组件";
+    break;
+  case scene::conflict::property:
+    std::cerr << "，属性覆盖不兼容";
+    break;
+  case scene::conflict::dependency:
+    std::cerr << "，覆盖依赖失败";
+    break;
+  default:
+    std::cerr << "，冲突编号 " << static_cast<int>(error.reason);
+    break;
+  }
+  std::cerr << "\n";
+}
+
+// 图元顺序属于网格。仅验证同批 GLB 提供的几何，外部几何仍由运行时核对。
+bool check_slots(caors::guid level, const scene::graph& objects,
+                 const reflection_generation& generation,
+                 const std::map<caors::guid, std::size_t>& counts) {
+  if (counts.empty())
+    return true;
+  auto plan = generation.plan<mesh_renderer_description>();
+  if (!plan)
+    return false;
+  for (const auto& obj : objects) {
+    for (const auto& part : obj.components) {
+      if (part.type != mesh_renderer_description::component_type)
+        continue;
+      mesh_renderer_description desc{};
+      if (!plan->restore_into(caors::meta::make_any_ref(plan->root_type(), desc), part.data))
+        return false;
+      auto it = counts.find(desc.geometry.id());
+      if (it == counts.end() || it->second == desc.additional_surfaces.size() + 1)
+        continue;
+      std::cerr << "场景展开失败，场景 " << level.string();
+      for (auto id : obj.address.instance_path)
+        std::cerr << "，实例 " << id.string();
+      std::cerr << "，对象 " << obj.address.object_id.string() << "，组件 "
+                << part.instance_id.string() << "，路径/additional_surfaces，网格 "
+                << it->first.string() << " 需要 " << it->second << " 个材质槽，实际 "
+                << desc.additional_surfaces.size() + 1 << "\n";
+      return false;
+    }
+  }
+  return true;
+}
+
 // 输入顺序不影响模板查找。只展开作者文档，运行时场景继续由原加载器验证。
 bool expand_scenes(std::vector<tools::source_input>& inputs,
                    const reflection_generation& generation, std::size_t budget) {
@@ -63,6 +146,7 @@ bool expand_scenes(std::vector<tools::source_input>& inputs,
   for (const auto& input : inputs)
     if (input.domain == tools::kind::scene_graph)
       budget += input.json.size();
+  std::map<caors::guid, std::size_t> counts;
   std::optional<scene::prefab_library> library;
   for (auto& input : inputs) {
     if (input.domain != tools::kind::scene_graph)
@@ -83,6 +167,8 @@ bool expand_scenes(std::vector<tools::source_input>& inputs,
       if (!plan)
         return false;
       for (const auto& source : inputs) {
+        if (source.group && source.domain == tools::kind::geometry)
+          counts.emplace(source.asset_id, source.group->material_slots.at(source.asset_id));
         if (source.domain != tools::kind::prefab)
           continue;
         const auto& bytes = source.group ? source.group->prefabs.at(source.asset_id) : source.json;
@@ -99,8 +185,14 @@ bool expand_scenes(std::vector<tools::source_input>& inputs,
         it->second.contents.objects = std::move(prefab->objects);
       }
     }
-    auto expanded =
-        tools::scene_source(input.source_id, input.asset_id, current->contents, *library);
+    auto resolved = scene::resolve_scene(current->contents, *library);
+    if (!resolved) {
+      report_conflict(input.asset_id, current->contents, resolved.error());
+      return false;
+    }
+    if (!check_slots(input.asset_id, resolved->objects, generation, counts))
+      return false;
+    auto expanded = tools::scene_source(input.source_id, input.asset_id, std::move(*resolved));
     if (!expanded || expanded->json.size() > budget || expanded->json.size() > (16u << 20))
       return false;
     budget -= expanded->json.size();
