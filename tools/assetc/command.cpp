@@ -7,8 +7,10 @@
 #include "publish.h"
 #include <algorithm>
 #include <array>
+#include <caors/serialization/json.h>
 #include <charconv>
 #include <filesystem>
+#include <gneiss/resource/scene/document.h>
 #include <iostream>
 
 namespace {
@@ -43,6 +45,69 @@ std::string_view explain(tools::problem p) {
   }
   return "未知错误";
 }
+std::optional<scene::author_document> author_scene(const std::string& bytes) {
+  auto value = caors::serialization::json::decode(bytes);
+  if (!value)
+    return {};
+  auto doc = scene::read_document(*value);
+  if (!doc || doc->kind != scene::document_kind::scene)
+    return {};
+  return std::move(*doc);
+}
+
+// 输入顺序不影响模板查找。只展开作者文档，运行时场景继续由原加载器验证。
+bool expand_scenes(std::vector<tools::source_input>& inputs,
+                   const reflection_generation& generation, std::size_t budget) {
+  // 按最终场景大小结算，避免先展开较大的场景时误占其他场景即将释放的预算。
+  for (const auto& input : inputs)
+    if (input.domain == tools::kind::scene_graph)
+      budget += input.json.size();
+  std::optional<scene::prefab_library> library;
+  for (auto& input : inputs) {
+    if (input.domain != tools::kind::scene_graph)
+      continue;
+    auto doc = author_scene(input.json);
+    if (!doc) {
+      if (input.json.size() > budget)
+        return false;
+      budget -= input.json.size();
+      continue;
+    }
+    auto current = scene::migrate_document(*doc, generation);
+    if (!current)
+      return false;
+    if (!library) {
+      library.emplace();
+      auto plan = generation.plan<scene::prefab_asset>();
+      if (!plan)
+        return false;
+      for (const auto& source : inputs) {
+        if (source.domain != tools::kind::prefab)
+          continue;
+        const auto& bytes = source.group ? source.group->prefabs.at(source.asset_id) : source.json;
+        auto value = caors::serialization::json::decode(bytes);
+        if (!value)
+          return false;
+        auto restored = plan->construct(*value);
+        if (!restored)
+          return false;
+        auto* prefab = restored->try_cast<scene::prefab_asset>();
+        auto [it, added] = library->try_emplace(source.asset_id);
+        if (!prefab || !added)
+          return false;
+        it->second.contents.objects = std::move(prefab->objects);
+      }
+    }
+    auto expanded =
+        tools::scene_source(input.source_id, input.asset_id, current->contents, *library);
+    if (!expanded || expanded->json.size() > budget || expanded->json.size() > (16u << 20))
+      return false;
+    budget -= expanded->json.size();
+    input = std::move(*expanded);
+  }
+  return true;
+}
+
 int run(int argc, char** argv, register_project extend, tools::shader_importer importer) {
   caors::guid pbr_template{};
   if (argc >= 3 && std::string_view(argv[1]) == "--pbr") {
@@ -133,18 +198,19 @@ int run(int argc, char** argv, register_project extend, tools::shader_importer i
         std::string_view(argv[1]) == "--init") {
       auto json = tools::read_input(argv[2], 16u << 20);
       auto generation = build_generation(extend);
-      if (!json || !generation ||
-          !((graph || prefab)
-                ? bool(generation->loaders
-                           .find(graph ? scene::scene_asset::type : scene::prefab_asset::type)
-                           ->ops.build()(*generation, std::as_bytes(std::span{*json}),
-                                         asset::encoding::json))
-            : mesh_input  ? bool(tools::import_mesh(*json))
-            : wav         ? bool(tools::import_wav(*json))
-            : image_input ? bool(tools::import_texture(*json))
-            : material    ? bool(read_material(*generation, std::as_bytes(std::span{*json}),
-                                               asset::encoding::json))
-                          : bool(read_scene(*generation, *json)))) {
+      if (!json || !generation || (graph && fs::exists(std::string(argv[2]) + ".pending")) ||
+          (!(graph && author_scene(*json)) &&
+           !((graph || prefab)
+                 ? bool(generation->loaders
+                            .find(graph ? scene::scene_asset::type : scene::prefab_asset::type)
+                            ->ops.build()(*generation, std::as_bytes(std::span{*json}),
+                                          asset::encoding::json))
+             : mesh_input  ? bool(tools::import_mesh(*json))
+             : wav         ? bool(tools::import_wav(*json))
+             : image_input ? bool(tools::import_texture(*json))
+             : material    ? bool(read_material(*generation, std::as_bytes(std::span{*json}),
+                                                asset::encoding::json))
+                           : bool(read_scene(*generation, *json))))) {
         std::cerr << "初始化需要与类型匹配的有效输入\n";
         return 1;
       }
@@ -250,6 +316,10 @@ int run(int argc, char** argv, register_project extend, tools::shader_importer i
       std::cerr << "当前工具配置不支持资产类型 " << role << "\n";
       return 1;
     }
+    if (kind->second == tools::kind::scene_graph && fs::exists(std::string(argv[i]) + ".pending")) {
+      std::cerr << "场景文档有未恢复的写入日志\n";
+      return 1;
+    }
     budget -= json->size();
     inputs.push_back({argv[i], tools::digest(*json), tools::digest(*sidecar)});
     sources.push_back({identity->source, mapping.asset, std::move(*json), {}, kind->second});
@@ -261,7 +331,12 @@ int run(int argc, char** argv, register_project extend, tools::shader_importer i
     plan = [&](const auto& item, const auto& requests) {
       return importer(item, requests, shaders.at(item.asset_id));
     };
-  tools::cooker cooker{build_generation(extend), std::move(plan)};
+  auto types = build_generation(extend);
+  if (!types || !expand_scenes(sources, *types, budget)) {
+    std::cerr << "场景展开失败，请检查文档版本、Prefab 输入与覆盖目标\n";
+    return 1;
+  }
+  tools::cooker cooker{types, std::move(plan)};
   auto result = cooker.cook(sources, settings, generation);
   if (!result) {
     std::cerr << "资产构建失败 " << explain(result.error()) << "\n";

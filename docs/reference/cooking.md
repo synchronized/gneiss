@@ -11,7 +11,14 @@
 缓存指纹包含展开后的内容，已展开模板无需作为运行时依赖随包发布。
 命令行用 `--init-scene level.json` 和 `--init-prefab unit.json` 初始化已展开的自描述 JSON，
 两者均由 `scene::encode` 和 Caors JSON 编码器生成。随后可混合输入普通打包命令。
-独立工具识别内置 Transform，项目组件需使用带相应注册代的构建库。命令行不直接读取未展开的作者文档。
+`--init-scene` 也接受由 `scene::capture_document` 和 `scene::encode` 保存的场景作者文档。
+实例的 `source` 填 Prefab 资产 GUID，例如[导入 GLB](glb-reimport.md#从静态-glb-生成-prefab) 后
+`.meta` 中 `glb.prefab.*` 行末的 GUID。每个实例使用独立实例 GUID，局部覆盖通过模板内的对象和组件实例 GUID 定位。
+
+打包时将场景和所引用的 GLB 或已展开的 Prefab JSON 列入同一次命令，文件顺序不限。
+工具先迁移场景文档，再展开各实例并应用覆盖。缺少模板、重复身份或覆盖目标失效会阻止发布。
+重新导入后保留原场景文档即可重建。运行时加载展开结果，无需重新解析作者文档。
+`--init-prefab` 仍要求已展开的 JSON。独立工具识别内置变换和网格组件，项目组件需使用带相应注册代的工具。
 
 以下 PowerShell 命令在新的工作目录中运行。输入为 UTF-8 无 BOM 的场景 JSON，目标编号与正版本号由调用者指定。
 

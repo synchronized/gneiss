@@ -1301,7 +1301,90 @@ void builds() {
   check(app.phase() == application_phase::stopped);
 }
 }
+namespace {
+void write_import_scene(const std::filesystem::path& folder) {
+  auto data = read_input(folder / "tree.glb", 16u << 20);
+  auto meta = read_input(folder / "tree.glb.meta", 1u << 20);
+  check(data && meta);
+  auto identity = parse_identities(*meta);
+  check(bool(identity));
+  auto model = import_glb(*data, *identity);
+  check(model && (*model)->prefabs.size() == 1);
+  auto& [id, bytes] = *(*model)->prefabs.begin();
+  auto types = build_generation();
+  auto value = caors::serialization::json::decode(bytes);
+  check(types && value);
+  auto prefab = types->plan<scene::prefab_asset>()->construct(*value);
+  check(prefab && prefab->try_cast<scene::prefab_asset>());
+  const auto& child = prefab->try_cast<scene::prefab_asset>()->objects.at(1);
+  const auto& pose = child.components.at(0);
+  scene::object_graph level;
+  for (auto instance : {a, b})
+    level.prefab_instances.push_back({instance, asset::ref<scene::prefab_asset>{id}, {}});
+  level.prefab_instances.front().overrides.push_back(
+      {c, child.address,
+       scene::property_override{pose.instance_id,
+                                {caors::property_step{"translation"}, caors::property_step{"x"}},
+                                caors::value{5.f},
+                                pose.type}});
+  auto doc = scene::capture_document(scene::document_kind::scene, std::move(level), *types);
+  auto path = folder / "level.json";
+  check(doc && stage_document(path, "", *doc) && recover_document(path));
+}
+void check_import_scene(const std::filesystem::path& folder, caors::guid level, caors::guid child) {
+  application app;
+  check(app.start() == start_result::ready);
+  auto& host = *app.project();
+  auto& world = *host.create_world();
+  auto read = [&](const char* name) {
+    auto bytes = read_input(folder / name, 64u << 20);
+    check(bool(bytes));
+    return io::bytes::copy(std::as_bytes(std::span{*bytes}));
+  };
+  auto manifest = read("assets.gnms");
+  std::vector<io::file_handle> files;
+  files.push_back(io::file_handle::memory(app.storage().state(), read("part-0.gnpk")));
+  auto drain = [&] {
+    for (int i = 0; i < 64; ++i)
+      app.poll();
+  };
+  auto opening = world.spawn(
+      asset::package::open_set_async(manifest, *caors::sha256(manifest.view()), std::move(files)));
+  drain();
+  check(opening && opening->ready());
+  auto package = std::move(*opening).get();
+  check(package && host.assets().install_package(*package));
+  auto spawning =
+      scene::prepared::instantiate_async(host, world, asset::ref<scene::scene_asset>{level}, 1);
+  drain();
+  check(spawning && spawning->ready());
+  auto live = std::move(*spawning).get();
+  check(live && app.tick(std::chrono::milliseconds{0}));
+  auto& entities = world.entities();
+  auto left = live->find(entities, scene::object_address{{a}, child});
+  auto right = live->find(entities, scene::object_address{{b}, child});
+  check(left && right && left != right && entities.version<mesh_renderer>(left) &&
+        entities.version<mesh_renderer>(right));
+  check(entities.matrix(left) && (*entities.matrix(left))[3].x == 4.f && entities.matrix(right) &&
+        (*entities.matrix(right))[3].x == 0.f);
+  check(live->unload(entities));
+  app.request_stop();
+  drain();
+}
+}
 int main(int argc, char** argv) {
+  if (argc == 3 && std::string_view(argv[1]) == "--write-import-scene") {
+    write_import_scene(argv[2]);
+    return 0;
+  }
+  if (argc == 5 && std::string_view(argv[1]) == "--check-import-scene") {
+    auto level = caors::guid::parse(argv[3]);
+    auto prefab = caors::guid::parse(argv[4]);
+    check(level && prefab);
+    check_import_scene(argv[2], *level,
+                       caors::guid::v5(*prefab, "22222222-aaaa-4222-8222-222222222222"));
+    return 0;
+  }
   if (argc == 3 && std::string_view(argv[1]) == "--check-collection") {
     auto data = read_input(argv[2], 16u << 20);
     check(data && !import_mesh(*data));
@@ -1349,6 +1432,11 @@ int main(int argc, char** argv) {
       check(bool(
           std::ofstream(std::filesystem::path(argv[2]).parent_path() / "tree.glb", std::ios::binary)
           << tree));
+      auto renamed_tree = hierarchy(true, body.string());
+      auto dir = std::filesystem::path(argv[2]).parent_path();
+      check(bool(std::ofstream(dir / "renamed.glb", std::ios::binary) << renamed_tree));
+      renamed_tree.replace(renamed_tree.find("22222222-aaaa"), 8, "99999999");
+      check(bool(std::ofstream(dir / "removed.glb", std::ios::binary) << renamed_tree));
       auto first = import_glb(tree, tagged);
       check(first && (*first)->prefabs.size() == 1);
       auto prefab_id = (*first)->prefabs.begin()->first;
