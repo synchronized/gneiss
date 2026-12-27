@@ -262,7 +262,13 @@ std::optional<pbr_source> read_surface(const cgltf_data& doc, const cgltf_materi
       case cgltf_filter_type_linear_mipmap_linear:
       case cgltf_filter_type_undefined:
         break;
-      // 仅采样基础级需要限制 LOD，最近点 Mip 仍可能读取低分辨率级。
+      case cgltf_filter_type_nearest:
+      case cgltf_filter_type_linear:
+        desc.base_level_only = true;
+        desc.mip_filter = sampler_filter::nearest;
+        desc.min_filter = s->min_filter == cgltf_filter_type_nearest ? sampler_filter::nearest
+                                                                     : sampler_filter::linear;
+        break;
       default:
         return false;
       }
@@ -277,6 +283,8 @@ std::optional<pbr_source> read_surface(const cgltf_data& doc, const cgltf_materi
       append(evidence, static_cast<std::uint32_t>(filter));
     append(evidence, static_cast<std::uint32_t>(desc.address_u));
     append(evidence, static_cast<std::uint32_t>(desc.address_v));
+    if (desc.base_level_only)
+      append(evidence, 9728u);
     return true;
   };
   if (!bind(pbr.base_color_texture, id::literal("11a06555-0ee9-4bc8-94b9-a738c855aa10"),

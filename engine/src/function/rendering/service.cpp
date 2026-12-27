@@ -86,6 +86,7 @@ render::scene_result<void> service::apply_meshes(world& world, render::sync_poin
         auto count = materials[part.material_slot].definition().resource_parameters().size();
         auto inputs = count == 0   ? render::forward_inputs::basic
                       : count == 2 ? render::forward_inputs::textured
+                      : count == 8 ? render::forward_inputs::mapped_no_normal
                                    : render::forward_inputs::mapped;
         if (!part.source.valid_for(device_) ||
             render::check_forward_layout(part.source, inputs) != render::forward_layout_issue::none)

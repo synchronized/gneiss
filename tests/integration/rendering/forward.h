@@ -191,12 +191,15 @@ public:
     CHECK(shaders);
     library = *shaders;
     // 双目标样本必须用当前编译器重新生成。旧归档只含纯色程序，不能充当贴图模板。
-    for (auto input : {render::forward_inputs::textured, render::forward_inputs::mapped}) {
+    for (auto input : {render::forward_inputs::textured, render::forward_inputs::mapped_no_normal,
+                       render::forward_inputs::mapped}) {
       auto definition = render::standard_surface::create(library, input);
       CHECK(definition && render::standard_surface::matches(*definition));
       CHECK(definition->group_index() == 1);
       CHECK(definition->resource_parameters().size() ==
-            (input == render::forward_inputs::textured ? 2u : 10u));
+            (input == render::forward_inputs::textured           ? 2u
+             : input == render::forward_inputs::mapped_no_normal ? 8u
+                                                                 : 10u));
     }
     std::array<caors::vec3, 24> faces;
     faces.fill({1, 1, 1});

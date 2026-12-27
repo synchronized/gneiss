@@ -45,6 +45,11 @@ if(WIN32)
     COMMAND_EXPAND_LISTS VERBATIM)
 endif()
 gneiss_compile_options(gneiss_client_assetc)
+get_target_property(cli_license gneiss_asset_command GNEISS_CLI_LICENSE)
+if(cli_license)
+  add_custom_command(TARGET gneiss_client_assetc POST_BUILD COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+    "${cli_license}" "$<TARGET_FILE_DIR:gneiss_client_assetc>/CLI11-LICENSE.txt" VERBATIM)
+endif()
 
 add_executable(gneiss_client main.cpp)
 target_link_libraries(gneiss_client PRIVATE gneiss_client_components gneiss_rendering gneiss_application ${sdl})

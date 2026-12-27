@@ -252,8 +252,12 @@ struct material_request::sampler_entry {
         return gpu::address_mode::mirror_repeat;
       return gpu::address_mode::clamp_to_edge;
     };
-    return {filter(d.min_filter), filter(d.mag_filter), filter(d.mip_filter), address(d.address_u),
-            address(d.address_v)};
+    gpu::sampler_desc result{filter(d.min_filter), filter(d.mag_filter), filter(d.mip_filter),
+                             address(d.address_u), address(d.address_v)};
+    // 保留正 LOD 以便缩小时仍使用 min_filter，同时最近级始终取基础级。
+    if (d.base_level_only)
+      result.max_lod = 0.25f;
+    return result;
   }
   sampler_entry(gpu::device& device, const sampler_desc& mode)
       : request(device.request_sampler(backend(mode))) {}
@@ -405,12 +409,18 @@ service::prepare_material(const material_input& input, const gpu::shader_library
   const bool standard_program = textured || alpha != surface_alpha::opaque;
   if (standard_program) {
     // 独立归档验证作者入口。标准光照程序从组 1 取材质，按稳定参数身份移交值。
-    const auto inputs = image_count == 0   ? render::forward_inputs::basic
-                        : image_count == 1 ? render::forward_inputs::textured
-                                           : render::forward_inputs::mapped;
-    const auto slots_expected = !image_count       ? standard::description().resources
-                                : image_count == 1 ? standard::textured_description().resources
-                                                   : standard::mapped_description().resources;
+    const auto inputs = standard::select_inputs(
+        render::surface_map_usage{surface.textures.contains(standard::base_color_map),
+                                  surface.textures.contains(standard::metallic_roughness_map),
+                                  surface.textures.contains(standard::normal_map),
+                                  surface.textures.contains(standard::occlusion_map),
+                                  surface.textures.contains(standard::emission_map)});
+    const auto slots_expected =
+        inputs == render::forward_inputs::basic      ? standard::description().resources
+        : inputs == render::forward_inputs::textured ? standard::textured_description().resources
+        : inputs == render::forward_inputs::mapped_no_normal
+            ? standard::mapped_no_normal_description().resources
+            : standard::mapped_description().resources;
     if (parameters.size() != 3 || modes.size() + image_count != slots_expected.size())
       return caors::unexpected{issue::incompatible};
     for (const auto& slot : slots_expected)

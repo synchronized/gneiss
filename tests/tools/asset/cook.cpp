@@ -1404,6 +1404,8 @@ int main(int argc, char** argv) {
     {
       auto hierarchy = [&](bool reorder, std::string renderer) {
         auto file = *data;
+        // 让分包和窗口验收也经过仅采样基础级的材质路径。
+        file.replace(file.find("9987"), 4, "9729");
         constexpr std::string_view old = R"("nodes":[{"mesh":0}],"scenes":[{"nodes":[0]}])";
         std::string parent =
             R"({"translation":[-1,-2,-3],"extras":{"gneiss_id":"11111111-aaaa-4111-8111-111111111111"},"children":[)" +
@@ -1539,9 +1541,21 @@ int main(int argc, char** argv) {
     auto implicit = sample(defaults);
     check(implicit.address_u == sampler_address::repeat &&
           implicit.address_v == sampler_address::repeat);
-    auto unsupported = *data;
-    unsupported.replace(unsupported.find("9987"), 4, "9729");
-    check(!import_glb(unsupported, tagged) && import_glb(unsupported, (*group)->metadata));
+    for (auto code : {"9728", "9729"}) {
+      auto single = *data;
+      single.replace(single.find("9987"), 4, code);
+      auto desc = sample(single);
+      check(desc.base_level_only && desc.mip_filter == sampler_filter::nearest &&
+            desc.min_filter == (code[3] == '8' ? sampler_filter::nearest : sampler_filter::linear));
+      auto saved = instance;
+      auto sampler_id = caors::guid::literal("11a06555-0ee9-4bc8-94b9-a738c855aa11");
+      saved.overrides[sampler_id] = desc;
+      auto bytes = encode_material(saved);
+      check(bytes &&
+            std::get<sampler_desc>(decode_material(*bytes)->overrides.at(sampler_id)) == desc);
+      desc.mip_filter = sampler_filter::linear;
+      check(!desc.valid());
+    }
     auto bad_factor = *data;
     bad_factor.replace(bad_factor.find("0.18", bad_factor.find("metallicFactor")), 4, "1.18");
     check(!import_glb(bad_factor, tagged));

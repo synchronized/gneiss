@@ -25,6 +25,8 @@ struct sampler_desc {
       mip_filter{sampler_filter::nearest};
   sampler_address address_u{sampler_address::clamp_to_edge},
       address_v{sampler_address::clamp_to_edge};
+  /// 只读取基础级，仍分别使用放大与缩小过滤。
+  bool base_level_only{};
   constexpr auto operator<=>(const sampler_desc&) const = default;
   [[nodiscard]] constexpr bool valid() const noexcept {
     auto filter = [](sampler_filter f) {
@@ -33,8 +35,8 @@ struct sampler_desc {
     auto address = [](sampler_address a) {
       return a >= sampler_address::clamp_to_edge && a <= sampler_address::mirror_repeat;
     };
-    return filter(min_filter) && filter(mag_filter) && filter(mip_filter) && address(address_u) &&
-           address(address_v);
+    return (!base_level_only || mip_filter == sampler_filter::nearest) && filter(min_filter) &&
+           filter(mag_filter) && filter(mip_filter) && address(address_u) && address(address_v);
   }
   /// 兼容原有单一过滤方式的钳制采样。
   [[nodiscard]] static constexpr sampler_desc uniform(sampler_filter mode) noexcept {

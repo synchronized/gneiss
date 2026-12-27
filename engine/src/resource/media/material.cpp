@@ -57,7 +57,8 @@ std::optional<value> pack(const material_value& v) {
     fields[2].content = value{static_cast<std::uint64_t>(d->mip_filter)};
     fields[3].content = value{static_cast<std::uint64_t>(d->address_u)};
     fields[4].content = value{static_cast<std::uint64_t>(d->address_v)};
-    return *value::tagged(caors::scoped_tag{domain, 5}, *value::sequence(positional, fields));
+    return *value::tagged(caors::scoped_tag{domain, d->base_level_only ? 6u : 5u},
+                          *value::sequence(positional, fields));
   }
   const auto& vec = std::get<caors::vec4>(v);
   caors::sequence_element elements[4]{};
@@ -94,7 +95,7 @@ std::optional<material_value> unpack(const value& v) {
     return sampler_desc::uniform(static_cast<sampler_filter>(*mode));
   }
   auto seq = t->content.as_sequence();
-  if (tag->id == 5) {
+  if (tag->id == 5 || tag->id == 6) {
     if (!seq || seq->mode != positional || seq->elements.size() != 5)
       return {};
     std::uint32_t fields[5]{};
@@ -105,9 +106,9 @@ std::optional<material_value> unpack(const value& v) {
         return {};
       fields[i++] = static_cast<std::uint32_t>(*n);
     }
-    sampler_desc d{static_cast<sampler_filter>(fields[0]), static_cast<sampler_filter>(fields[1]),
-                   static_cast<sampler_filter>(fields[2]), static_cast<sampler_address>(fields[3]),
-                   static_cast<sampler_address>(fields[4])};
+    sampler_desc d{static_cast<sampler_filter>(fields[0]),  static_cast<sampler_filter>(fields[1]),
+                   static_cast<sampler_filter>(fields[2]),  static_cast<sampler_address>(fields[3]),
+                   static_cast<sampler_address>(fields[4]), tag->id == 6};
     if (!d.valid())
       return {};
     return d;

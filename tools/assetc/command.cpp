@@ -5,6 +5,7 @@
 #include "identity.h"
 #include "media_import.h"
 #include "publish.h"
+#include <CLI/CLI.hpp>
 #include <algorithm>
 #include <array>
 #include <caors/serialization/json.h>
@@ -108,20 +109,57 @@ bool expand_scenes(std::vector<tools::source_input>& inputs,
   return true;
 }
 
-int run(int argc, char** argv, register_project extend, tools::shader_importer importer) {
+int run(int argc, char** argv, register_project extend, tools::shader_factory factory) {
+  CLI::App cli{
+      "构建资产或管理来源身份。构建参数为 目标编号 正版本号 json|msgpack 新目录 源文件..."};
+  cli.set_help_flag("-h,--help", "显示帮助");
+  cli.option_defaults()->disable_flag_override();
+  std::vector<std::string> args;
+  cli.add_option("参数", args, "身份操作接受源文件路径，--sync-glb 可追加确认文件");
+  auto* actions = cli.add_option_group("身份操作");
+  actions->require_option(0, 1);
+  bool inspect{}, sync{}, glb{}, graph{}, prefab{}, wav{}, mesh_input{}, image_input{}, material{},
+      init{}, recover{};
+  actions->add_flag("--inspect-glb", inspect, "输出 GLB 映射报告");
+  actions->add_flag("--sync-glb", sync, "同步 GLB 子资产");
+  actions->add_flag("--init-glb", glb, "初始化 GLB 多资产");
+  actions->add_flag("--init-scene", graph, "初始化场景");
+  actions->add_flag("--init-prefab", prefab, "初始化预制体");
+  actions->add_flag("--init-audio", wav, "初始化音频");
+  actions->add_flag("--init-mesh", mesh_input, "初始化网格");
+  actions->add_flag("--init-texture", image_input, "初始化纹理");
+  actions->add_flag("--init-physics", material, "初始化物理材质");
+  actions->add_flag("--init", init, "初始化单网格场景");
+  actions->add_flag("--recover", recover, "恢复身份日志");
+  std::string pbr, split;
+  auto* template_option = cli.add_option("--pbr", pbr, "GLB 材质模板 GUID");
+  auto* split_option = cli.add_option("--split", split, "每包条数");
+  tools::recipe settings{};
+  cli.add_flag("--deflate", settings.compiler.deflate, "压缩资产");
+  std::pair<std::string, std::string> validators;
+  if (factory)
+    cli.add_option("--slang", validators, "SPIR-V 校验器和 Tint 路径");
+  try {
+    cli.parse(argc, argv);
+  } catch (const CLI::ParseError& error) {
+    return cli.exit(error) == 0 ? 0 : 2;
+  }
+  const bool glb_action = inspect || sync || glb;
+  const bool identity_action = glb_action || graph || prefab || wav || mesh_input || image_input ||
+                               material || init || recover;
+  if (identity_action &&
+      ((args.size() != 1 && !(sync && args.size() == 2)) || split_option->count() ||
+       settings.compiler.deflate || (factory && cli.count("--slang"))))
+    return 2;
   caors::guid pbr_template{};
-  if (argc >= 3 && std::string_view(argv[1]) == "--pbr") {
-    auto id = caors::guid::parse(argv[2]);
-    if (!id || !*id)
+  if (template_option->count()) {
+    auto id = caors::guid::parse(pbr);
+    if (!glb_action || !id || !*id)
       return 2;
     pbr_template = *id;
-    argc -= 2;
-    argv += 2;
   }
-  const bool inspect = argc == 3 && std::string_view(argv[1]) == "--inspect-glb";
-  const bool sync = (argc == 3 || argc == 4) && std::string_view(argv[1]) == "--sync-glb";
-  if (inspect || sync || (argc == 3 && std::string_view(argv[1]) == "--init-glb")) {
-    auto path = fs::path(argv[2]);
+  if (glb_action) {
+    auto path = fs::path(args[0]);
     path += ".meta";
     tools::identities previous;
     if (sync || inspect) {
@@ -141,7 +179,7 @@ int run(int argc, char** argv, register_project extend, tools::shader_importer i
       std::cerr << "不能在重导入时替换既有 PBR 模板\n";
       return 1;
     }
-    auto data = tools::read_input(argv[2], 16u << 20);
+    auto data = tools::read_input(args[0], 16u << 20);
     if (!data)
       return 1;
     if (inspect) {
@@ -152,8 +190,8 @@ int run(int argc, char** argv, register_project extend, tools::shader_importer i
       return std::cout ? 0 : 1;
     }
     std::optional<std::string> mapping;
-    if (argc == 4) {
-      mapping = tools::read_input(argv[3], 1u << 20);
+    if (args.size() == 2) {
+      mapping = tools::read_input(args[1], 1u << 20);
       if (!mapping)
         return 1;
     }
@@ -169,7 +207,7 @@ int run(int argc, char** argv, register_project extend, tools::shader_importer i
     }
     const auto& next = (*group)->metadata;
     // 日志核对旧映射。写入前另行核对解析期间源文件没有变化。
-    if (tools::read_input(argv[2], data->size()) != data) {
+    if (tools::read_input(args[0], data->size()) != data) {
       std::cerr << "导入期间 GLB 已变化，请重试\n";
       return 1;
     }
@@ -181,24 +219,13 @@ int run(int argc, char** argv, register_project extend, tools::shader_importer i
     }
     return 0;
   }
-  if (pbr_template)
-    return 2;
-  const bool graph = argc == 3 && std::string_view(argv[1]) == "--init-scene";
-  const bool prefab = argc == 3 && std::string_view(argv[1]) == "--init-prefab";
-  const bool wav = argc == 3 && std::string_view(argv[1]) == "--init-audio";
-  const bool mesh_input = argc == 3 && std::string_view(argv[1]) == "--init-mesh";
-  const bool image_input = argc == 3 && std::string_view(argv[1]) == "--init-texture";
-  const bool material = argc == 3 && std::string_view(argv[1]) == "--init-physics";
-  if (argc == 3 &&
-      (graph || prefab || mesh_input || image_input || wav || material ||
-       std::string_view(argv[1]) == "--init" || std::string_view(argv[1]) == "--recover")) {
-    auto path = fs::path(argv[2]);
+  if (identity_action) {
+    auto path = fs::path(args[0]);
     path += ".meta";
-    if (graph || prefab || mesh_input || image_input || wav || material ||
-        std::string_view(argv[1]) == "--init") {
-      auto json = tools::read_input(argv[2], 16u << 20);
+    if (!recover) {
+      auto json = tools::read_input(args[0], 16u << 20);
       auto generation = build_generation(extend);
-      if (!json || !generation || (graph && fs::exists(std::string(argv[2]) + ".pending")) ||
+      if (!json || !generation || (graph && fs::exists(std::string(args[0]) + ".pending")) ||
           (!(graph && author_scene(*json)) &&
            !((graph || prefab)
                  ? bool(generation->loaders
@@ -233,37 +260,30 @@ int run(int argc, char** argv, register_project extend, tools::shader_importer i
     }
     return 0;
   }
-  tools::recipe settings{};
+  tools::shader_importer importer;
+  if (factory && cli.count("--slang")) {
+    importer = factory(validators.first, validators.second);
+  }
   std::uint64_t generation{};
-  if (argc > 1 && std::string_view(argv[1]) == "--deflate") {
-    settings.compiler.deflate = true;
-    --argc;
-    ++argv;
-  }
   std::size_t per_file{};
-  if (argc > 2 && std::string_view(argv[1]) == "--split") {
-    if (!number(argv[2], per_file) || !per_file)
-      return 2;
-    argc -= 2;
-    argv += 2;
-  }
-  if (argc < 6 || !number(argv[1], settings.target.id) || !number(argv[2], generation) ||
-      !generation ||
-      (std::string_view(argv[3]) != "json" && std::string_view(argv[3]) != "msgpack")) {
+  if (split_option->count() && (!number(split, per_file) || !per_file))
+    return 2;
+  if (args.size() < 5 || !number(args[0], settings.target.id) || !number(args[1], generation) ||
+      !generation || (args[2] != "json" && args[2] != "msgpack")) {
     std::cerr << "用法 gneiss_assetc [--deflate] [--split 每包条数] <目标编号> <正版本号> "
                  "<json|msgpack> <新目录> "
                  "<源文件> ...\n";
     return 2;
   }
-  if (std::string_view(argv[3]) == "json")
+  if (args[2] == "json")
     settings.compiler.format = asset::encoding::json;
   std::map<caors::guid, tools::identities> shaders;
   std::vector<tools::source_input> sources;
   std::vector<tools::captured> inputs;
   std::size_t budget = 128u << 20;
-  for (int i = 5; i < argc; ++i) {
-    auto json = tools::read_input(argv[i], std::min<std::size_t>(16u << 20, budget));
-    auto meta = std::string(argv[i]) + ".meta";
+  for (std::size_t i = 4; i < args.size(); ++i) {
+    auto json = tools::read_input(args[i], std::min<std::size_t>(16u << 20, budget));
+    auto meta = std::string(args[i]) + ".meta";
     auto sidecar = tools::read_input(meta, 1u << 20);
     auto identity = sidecar ? tools::parse_identities(*sidecar) : std::nullopt;
     static const std::map<std::string, tools::kind> roles{
@@ -283,13 +303,13 @@ int run(int argc, char** argv, register_project extend, tools::shader_importer i
                             [](const auto& pair) { return pair.first.starts_with("glb."); })) {
       auto group = tools::import_glb(*json, *identity);
       if (!group || (*group)->metadata != *identity) {
-        std::cerr << "GLB 子资产与身份文件不一致或输入无效 " << argv[i] << "\n";
+        std::cerr << "GLB 子资产与身份文件不一致或输入无效 " << args[i] << "\n";
         return 1;
       }
       if ((*group)->bytes > budget)
         return 1;
       budget -= (*group)->bytes;
-      inputs.push_back({argv[i], (*group)->source_digest, tools::digest(*sidecar)});
+      inputs.push_back({args[i], (*group)->source_digest, tools::digest(*sidecar)});
       for (auto& [key, row] : identity->entries)
         if (!row.removed)
           sources.push_back({identity->source,
@@ -305,7 +325,7 @@ int run(int argc, char** argv, register_project extend, tools::shader_importer i
     }
     if (!json || !identity || fs::exists(meta + ".pending") ||
         std::ranges::count_if(identity->entries, active) != 1) {
-      std::cerr << "无法读取完整资产或身份文件 " << argv[i] << "\n";
+      std::cerr << "无法读取完整资产或身份文件 " << args[i] << "\n";
       return 1;
     }
     const auto& [role, mapping] = *std::ranges::find_if(identity->entries, active);
@@ -316,12 +336,12 @@ int run(int argc, char** argv, register_project extend, tools::shader_importer i
       std::cerr << "当前工具配置不支持资产类型 " << role << "\n";
       return 1;
     }
-    if (kind->second == tools::kind::scene_graph && fs::exists(std::string(argv[i]) + ".pending")) {
+    if (kind->second == tools::kind::scene_graph && fs::exists(std::string(args[i]) + ".pending")) {
       std::cerr << "场景文档有未恢复的写入日志\n";
       return 1;
     }
     budget -= json->size();
-    inputs.push_back({argv[i], tools::digest(*json), tools::digest(*sidecar)});
+    inputs.push_back({args[i], tools::digest(*json), tools::digest(*sidecar)});
     sources.push_back({identity->source, mapping.asset, std::move(*json), {}, kind->second});
     if (sources.back().domain == tools::kind::shader)
       shaders.emplace(sources.back().asset_id, std::move(*identity));
@@ -342,7 +362,7 @@ int run(int argc, char** argv, register_project extend, tools::shader_importer i
     std::cerr << "资产构建失败 " << explain(result.error()) << "\n";
     return 1;
   }
-  if (!tools::publish(argv[4], *result, inputs, per_file)) {
+  if (!tools::publish(args[3], *result, inputs, per_file)) {
     std::cerr << "输出目录已存在或写入校验失败\n";
     return 1;
   }
@@ -350,9 +370,9 @@ int run(int argc, char** argv, register_project extend, tools::shader_importer i
 }
 }
 int gneiss::asset::tools::command(int argc, char** argv, register_project extend,
-                                  tools::shader_importer importer) {
+                                  tools::shader_factory factory) {
   try {
-    return run(argc, argv, extend, std::move(importer));
+    return run(argc, argv, extend, factory);
   } catch (const std::exception& e) {
     std::cerr << e.what() << "\n";
     return 1;
