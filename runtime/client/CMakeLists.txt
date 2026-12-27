@@ -84,11 +84,16 @@ if(GNEISS_BUILD_TESTS)
     -P "${gneiss_SOURCE_DIR}/tests/integration/rendering/check_glb_material.cmake")
   set_tests_properties(gneiss_glb_material PROPERTIES LABELS "asset;shader;integration" TIMEOUT 60)
   add_test(NAME gneiss_client_present COMMAND gneiss_client --smoke)
+  add_test(NAME gneiss_client_prefab COMMAND "${CMAKE_COMMAND}"
+    "-Dclient=$<TARGET_FILE:gneiss_client>" "-Dfixtures=$<TARGET_FILE:gneiss_cook_test>"
+    "-Dtool=$<TARGET_FILE:gneiss_client_assetc>" "-Dsample=${sample}"
+    "-Dvalidator=${gneiss_validator}" "-Dtint=${GRANIT_TINT_EXECUTABLE}"
+    -P "${gneiss_SOURCE_DIR}/tests/integration/rendering/check_client_prefab.cmake")
   add_test(NAME gneiss_client_invalid_scene COMMAND "${CMAKE_COMMAND}"
     "-Dclient=$<TARGET_FILE:gneiss_client>" "-Dscene=${data}"
     "-Dtool=$<TARGET_FILE:gneiss_client_assetc>" "-Dsample=${sample}"
     "-Dinputs=${inputs}" "-Dvalidator=${gneiss_validator}" "-Dtint=${GRANIT_TINT_EXECUTABLE}"
     -P "${gneiss_SOURCE_DIR}/tests/integration/rendering/check_client_failure.cmake")
-  set_tests_properties(gneiss_client_present gneiss_client_invalid_scene PROPERTIES LABELS "gpu;window;integration"
+  set_tests_properties(gneiss_client_present gneiss_client_prefab gneiss_client_invalid_scene PROPERTIES LABELS "gpu;window;integration"
     TIMEOUT 60)
 endif()

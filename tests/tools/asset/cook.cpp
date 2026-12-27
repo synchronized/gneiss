@@ -1323,7 +1323,7 @@ int main(int argc, char** argv) {
         auto file = *data;
         constexpr std::string_view old = R"("nodes":[{"mesh":0}],"scenes":[{"nodes":[0]}])";
         std::string parent =
-            R"({"extras":{"gneiss_id":"11111111-aaaa-4111-8111-111111111111"},"children":[)" +
+            R"({"translation":[-1,-2,-3],"extras":{"gneiss_id":"11111111-aaaa-4111-8111-111111111111"},"children":[)" +
             std::to_string(reorder ? 0 : 1) + "]}";
         std::string child =
             R"({"mesh":0,"translation":[1,2,3],"extras":{"gneiss_id":"22222222-aaaa-4222-8222-222222222222","gneiss_renderer_id":")" +

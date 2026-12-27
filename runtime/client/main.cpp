@@ -58,6 +58,7 @@ struct host {
   SDL_Window* window;
   const char* capture{};
   std::optional<rd::post_filter> preview;
+  bool prefab{};
 
   void pump() {
     SDL_Event event;
@@ -157,62 +158,81 @@ selection load_scene(host& h, world& owner, const fs::path& folder, caors::guid 
   require(bool(manager.install_package(package)), "安装场景包失败");
   auto& entities = owner.entities();
   selection result;
-  auto source = asset::ref<scene::scene_asset>{entry};
-  auto graph = h.await_asset(owner, manager.load_async(source, 1));
-  if (!graph && graph.error() == asset::error::type_mismatch) {
-    // 兼容早期单网格包。仅明确的旧类型可走默认视图，损坏的场景图不得降级。
-    auto old = take(h.await_asset(owner, manager.load_async(asset::ref<scene_record>{entry}, 1)),
-                    "入口类型不支持");
-    auto model = entities.create();
+  auto preview_view = [&] {
     result.observer = entities.create();
     result.light = entities.create();
-    caors::transform eye, lamp, pose;
+    caors::transform eye, lamp;
     eye.translation.z = 3.6f;
     lamp.rotation = glm::angleAxis(-0.65f, caors::vec3{1, 0, 0});
-    pose.rotation = glm::angleAxis(0.24f, caors::vec3{1, 0, 0});
     require(entities.install(result.observer, eye) &&
                 entities.install(result.observer, extract::camera{}) &&
                 entities.install(result.light, lamp) &&
-                entities.install(result.light, extract::sun{5}) && entities.install(model, pose) &&
-                entities.install(
-                    model, client_scene::model{old->geometry, {.08f, .65f, .82f}, .18f, .32f, .6f}),
-            "无法创建旧场景预览");
-    result.models.push_back(model);
-    return result;
-  }
-  require(bool(graph), "目标 1 的场景图加载失败");
-  auto preparing = take(scene::prepared::instantiate_async(*h.app.project(), owner, source, 1),
-                        "场景任务未接纳");
-  result.instance = take(h.await_result(std::move(preparing)), "场景组件恢复失败");
-  require(h.app.tick(std::chrono::milliseconds{0}) &&
-              result.instance->status() == ecs::outcome::committed,
-          "场景事务提交失败");
-  for (const auto& object : (*graph)->objects) {
-    if (!object.enabled)
-      continue;
-    auto id = result.instance->find(entities, object.address);
-    require(bool(id), "场景对象失效");
-    if (entities.version<extract::camera>(id)) {
-      require(!result.observer, "场景有多个相机");
-      result.observer = id;
+                entities.install(result.light, extract::sun{5}),
+            "无法创建预览视图");
+  };
+  auto instantiate = [&](auto source, const scene::graph& objects) {
+    auto preparing = take(scene::prepared::instantiate_async(*h.app.project(), owner, source, 1),
+                          "场景任务未接纳");
+    result.instance = take(h.await_result(std::move(preparing)), "场景组件恢复失败");
+    require(h.app.tick(std::chrono::milliseconds{0}) &&
+                result.instance->status() == ecs::outcome::committed,
+            "场景事务提交失败");
+    for (const auto& object : objects) {
+      if (!object.enabled)
+        continue;
+      auto id = result.instance->find(entities, object.address);
+      require(bool(id), "场景对象失效");
+      if (entities.version<extract::camera>(id)) {
+        require(!result.observer, "场景有多个相机");
+        result.observer = id;
+      }
+      if (entities.version<extract::sun>(id)) {
+        require(!result.light, "场景有多个方向光");
+        result.light = id;
+      }
+      if (entities.version<client_scene::environment>(id)) {
+        require(result.sky.empty() &&
+                    entities.inspect<client_scene::environment>(
+                        id, [&](const auto& v) { result.sky = v.faces; }) &&
+                    !result.sky.empty(),
+                "场景环境纹理无效或重复");
+      }
+      bool embedded = bool(entities.version<client_scene::model>(id));
+      bool linked = bool(entities.version<client_scene::mesh_instance>(id));
+      bool native = bool(entities.version<mesh_renderer>(id));
+      require(int(embedded) + int(linked) + int(native) <= 1, "模型重复声明表面");
+      if (embedded || linked || native)
+        result.models.push_back(id);
     }
-    if (entities.version<extract::sun>(id)) {
-      require(!result.light, "场景有多个方向光");
-      result.light = id;
+  };
+  auto source = asset::ref<scene::scene_asset>{entry};
+  auto graph = h.await_asset(owner, manager.load_async(source, 1));
+  if (graph) {
+    instantiate(source, (*graph)->objects);
+  } else {
+    require(graph.error() == asset::error::type_mismatch, "目标 1 的场景图加载失败");
+    auto ref = asset::ref<scene::prefab_asset>{entry};
+    auto prefab = h.await_asset(owner, manager.load_async(ref, 1));
+    if (prefab) {
+      h.prefab = true;
+      instantiate(ref, (*prefab)->objects);
+      if (!result.observer && !result.light)
+        preview_view();
+    } else {
+      require(prefab.error() == asset::error::type_mismatch, "目标 1 的预制体加载失败");
+      auto old = take(h.await_asset(owner, manager.load_async(asset::ref<scene_record>{entry}, 1)),
+                      "入口类型不支持");
+      preview_view();
+      auto model = entities.create();
+      caors::transform pose;
+      pose.rotation = glm::angleAxis(0.24f, caors::vec3{1, 0, 0});
+      require(
+          entities.install(model, pose) &&
+              entities.install(
+                  model, client_scene::model{old->geometry, {.08f, .65f, .82f}, .18f, .32f, .6f}),
+          "无法创建旧场景预览");
+      result.models.push_back(model);
     }
-    if (entities.version<client_scene::environment>(id)) {
-      require(result.sky.empty() &&
-                  entities.inspect<client_scene::environment>(
-                      id, [&](const auto& v) { result.sky = v.faces; }) &&
-                  !result.sky.empty(),
-              "场景环境纹理无效或重复");
-    }
-    bool embedded = bool(entities.version<client_scene::model>(id));
-    bool linked = bool(entities.version<client_scene::mesh_instance>(id));
-    bool native = bool(entities.version<mesh_renderer>(id));
-    require(int(embedded) + int(linked) + int(native) <= 1, "模型重复声明表面");
-    if (embedded || linked || native)
-      result.models.push_back(id);
   }
   require(result.observer && result.light && !result.models.empty(), "场景缺少相机、方向光或模型");
   return result;
@@ -281,11 +301,20 @@ void verify_frame(host& h, gpu::readback_data image) {
   std::printf("frame %ux%u RGB (%d,%d,%d) (%d,%d,%d) (%d,%d,%d)\n", image.width, image.height,
               left[0], left[1], left[2], middle[0], middle[1], middle[2], right[0], right[1],
               right[2]);
+  auto tip = rgb(center + 4 * (h.prefab ? 0 : offset) + 4ull * image.width * (image.height / 10));
+  if (h.prefab) {
+    std::printf("prefab RGB (%d,%d,%d) (%d,%d,%d)\n", middle[0], middle[1], middle[2], tip[0],
+                tip[1], tip[2]);
+    // 验收夹具的父子平移相抵，青色主体居中，半透明下部与背景、主体均不同。
+    require(middle[1] > middle[0] + 40 && middle[2] > middle[0] + 40 && middle[1] > left[1] + 40 &&
+                middle[1] > right[1] + 40 && tip[2] + 20 < left[2] && tip[2] + 20 < right[2],
+            "预制体层级或材质槽颜色不符");
+    return;
+  }
   require(left[0] > left[1] && left[1] > left[2] && middle[1] > middle[0] + 20 &&
               middle[2] > middle[0] + 20 && right[0] > right[2] && right[2] > right[1],
           "场景模型颜色或位置不符");
   // 右侧 GLB 的下部图元绑定琥珀色，中心图元保持玫红色。
-  auto tip = rgb(center + 4 * offset + 4ull * image.width * (image.height / 10));
   require(tip[0] > tip[1] && tip[1] > tip[2], "GLB 第二材质槽颜色不符");
   if (h.capture) {
     std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> pixels{
@@ -618,16 +647,18 @@ int client(const fs::path& folder, caors::guid entry, bool smoke, const char* ca
 
 int main(int argc, char** argv) {
   SDL_SetMainReady();
-  bool smoke = (argc == 2 || argc == 3) && std::string_view{argv[1]} == "--smoke";
+  bool smoke = (argc >= 2 && argc <= 4) && std::string_view{argv[1]} == "--smoke";
   auto entry = sample_id;
-  if (argc == 3 && !smoke) {
-    auto parsed = caors::guid::parse(argv[2]);
+  bool external = argc == (smoke ? 4 : 3);
+  if (external) {
+    auto parsed = caors::guid::parse(argv[argc - 1]);
     if (!parsed || parsed->is_nil()) {
       return 2;
     }
     entry = *parsed;
   } else if (argc != 1 && !smoke) {
-    std::fputs("用法 gneiss_client [--smoke [预览.png] | 分包目录 场景GUID]\n", stderr);
+    std::fputs("用法 gneiss_client [--smoke [预览.png] | [--smoke] 分包目录 场景或预制体GUID]\n",
+               stderr);
     return 2;
   }
   int status = 1;
@@ -637,9 +668,9 @@ int main(int argc, char** argv) {
     }
     const auto* base = SDL_GetBasePath();
     require(base != nullptr, "无法定位程序目录");
-    std::string_view utf8{argc == 3 && !smoke ? argv[1] : base};
+    std::string_view utf8{external ? argv[argc - 2] : base};
     fs::path path{std::u8string(utf8.begin(), utf8.end())};
-    if (argc != 3 || smoke) {
+    if (!external) {
       path /= "scene";
     }
     status = client(path, entry, smoke, smoke && argc == 3 ? argv[2] : nullptr);
