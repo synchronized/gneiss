@@ -59,7 +59,7 @@ struct identities {
                                             std::span<const std::string> keys,
                                             source_locations locations = {},
                                             caors::guid pbr_template = {},
-                                            const slot_orders& additions = {});
+                                            const slot_orders& updates = {});
 [[nodiscard]] std::optional<identities> parse_identities(std::string_view text);
 [[nodiscard]] std::string encode_identities(const identities& value);
 // 宿主须在单写者窗口内串行提交。恢复只接受与日志中旧、新内容之一精确匹配的现场。

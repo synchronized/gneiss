@@ -302,7 +302,8 @@ int run(int argc, char** argv, register_project extend, tools::shader_factory fa
       if (sync)
         std::cerr << "可用 --inspect-glb 检查当前版本，确认子资产对应的旧资产 GUID 或 "
                      "new，删除须显式填写 remove GUID。已有网格首次补齐 gneiss_slot_id "
-                     "须核对槽序后填写 slots.mesh.N accept，已记录的槽标识不能增删或替换\n";
+                     "须核对槽序后填写 slots.mesh.N accept，等量替换时填写 slot.mesh.N.旧槽GUID "
+                     "新槽GUID\n";
       return 1;
     }
     const auto& next = (*group)->metadata;

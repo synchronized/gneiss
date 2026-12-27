@@ -634,15 +634,34 @@ outcome<identities> match_objects(const std::vector<source_object>& rows,
                                               : row.hint});
     keys.push_back(key);
   }
-  slot_orders additions;
+  slot_orders updates;
   for (std::size_t i = 0; i < rows.size(); ++i) {
     const auto& slots = rows[i].slots;
     if (previous.slots.contains(keys[i])) {
       auto conflict = slot_conflict(rows[i], previous, keys[i]);
       if (!conflict.empty()) {
-        if (detail)
-          *detail = std::move(conflict);
-        return invalid;
+        auto order = previous.slots.at(keys[i]);
+        // 只给已消失的槽查找显式替代项。完整排列检查同时排除重复、遗漏和跨网格指派。
+        if (order.size() == slots.size()) {
+          for (auto& id : order) {
+            if (std::ranges::find(slots, id) != slots.end())
+              continue;
+            auto choice =
+                selected.assignments.extract("slot." + rows[i].locator + "." + id.string());
+            if (!choice)
+              break;
+            auto replacement = caors::guid::parse(choice.mapped());
+            if (!replacement || replacement->string() != choice.mapped())
+              break;
+            id = *replacement;
+          }
+        }
+        if (!std::ranges::is_permutation(order, slots)) {
+          if (detail)
+            *detail = std::move(conflict);
+          return invalid;
+        }
+        updates.emplace(keys[i], std::move(order));
       }
     } else if (!slots.empty()) {
       if (previous.entries.contains(keys[i])) {
@@ -654,12 +673,12 @@ outcome<identities> match_objects(const std::vector<source_object>& rows,
           return invalid;
         }
       }
-      additions.emplace(keys[i], slots);
+      updates.emplace(keys[i], slots);
     }
   }
   if (!selected.assignments.empty())
     return invalid;
-  auto next = reconcile(previous, keys, std::move(locations), base, additions);
+  auto next = reconcile(previous, keys, std::move(locations), base, updates);
   if (!next)
     return caors::unexpected{next.error()};
   for (auto& [key, row] : previous.entries)
@@ -713,6 +732,12 @@ outcome<std::string> inspect_glb(const std::string& data, const identities& prev
   for (const auto& row : *rows) {
     if (row.slots.empty())
       continue;
+    auto old = previous.slots.find(row.key);
+    if (old != previous.slots.end() && old->second.size() == row.slots.size()) {
+      for (auto id : old->second)
+        if (std::ranges::find(row.slots, id) == row.slots.end())
+          text += "slot." + row.locator + "." + id.string() + " ?\n";
+    }
     if (!row.key.empty() && previous.entries.contains(row.key) && !previous.slots.contains(row.key))
       text += "slots." + row.locator + " ?\n";
   }

@@ -80,9 +80,19 @@ bool transition(const identities& old, const identities& next) {
     return old == identities{};
   if (!valid(old) || old.source != next.source)
     return false;
-  for (const auto& [key, order] : old.slots)
-    if (!next.slots.contains(key) || next.slots.at(key) != order)
+  // 已有逻辑槽不能移动或增删，只允许在原位置替换消失的源 GUID。
+  for (const auto& [key, order] : old.slots) {
+    auto found = next.slots.find(key);
+    if (found == next.slots.end() || found->second.size() != order.size())
       return false;
+    if (found->second == order)
+      continue;
+    if (next.entries.at(key).removed)
+      return false;
+    for (std::size_t i = 0; i < order.size(); ++i)
+      if (found->second[i] != order[i] && std::ranges::find(order, found->second[i]) != order.end())
+        return false;
+  }
   for (auto& [k, v] : old.entries) {
     auto item = next.entries.find(k);
     if (item == next.entries.end() || item->second.asset != v.asset ||
@@ -94,7 +104,7 @@ bool transition(const identities& old, const identities& next) {
 }
 outcome<identities> reconcile(const identities& previous, std::span<const std::string> keys,
                               source_locations locations, caors::guid pbr_template,
-                              const slot_orders& additions) {
+                              const slot_orders& updates) {
   if ((previous != identities{} && !valid(previous)) || previous.revision == UINT64_MAX ||
       keys.size() > 4096)
     return caors::unexpected{problem::invalid_input};
@@ -128,9 +138,11 @@ outcome<identities> reconcile(const identities& previous, std::span<const std::s
   for (auto& [k, v] : next.entries)
     if (!seen.contains(k))
       v.removed = true;
-  for (const auto& [key, order] : additions)
-    if (!seen.contains(key) || !next.slots.emplace(key, order).second)
+  for (const auto& [key, order] : updates) {
+    if (!seen.contains(key))
       return caors::unexpected{problem::invalid_input};
+    next.slots.insert_or_assign(key, order);
+  }
   if (next == previous)
     return next;
   ++next.revision;

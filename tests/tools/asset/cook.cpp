@@ -1540,7 +1540,25 @@ int main(int argc, char** argv) {
             detail.find("缺少 90000000-aaaa") != std::string::npos &&
             detail.find("新增 80000000-aaaa") != std::string::npos &&
             detail.find("40000000-aaaa") == std::string::npos);
-      check(bool(std::ofstream(dir / "slot-conflict.glb", std::ios::binary) << bad));
+      auto replacement = reversed;
+      replacement[replacement.find("90000000-aaaa")] = '8';
+      check(bool(std::ofstream(dir / "slot-conflict.glb", std::ios::binary) << replacement));
+      auto both = replacement;
+      both[both.find("40000000-aaaa")] = '7';
+      auto choices = inspect_glb(both, baseline);
+      check(choices && !import_glb(both, baseline, *choices));
+      auto suffix = std::string{"0000000-aaaa-4111-8111-111111111111"};
+      choices->replace(choices->find('?'), 1, "7" + suffix);
+      check(!import_glb(both, baseline, *choices));
+      auto second_choice = choices->find('?');
+      choices->replace(second_choice, 1, "7" + suffix);
+      check(!import_glb(both, baseline, *choices));
+      (*choices)[second_choice] = '8';
+      auto migrated = import_glb(both, baseline, *choices);
+      check(migrated && (*migrated)->prefabs == (*initial)->prefabs &&
+            (*migrated)->metadata.revision == baseline.revision + 1 &&
+            !import_glb(both, (*migrated)->metadata, *choices) &&
+            !import_glb(replacement, baseline, *choices));
       bad.replace(bad.find("gneiss_slot_id"), 14, "ignore_slot_id");
       check(!import_glb(bad, {}, {}, tagged.pbr_template, &detail) &&
             detail.find("mesh.0 仅有 1/2") != std::string::npos);

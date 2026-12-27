@@ -82,8 +82,23 @@ execute_process(COMMAND ${cook} "${work}/missing" "${level}" RESULT_VARIABLE sta
 if(NOT status STREQUAL "1" OR EXISTS "${work}/missing" OR NOT detail MATCHES "场景 ${scene_id}，来源 ${entry}")
   message(FATAL_ERROR "缺少模板时未拒绝构建 ${detail}")
 endif()
-foreach(pass IN ITEMS original renamed single replaced removed stable slot-conflict reversed)
-  if(NOT pass STREQUAL "original")
+foreach(pass IN ITEMS original renamed single replaced removed stable slot-conflict reversed migrated)
+  if(pass STREQUAL "migrated")
+    file(COPY_FILE "${work}/slot-conflict.glb" "${source}")
+    string(REPLACE "slot.mesh.0.90000000-aaaa-4111-8111-111111111111 ?"
+      "slot.mesh.0.90000000-aaaa-4111-8111-111111111111 80000000-aaaa-4111-8111-111111111111"
+      mapping "${report}")
+    file(WRITE "${work}/migrate.map" "${mapping}")
+    execute_process(COMMAND "${tool}" --sync-glb "${source}" "${work}/migrate.map"
+      COMMAND_ERROR_IS_FATAL ANY)
+    file(SHA256 "${source}.meta" migrated_meta)
+    execute_process(COMMAND "${tool}" --sync-glb "${source}" "${work}/migrate.map"
+      RESULT_VARIABLE replay ERROR_QUIET)
+    file(SHA256 "${source}.meta" replay_meta)
+    if(NOT replay STREQUAL "1" OR NOT migrated_meta STREQUAL replay_meta)
+      message(FATAL_ERROR "过期迁移清单被重复应用或改变身份文件")
+    endif()
+  elseif(NOT pass STREQUAL "original")
     file(COPY_FILE "${work}/${pass}.glb" "${source}")
     if(pass STREQUAL "slot-conflict")
       file(SHA256 "${source}.meta" before)
