@@ -1488,6 +1488,51 @@ int main(int argc, char** argv) {
       check(bool(std::ofstream(dir / "single.glb", std::ios::binary) << single));
       auto first = import_glb(tree, tagged);
       check(first && (*first)->prefabs.size() == 1);
+      auto with_slots = [](std::string file) {
+        const auto size = file.size();
+        for (auto index : {"4", "9"}) {
+          auto pos = file.find(std::string{R"("indices":)"} + index);
+          std::string extra = std::string{R"("extras":{"gneiss_slot_id":")"} + index +
+                              R"(0000000-aaaa-4111-8111-111111111111"},)";
+          while (extra.size() % 4)
+            extra += ' ';
+          file.insert(pos, extra);
+        }
+        for (unsigned offset : {8u, 12u}) {
+          std::uint32_t length{};
+          for (unsigned i = 0; i < 4; ++i)
+            length |= std::uint32_t(static_cast<unsigned char>(file[offset + i])) << (8 * i);
+          length += static_cast<std::uint32_t>(file.size() - size);
+          for (unsigned i = 0; i < 4; ++i)
+            file[offset + i] = static_cast<char>(length >> (8 * i));
+        }
+        return file;
+      };
+      auto stable = with_slots(tree);
+      auto reversed = with_slots(swapped_tree);
+      check(bool(std::ofstream(dir / "stable.glb", std::ios::binary) << stable));
+      check(bool(std::ofstream(dir / "reversed.glb", std::ios::binary) << reversed));
+      auto initial = import_glb(stable, {}, {}, tagged.pbr_template);
+      check(initial && (*initial)->metadata.slots.size() == 1);
+      const auto& baseline = (*initial)->metadata;
+      check(parse_identities(encode_identities(baseline)) == baseline);
+      auto restored_order = import_glb(reversed, baseline);
+      check(restored_order && (*restored_order)->metadata == baseline &&
+            (*restored_order)->prefabs == (*initial)->prefabs);
+      for (const auto& [id, model] : (*initial)->meshes) {
+        const auto& rebuilt = (*restored_order)->meshes.at(id);
+        check(model.chunks.size() == rebuilt.chunks.size());
+        for (std::size_t i = 0; i < model.chunks.size(); ++i)
+          check(std::ranges::equal(model.chunks[i].bytes.view(), rebuilt.chunks[i].bytes.view()));
+      }
+      check(!import_glb(tree, baseline));
+      auto bad = stable;
+      bad[bad.find("90000000-aaaa")] = '4';
+      check(!import_glb(bad, {}, {}, tagged.pbr_template));
+      bad[bad.find("40000000-aaaa")] = '8';
+      check(!import_glb(bad, baseline));
+      bad.replace(bad.find("gneiss_slot_id"), 14, "ignore_slot_id");
+      check(!import_glb(bad, {}, {}, tagged.pbr_template));
       auto prefab_id = (*first)->prefabs.begin()->first;
       auto generation = build_generation();
       auto read = [&](const media_outputs& model) {

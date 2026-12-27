@@ -43,6 +43,15 @@ bool valid(const identities& value) {
                                       pair.second.asset != value.pbr_template;
                              })))
     return false;
+  for (const auto& [key, order] : value.slots) {
+    if (!key.starts_with("glb.mesh.") || !value.entries.contains(key) || order.empty() ||
+        order.size() > 256)
+      return false;
+    std::set<caors::guid> unique;
+    for (auto id : order)
+      if (!id || !unique.insert(id).second)
+        return false;
+  }
   const auto& [digest, keys] = value.locations;
   if (digest.empty() != keys.empty() ||
       (!digest.empty() &&
@@ -71,6 +80,9 @@ bool transition(const identities& old, const identities& next) {
     return old == identities{};
   if (!valid(old) || old.source != next.source)
     return false;
+  for (const auto& [key, order] : old.slots)
+    if (!next.slots.contains(key) || next.slots.at(key) != order)
+      return false;
   for (auto& [k, v] : old.entries) {
     auto item = next.entries.find(k);
     if (item == next.entries.end() || item->second.asset != v.asset ||
@@ -81,7 +93,8 @@ bool transition(const identities& old, const identities& next) {
 }
 }
 outcome<identities> reconcile(const identities& previous, std::span<const std::string> keys,
-                              source_locations locations, caors::guid pbr_template) {
+                              source_locations locations, caors::guid pbr_template,
+                              const slot_orders& additions) {
   if ((previous != identities{} && !valid(previous)) || previous.revision == UINT64_MAX ||
       keys.size() > 4096)
     return caors::unexpected{problem::invalid_input};
@@ -115,6 +128,9 @@ outcome<identities> reconcile(const identities& previous, std::span<const std::s
   for (auto& [k, v] : next.entries)
     if (!seen.contains(k))
       v.removed = true;
+  for (const auto& [key, order] : additions)
+    if (!seen.contains(key) || !next.slots.emplace(key, order).second)
+      return caors::unexpected{problem::invalid_input};
   if (next == previous)
     return next;
   ++next.revision;
@@ -130,6 +146,12 @@ std::string encode_identities(const identities& value) {
     text += (v.removed ? "- " : "+ ") + k + " " + v.asset.string() + "\n";
   if (value.pbr_template)
     text += "T " + value.pbr_template.string() + "\n";
+  for (const auto& [key, order] : value.slots) {
+    text += "M " + key;
+    for (auto id : order)
+      text += " " + id.string();
+    text += "\n";
+  }
   if (!value.locations.keys.empty())
     text += "S " + value.locations.digest + "\n";
   for (auto& [locator, location] : value.locations.keys)
@@ -164,6 +186,26 @@ std::optional<identities> parse_identities(std::string_view text) {
     return {};
   auto rest = text.substr(end + 1);
   while (!rest.empty()) {
+    if (rest.starts_with("M ")) {
+      auto nl = rest.find('\n');
+      if (nl == rest.npos)
+        return {};
+      std::istringstream input{std::string(rest.substr(2, nl - 2))};
+      std::string key, token;
+      if (!(input >> key))
+        return {};
+      auto [it, inserted] = value.slots.try_emplace(key);
+      if (!inserted)
+        return {};
+      while (input >> token) {
+        auto id = caors::guid::parse(token);
+        if (!id || it->second.size() >= 256)
+          return {};
+        it->second.push_back(*id);
+      }
+      rest.remove_prefix(nl + 1);
+      continue;
+    }
     if (rest.starts_with("T ")) {
       if (rest.size() < 39 || rest[38] != '\n')
         return {};

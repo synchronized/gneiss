@@ -293,8 +293,9 @@ int run(int argc, char** argv, register_project extend, tools::shader_factory fa
       if (pbr_template || previous.pbr_template)
         std::cerr << "请检查单面金属粗糙度材质、遮罩限制、UV0、寻址与过滤方式\n";
       if (sync)
-        std::cerr << "可用 --inspect-glb 检查当前版本，确认每个 ? 对应的旧资产 GUID 或 "
-                     "new，删除须显式填写 remove GUID\n";
+        std::cerr << "可用 --inspect-glb 检查当前版本，确认子资产对应的旧资产 GUID 或 "
+                     "new，删除须显式填写 remove GUID。已有网格首次补齐 gneiss_slot_id "
+                     "须核对槽序后填写 slots.mesh.N accept，已记录的槽标识不能增删或替换\n";
       return 1;
     }
     const auto& next = (*group)->metadata;

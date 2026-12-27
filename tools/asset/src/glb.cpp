@@ -329,6 +329,7 @@ struct source_object {
   std::string locator, key;
   const char* name;
   std::string hint{};
+  std::vector<caors::guid> slots{};
   std::variant<imported<mesh>, imported<texture>, pbr_source> content{};
 };
 
@@ -378,6 +379,18 @@ outcome<std::vector<source_object>> objects(const cgltf_data& doc, std::size_t& 
     auto model = geometry(doc.meshes[i]);
     if (!model)
       return caors::unexpected{model.error()};
+    const auto& mesh = doc.meshes[i];
+    auto& slots = result[i].slots;
+    std::set<caors::guid> unique;
+    for (std::size_t j = 0; j < mesh.primitives_count; ++j) {
+      auto id = stable_id(doc, mesh.primitives[j].extras, "gneiss_slot_id");
+      if (!id || (*id && !unique.insert(*id).second))
+        return invalid;
+      if (*id)
+        slots.push_back(*id);
+    }
+    if (!slots.empty() && slots.size() != mesh.primitives_count)
+      return invalid;
     if (!store(i, std::move(*model)))
       return caors::unexpected{problem::oversized};
   }
@@ -596,9 +609,25 @@ outcome<identities> match_objects(const std::vector<source_object>& rows,
                                               : row.hint});
     keys.push_back(key);
   }
+  slot_orders additions;
+  for (std::size_t i = 0; i < rows.size(); ++i) {
+    auto found = previous.slots.find(keys[i]);
+    const auto& slots = rows[i].slots;
+    if (found != previous.slots.end()) {
+      if (!std::ranges::is_permutation(slots, found->second))
+        return invalid;
+    } else if (!slots.empty()) {
+      if (previous.entries.contains(keys[i])) {
+        auto choice = selected.assignments.extract("slots." + rows[i].locator);
+        if (!choice || choice.mapped() != "accept")
+          return invalid;
+      }
+      additions.emplace(keys[i], slots);
+    }
+  }
   if (!selected.assignments.empty())
     return invalid;
-  auto next = reconcile(previous, keys, std::move(locations), base);
+  auto next = reconcile(previous, keys, std::move(locations), base, additions);
   if (!next)
     return caors::unexpected{next.error()};
   for (auto& [key, row] : previous.entries)
@@ -647,7 +676,13 @@ outcome<std::string> inspect_glb(const std::string& data, const identities& prev
         (previous.locations.digest != version || !previous.locations.keys.contains(row.locator)))
       text += row.locator + " ?\n";
   }
-  if (base) {
+  for (const auto& row : *rows) {
+    if (row.slots.empty())
+      continue;
+    if (!row.key.empty() && previous.entries.contains(row.key) && !previous.slots.contains(row.key))
+      text += "slots." + row.locator + " ?\n";
+  }
+  {
     // 按源顺序列出绑定。持久键可跨导出对照，定位符仅在本次报告内有效。
     const auto& doc = **parsed;
     auto label = [&](std::size_t index) -> const std::string& {
@@ -657,16 +692,25 @@ outcome<std::string> inspect_glb(const std::string& data, const identities& prev
     const auto start = text.size();
     for (std::size_t i = 0; i < doc.meshes_count; ++i) {
       const auto& mesh = doc.meshes[i];
-      text += "# slots " + label(i);
-      for (std::size_t j = 0; j < mesh.primitives_count; ++j) {
-        auto* mat = mesh.primitives[j].material;
-        text += ' ';
-        if (mat)
-          text += label(doc.meshes_count + doc.images_count + (mat - doc.materials));
-        else
-          text += '-';
+      const auto& row = rows->at(i);
+      if (!row.slots.empty()) {
+        text += "# slot-ids " + row.locator;
+        for (auto id : row.slots)
+          text += " " + id.string();
+        text += "\n";
       }
-      text += '\n';
+      if (base) {
+        text += "# slots " + label(i);
+        for (std::size_t j = 0; j < mesh.primitives_count; ++j) {
+          auto* mat = mesh.primitives[j].material;
+          text += ' ';
+          if (mat)
+            text += label(doc.meshes_count + doc.images_count + (mat - doc.materials));
+          else
+            text += '-';
+        }
+        text += '\n';
+      }
       // 确认文件上限为 1 MiB，预留换行转换、填写 GUID 和删除条目的空间。
       if (text.size() > (512u << 10)) {
         text.resize(start);
@@ -706,10 +750,32 @@ import_glb(const std::string& data, const identities& previous,
   auto next = match_objects(*rows, previous, hex(source), confirmation, keys, base);
   if (!next)
     return caors::unexpected{next.error()};
+  // 同步恢复图元几何和默认材质顺序。只调整本次解析的副本，覆盖文档保持原样。
+  for (std::size_t i = 0; i < doc.meshes_count; ++i) {
+    auto& row = (*rows)[i];
+    if (row.slots.empty())
+      continue;
+    const auto& order = next->slots.at(keys[i]);
+    if (row.slots == order)
+      continue;
+    const auto& mesh = doc.meshes[i];
+    for (std::size_t j = 0; j < order.size(); ++j) {
+      auto pos = std::ranges::find(row.slots, order[j]) - row.slots.begin();
+      std::swap(row.slots[j], row.slots[pos]);
+      std::swap(mesh.primitives[j], mesh.primitives[pos]);
+    }
+    auto model = geometry(mesh);
+    if (!model)
+      return caors::unexpected{model.error()};
+    row.content = std::move(*model);
+  }
   auto result = std::make_shared<media_outputs>();
   result->metadata = std::move(*next);
+  auto encoded = encode_identities(result->metadata);
+  if (encoded.size() > (1u << 20))
+    return caors::unexpected{problem::oversized};
   result->source_digest = source;
-  result->metadata_digest = digest(encode_identities(result->metadata));
+  result->metadata_digest = digest(encoded);
   result->bytes = bytes;
   for (std::size_t i = 0; i < rows->size(); ++i) {
     auto asset = result->metadata.entries.at(keys[i]).asset;
