@@ -144,9 +144,12 @@ struct material_template {
     return result;
   }
 };
+/// 标准 Forward 的透明度策略，遮罩仅支持常量透明度。
+enum class surface_alpha : std::uint32_t { opaque, mask, blend };
 /// 仅存显式覆盖。删除对应键恢复继承，写入与默认值相同的值仍是覆盖。
 struct material {
   asset::ref<material_template> base;
   std::map<caors::guid, material_value> overrides;
+  surface_alpha alpha{surface_alpha::opaque};
 };
 }

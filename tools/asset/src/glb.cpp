@@ -165,11 +165,11 @@ std::optional<pbr_source> read_surface(const cgltf_data& doc, const cgltf_materi
   using id = caors::guid;
   const auto& pbr = source.pbr_metallic_roughness;
   auto unit = [](float v) { return v >= 0 && v <= 1; };
-  if (source.alpha_mode != cgltf_alpha_mode_opaque || source.double_sided || source.unlit ||
-      source.has_pbr_specular_glossiness || source.has_clearcoat || source.has_transmission ||
-      source.has_volume || source.has_ior || source.has_specular || source.has_sheen ||
-      source.has_emissive_strength || source.has_iridescence || source.has_diffuse_transmission ||
-      source.has_anisotropy || source.has_dispersion || source.extensions_count ||
+  if (source.double_sided || source.unlit || source.has_pbr_specular_glossiness ||
+      source.has_clearcoat || source.has_transmission || source.has_volume || source.has_ior ||
+      source.has_specular || source.has_sheen || source.has_emissive_strength ||
+      source.has_iridescence || source.has_diffuse_transmission || source.has_anisotropy ||
+      source.has_dispersion || source.extensions_count ||
       !std::ranges::all_of(pbr.base_color_factor, unit) ||
       !std::ranges::all_of(source.emissive_factor, unit) || !unit(pbr.metallic_factor) ||
       !unit(pbr.roughness_factor))
@@ -180,26 +180,45 @@ std::optional<pbr_source> read_surface(const cgltf_data& doc, const cgltf_materi
     return {};
   pbr_source result;
   result.instance.base = ref<material_template>{base};
+  switch (source.alpha_mode) {
+  case cgltf_alpha_mode_opaque:
+    break;
+  case cgltf_alpha_mode_mask:
+    if (!unit(source.alpha_cutoff))
+      return {};
+    result.instance.alpha = surface_alpha::mask;
+    break;
+  case cgltf_alpha_mode_blend:
+    result.instance.alpha = surface_alpha::blend;
+    break;
+  default:
+    return {};
+  }
   auto& values = result.instance.overrides;
   auto* color = pbr.base_color_factor;
   auto* emission = source.emissive_factor;
   std::vector<std::byte> evidence;
+  append(evidence, static_cast<std::uint32_t>(result.instance.alpha));
   auto constant = [&](id parameter, caors::vec4 v) {
     values.emplace(parameter, v);
     for (int i = 0; i < 4; ++i)
       append(evidence, std::bit_cast<std::uint32_t>(v[i]));
   };
   constant(id::literal("11a06555-0ee9-4bc8-94b9-a738c855aa01"),
-           {color[0], color[1], color[2], 1.f});
+           {color[0], color[1], color[2],
+            result.instance.alpha == surface_alpha::opaque ? 1.f : color[3]});
   constant(id::literal("11a06555-0ee9-4bc8-94b9-a738c855aa02"),
            {emission[0], emission[1], emission[2], pbr.metallic_factor});
   constant(id::literal("11a06555-0ee9-4bc8-94b9-a738c855aa03"),
-           {pbr.roughness_factor, strength, normal, 0.f});
+           {pbr.roughness_factor, strength, normal,
+            result.instance.alpha == surface_alpha::mask ? source.alpha_cutoff : 0.f});
   auto bind = [&](const cgltf_texture_view& view, id image, id sampler) {
     if (!view.texture) {
       append(evidence, 0);
       return true;
     }
+    if (result.instance.alpha == surface_alpha::mask)
+      return false;
     const auto& map = *view.texture;
     const auto* s = map.sampler;
     if (view.texcoord || view.has_transform || !map.image || map.has_basisu || map.has_webp ||

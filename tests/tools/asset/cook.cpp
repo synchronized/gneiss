@@ -1247,6 +1247,29 @@ int main(int argc, char** argv) {
     check(parse_identities(encode_identities(tagged)) == tagged);
     auto body = tagged.entries.at("glb.material.44444444-4444-4444-8444-444444444444").asset;
     const auto& instance = (*pbr)->materials.at(body);
+    auto tip = tagged.entries.at("glb.material.55555555-5555-4555-8555-555555555555").asset;
+    const auto& translucent = (*pbr)->materials.at(tip);
+    auto color_id = caors::guid::literal("11a06555-0ee9-4bc8-94b9-a738c855aa01");
+    check(instance.alpha == surface_alpha::opaque && translucent.alpha == surface_alpha::blend &&
+          std::get<caors::vec4>(translucent.overrides.at(color_id)).w == 0.5f);
+    auto encoded = encode_material(translucent);
+    check(encoded && decode_material(*encoded)->alpha == surface_alpha::blend);
+    auto masked = *data;
+    masked.replace(masked.find(R"("BLEND")"), 7, R"("MASK" )");
+    check(!import_glb(masked, tagged));
+    masked.replace(masked.rfind("baseColorTexture"), 16, "unusedTextureKey");
+    auto mask = import_glb(masked, tagged);
+    check(bool(mask));
+    const auto& constant = (*mask)->materials.at(tip);
+    auto factors_id = caors::guid::literal("11a06555-0ee9-4bc8-94b9-a738c855aa03");
+    check(constant.alpha == surface_alpha::mask &&
+          std::get<caors::vec4>(constant.overrides.at(factors_id)).w == 0.4f);
+    material_template without_maps{};
+    for (const auto& [parameter, value] : constant.overrides)
+      without_maps.parameters.push_back({parameter, {}, "", value});
+    check(compatible_overrides(without_maps, constant));
+    without_maps.parameters.push_back({tip, {}, "", asset::ref<texture>{body}});
+    check(!compatible_overrides(without_maps, constant));
     check(instance.base.id() == base && instance.overrides.size() == 5);
     auto field = [&](caors::guid key) -> const material_value& {
       return instance.overrides.at(key);

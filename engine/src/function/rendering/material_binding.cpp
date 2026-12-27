@@ -397,12 +397,20 @@ service::prepare_material(const material_input& input, const gpu::shader_library
                                                                   .group = block->group});
   if (!layout)
     return caors::unexpected{layout.error()};
-  if (textured) {
+  const auto alpha = surface.instance->alpha;
+  if (alpha != surface_alpha::opaque &&
+      (!forward || alpha > surface_alpha::blend || (alpha == surface_alpha::mask && image_count) ||
+       pass.state != material_state{}))
+    return caors::unexpected{issue::incompatible};
+  const bool standard_program = textured || alpha != surface_alpha::opaque;
+  if (standard_program) {
     // 独立归档验证作者入口。标准光照程序从组 1 取材质，按稳定参数身份移交值。
-    const auto inputs =
-        image_count == 1 ? render::forward_inputs::textured : render::forward_inputs::mapped;
-    const auto slots_expected = image_count == 1 ? standard::textured_description().resources
-                                                 : standard::mapped_description().resources;
+    const auto inputs = image_count == 0   ? render::forward_inputs::basic
+                        : image_count == 1 ? render::forward_inputs::textured
+                                           : render::forward_inputs::mapped;
+    const auto slots_expected = !image_count       ? standard::description().resources
+                                : image_count == 1 ? standard::textured_description().resources
+                                                   : standard::mapped_description().resources;
     if (parameters.size() != 3 || modes.size() + image_count != slots_expected.size())
       return caors::unexpected{issue::incompatible};
     for (const auto& slot : slots_expected)
@@ -424,7 +432,13 @@ service::prepare_material(const material_input& input, const gpu::shader_library
   }
   material_request result(device_, std::move(*layout));
   // 组 1 的实际光照程序由 Forward 按视图选择，不能配对独立的组 0 程序。
-  if (!textured)
+  if (alpha != surface_alpha::opaque) {
+    auto mode = result.instance_.set_alpha_mode(
+        alpha == surface_alpha::blend ? render::alpha_mode::blend : render::alpha_mode::mask);
+    if (!mode)
+      return caors::unexpected{mode.error()};
+  }
+  if (!standard_program)
     result.program_ = input.program;
   result.state_ = pass.state;
   auto edited = result.instance_.edit(edits);

@@ -98,7 +98,10 @@ Cooker 可输出 JSON 或 MessagePack。当前实现以根记录类型区分格�
 | 文档 | 根记录类型 | 字段 |
 | --- | --- | --- |
 | AF05 模板 | `507a9d4d-9917-4ae5-a437-77a203408590` | `shader` 资产 GUID、`passes` 位置序列、`parameters` 带 GUID 的有序序列 |
-| AF06 材质 | `16929372-a038-4afd-84de-4d0eef3b4dd5` | `template` 资产 GUID、`overrides` 参数 GUID 到数值的映射 |
+| AF06 材质 | `16929372-a038-4afd-84de-4d0eef3b4dd5` | `template` 资产 GUID、`overrides` 参数 GUID 到数值的映射，可选 `alpha` |
+
+AF06 的 `alpha` 为 uint64，省略表示不透明，1 表示常量遮罩，2 表示透明混合。非默认模式只用于标准 Forward，
+须使用默认绘制状态。旧读取器不能读取带此字段的实例。[GLB 转换范围](glb-reimport.md#转换范围)列出贴图限制。
 
 `passes` 包含 1 至 256 个绘制项，每项记录非空的 `usage` 和 `program`，可用 `shader` 指定另一个 Shader，省略时引用模板默认 Shader。
 绘制项可用 `features` 映射提供材质离线选择，键为 Feature GUID，值为 32 位无符号逻辑整数。
@@ -261,7 +264,7 @@ $material = Join-Path $work.FullName "rubber.json"
 ```
 
 - 这条路径提取所有静态网格和内嵌 PNG。示例生成两个网格和一张纹理。节点层级、变换和图元的材质分配仍需另行指定。
-  需要生成材质实例时，导入前指定[项目 PBR 模板](glb-reimport.md#导入不透明-pbr-材质)。
+  需要生成材质实例时，导入前指定[项目 PBR 模板](glb-reimport.md#导入标准-pbr-材质)。
   单网格入口 `--init-mesh` 继续只取几何，两种身份文件不能互换。
 - 普通 GLB 无需修改源文件。首次导入为缺少持久标识的对象分配局部键和独立的资产 GUID。
   `.meta` 中的 `S` 行记录已确认的源文件摘要，`L` 行记录该版本的定位符、局部键和数据块短摘要。

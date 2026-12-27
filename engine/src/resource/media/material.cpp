@@ -353,10 +353,17 @@ std::optional<material_template> decode_material_template(const value& root) {
 std::optional<material> decode_material(const value& root) {
   auto base = field(root, "template").get_if<caors::guid>();
   auto overrides = field(root, "overrides").as_map();
-  if (!record(root, af06.value(), 2) || !base || !*base || !overrides ||
+  auto* alpha = root.find_field("alpha");
+  if (!record(root, af06.value(), alpha ? 3 : 2) || !base || !*base || !overrides ||
       overrides->entries.size() > maximum)
     return {};
   material result{asset::ref<material_template>{*base}, {}};
+  if (alpha) {
+    auto mode = alpha->content.get_if<std::uint64_t>();
+    if (!mode || (*mode != 1 && *mode != 2))
+      return {};
+    result.alpha = static_cast<surface_alpha>(*mode);
+  }
   for (auto& entry : overrides->entries) {
     auto id = entry.key.get_if<caors::guid>();
     auto v = unpack(entry.content);
@@ -486,7 +493,13 @@ std::optional<value> encode_material(const material& instance) {
   if (!map)
     return {};
   caors::record_field fields[] = {{"template", value{instance.base.id()}}, {"overrides", *map}};
-  return *value::record(af06.value(), fields);
+  if (instance.alpha == surface_alpha::opaque)
+    return *value::record(af06.value(), fields);
+  if (instance.alpha > surface_alpha::blend)
+    return {};
+  caors::record_field extended[] = {
+      fields[0], fields[1], {"alpha", value{static_cast<std::uint64_t>(instance.alpha)}}};
+  return *value::record(af06.value(), extended);
 }
 std::optional<std::vector<std::uint32_t>> feature_tuple(const material_template& definition,
                                                         const material_pass& pass,
@@ -513,6 +526,9 @@ std::optional<std::vector<std::uint32_t>> feature_tuple(const material_template&
 bool compatible_overrides(const material_template& definition, const material& instance) {
   std::size_t count = 0;
   for (auto& p : definition.parameters) {
+    if (instance.alpha == surface_alpha::mask &&
+        std::holds_alternative<asset::ref<texture>>(p.initial))
+      return false;
     auto item = instance.overrides.find(p.id);
     if (item == instance.overrides.end())
       continue;
