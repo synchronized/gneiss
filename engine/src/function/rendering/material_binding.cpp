@@ -4,6 +4,7 @@
 #include "service.h"
 #include "shader.h"
 #include <gneiss/resource/media/material_io.h>
+#include <granit/gpu/texture_upload.h>
 #include <granit/integrations/caors/standard_async.h>
 
 namespace gneiss::rendering {
@@ -165,50 +166,47 @@ struct material_request::image_entry {
   gpu::texture_format format;
   asset::snapshot<texture> version;
   std::optional<asset::texture_residency> pixels;
-  gpu::texture_request request;
+  // 请求借用像素，须在 pixels 释放前结束或析构。
+  std::optional<gpu::texture_upload_request> request;
   gpu::texture_view_request view_request;
   std::optional<gpu::texture> image;
   std::optional<gpu::texture_view> view;
   std::optional<issue> failure;
 
   image_entry(gpu::device& device, asset::texture_residency data, gpu::texture_format f)
-      : format(f), version(data.version), pixels(std::move(data)),
-        request(
-            device.request_texture({version->width, version->height, 1, version->levels, format,
-                                    gpu::texture_usage::sampled | gpu::texture_usage::copy_dst})) {}
+      : format(f), version(data.version), pixels(std::move(data)) {
+    std::vector<gpu::borrowed_texture_upload_source> sources;
+    if (version->levels > pixels->levels.size()) {
+      failure = issue::upload_failed;
+      return;
+    }
+    for (std::uint32_t mip = 0; mip < version->levels; ++mip) {
+      const auto& level = pixels->levels[mip];
+      if (!level) {
+        failure = issue::upload_failed;
+        return;
+      }
+      sources.push_back({.mip = mip, .bytes = level->view()});
+    }
+    auto upload = gpu::texture_upload_request::begin_borrowed(
+        device,
+        {.width = version->width,
+         .height = version->height,
+         .mip_levels = version->levels,
+         .format = format,
+         .usage = gpu::texture_usage::sampled | gpu::texture_usage::copy_dst},
+        sources);
+    if (upload) {
+      request.emplace(std::move(*upload));
+    } else {
+      failure = issue::upload_failed;
+    }
+  }
   std::size_t bytes() const {
     std::size_t total{};
     for (std::uint32_t i = 0; i < version->levels; ++i)
       total += 4ull * std::max(1u, version->width >> i) * std::max(1u, version->height >> i);
     return total;
-  }
-  bool upload_pixels(gpu::device& device) {
-    // Granit 对未初始化的子资源要求首次写入覆盖整级。尽量合批，按从粗到细的顺序提交。
-    auto level = version->levels;
-    while (level) {
-      auto upload = device.create_upload_batch();
-      if (!upload)
-        return false;
-      const auto start = level;
-      while (level) {
-        const auto mip = level - 1;
-        const auto data = pixels->levels[mip]->view();
-        if (!upload->remaining().operations || data.size() > upload->remaining().bytes)
-          break;
-        const auto w = std::max(1u, version->width >> mip);
-        const auto h = std::max(1u, version->height >> mip);
-        if (!upload->upload_texture(image->ref(), {mip, 0, 0, 0, w, h}, {}, data))
-          return false;
-        --level;
-      }
-      if (start == level)
-        return false;
-      auto commands = std::move(*upload).finish();
-      if (!commands ||
-          device.default_queue().submit(*commands).status != gpu::submit_status::accepted)
-        return false;
-    }
-    return true;
   }
   render::material_result<bool> poll(gpu::device& device) {
     if (failure)
@@ -216,11 +214,16 @@ struct material_request::image_entry {
     if (view)
       return true;
     if (!image) {
-      auto item = request.try_take();
+      if (!request) {
+        return caors::unexpected{failure.emplace(issue::upload_failed)};
+      }
+      auto item = request->try_take(device);
       if (!item)
         return false;
+      request.reset();
+      pixels.reset();
       if (!*item)
-        return caors::unexpected{failure.emplace(issue::allocation_failed)};
+        return caors::unexpected{failure.emplace(issue::upload_failed)};
       image.emplace(std::move(**item));
       view_request = device.request_texture_view(image->ref());
     }
@@ -229,9 +232,6 @@ struct material_request::image_entry {
       return false;
     if (!*item)
       return caors::unexpected{failure.emplace(issue::allocation_failed)};
-    if (!upload_pixels(device))
-      return caors::unexpected{failure.emplace(issue::upload_failed)};
-    pixels.reset();
     view.emplace(std::move(**item));
     return true;
   }
@@ -424,8 +424,7 @@ service::build_material(const material_input& input, const gpu::shader_library* 
     return caors::unexpected{layout.error()};
   const auto alpha = surface.instance->alpha;
   if (alpha != surface_alpha::opaque &&
-      (!forward || alpha > surface_alpha::blend || (alpha == surface_alpha::mask && image_count) ||
-       pass.state != material_state{}))
+      (!forward || alpha > surface_alpha::blend || pass.state != material_state{}))
     return caors::unexpected{issue::incompatible};
   const bool standard_program = textured || alpha != surface_alpha::opaque;
   if (standard_program) {

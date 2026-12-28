@@ -6,9 +6,9 @@
 | 依赖 | 许可证 | 用途与分发边界 |
 | --- | --- | --- |
 | [CaorsBuild 0.3.0](https://github.com/synchronized/caors-build/tree/v0.3.0) | MIT | 构建期平台探测与依赖管理 |
-| [caors-core 0.22.0](https://github.com/synchronized/caors-core/releases/tag/v0.22.0) | MIT | 原生公共类型和运行库，随 Caors 包保留上游及传递依赖声明 |
+| [caors-core 0.24.0](https://github.com/synchronized/caors-core/releases/tag/v0.24.0) | MIT | 原生公共类型和运行库，随 Caors 包保留上游及传递依赖声明 |
 | [SDL 3.4.10](https://github.com/libsdl-org/SDL/blob/release-3.4.10/LICENSE.txt) | zlib | 仅原生窗口客户端使用，用于窗口与事件处理。使用外部 SDL3 时按所选版本保留许可 |
-| [Granit 0.90.0](https://github.com/synchronized/granit/tree/v0.90.0) | MIT | 可选 Vulkan、WebGPU 渲染与计时。源码构建使用其固定的图形依赖，分发时保留对应许可 |
+| [Granit 0.93.0](https://github.com/synchronized/granit/tree/v0.93.0) | MIT | 可选 Vulkan、WebGPU 渲染与计时。源码构建使用其固定的图形依赖，分发时保留对应许可 |
 | [cgltf 1.15](https://github.com/jkuhlmann/cgltf/blob/360db1a95480fe102ae9c69b27c5d101167ff5ba/LICENSE) | MIT | 仅宿主资产工具解析 GLB，分发工具时保留上游版权与许可声明 |
 | [CLI11 2.7.2](https://github.com/CLIUtils/CLI11/blob/cbd58a3696887b34c70949aef21a71735a0c2ad5/LICENSE) | BSD-3-Clause | Gneiss 资产工具及 Granit 宿主 Shader 编译器解析命令行参数，分发工具时保留 CLI11-LICENSE.txt |
 | Granit Shader Toolchain v20260720.160313（DXC、Tint） | 见工具包 DXC-LICENSE.txt 和 Dawn 许可声明 | 本机工具，Tint 校验 WGSL，DXC 仅用于对照。再分发须保留工具包对应许可及第三方声明 |

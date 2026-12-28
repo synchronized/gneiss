@@ -7,16 +7,16 @@
 
 - 标准 Forward 支持[成对省略贴图](docs/reference/cooking.md#标准贴图省略规则)，同一渲染服务按需复用 Granit 中性资源。
 
-- 升级 Granit 至 0.90.0，标准 Forward 支持无切线的四贴图布局，GLB 缩小过滤 9728、9729 可只采样基础级。使用该配置的资产需要新版读取器。
+- 升级 Granit 至 0.93.0，支持基础色贴图遮罩和跨批次纹理上传。同步重编宿主与工具，重新生成标准 Shader 归档和绘制样本。标准 Forward 支持无切线的四贴图布局，GLB 缩小过滤 9728、9729 可只采样基础级。使用该配置的资产需要新版读取器。
 - 资产命令行工具使用 CLI11 2.7.2，支持 `--help`。独立离线构建资产工具也需准备 CLI11。
 
 - [材质采样器](docs/reference/cooking.md#材质联合校验)支持独立缩小、放大、Mip 过滤和 U/V 寻址，兼容旧资产。GLB 省略采样器时默认重复寻址。
-- 可按[项目模板](docs/reference/glb-reimport.md#导入标准-pbr-材质)从 GLB 提取不透明、透明混合和无贴图常量遮罩 PBR 材质实例及内嵌图片引用。
+- 可按[项目模板](docs/reference/glb-reimport.md#导入标准-pbr-材质)从 GLB 提取不透明、透明混合和遮罩 PBR 材质实例及内嵌图片引用。
 - 支持从[同一份 GLB](docs/reference/cooking.md#从一份-glb-构建多个资产)提取多个静态网格与内嵌 PNG，提供持久标识自动匹配和普通 GLB 的[显式重导入确认](docs/reference/glb-reimport.md)。
 - 支持[静态 GLB 网格](docs/reference/cooking.md#构建并按块读取网格和纹理)的作者切线和多材质绘制。旧 OBJ 和单槽场景继续可用。
   新增的顶点及分段索引块需新版读取器。离线构建宿主工具需缓存 cgltf。
 
-- 升级至 caors-core 0.22.0。父工程需提供 Caors 0.22.x，并同步重编宿主和插件。
+- 升级至 caors-core 0.24.0。父工程需提供 Caors 0.24.x，并同步重编宿主和插件。[独立组件引用扫描](docs/reference/cooking.md)使用稳定域和目标类型，历史 GUID 字段需从可信源重新导出或显式迁移。
   离线构建 Granit Shader 编译器需额外准备 [CLI11](docs/guides/building.md)。
 
 - 宿主资产工具支持导入 8 位静态 PNG，保留透明度。材质会读取和上传[完整 mip 链](docs/reference/cooking.md#构建并按块读取网格和纹理)。

@@ -180,18 +180,17 @@ struct resolver {
     }
     auto current = caors::read_path(data, patch.path);
     auto* sequence = current ? current->as_sequence() : nullptr;
-    if (!sequence || sequence->mode != caors::sequence_mode::identified) {
+    if (!sequence || sequence->mode() != caors::sequence_mode::identified) {
       return conflict::property;
     }
-    if (!spend(sequence->elements.size())) {
+    if (!spend(sequence->size())) {
       return conflict::limit;
     }
     auto id = detail::element_id(patch);
     if (!id) {
       return conflict::identity;
     }
-    bool exists = std::ranges::find(sequence->elements, id, &caors::sequence_element::identity) !=
-                  sequence->elements.end();
+    bool exists = sequence->index_of(id).has_value();
     if (auto* add = std::get_if<insert_element>(&patch.action)) {
       if (exists) {
         return conflict::identity;

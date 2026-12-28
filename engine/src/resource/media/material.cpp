@@ -96,12 +96,12 @@ std::optional<material_value> unpack(const value& v) {
   }
   auto seq = t->content.as_sequence();
   if (tag->id == 5 || tag->id == 6) {
-    if (!seq || seq->mode != positional || seq->elements.size() != 5)
+    if (!seq || seq->mode() != positional || seq->size() != 5)
       return {};
     std::uint32_t fields[5]{};
     std::size_t i = 0;
-    for (auto& item : seq->elements) {
-      auto n = item.content.get_if<std::uint64_t>();
+    for (auto& item : seq->values()) {
+      auto n = item.get_if<std::uint64_t>();
       if (!n || *n > UINT32_MAX)
         return {};
       fields[i++] = static_cast<std::uint32_t>(*n);
@@ -113,12 +113,12 @@ std::optional<material_value> unpack(const value& v) {
       return {};
     return d;
   }
-  if (tag->id != 2 || !seq || seq->mode != positional || seq->elements.size() != 4)
+  if (tag->id != 2 || !seq || seq->mode() != positional || seq->size() != 4)
     return {};
   caors::vec4 result{};
   int i = 0;
-  for (auto& item : seq->elements) {
-    auto f = item.content.get_if<float>();
+  for (auto& item : seq->values()) {
+    auto f = item.get_if<float>();
     if (!f || !std::isfinite(*f))
       return {};
     result[i++] = *f;
@@ -130,16 +130,16 @@ std::optional<material_template> decode_material_template(const value& root) {
   auto shader = field(root, "shader").get_if<caors::guid>();
   std::vector<material_pass> passes;
   if (auto list = field(root, "passes").as_sequence()) {
-    if (list->mode != positional || list->elements.empty() || list->elements.size() > 256)
+    if (list->mode() != positional || list->empty() || list->size() > 256)
       return {};
-    for (auto& item : list->elements) {
-      auto usage = text(field(item.content, "usage"));
-      auto program = text(field(item.content, "program"));
+    for (auto& item : list->values()) {
+      auto usage = text(field(item, "usage"));
+      auto program = text(field(item, "program"));
       if (!usage || !program)
         return {};
       material_pass pass{std::move(*usage), std::move(*program)};
       std::size_t count = 2;
-      if (auto f = item.content.find_field("features")) {
+      if (auto f = item.find_field("features")) {
         auto entries = f->content.as_map();
         if (!entries || entries->entries.empty() || entries->entries.size() > 64)
           return {};
@@ -152,7 +152,7 @@ std::optional<material_template> decode_material_template(const value& root) {
         }
         ++count;
       }
-      if (auto f = item.content.find_field("featureParameters")) {
+      if (auto f = item.find_field("featureParameters")) {
         auto entries = f->content.as_map();
         if (!entries || entries->entries.empty() ||
             entries->entries.size() + pass.features.size() > 64)
@@ -166,21 +166,21 @@ std::optional<material_template> decode_material_template(const value& root) {
         }
         ++count;
       }
-      if (auto f = item.content.find_field("selections")) {
+      if (auto f = item.find_field("selections")) {
         auto rows = f->content.as_sequence();
-        if (!rows || rows->mode != positional || rows->elements.empty() ||
-            rows->elements.size() > 64 || pass.feature_parameters.empty())
+        if (!rows || rows->mode() != positional || rows->empty() || rows->size() > 64 ||
+            pass.feature_parameters.empty())
           return {};
-        for (auto& row : rows->elements) {
-          auto values = field(row.content, "values").as_sequence();
-          auto key = field(row.content, "key").get_if<caors::shared_byte_buffer>();
-          if (!record(row.content, {}, 2) || !values || values->mode != positional ||
-              values->elements.size() != pass.feature_parameters.size() || !key ||
-              key->view().empty() || key->view().size() > 4096)
+        for (auto& row : rows->values()) {
+          auto values = field(row, "values").as_sequence();
+          auto key = field(row, "key").get_if<caors::shared_byte_buffer>();
+          if (!record(row, {}, 2) || !values || values->mode() != positional ||
+              values->size() != pass.feature_parameters.size() || !key || key->view().empty() ||
+              key->view().size() > 4096)
             return {};
           std::vector<std::uint32_t> tuple;
-          for (auto& element : values->elements) {
-            auto v = element.content.get_if<std::uint64_t>();
+          for (auto& element : values->values()) {
+            auto v = element.get_if<std::uint64_t>();
             if (!v || *v > UINT32_MAX)
               return {};
             tuple.push_back(static_cast<std::uint32_t>(*v));
@@ -193,7 +193,7 @@ std::optional<material_template> decode_material_template(const value& root) {
         }
         ++count;
       }
-      if (auto f = item.content.find_field("selection")) {
+      if (auto f = item.find_field("selection")) {
         if (!pass.feature_parameters.empty())
           return {};
         auto bytes = f->content.get_if<caors::shared_byte_buffer>();
@@ -202,7 +202,7 @@ std::optional<material_template> decode_material_template(const value& root) {
         pass.selection.assign(bytes->view().begin(), bytes->view().end());
         ++count;
       }
-      if (auto f = item.content.find_field("state")) {
+      if (auto f = item.find_field("state")) {
         auto& state = f->content;
         auto depth = field(state, "depth").get_if<std::uint64_t>();
         auto write = field(state, "writeDepth").get_if<bool>();
@@ -230,14 +230,14 @@ std::optional<material_template> decode_material_template(const value& root) {
           return {};
         ++count;
       }
-      if (auto f = item.content.find_field("shader")) {
+      if (auto f = item.find_field("shader")) {
         auto id = f->content.get_if<caors::guid>();
         if (!id || !*id)
           return {};
         pass.shader = asset::ref<shader_archive>{*id};
         ++count;
       }
-      if (auto f = item.content.find_field("fields")) {
+      if (auto f = item.find_field("fields")) {
         auto entries = f->content.as_map();
         if (!entries || entries->entries.size() > maximum)
           return {};
@@ -249,7 +249,7 @@ std::optional<material_template> decode_material_template(const value& root) {
         }
         ++count;
       }
-      if (auto f = item.content.find_field("bindings")) {
+      if (auto f = item.find_field("bindings")) {
         auto entries = f->content.as_map();
         if (!entries || entries->entries.size() > 32)
           return {};
@@ -268,7 +268,7 @@ std::optional<material_template> decode_material_template(const value& root) {
         }
         ++count;
       }
-      if (!record(item.content, {}, count))
+      if (!record(item, {}, count))
         return {};
       passes.push_back(std::move(pass));
     }
@@ -276,14 +276,15 @@ std::optional<material_template> decode_material_template(const value& root) {
     passes.push_back({"default", std::move(*legacy)});
   auto params = field(root, "parameters").as_sequence();
   if (!record(root, af05.value(), 3) || !shader || !*shader || passes.empty() || !params ||
-      params->mode != identified || params->elements.empty() || params->elements.size() > maximum)
+      params->mode() != identified || params->empty() || params->size() > maximum)
     return {};
   material_template result{asset::ref<shader_archive>{*shader}, std::move(passes), {}};
   std::set<std::string> names, fields;
   std::set<std::uint64_t> native, web;
   std::map<caors::guid, material_binding> legacy_bindings;
-  for (auto& item : params->elements) {
-    auto& v = item.content;
+  for (std::size_t params_index = 0; params_index < params->size(); ++params_index) {
+    const auto item_id = *params->identity_at(params_index);
+    const auto& v = (*params)[params_index];
     std::optional<std::string> name;
     if (auto f = v.find_field("name")) {
       name = text(f->content);
@@ -302,14 +303,14 @@ std::optional<material_template> decode_material_template(const value& root) {
       if (!resource || !a || !b || *a > UINT32_MAX || *b > UINT32_MAX ||
           !native.insert(*a).second || !web.insert(*b).second)
         return {};
-      legacy_bindings.emplace(item.identity, material_binding{static_cast<std::uint32_t>(*a),
-                                                              static_cast<std::uint32_t>(*b)});
+      legacy_bindings.emplace(item_id, material_binding{static_cast<std::uint32_t>(*a),
+                                                        static_cast<std::uint32_t>(*b)});
     }
     bool shared = v.find_field("field") != nullptr;
     if (!record(v, {}, 1u + unsigned(shared) + unsigned(name.has_value()) + (mapped ? 2u : 0u)) ||
         (shared && (!path || !fields.insert(*path).second)) || !initial)
       return {};
-    result.parameters.push_back({item.identity, std::move(name), path.value_or(""), *initial});
+    result.parameters.push_back({item_id, std::move(name), path.value_or(""), *initial});
   }
   std::set<caors::guid> used;
   for (auto& pass : result.passes) {
@@ -527,9 +528,6 @@ std::optional<std::vector<std::uint32_t>> feature_tuple(const material_template&
 bool compatible_overrides(const material_template& definition, const material& instance) {
   std::size_t count = 0;
   for (auto& p : definition.parameters) {
-    if (instance.alpha == surface_alpha::mask &&
-        std::holds_alternative<asset::ref<texture>>(p.initial))
-      return false;
     auto item = instance.overrides.find(p.id);
     if (item == instance.overrides.end())
       continue;

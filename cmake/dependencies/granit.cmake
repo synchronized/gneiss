@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Gneiss contributors
 
-caors_declare_dependency(granit DEFAULTS VERSION 0.90.0
-  URL "https://github.com/synchronized/granit/releases/download/v0.90.0/granit-0.90.0.tar.gz"
-  SHA256 "418b81fa854bab7917422b446094c15bce33eee4790a30daa749ac8fe60cc681")
-caors_resolve_dependency(granit PREFIX selected_granit VERSION_RANGE "0.90.0...<0.91")
+caors_declare_dependency(granit DEFAULTS VERSION 0.93.0
+  URL "https://github.com/synchronized/granit/releases/download/v0.93.0/granit-0.93.0.tar.gz"
+  SHA256 "56913bb8142a892da676b14e1f35e018752dd8a2deafdd3846a53c0ee5c945aa")
+caors_resolve_dependency(granit PREFIX selected_granit VERSION_RANGE "0.93.0...<0.94")
 
 # 同一源码只配置一次。父工程已提供部分组件时，由父工程统一选择所需目标。
 set(gneiss_granit_runtime OFF)

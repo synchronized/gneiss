@@ -256,8 +256,7 @@ void sequence_overrides(application& app, world& world) {
   auto reordered = resolve_scene(scene, library);
   check(bool(reordered));
   auto values = caors::read_path(reordered->objects.front().components.front().data, path);
-  check(values && values->as_sequence() &&
-        values->as_sequence()->elements.front().identity == child);
+  check(values && values->as_sequence() && values->as_sequence()->identity_at(0) == child);
   // 新增失败后的依赖不能移动 Base 的同名元素。后续独立操作继续执行。
   ops = {entry(root, insert_element{{left, caors::value{std::int64_t{3}}}, {kind::end}}),
          entry(child, move_element{left, {kind::begin}}),
@@ -484,17 +483,11 @@ void scan_graph(const reflection_generation& generation, const prefab_asset& pre
   auto copy = prefab;
   copy.objects.front().components.push_back(
       {.instance_id = left, .type = link_type, .data = *data});
-  // 同值的普通 GUID 和资产引用在独立描述图中都表现为 GUID，不能按值猜测依赖。
+  // 两者存储值相同，往返后的独立描述必须保留引用语义。
   auto document =
       capture_document(document_kind::prefab, object_graph{.objects = copy.objects}, generation);
   check(static_cast<bool>(document));
   auto saved = persisted(*document);
-  const auto& schema = saved.schemas.at(link_type);
-  const auto& record = std::get<ser::schema_record>(schema.nodes()[schema.root()]);
-  check(record.fields.size() == 2);
-  for (const auto& field : record.fields) {
-    check(std::get<caors::value_kind>(schema.nodes()[field.child]) == caors::value_kind::guid);
-  }
   copy.objects = saved.contents.objects;
   auto& payload = copy.objects.front().components.back().data;
   const auto* geometry = payload.find_field("geometry");
@@ -518,17 +511,36 @@ void scan_graph(const reflection_generation& generation, const prefab_asset& pre
         hit.occurrence.path.size() == 1 && hit.occurrence.path.front() == "geometry");
   }
   check(hits->components[0].from.object != hits->components[1].from.object);
+  auto detached = scan_component_references(objects, saved.schemas);
+  check(detached && detached->size() == hits->components.size());
+  for (std::size_t i = 0; i < hits->components.size(); ++i) {
+    const auto& item = detached->at(i);
+    const auto& native = hits->components[i];
+    check(item.from == native.from && item.occurrence.id == right &&
+          item.occurrence.declaration == native.occurrence.declaration &&
+          !item.occurrence.location.map_key && item.occurrence.location.path.size() == 1 &&
+          std::get<caors::property_step>(item.occurrence.location.path.front()).name == "geometry");
+  }
+  check(!scan_component_references(objects, {}));
+  auto opaque = saved.schemas;
+  opaque.at(link_type) =
+      ser::data_schema::build(std::array<ser::schema_node, 1>{ser::schema_opaque{false}}).value();
+  check(!scan_component_references(objects, opaque));
   value.geometry = {};
   auto empty = plan->capture(caors::meta::make_any_ref(plan->root_type(), value));
   check(static_cast<bool>(empty));
   payload = *empty;
   auto no_hits = scan_references(copy.objects, generation);
   check(no_hits && no_hits->components.empty());
+  auto detached_empty = scan_component_references(copy.objects, saved.schemas);
+  check(detached_empty && detached_empty->empty());
   auto broken = objects;
   broken.front().links.at(component).object.object_id = left;
+  check(!scan_component_references(broken, saved.schemas));
   check(!scan_references(broken, generation));
   broken = objects;
   broken.front().components.back().data = {};
+  check(!scan_component_references(broken, saved.schemas));
   check(!scan_references(broken, generation));
   objects.back().components.front().data = {};
   check(!scan_references(objects, generation));

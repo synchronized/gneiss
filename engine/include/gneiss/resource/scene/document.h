@@ -108,6 +108,14 @@ struct reference_scan {
 /// 返回值拥有地址和路径，领域类型 ID 仅在当前 runtime 有效。无效图或扫描失败不返回部分结果。
 [[nodiscard]] std::optional<reference_scan> scan_references(const graph&,
                                                             const reflection_generation&);
+struct schema_component_reference {
+  component_address from;
+  caors::serialization::schema_reference_occurrence occurrence;
+};
+/// 用可信目标描述扫描展开图中的组件引用，校验显式链接。返回自有稳定声明与路径。
+/// 同步借用输入，缺少描述、遇到不透明数据或图无效时整体失败。发布仍须原生加载校验。
+[[nodiscard]] std::optional<std::vector<schema_component_reference>>
+scan_component_references(const graph&, const manifest& target_schemas);
 enum class address_role { parent, link, target, anchor, instance_target, instance_anchor };
 /// 作者文档中的显式地址。声明者为本地对象或实例，文档级操作的声明者为空。
 struct author_reference {

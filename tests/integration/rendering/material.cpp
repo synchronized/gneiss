@@ -315,18 +315,21 @@ float4 fs() : SV_Target0 { return baseColor * maskColor * gainColor; }
   check(bool(previous));
   auto old_params = current->find_field("parameters")->content.as_sequence();
   std::vector<caors::sequence_element> old_entries;
-  for (auto& element : old_params->elements) {
+  for (std::size_t old_params_index = 0; old_params_index < old_params->size();
+       ++old_params_index) {
+    const auto element_id = *old_params->identity_at(old_params_index);
+    const auto& element = (*old_params)[old_params_index];
     auto& mappings = previous->passes.front().bindings;
-    auto mapping = mappings.find(element.identity);
+    auto mapping = mappings.find(element_id);
     if (mapping == mappings.end()) {
-      old_entries.push_back(element);
+      old_entries.push_back({element_id, element});
       continue;
     }
-    auto& original = element.content.as_record()->fields;
+    auto& original = element.as_record()->fields;
     std::vector<caors::record_field> fields(original.begin(), original.end());
     fields.push_back({"spirv", caors::value{std::uint64_t{mapping->second.spirv}}});
     fields.push_back({"wgsl", caors::value{std::uint64_t{mapping->second.wgsl}}});
-    old_entries.push_back({element.identity, *caors::value::record({}, fields)});
+    old_entries.push_back({element_id, *caors::value::record({}, fields)});
   }
   legacy_fields[2].content = *caors::value::sequence(caors::sequence_mode::identified, old_entries);
   auto old_bound = caors::value::record(current->as_record()->type, legacy_fields);

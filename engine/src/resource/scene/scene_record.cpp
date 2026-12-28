@@ -96,6 +96,12 @@ std::optional<scene_record> build_scene(const reflection_generation& generation,
 }
 generation_ptr build_generation(register_project extend, register_project runtime) {
   meta::registry_builder types;
+  if (types
+          .type<asset::domain>(
+              caors::stable_type_id::literal("8053b04e-d0cf-482e-87cd-b8719644b6ad"))
+          .commit()
+          .failed())
+    return {};
   using contract = meta::cap::identity_reference;
   auto reference = [&]<class T>(caors::stable_type_id id) {
     return !types.type<asset::ref<T>>(id)

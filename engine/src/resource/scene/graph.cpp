@@ -188,12 +188,11 @@ const value& field(const value& record, std::string_view name) {
 }
 std::optional<object_address> parse_address(const value& v) {
   auto* seq = v.as_sequence();
-  if (!seq || seq->mode != positional || seq->elements.empty() ||
-      seq->elements.size() > max_path + 1)
+  if (!seq || seq->mode() != positional || seq->empty() || seq->size() > max_path + 1)
     return {};
   object_address out;
-  for (auto& part : seq->elements) {
-    auto* id = part.content.get_if<guid>();
+  for (auto& part : seq->values()) {
+    auto* id = part.get_if<guid>();
     if (!id || !*id)
       return {};
     out.instance_path.push_back(*id);
@@ -206,12 +205,11 @@ template <class T> std::optional<T> unpack(const value& root, bool author = fals
   auto* header = root.as_record();
   auto* records = field(root, "objects").as_sequence();
   if (!header || header->type != T::type.value() || header->fields.size() != 1 || !records ||
-      records->mode != positional || records->elements.size() > max_objects)
+      records->mode() != positional || records->size() > max_objects)
     return {};
   T result;
   std::size_t remaining = detail::component_limit;
-  for (auto& item : records->elements) {
-    auto& v = item.content;
+  for (const auto& v : records->values()) {
     if (!v.as_record() || v.as_record()->type ||
         (v.as_record()->fields.size() != (v.find_field("links") ? 7u : 6u)) ||
         !v.find_field("parent"))
@@ -222,9 +220,9 @@ template <class T> std::optional<T> unpack(const value& root, bool author = fals
     auto* enabled = field(v, "enabled").get_if<bool>();
     auto* components = field(v, "components").as_sequence();
     if (!address || !order || *order > UINT32_MAX || !name || !enabled || !components ||
-        components->mode != identified || components->elements.size() > remaining)
+        components->mode() != identified || components->size() > remaining)
       return {};
-    remaining -= components->elements.size();
+    remaining -= components->size();
     object_record obj{std::move(*address),
                       {},
                       static_cast<std::uint32_t>(*order),
@@ -233,15 +231,16 @@ template <class T> std::optional<T> unpack(const value& root, bool author = fals
                       {}};
     if (v.find_field("links")) {
       auto* links = field(v, "links").as_sequence();
-      if (!links || links->mode != identified)
+      if (!links || links->mode() != identified)
         return {};
-      for (auto& link : links->elements) {
-        auto* record = link.content.as_record();
-        auto target = parse_address(field(link.content, "object"));
-        auto* component = field(link.content, "component").get_if<guid>();
+      for (std::size_t links_index = 0; links_index < links->size(); ++links_index) {
+        const auto link_id = *links->identity_at(links_index);
+        const auto& link = (*links)[links_index];
+        auto* record = link.as_record();
+        auto target = parse_address(field(link, "object"));
+        auto* component = field(link, "component").get_if<guid>();
         if (!record || record->type || record->fields.size() != 2 || !target || !component ||
-            !obj.links.emplace(link.identity, component_address{std::move(*target), *component})
-                 .second)
+            !obj.links.emplace(link_id, component_address{std::move(*target), *component}).second)
           return {};
       }
     }
@@ -251,14 +250,16 @@ template <class T> std::optional<T> unpack(const value& root, bool author = fals
       if (!obj.parent)
         return {};
     }
-    for (auto& part : components->elements) {
-      auto* record = part.content.as_record();
-      auto* type = field(part.content, "type").get_if<guid>();
+    for (std::size_t components_index = 0; components_index < components->size();
+         ++components_index) {
+      const auto part_id = *components->identity_at(components_index);
+      const auto& part = (*components)[components_index];
+      auto* record = part.as_record();
+      auto* type = field(part, "type").get_if<guid>();
       if (!record || record->type || record->fields.size() != 2 || !type ||
-          !part.content.find_field("data"))
+          !part.find_field("data"))
         return {};
-      obj.components.push_back(
-          {part.identity, caors::stable_type_id{*type}, field(part.content, "data")});
+      obj.components.push_back({part_id, caors::stable_type_id{*type}, field(part, "data")});
     }
     result.objects.push_back(std::move(obj));
   }
@@ -337,6 +338,25 @@ template <class T> bool register_type(caors::meta::registry_builder& builder) {
               .commit()
               .failed();
 }
+}
+std::optional<std::vector<schema_component_reference>>
+scan_component_references(const graph& objects, const manifest& target_schemas) {
+  if (objects.empty() || !validate(objects, false) || !resolved_links(objects))
+    return {};
+  std::vector<schema_component_reference> result;
+  for (const auto& object : objects) {
+    for (const auto& component : object.components) {
+      auto it = target_schemas.find(component.type);
+      if (it == target_schemas.end())
+        return {};
+      auto hits = it->second.scan_references(component.data);
+      if (!hits)
+        return {};
+      for (auto& hit : *hits)
+        result.push_back({{object.address, component.instance_id}, std::move(hit)});
+    }
+  }
+  return result;
 }
 std::optional<reference_scan> scan_references(const graph& objects,
                                               const reflection_generation& generation) {

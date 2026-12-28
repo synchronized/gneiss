@@ -220,8 +220,6 @@ std::optional<pbr_source> read_surface(const cgltf_data& doc, const cgltf_materi
       append(evidence, 0);
       return true;
     }
-    if (result.instance.alpha == surface_alpha::mask)
-      return false;
     const auto& map = *view.texture;
     const auto* s = map.sampler;
     if (view.texcoord || view.has_transform || !map.image || map.has_basisu || map.has_webp ||

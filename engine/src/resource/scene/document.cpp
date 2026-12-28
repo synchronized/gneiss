@@ -302,21 +302,25 @@ document_result<value> write_overrides(const std::vector<override_entry>& entrie
 document_result<void> read_overrides(const value& input, std::vector<override_entry>& entries,
                                      std::size_t& budget, bool legacy = false) {
   auto* changes = input.as_sequence();
-  if (!changes || changes->mode != identified || changes->elements.size() > budget)
+  if (!changes || changes->mode() != identified || changes->size() > budget)
     return error(document_error::structure);
-  budget -= changes->elements.size();
-  for (auto& item : changes->elements) {
-    auto op = read_override(item.identity, item.content, legacy);
+  budget -= changes->size();
+  for (std::size_t changes_index = 0; changes_index < changes->size(); ++changes_index) {
+    const auto item_id = *changes->identity_at(changes_index);
+    const auto& item = (*changes)[changes_index];
+    auto op = read_override(item_id, item, legacy);
     if (!op)
-      return error(document_error::structure, item.identity);
-    if (auto* deps = item.content.find_field("dependencies")) {
+      return error(document_error::structure, item_id);
+    if (auto* deps = item.find_field("dependencies")) {
       auto* ids = deps->content.as_sequence();
-      if (!ids || ids->mode != identified || ids->elements.size() > limit)
-        return error(document_error::structure, item.identity);
-      for (auto& dep : ids->elements) {
-        if (dep.content != value{})
-          return error(document_error::structure, item.identity);
-        op->dependencies.push_back(dep.identity);
+      if (!ids || ids->mode() != identified || ids->size() > limit)
+        return error(document_error::structure, item_id);
+      for (std::size_t ids_index = 0; ids_index < ids->size(); ++ids_index) {
+        const auto dep_id = *ids->identity_at(ids_index);
+        const auto& dep = (*ids)[ids_index];
+        if (dep != value{})
+          return error(document_error::structure, item_id);
+        op->dependencies.push_back(dep_id);
       }
     }
     entries.push_back(std::move(*op));
@@ -381,32 +385,35 @@ document_result<author_document> read_document(const value& input) {
   out.base = asset::ref<prefab_asset>{*base};
   auto list = [&](std::string_view key) {
     auto* seq = field(input, key).as_sequence();
-    return seq && seq->mode == identified && seq->elements.size() <= limit ? seq : nullptr;
+    return seq && seq->mode() == identified && seq->size() <= limit ? seq : nullptr;
   };
   auto* schemas = list("schemas");
   auto* instances = list("instances");
   std::size_t budget = limit;
   if (!schemas || !instances)
     return error(document_error::format);
-  for (auto& item : schemas->elements) {
-    auto schema = ser::decode_schema(item.content);
+  for (std::size_t schemas_index = 0; schemas_index < schemas->size(); ++schemas_index) {
+    const auto item_id = *schemas->identity_at(schemas_index);
+    const auto& item = (*schemas)[schemas_index];
+    auto schema = ser::decode_schema(item);
     if (!schema)
-      return error(document_error::schema, item.identity);
-    out.schemas.emplace(caors::stable_type_id{item.identity}, *schema);
+      return error(document_error::schema, item_id);
+    out.schemas.emplace(caors::stable_type_id{item_id}, *schema);
   }
   auto objects = detail::unpack_local(field(input, "local"));
   if (!objects)
     return error(document_error::structure);
   out.contents.objects = std::move(*objects);
-  for (auto& item : instances->elements) {
-    auto* source = field(item.content, "source").get_if<guid>();
-    auto where = read_placement(field(item.content, "placement"));
-    if (!record(item.content, legacy ? 2 : 3) || !source || !*source || !where)
-      return error(document_error::structure, item.identity);
-    out.contents.prefab_instances.push_back(
-        {item.identity, asset::ref<prefab_asset>{*source}, *where});
+  for (std::size_t instances_index = 0; instances_index < instances->size(); ++instances_index) {
+    const auto item_id = *instances->identity_at(instances_index);
+    const auto& item = (*instances)[instances_index];
+    auto* source = field(item, "source").get_if<guid>();
+    auto where = read_placement(field(item, "placement"));
+    if (!record(item, legacy ? 2 : 3) || !source || !*source || !where)
+      return error(document_error::structure, item_id);
+    out.contents.prefab_instances.push_back({item_id, asset::ref<prefab_asset>{*source}, *where});
     if (!legacy) {
-      auto local = read_overrides(field(item.content, "overrides"),
+      auto local = read_overrides(field(item, "overrides"),
                                   out.contents.prefab_instances.back().overrides, budget);
       if (!local)
         return caors::unexpected{local.error()};
@@ -419,10 +426,11 @@ document_result<author_document> read_document(const value& input) {
     auto* order = list("order");
     if (!order)
       return error(document_error::format);
-    for (auto& id : order->elements) {
-      if (id.content != value{})
-        return error(document_error::structure, id.identity);
-      out.contents.override_order.push_back(id.identity);
+    for (std::size_t order_index = 0; order_index < order->size(); ++order_index) {
+      const auto entry_id = *order->identity_at(order_index);
+      if ((*order)[order_index] != value{})
+        return error(document_error::structure, entry_id);
+      out.contents.override_order.push_back(entry_id);
     }
   }
   if (auto issue = detail::validate_document(out))

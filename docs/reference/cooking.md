@@ -15,10 +15,11 @@
 调用方提供可信的目标 Schema。正式打包还要通过加载器的组件目录和引用扫描检查，
 当前 CLI 不支持仅凭外部 Schema 文件打包未注册的项目组件。
 
-Caors 0.22.0 的独立 `data_schema` 将普通 GUID 和 `asset::ref<mesh>` 都描述为 GUID。
-[场景扫描测试](../../tests/engine/scene/scene_instance.cpp) 让两个字段保存同一个值，
-经 JSON 和 MessagePack 往返后，原生计划只报告资产引用所在的字段路径、引用域和目标类型。
-清空该引用后，普通 GUID 仍有值，扫描结果为空。因此不能把每个非空 GUID 都当作资产依赖。
+`scene::scan_component_references` 接收展开图和可信目标 `scene::manifest`，无需加载项目代码。
+Caors 0.24 的 `schema_reference` 保留稳定引用域和目标类型，值仍存为 GUID。
+[场景扫描测试](../../tests/engine/scene/scene_instance.cpp) 对照同值的普通 GUID 和资产引用，
+验证独立扫描只报告非空引用、组件地址和字段路径。缺少描述、遇到不透明数据或链接无效时整体失败。
+旧 Schema 中的普通 GUID 不会自动升级为引用。含这类字段的历史文档应从可信源重新导出或显式迁移。
 
 构建库的 `scene_source` 和 `prefab_source` 将上述作者文档合成为独立构建输入。
 缓存指纹包含展开后的内容，已展开模板无需作为运行时依赖随包发布。
@@ -128,7 +129,7 @@ Cooker 可输出 JSON 或 MessagePack。当前实现以根记录类型区分格�
 | AF05 模板 | `507a9d4d-9917-4ae5-a437-77a203408590` | `shader` 资产 GUID、`passes` 位置序列、`parameters` 带 GUID 的有序序列 |
 | AF06 材质 | `16929372-a038-4afd-84de-4d0eef3b4dd5` | `template` 资产 GUID、`overrides` 参数 GUID 到数值的映射，可选 `alpha` |
 
-AF06 的 `alpha` 为 uint64，省略表示不透明，1 表示常量遮罩，2 表示透明混合。非默认模式只用于标准 Forward，
+AF06 的 `alpha` 为 uint64，省略表示不透明，1 表示遮罩，2 表示透明混合。非默认模式只用于标准 Forward，
 须使用默认绘制状态。旧读取器不能读取带此字段的实例。[GLB 转换范围](glb-reimport.md#转换范围)列出贴图限制。
 
 `passes` 包含 1 至 256 个绘制项，每项记录非空的 `usage` 和 `program`，可用 `shader` 指定另一个 Shader，省略时引用模板默认 Shader。
@@ -212,9 +213,9 @@ Cook 按 Feature GUID 顺序收集每个绘制项的完整参数组合，始终�
 准备中的请求可共享一次上传。失败后下一次申请重新创建失败的资源。缓存最多保留 64 个纹理条目，
 按全部 mip 的像素总量限制为 64 MiB，优先淘汰最久未申请的条目。这个预算仅约束缓存持有的引用。
 `clear_material_cache` 主动释放缓存引用，在途请求和已发布材质独立保活。不同渲染服务之间不共享设备对象。
-CPU 侧仍按快照读取像素。上传从粗到细按整级合批，原生调用方将单一过滤值换为 `sampler_desc::uniform(sampler_filter::linear)` 等描述，或逐项指定过滤与寻址。
-Granit 0.89 要求首次写入覆盖整个层级，单批最多 16 MiB。单级超过该限制时材质上传失败。
-例如 2048×2048 的 RGBA8 可以单批上传第 0 级，2049×2049 则超过限制。
+CPU 侧按快照读取像素，Granit 的 `texture_upload_request` 借用完整 mip 链，按块行分批提交。
+单级可跨越 16 MiB 的手动批次上限，上传完成后才创建视图。原生调用方可用
+`sampler_desc::uniform(sampler_filter::linear)` 或逐项指定过滤与寻址。
 构建还受单个产物 64 MiB 上限约束，4096×4096 的未压缩 RGBA8 加上 mip 和头部在打包时就会超限。
 [用例](../../tests/integration/rendering/material.cpp)展示如何生成源文档。
 `gneiss_assetc` 的物理材质入口保持独立。
