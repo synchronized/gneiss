@@ -224,7 +224,30 @@ Cook 按 Feature GUID 顺序收集每个绘制项的完整参数组合，始终�
 `material_residency::value` 按参数 GUID 返回覆盖或默认值，`textures` 按同一 GUID 取得选中的纹理快照，
 像素通过该快照按 mip 读取，加载材质时不创建设备对象。
 
-内部 `material_watch::apply` 在项目控制域按参数 GUID 整批设置或清除当前观察者的局部覆盖。
+### 场景对象的运行时材质覆盖
+
+在 Game 域没有组件借用或系统执行时，用场景组件地址取得 Renderer 的当前版本。
+[mesh_renderer::apply](../../engine/include/gneiss/function/scene/mesh_renderer.h) 按从零开始的槽序和参数 GUID 修改运行时值。
+以下代码假定 `instance` 是已提交的场景实例，`address` 是网格组件地址，`assets` 属于当前 World 的项目。
+
+```cpp
+auto version = instance.find(entities, address);
+if (!version)
+  return;
+const gneiss::mesh_renderer::change tint[]{{color_id, caors::vec4{1, 0, 0, 1}}};
+auto edited = gneiss::mesh_renderer::apply(entities, assets, *version, 0, tint);
+if (!edited)
+  return;
+const gneiss::mesh_renderer::change clear[]{{color_id, std::nullopt}};
+auto restored = gneiss::mesh_renderer::apply(entities, assets, *edited, 0, clear);
+```
+
+修改和清除分别在下一次场景提取时可见。同一帧提取前连续执行时只看到最终值。
+重复提交相同意图返回原版本。修改任一槽后须使用返回的新组件版本，旧版本写入或场景卸载后写入返回 `stale`。
+组件持有稀疏覆盖，清除最后一项后释放，已提取的快照独立保活。保存场景或预制体只采集原始资产引用。
+客户端为有覆盖的槽单独观察材质，首次读取期间沿用共享绑定。新输入到达后复用客户端现有设备准备流程。
+
+场景组件和内部 `material_watch::apply` 共用[参数校验与纹理驻留逻辑](../../engine/include/gneiss/resource/media/residency.h)。
 当前唯一绘制项直接绑定的有限 float、vec4、纹理资产引用和采样器可在同一批次修改，不允许切换离线 Feature。
 重复 GUID、类型不符、未声明的写入、非法采样器和无法取得句柄的纹理都会使整批失败。
 显式写入继承值仍保留覆盖意图，清除最后一项也推进局部修订。
@@ -241,7 +264,7 @@ Cook 按 Feature GUID 顺序收集每个绘制项的完整参数组合，始终�
 内部 Renderer 按一次提取的组件版本和图元序号定位逻辑槽。异步准备前通过 `mesh_resources::slot`
 取得目标，向 `apply_meshes` 提交变更实体的全部局部绑定。省略的槽恢复共享材质，未提交的实体保持原状。
 仅在同一资源表内使用目标。场景代、实体、组件实例或修订、网格安装代、槽序或材质身份不匹配时整批拒绝。
-重新安装网格后须重新取目标，不能凭相同下标迁移覆盖。此入口尚未接入场景对象的公开编辑接口。
+重新安装网格后须重新取目标，不能凭相同下标迁移覆盖。
 
 [渲染内部接口](../../engine/src/function/rendering/material_binding.h)的 `read_material` 按固定快照
 读取目标程序和所选纹理的全部 mip，先读最粗级。任一级失败都不发布新绑定。设备线程用 `service::prepare_material` 提交准备，

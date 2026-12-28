@@ -382,19 +382,9 @@ bool present(host& h, gpu::device& d, gpu::swapchain& chain,
   return true;
 }
 
-rd::material load_surface(host& h, world& owner, service& graphics, asset::ref<material> ref,
-                          const gpu::shader_library& library) {
-  auto& manager = h.app.project()->assets();
-  auto source =
-      take(h.await_asset(owner, asset::load_material(manager, ref, 1)), "材质或固定依赖加载失败");
-  auto passes = source.definition->select("surface");
-  require(passes.size() == 1, "模型需要唯一的 surface 绘制遍");
-  // 标准 Forward 统一管理深度、混合和光栅状态，不能静默忽略作者指定的其他状态。
-  require(source.definition->passes[passes.front()].state == material_state{},
-          "标准 Forward 不支持自定义绘制状态");
-  auto input = take(
-      h.await_asset(owner, rendering::read_material(manager, std::move(source), passes.front())),
-      "读取材质程序失败");
+rd::material prepare_binding(host& h, world& owner, service& graphics,
+                             const rendering::material_input& input,
+                             const gpu::shader_library& library) {
   auto preparing =
       take(owner.spawn(graphics.prepare_surface(input, library)), "World 未接纳材质任务");
   // 任务借用设备和输入。关闭窗口时也要先排空，再退出当前作用域。
@@ -418,14 +408,39 @@ rd::material load_surface(host& h, world& owner, service& graphics, asset::ref<m
   return std::move(published.binding);
 }
 
+rd::material load_surface(host& h, world& owner, service& graphics, asset::ref<material> ref,
+                          const gpu::shader_library& library) {
+  auto& manager = h.app.project()->assets();
+  auto source =
+      take(h.await_asset(owner, asset::load_material(manager, ref, 1)), "材质或固定依赖加载失败");
+  auto passes = source.definition->select("surface");
+  require(passes.size() == 1, "模型需要唯一的 surface 绘制遍");
+  // 标准 Forward 统一管理深度、混合和光栅状态，不能静默忽略作者指定的其他状态。
+  require(source.definition->passes[passes.front()].state == material_state{},
+          "标准 Forward 不支持自定义绘制状态");
+  auto input = take(
+      h.await_asset(owner, rendering::read_material(manager, std::move(source), passes.front())),
+      "读取材质程序失败");
+  return prepare_binding(h, owner, graphics, input, library);
+}
+
 struct stage {
   world& owner;
   service& graphics;
   service::mesh_resources resources;
   selection selected;
+  struct local_surface {
+    service::mesh_resources::target target;
+    rendering::material_watch watch;
+    std::optional<rd::material> binding{};
+  };
+  using slot_key = std::pair<ecs::entity_id, std::size_t>;
+  std::map<slot_key, local_surface> local;
+  host& runtime;
+  const gpu::shader_library& shaders;
   stage(host& h, world& w, service& api, selection data, gpu::device& device,
         const gpu::shader_library& library)
-      : owner(w), graphics(api), selected(std::move(data)) {
+      : owner(w), graphics(api), selected(std::move(data)), runtime(h), shaders(library) {
     auto& entities = owner.entities();
     auto& manager = h.app.project()->assets();
     std::set<caors::guid> uploaded;
@@ -488,6 +503,47 @@ struct stage {
     }
     require(graphics.attach(owner), "无法绑定渲染世界");
   }
+  std::vector<service::slot_binding> bindings(const extract::scene& scene, rd::sync_point point) {
+    std::vector<service::slot_binding> result;
+    auto& assets = runtime.app.project()->assets();
+    std::set<slot_key> active;
+    for (const auto& pose : scene.meshes) {
+      if (!pose.overrides)
+        continue;
+      for (const auto& [index, values] : *pose.overrides) {
+        auto target = take(resources.slot(point, pose, index), "材质覆盖目标已失效");
+        auto key = slot_key{pose.source, index};
+        active.insert(key);
+        auto it = local.find(key);
+        if (it != local.end()) {
+          auto old = it->second.target;
+          old.renderer.revision = target.renderer.revision;
+          if (old != target) {
+            local.erase(it);
+            it = local.end();
+          }
+        }
+        if (it == local.end()) {
+          auto handle =
+              take(assets.acquire(asset::ref<material>{target.material_id}, 1), "无法取得槽材质");
+          local_surface item{target, {assets, std::move(handle), "surface"}};
+          item.watch.sync(values);
+          it = local.emplace(key, std::move(item)).first;
+        } else if (it->second.target != target) {
+          it->second.watch.sync(values);
+          it->second.target = target;
+        }
+        auto& entry = it->second;
+        auto change = entry.watch.poll(owner);
+        if (change && *change && (*change)->input)
+          entry.binding = prepare_binding(runtime, owner, graphics, *(*change)->input, shaders);
+        if (entry.binding)
+          result.push_back({target, *entry.binding});
+      }
+    }
+    std::erase_if(local, [&](const auto& item) { return !active.contains(item.first); });
+    return result;
+  }
   service::observation update(gpu::pixel_extent extent, float delta) {
     auto& entities = owner.entities();
     for (auto id : selected.models) {
@@ -511,7 +567,9 @@ struct stage {
     auto point = graphics.applied(owner);
     require(scene && point, "提取场景失败");
     ++point->sequence;
-    take(graphics.apply_meshes(owner, *point, scene->meshes, {}, resources), "应用网格变更失败");
+    auto slots = bindings(*scene, *point);
+    take(graphics.apply_meshes(owner, *point, scene->meshes, {}, resources, slots),
+         "应用网格变更失败");
     const auto& projection = scene->projection;
     return {1,
             extent,

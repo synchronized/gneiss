@@ -591,7 +591,12 @@ void mesh_prefab() {
     check(saved.geometry.id() == b && saved.surface.id() == c &&
           saved.additional_surfaces.size() == 1 && saved.additional_surfaces.front().id() == extra);
   }));
+  const scene::component_address renderer{{{}, a}, b};
+  auto attached = live->find(entities, renderer);
+  check(attached && attached == entities.version<mesh_renderer>(id));
   check(live->unload(entities));
+  auto stale = mesh_renderer::apply(entities, host.assets(), *attached, 0, {});
+  check(!stale && stale.error() == asset::error::stale && !live->find(entities, renderer));
   app.request_stop();
   drain();
 }

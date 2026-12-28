@@ -6,6 +6,7 @@
 #include "service.h"
 #include "tinted.h"
 #include <gneiss/function/ecs/entity_store.h>
+#include <gneiss/function/scene/mesh_renderer.h>
 #include <granit/gpu/shader_library.h>
 #include <granit/standard/material/surface.h>
 
@@ -147,7 +148,7 @@ class forward_case {
     auto retained = step(demands, {0, 0, 1});
     CHECK(retained.pending == 1 && !retained.cancelled);
   }
-  void edit_receiver(service& host, gneiss::world& world) {
+  void edit_receiver(service& host, gneiss::world& world, gneiss::asset::manager& assets) {
     auto& ecs = world.entities();
     peer = ecs.create();
     caors::transform pose;
@@ -158,20 +159,36 @@ class forward_case {
     auto& item = current->meshes.front();
     auto point = *host.applied(world);
     CHECK(!resources.slot(point, item, 1));
-    target = resources.slot(point, item, 0);
-    CHECK(target && ecs.install(peer, pose) && ecs.install(peer, item.resources) &&
-          ecs.propagate());
+    CHECK(ecs.install(peer, pose) && ecs.install(peer, item.resources) && ecs.propagate());
     using change = gneiss::rendering::material_watch::change;
     const change red[]{{tinted::standard_ids::base_color, caors::vec4{0, 0, 0, 1}},
                        {tinted::standard_ids::emission_metallic, caors::vec4{4, 0, 0, 0}}};
-    CHECK(loaded->watch.apply(red));
+    using renderer = gneiss::mesh_renderer;
+    CHECK(!renderer::apply(ecs, assets, item.renderer, 1, red));
+    auto changed = renderer::apply(ecs, assets, item.renderer, 0, red);
+    CHECK(changed && *changed != item.renderer && !item.overrides);
+    CHECK(ecs.inspect<renderer>(receiver, [&](const auto& component) {
+      auto saved = gneiss::ecs::component_traits<renderer>::capture(component);
+      CHECK(saved.geometry == item.resources.geometry && saved.surface == item.resources.surface &&
+            saved.additional_surfaces == item.resources.additional_surfaces);
+      CHECK(!renderer::apply(ecs, assets, *changed, 0, red));
+    }));
+    CHECK(!renderer::apply(ecs, assets, item.renderer, 0, red));
+    auto repeated = renderer::apply(ecs, assets, *changed, 0, red);
+    CHECK(repeated && *repeated == *changed);
+    auto next = gneiss::extract::read(world, observer, light, {&receiver, 1});
+    CHECK(next && next->meshes.front().overrides);
+    target = resources.slot(point, next->meshes.front(), 0);
+    CHECK(target && target->renderer == *changed);
+    loaded->watch.sync(next->meshes.front().overrides->at(0));
     auto update = loaded->watch.poll(world);
     CHECK(update && *update && (*update)->input);
     auto task = world.spawn(prepare_stripe(host, std::move(*(*update)->input)));
     CHECK(task);
     preparing.emplace(std::move(*task));
   }
-  void bind_receiver(service& host, gneiss::world& world, const render::material& binding) {
+  void bind_receiver(service& host, gneiss::world& world, gneiss::asset::manager& assets,
+                     const render::material& binding) {
     const std::array entities{receiver, peer};
     auto batch = gneiss::extract::read(world, observer, light, entities);
     CHECK(batch && target);
@@ -190,10 +207,13 @@ class forward_case {
     CHECK(!apply({&local, 1}));
     local.target = *target;
     CHECK(apply({&local, 1}));
-    // 同一实体重新写入相同资产引用，旧组件修订上的在途绑定仍须失效。
-    CHECK(world.entities().replace(target->renderer, batch->meshes.front().resources));
+    // 清除最后一项后旧组件修订上的在途绑定失效，已提交的帧仍可使用旧值。
+    const gneiss::mesh_renderer::change clear[]{{tinted::standard_ids::base_color, {}},
+                                                {tinted::standard_ids::emission_metallic, {}}};
+    CHECK(gneiss::mesh_renderer::apply(world.entities(), assets, target->renderer, 0, clear));
+    CHECK(batch->meshes.front().overrides && !batch->meshes.back().overrides);
     batch = gneiss::extract::read(world, observer, light, entities);
-    CHECK(batch);
+    CHECK(batch && !batch->meshes.front().overrides);
     ++point.sequence;
     CHECK(!apply({&local, 1}));
   }
@@ -342,7 +362,14 @@ public:
       CHECK(!read(world, observer, light, {&blocker, 1}));
       gneiss::mesh_renderer_description refs{gneiss::asset::ref<gneiss::mesh>{shape_id},
                                              gneiss::asset::ref<gneiss::material>{surface_id}};
-      CHECK(ecs.install(receiver, refs) && ecs.install(blocker, refs) && ecs.propagate());
+      if (loaded) {
+        auto geometry = assets.acquire(refs.geometry);
+        auto color = assets.acquire(refs.surface);
+        CHECK(geometry && color && ecs.install(receiver, gneiss::mesh_renderer{*geometry, *color}));
+      } else {
+        CHECK(ecs.install(receiver, refs));
+      }
+      CHECK(ecs.install(blocker, refs) && ecs.propagate());
       sample(world);
       auto frozen = read(world, observer, light, {&blocker, 1});
       CHECK(frozen && frozen->meshes.front().source == blocker);
@@ -412,7 +439,7 @@ public:
         resources.materials.insert_or_assign(surface_id, (**ready).binding);
         sync_receiver(host, world);
       } else {
-        bind_receiver(host, world, (**ready).binding);
+        bind_receiver(host, world, assets, (**ready).binding);
       }
       stripe.reset();
       CHECK(host.begin_forward(world, view, *renderer));
@@ -573,7 +600,7 @@ public:
       if (frame == 11) {
         CHECK(pixel(32, 2) > pixel(32, 0) + 30 && pixel(32, 2) > pixel(32, 1) + 30);
         std::puts("SHADER_OK=forward-uv1");
-        edit_receiver(host, world);
+        edit_receiver(host, world, assets);
         graph.reset();
         download.reset();
         ++frame;
@@ -581,12 +608,7 @@ public:
       } else if (frame == 12) {
         // 同一网格与材质，中心对象变红，右侧仍是共享的蓝色。
         CHECK(pixel(32, 0) > pixel(32, 2) + 30 && pixel(52, 2) > pixel(52, 0) + 30);
-        using change = gneiss::rendering::material_watch::change;
-        const change clear[]{{tinted::standard_ids::base_color, {}},
-                             {tinted::standard_ids::emission_metallic, {}}};
-        CHECK(loaded->watch.apply(clear));
-        auto inherited = loaded->watch.poll(world);
-        CHECK(inherited && *inherited && (*inherited)->input);
+        loaded->watch.sync({});
         sync_receiver(host, world);
         graph.reset();
         download.reset();

@@ -5,9 +5,11 @@
 #include <algorithm>
 #include <array>
 #include <bitset>
+#include <cmath>
 #include <gneiss/infrastructure/asset/manager.h>
 #include <gneiss/resource/media/material_io.h>
 #include <gneiss/resource/media/media.h>
+#include <set>
 namespace gneiss::asset {
 
 /// 在项目控制域的 World 任务中按同一快照读取程序库，项目须存活至任务排空。
@@ -19,6 +21,99 @@ inline chunk_task load_shader_archive(manager& assets, ref<shader_archive> id,
     co_return caors::unexpected{version.error()};
   co_return co_await assets.read_chunk_async(*version, 1);
 }
+
+/// 单个材质槽的逻辑差异。复制共享纹理驻留需求，不持有设备资源。
+class material_overrides {
+  std::map<caors::guid, material_value> local_;
+  std::map<caors::guid, handle<texture>> images_;
+
+public:
+  struct change {
+    caors::guid id;
+    std::optional<material_value> value; // 空值恢复继承
+  };
+  [[nodiscard]] const auto& values() const noexcept { return local_; }
+  [[nodiscard]] const auto& images() const noexcept { return images_; }
+  /// 依参数身份核对指定绘制项，不允许通过运行时覆盖改变离线选择。
+  static bool accepts(const material_template& definition, const material_pass& pass,
+                      const std::map<caors::guid, material_value>& values) {
+    for (const auto& [id, value] : values) {
+      auto p = std::ranges::find(definition.parameters, id, &material_parameter::id);
+      if (p == definition.parameters.end() || p->initial.index() != value.index() ||
+          pass.path(*p).empty() ||
+          std::ranges::any_of(pass.feature_parameters,
+                              [&](const auto& pair) { return pair.second == id; }))
+        return false;
+      if (auto f = std::get_if<float>(&value)) {
+        if (!std::isfinite(*f))
+          return false;
+      } else if (auto v = std::get_if<caors::vec4>(&value)) {
+        for (int i = 0; i < 4; ++i)
+          if (!std::isfinite((*v)[i]))
+            return false;
+      } else if (auto ref = std::get_if<asset::ref<texture>>(&value)) {
+        if (ref->empty())
+          return false;
+      } else if (!std::get<sampler_desc>(value).valid()) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /// 项目控制域内整批设置或清除。失败保留旧值，成功返回意图是否改变。
+  asset::result<bool> apply(asset::manager& assets, const asset::handle<material>& source_handle,
+                            std::string_view usage, std::span<const change> changes) {
+    using enum asset::error;
+    if (source_handle.empty())
+      return caors::unexpected{invalid};
+    auto status = source_handle.status();
+    if (status.state == asset::phase::closed || status.state == asset::phase::removed)
+      return caors::unexpected{status.state == asset::phase::closed ? closed : removed};
+    auto source = source_handle.try_snapshot();
+    if (!source)
+      return caors::unexpected{busy};
+    auto base = source->pinned_dependency((*source)->base, source->profile());
+    if (!base)
+      return caors::unexpected{decode};
+    auto passes = (*base)->select(usage);
+    if (passes.size() != 1)
+      return caors::unexpected{invalid};
+    auto candidate = local_;
+    std::set<caors::guid> seen;
+    for (const auto& edit : changes) {
+      if (!edit.id || !seen.insert(edit.id).second)
+        return caors::unexpected{invalid};
+      if (edit.value)
+        candidate.insert_or_assign(edit.id, *edit.value);
+      else if (!candidate.erase(edit.id) &&
+               std::ranges::find((*base)->parameters, edit.id, &material_parameter::id) ==
+                   (*base)->parameters.end())
+        return caors::unexpected{invalid};
+    }
+    if (!accepts(**base, (*base)->passes[passes.front()], candidate))
+      return caors::unexpected{invalid};
+    if (candidate != local_) {
+      // 先取得同一目标配置下的全部新需求。失败时临时句柄释放，原绑定不变。
+      std::set<caors::guid> used;
+      decltype(images_) added;
+      for (const auto& [_, value] : candidate) {
+        auto ref = std::get_if<asset::ref<texture>>(&value);
+        if (!ref || !used.insert(ref->id()).second || images_.contains(ref->id()))
+          continue;
+        auto handle = assets.acquire(*ref, source->profile());
+        if (!handle)
+          return caors::unexpected{handle.error()};
+        added.emplace(ref->id(), std::move(*handle));
+      }
+      std::erase_if(images_, [&](const auto& entry) { return !used.contains(entry.first); });
+      images_.merge(added);
+      local_.swap(candidate);
+      return true;
+    }
+    return false;
+  }
+};
 
 /// 材质和有效纹理均来自同一固定依赖链，程序库按 shader 快照读取块 1。
 struct material_residency {

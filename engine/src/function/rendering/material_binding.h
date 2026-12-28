@@ -46,10 +46,9 @@ class material_watch {
 public:
   material_watch(asset::manager& assets, asset::handle<material> source, std::string usage)
       : assets_(assets), source_(std::move(source)), usage_(std::move(usage)) {}
-  struct change {
-    caors::guid id;
-    std::optional<material_value> value; // 空值恢复继承
-  };
+  using change = asset::material_overrides::change;
+  // 从场景组件取得一份独立的已提交意图，后续换版仍由观察者重新验证。
+  void sync(const asset::material_overrides& values);
   // 控制域同步修改当前槽，不写回资产。仅接受直接绑定的参数，不改变程序选择。
   // 整批失败保持原状。成功返回局部修订，无变化时不推进。
   asset::result<std::uint64_t> apply(std::span<const change> changes);
@@ -68,7 +67,7 @@ private:
   std::map<caors::guid, image> images_;
   asset::handle<material> source_;
   std::string usage_;
-  std::map<caors::guid, material_value> local_;
+  asset::material_overrides local_;
   // 仅保留当前发布的未覆盖输入。像素块共享已有预算与底层存储。
   std::optional<material_input> base_;
   std::uint64_t observed_{}, revision_{}, sequence_{};

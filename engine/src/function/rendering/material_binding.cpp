@@ -3,11 +3,9 @@
 
 #include "service.h"
 #include "shader.h"
-#include <cmath>
 #include <gneiss/resource/media/material_io.h>
 #include <granit/gpu/texture_upload.h>
 #include <granit/integrations/caors/standard_async.h>
-#include <set>
 
 namespace gneiss::rendering {
 namespace gpu = granit::gpu;
@@ -115,82 +113,26 @@ read_usage(asset::manager& assets, asset::snapshot<material> expected, std::stri
   }
   co_return co_await read_material(assets, std::move(*surface), passes.front());
 }
-bool accepts_local(const material_template& definition, const material_pass& pass,
-                   const std::map<caors::guid, material_value>& values) {
-  for (const auto& [id, value] : values) {
-    auto p = std::ranges::find(definition.parameters, id, &material_parameter::id);
-    if (p == definition.parameters.end() || p->initial.index() != value.index() ||
-        pass.path(*p).empty() ||
-        std::ranges::any_of(pass.feature_parameters,
-                            [&](const auto& pair) { return pair.second == id; }))
-      return false;
-    if (auto f = std::get_if<float>(&value)) {
-      if (!std::isfinite(*f))
-        return false;
-    } else if (auto v = std::get_if<caors::vec4>(&value)) {
-      for (int i = 0; i < 4; ++i)
-        if (!std::isfinite((*v)[i]))
-          return false;
-    } else if (auto ref = std::get_if<asset::ref<texture>>(&value)) {
-      if (ref->empty())
-        return false;
-    } else if (!std::get<sampler_desc>(value).valid()) {
-      return false;
-    }
-  }
-  return true;
 }
+
+void material_watch::sync(const asset::material_overrides& values) {
+  const auto& handles = values.images();
+  std::erase_if(images_, [&](const auto& entry) { return !handles.contains(entry.first); });
+  for (const auto& [id, handle] : handles)
+    images_.try_emplace(id, image{handle});
+  local_ = values;
+  dirty_ = true;
 }
 
 asset::result<std::uint64_t> material_watch::apply(std::span<const change> changes) {
-  using enum asset::error;
-  if (source_.empty())
-    return caors::unexpected{invalid};
-  auto status = source_.status();
-  if (status.state == asset::phase::closed || status.state == asset::phase::removed)
-    return caors::unexpected{status.state == asset::phase::closed ? closed : removed};
-  auto source = source_.try_snapshot();
-  if (!source)
-    return caors::unexpected{busy};
-  auto base = source->pinned_dependency((*source)->base, source->profile());
-  if (!base)
-    return caors::unexpected{decode};
-  auto passes = (*base)->select(usage_);
-  if (passes.size() != 1)
-    return caors::unexpected{invalid};
-  auto candidate = local_;
-  std::set<caors::guid> seen;
-  for (const auto& edit : changes) {
-    if (!edit.id || !seen.insert(edit.id).second)
-      return caors::unexpected{invalid};
-    if (edit.value)
-      candidate.insert_or_assign(edit.id, *edit.value);
-    else if (!candidate.erase(edit.id) &&
-             std::ranges::find((*base)->parameters, edit.id, &material_parameter::id) ==
-                 (*base)->parameters.end())
-      return caors::unexpected{invalid};
-  }
-  if (!accepts_local(**base, (*base)->passes[passes.front()], candidate))
-    return caors::unexpected{invalid};
-  if (candidate != local_) {
+  auto next = local_;
+  auto changed = next.apply(assets_, source_, usage_, changes);
+  if (!changed)
+    return caors::unexpected{changed.error()};
+  if (*changed) {
     if (revision_ == UINT64_MAX)
-      return caors::unexpected{bounds};
-    // 先取得同一目标配置下的全部新需求。失败时临时句柄释放，原绑定不变。
-    std::set<caors::guid> used;
-    decltype(images_) added;
-    for (const auto& [_, value] : candidate) {
-      auto ref = std::get_if<asset::ref<texture>>(&value);
-      if (!ref || !used.insert(ref->id()).second || images_.contains(ref->id()))
-        continue;
-      auto handle = assets_.acquire(*ref, source->profile());
-      if (!handle)
-        return caors::unexpected{handle.error()};
-      added.emplace(ref->id(), image{std::move(*handle)});
-    }
-    std::erase_if(images_, [&](const auto& entry) { return !used.contains(entry.first); });
-    images_.merge(added);
-    local_.swap(candidate);
-    dirty_ = true;
+      return caors::unexpected{asset::error::bounds};
+    sync(next);
     ++revision_;
   }
   return revision_;
@@ -276,7 +218,8 @@ asset::result<std::optional<material_update>> material_watch::poll(world& scene)
     return waiting;
   }
   const auto& definition = *base_->surface.definition;
-  if (!accepts_local(definition, definition.passes[base_->pass], local_))
+  if (!asset::material_overrides::accepts(definition, definition.passes[base_->pass],
+                                          local_.values()))
     return deliver(caors::unexpected{type_mismatch});
   // 局部纹理独立发布。只复用完全相同的快照，不修改基材质固定的依赖链。
   for (auto& [_, item] : images_) {
@@ -308,8 +251,8 @@ asset::result<std::optional<material_update>> material_watch::poll(world& scene)
     }
   }
   auto input = *base_;
-  input.local_ = local_;
-  for (const auto& [id, value] : local_) {
+  input.local_ = local_.values();
+  for (const auto& [id, value] : local_.values()) {
     if (auto ref = std::get_if<asset::ref<texture>>(&value)) {
       auto found = images_.find(ref->id());
       if (found == images_.end() || !found->second.pixels)

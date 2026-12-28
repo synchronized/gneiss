@@ -42,9 +42,11 @@ std::optional<scene> read(world& world, ecs::entity_id observer, ecs::entity_id 
     if (!pose || !seen.insert(id).second)
       return {};
     mesh_renderer_description refs;
+    std::shared_ptr<const mesh_renderer::slot_values> overrides;
     auto renderer = data.version<mesh_renderer>(id);
     if (renderer) {
       if (!data.inspect<mesh_renderer>(id, [&](const auto& value) {
+            overrides = value.overrides;
             refs = ecs::component_traits<mesh_renderer>::capture(value);
           }))
         return {};
@@ -57,7 +59,7 @@ std::optional<scene> read(world& world, ecs::entity_id observer, ecs::entity_id 
     if (refs.geometry.empty() || refs.surface.empty()) {
       return {};
     }
-    out.meshes.push_back({id, *pose, std::move(refs), *renderer});
+    out.meshes.push_back({id, *pose, std::move(refs), *renderer, std::move(overrides)});
   }
   return out;
 }
