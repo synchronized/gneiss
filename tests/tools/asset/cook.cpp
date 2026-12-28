@@ -1477,6 +1477,14 @@ int main(int argc, char** argv) {
     constexpr auto base = caors::guid::literal("4f2524f4-e7fa-4d0a-aa6d-8bbacd5803e9");
     auto pbr = import_glb(*data, (*group)->metadata, {}, base);
     check(pbr && (*pbr)->materials.size() == 2 && (*pbr)->metadata.revision == 2);
+    // 最后一个网格只保留位置。网格本身合法，绑定默认 UV0 贴图时必须拒绝。
+    auto missing_uv = *data;
+    constexpr std::string_view attributes = R"(,"NORMAL":6,"TEXCOORD_0":7,"TANGENT":8)";
+    auto start = missing_uv.rfind(attributes);
+    check(start != std::string::npos);
+    missing_uv.replace(start, attributes.size(), attributes.size(), ' ');
+    check(bool(import_glb(missing_uv, {})));
+    check(!import_glb(missing_uv, {}, {}, base));
     const auto& tagged = (*pbr)->metadata;
     check((*pbr)->prefabs.empty());
     check(parse_identities(encode_identities(tagged)) == tagged);
@@ -1501,7 +1509,10 @@ int main(int argc, char** argv) {
               R"("index":0},"baseColorFactor")",
               R"("extensions":{"KHR_texture_transform":{"texCoord":1,"offset":[0.25,0],"scale":[0.5,1],"rotation":0.125}},)");
           if (second_uv) {
-            insert(R"("TEXCOORD_0":2)", R"("TEXCOORD_1":2,)");
+            // 第一个图元用位置的 XY 作为独立 UV1，首顶点 V 与 UV0 不同。
+            insert(R"(],"materials":[)",
+                   R"(,{"bufferView":0,"componentType":5126,"type":"VEC2","count":72})");
+            insert(R"("TEXCOORD_0":2)", R"("TEXCOORD_1":10,)");
             insert(R"("TEXCOORD_0":7)", R"("TEXCOORD_1":7,)");
           }
         }
@@ -1538,6 +1549,13 @@ int main(int argc, char** argv) {
       auto transformed = hierarchy(false, body.string(), true, true);
       auto mapped = import_glb(transformed, tagged);
       check(bool(mapped));
+      auto mesh_id = tagged.entries.at("glb.mesh.11111111-1111-4111-8111-111111111111").asset;
+      const auto& stream = (*mapped)->meshes.at(mesh_id).chunks.front();
+      auto vertex = stream.bytes.view();
+      check(stream.usage == asset::semantic::positions_uv0_normal_tangent_uv1 &&
+            vertex.size() == 96 * 56 &&
+            std::ranges::equal(vertex.first(8), vertex.subspan(48, 8)) &&
+            !std::ranges::equal(vertex.subspan(12, 8), vertex.subspan(48, 8)));
       const auto& surface = (*mapped)->materials.at(body);
       const auto slot = caors::guid::literal("11a06555-0ee9-4bc8-94b9-a738c855aa10");
       check(surface.sides == surface_sides::double_sided && surface.coordinates.size() == 1 &&

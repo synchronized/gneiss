@@ -503,6 +503,29 @@ float4 fs() : SV_Target0 {
 }
 )";
     write("standard.slang", "shader", other, program_id);
+    const auto map_id = caors::guid::literal("11a06555-0ee9-4bc8-94b9-a738c855aa10");
+    const auto filter_id = caors::guid::literal("11a06555-0ee9-4bc8-94b9-a738c855aa11");
+    auto stripes = caors::guid::v5(tinted::surface_id, "stripes");
+    pixels.json = "P6\n4 1\n255\n";
+    pixels.json.append("\xff\0\0\xff\0\0\0\0\xff\xff\0\0", 12);
+    write("stripes.ppm", "texture", pixels, stripes);
+    standard_base.parameters.push_back(
+        {map_id, "Map", "base_color_map", asset::ref<texture>{stripes}});
+    standard_base.parameters.push_back({filter_id, "Filter", "base_color_sampler",
+                                        sampler_desc::uniform(sampler_filter::nearest)});
+    base.json = json(standard_base);
+    write("mapped.json", "material_template", base, template_id);
+    standard_instance.overrides[standard::base_color] = caors::vec4{1};
+    standard_instance.coordinates[map_id] = texture_uv{1, {0.25f, 0.f}, {1.f, 1.f}, 0.f};
+    surface.json = json(standard_instance);
+    write("stripe.json", "material", surface, tinted::surface_id);
+    other.json.insert(other.json.find("[shader(\"fragment"), R"(
+[[vk::binding(1,0)]] Texture2D<float4> base_color_map;
+[[vk::binding(2,0)]] SamplerState base_color_sampler;
+)");
+    other.json.insert(other.json.find("granit_surface.base_color"),
+                      "base_color_map.Sample(base_color_sampler,float2(0.5,0.5)) * ");
+    write("mapped.slang", "shader", other, program_id);
     // 共享顶点。中心扫描线左侧只有精细级的正方形覆盖，粗级三角形不覆盖。
     source_input triangle{
         {},

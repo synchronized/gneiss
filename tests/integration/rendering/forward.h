@@ -65,12 +65,20 @@ class forward_case {
   struct loaded_assets {
     service::flat_mesh geometry;
     gneiss::rendering::material_watch watch;
-    gneiss::asset::package_ref replacement;
+    gneiss::asset::package_ref replacement, mapped;
   };
   std::optional<caors::join_handle<loaded_assets>> loading;
   std::optional<loaded_assets> loaded;
   std::optional<gneiss::rendering::material_slot> slot;
   bool publishing{};
+  using request_result = render::material_result<gneiss::rendering::material_request>;
+  std::optional<caors::join_handle<request_result>> preparing;
+  std::optional<gneiss::rendering::material_request> stripe;
+
+  caors::task<request_result> prepare_stripe(service& host,
+                                             gneiss::rendering::material_input input) {
+    co_return co_await host.prepare_surface(input, library);
+  }
 
   static caors::task<loaded_assets> load(gneiss::application& app) {
     using namespace gneiss;
@@ -90,7 +98,9 @@ class forward_case {
         co_await open(forward_green_manifest, forward_green_digest,
                       {forward_green_0, forward_green_1, forward_green_2, forward_green_3});
     auto& assets = app.project()->assets();
-    CHECK(red && green && assets.install_package(*red));
+    auto mapped = co_await open(forward_uv_manifest, forward_uv_digest,
+                                {forward_uv_0, forward_uv_1, forward_uv_2, forward_uv_3});
+    CHECK(red && green && mapped && assets.install_package(*red));
     auto version = co_await assets.load_async(asset::ref<gneiss::mesh>{shape_id});
     CHECK(version);
     auto lods = co_await asset::load_lods(assets, *version, {});
@@ -101,7 +111,7 @@ class forward_case {
     CHECK(!service::prepare_flat_mesh(*lods, 2));
     auto handle = assets.acquire(asset::ref<gneiss::material>{surface_id});
     CHECK(handle);
-    co_return loaded_assets{std::move(*geometry), {std::move(*handle), "surface"}, *green};
+    co_return loaded_assets{std::move(*geometry), {std::move(*handle), "surface"}, *green, *mapped};
   }
   void check_admission(service& host, gneiss::world& world, gneiss::asset::manager& assets) {
     auto step = [&](std::span<const service::mesh_level> input, service::mesh_budget limit) {
@@ -314,6 +324,42 @@ public:
       CHECK(!host.begin_forward(world, view, *renderer));
       frame = 1;
     }
+    if (frame == 11 && vertices) {
+      if (!preparing) {
+        auto change = loaded->watch.poll(world, assets);
+        CHECK(change);
+        if (!*change)
+          return false;
+        CHECK((*change)->input);
+        auto task = world.spawn(prepare_stripe(host, std::move(*(*change)->input)));
+        CHECK(task);
+        preparing.emplace(std::move(*task));
+      }
+      auto uploaded_mesh = vertices->poll();
+      if (!uploaded_mesh)
+        return false;
+      CHECK(*uploaded_mesh &&
+            resources.install(shape_id, std::move(**uploaded_mesh), std::array{0.f}));
+      vertices.reset();
+    }
+    if (preparing) {
+      if (!preparing->ready())
+        return false;
+      auto request = std::move(*preparing).get();
+      preparing.reset();
+      CHECK(request);
+      stripe.emplace(std::move(*request));
+    }
+    if (stripe) {
+      auto ready = stripe->poll();
+      if (!ready)
+        return false;
+      CHECK(*ready);
+      resources.materials.insert_or_assign(surface_id, (**ready).binding);
+      stripe.reset();
+      sync_receiver(host, world);
+      CHECK(host.begin_forward(world, view, *renderer));
+    }
     if (!graph) {
       auto next = host.take_forward(world, view.id);
       if (!next)
@@ -467,8 +513,13 @@ public:
     } else if (frame == 9) {
       CHECK(pixel(16, 1) > pixel(16, 0) + 30);
     } else {
-      CHECK(pixel(32, 1) > pixel(32, 0) + 30);
-      if (loaded) {
+      if (frame == 11) {
+        CHECK(pixel(32, 2) > pixel(32, 0) + 30 && pixel(32, 2) > pixel(32, 1) + 30);
+        std::puts("SHADER_OK=forward-uv1");
+      } else {
+        CHECK(pixel(32, 1) > pixel(32, 0) + 30);
+      }
+      if (loaded && frame == 10) {
         CHECK(frame == 10 && pixel(16, 0) == pixel(16, 1));
         // 同时恢复两级，每轮最多发起一次读取和推进一次上传。
         const std::array both{*detail, service::mesh_level{detail->version, 1}};
@@ -491,6 +542,19 @@ public:
         detail.reset();
         std::puts("SHADER_OK=forward-lod");
         std::puts("SHADER_OK=forward-package");
+        // 红、红、蓝、红。只有 UV1 的 0.375 加上槽偏移 0.25 才命中蓝色。
+        CHECK(assets.install_package(loaded->mapped));
+        service::flat_mesh mapped{{}, 1.1f, {}, 10};
+        for (std::size_t i = 0; i < std::size(triangle); i += 6) {
+          auto vertex = std::span{triangle}.subspan(i, 6);
+          mapped.vertices.insert(mapped.vertices.end(), vertex.begin(), vertex.end());
+          mapped.vertices.insert(mapped.vertices.end(), {0.125f, 0.5f, 0.375f, 0.5f});
+        }
+        vertices.emplace(host.upload(std::move(mapped)));
+        graph.reset();
+        download.reset();
+        ++frame;
+        return false;
       }
       CHECK(host.release_view(world, view.id) && !host.release_view(world, view.id));
       CHECK(host.begin_forward(world, view, *renderer) && host.detach(world));

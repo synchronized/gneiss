@@ -85,7 +85,7 @@ def forward_assets(args, root):
     if root:
         (root / surface).parent.mkdir(parents=True)
         (root / surface).write_bytes((args.headers / surface).read_bytes())
-    for name, revision in (("forward_red", "4"), ("forward_green", "5")):
+    for name, revision in (("forward_red", "4"), ("forward_green", "5"), ("forward_uv", "6")):
         if not root:
             result += (f"inline constexpr std::span<const unsigned char> {name}_manifest{{}}, "
                        + ", ".join(f"{name}_{i}{{}}" for i in range(4))
@@ -94,9 +94,12 @@ def forward_assets(args, root):
         if name == "forward_green":
             (root / "draw.json").write_bytes((root / "updated.json").read_bytes())
         path = root / name
-        subprocess.run([args.asset, root / "standard.slang", path, args.validator, args.tint,
-                        "--package", revision, "--module", surface, "--template", root / "standard.json",
-                        "--material", root / "draw.json", "--mesh", root / "triangle.obj"],
+        mapped = name == "forward_uv"
+        stem = "mapped" if mapped else "standard"
+        extra = ["--texture", root / "stripes.ppm"] if mapped else ["--mesh", root / "triangle.obj"]
+        subprocess.run([args.asset, root / f"{stem}.slang", path, args.validator, args.tint,
+                        "--package", revision, "--module", surface, "--template", root / f"{stem}.json",
+                        "--material", root / ("stripe.json" if mapped else "draw.json"), *extra],
                        check=True)
         result += emit_package(path, name, [f"{name}_{i}" for i in range(4)])
     return result

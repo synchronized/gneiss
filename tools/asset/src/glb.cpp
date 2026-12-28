@@ -463,6 +463,10 @@ outcome<std::vector<source_object>> objects(const cgltf_data& doc, std::size_t& 
         const auto index =
             doc.meshes_count + doc.images_count + cgltf_material_index(&doc, prim.material);
         const auto& surface = std::get<pbr_source>(result[index].content);
+        // 默认 UV0 不写入坐标覆盖，但所有使用贴图的布局都需要它。
+        if (!surface.images.empty() &&
+            !cgltf_find_accessor(&prim, cgltf_attribute_type_texcoord, 0))
+          return invalid;
         for (const auto& [_, uv] : surface.instance.coordinates)
           if (!cgltf_find_accessor(&prim, cgltf_attribute_type_texcoord, uv.set))
             return invalid;
