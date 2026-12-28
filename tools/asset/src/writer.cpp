@@ -56,6 +56,11 @@ caors::sha256_digest fingerprint(const source_input& input, const recipe& settin
     out.bytes(input.group->metadata_digest);
   } else
     out.bytes(*caors::sha256(std::as_bytes(std::span{input.json})));
+  out.u32(static_cast<std::uint32_t>(input.composition.size()));
+  for (const auto& [id, digest] : input.composition) {
+    out.id(id);
+    out.bytes(digest);
+  }
   out.u32(static_cast<std::uint32_t>(ordered.size()));
   out.deps(ordered);
   for (auto& digest : pinned)

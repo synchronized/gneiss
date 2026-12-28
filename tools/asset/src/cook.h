@@ -8,6 +8,7 @@
 #include <gneiss/resource/physics/material_io.h>
 #include <gneiss/resource/scene/resolver.h>
 #include <gneiss/resource/scene/scene_record.h>
+#include <map>
 #include <set>
 #include <stop_token>
 
@@ -32,6 +33,8 @@ struct source_input {
   kind domain{kind::scene};
   // 多输出输入共享一次解析得到的只读候选，单文件输入继续使用 json。
   std::shared_ptr<const media_outputs> group{};
+  // 离线合成实际访问的作者文档或模板快照，不进入运行依赖。
+  std::map<caors::guid, caors::sha256_digest> composition{};
 };
 // 作者文档展开成规范输入，构建指纹随实际合成内容变化。模板源不进入运行依赖表。
 [[nodiscard]] caors::result<source_input, scene::diagnostic>
@@ -42,6 +45,8 @@ scene_source(caors::guid source, caors::guid asset, const scene::object_graph&,
 scene_source(caors::guid source, caors::guid asset, scene::scene_asset expanded);
 [[nodiscard]] caors::result<source_input, scene::diagnostic>
 prefab_source(caors::guid source, asset::ref<scene::prefab_asset>, const scene::prefab_library&);
+[[nodiscard]] caors::result<source_input, scene::diagnostic>
+prefab_source(caors::guid source, caors::guid asset, scene::prefab_asset expanded);
 struct import_settings {
   bool require_geometry{};
 };

@@ -44,6 +44,7 @@ using result = caors::result<graph, diagnostic>;
 struct resolver {
   const prefab_library& library;
   replay_report* report;
+  std::set<guid>* sources{};
   std::vector<guid> path{};
   std::set<guid> stack{};
   // 记录各声明作用域中实际展开的实例根，包含 Base 继承的实例。
@@ -147,6 +148,8 @@ struct resolver {
       return caors::unexpected{diagnostic{conflict::cycle, source}};
     if (stack.size() >= 64 || !spend(1))
       return caors::unexpected{diagnostic{conflict::limit, source}};
+    if (sources)
+      sources->insert(source);
     stack.insert(source);
     auto output = expand(it->second.contents, source, it->second.base.id(), inspect);
     stack.erase(source);
@@ -612,21 +615,28 @@ caors::result<graph, diagnostic> detail::inspect_graph(const author_document& do
     return current.prefab(owner, inspect);
   return current.expand(doc.contents, {}, {}, inspect);
 }
-caors::result<scene_asset, diagnostic>
-resolve_scene(const object_graph& input, const prefab_library& library, replay_report* report) {
+caors::result<scene_asset, diagnostic> resolve_scene(const object_graph& input,
+                                                     const prefab_library& library,
+                                                     replay_report* report,
+                                                     std::set<guid>* sources) {
   if (report)
     report->clear();
-  auto graph_result = resolver{library, report}.expand(input);
+  if (sources)
+    sources->clear();
+  auto graph_result = resolver{library, report, sources}.expand(input);
   if (!graph_result)
     return caors::unexpected{graph_result.error()};
   return scene_asset{std::move(*graph_result)};
 }
 caors::result<prefab_asset, diagnostic> resolve_prefab(asset::ref<prefab_asset> source,
                                                        const prefab_library& library,
-                                                       replay_report* report) {
+                                                       replay_report* report,
+                                                       std::set<guid>* sources) {
   if (report)
     report->clear();
-  auto graph_result = resolver{library, report}.prefab(source.id());
+  if (sources)
+    sources->clear();
+  auto graph_result = resolver{library, report, sources}.prefab(source.id());
   if (!graph_result)
     return caors::unexpected{graph_result.error()};
   return prefab_asset{std::move(*graph_result)};

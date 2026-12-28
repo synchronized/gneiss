@@ -303,6 +303,10 @@ caors::result<source_input, scene::diagnostic> prefab_source(caors::guid source,
                                                              const scene::prefab_library& library) {
   return make_source(source, ref.id(), kind::prefab, scene::resolve_prefab(ref, library));
 }
+caors::result<source_input, scene::diagnostic> prefab_source(caors::guid source, caors::guid id,
+                                                             scene::prefab_asset expanded) {
+  return make_source<scene::prefab_asset>(source, id, kind::prefab, std::move(expanded));
+}
 outcome<bundle> cooker::cook(std::span<const source_input> inputs, recipe settings,
                              std::uint64_t revision, std::stop_token stop) {
   if (stop.stop_requested())

@@ -444,6 +444,17 @@ void scene_packages(bool fixtures = false) {
         {a, {{}, b}, scene::add_object{"子节点", true, {scene::object_address{{}, a}}}},
         {b, {{}, b}, scene::add_component{obj.components.front()}, {a}}};
   }
+  auto hierarchy = library;
+  auto variant = caors::guid::v5(a, "variant");
+  hierarchy[variant].base = ref;
+  hierarchy[b].contents.objects.push_back(obj);
+  hierarchy[b].contents.prefab_instances.push_back(
+      {c, asset::ref<scene::prefab_asset>{variant}, {obj.address}});
+  hierarchy[c].contents.objects.push_back(obj);
+  std::set<caors::guid> visited{c};
+  auto nested =
+      scene::resolve_prefab(asset::ref<scene::prefab_asset>{b}, hierarchy, nullptr, &visited);
+  check(nested && visited == std::set<caors::guid>{a, b, variant});
   auto level = scene_source(caors::guid::v5(b, "graph"), b, doc, library);
   auto unit = prefab_source(caors::guid::v5(a, "unit"), ref, library);
   check(level && unit && level->dependencies.empty());
@@ -463,6 +474,13 @@ void scene_packages(bool fixtures = false) {
     check(!tool.cook(std::span{&wrong, 1}, settings, 2));
     auto alone = tool.cook(std::span{&inputs.front(), 1}, settings, 2);
     check(alone && alone->products.begin()->second == built->products.at({b, 4}));
+    auto tracked = inputs.front();
+    tracked.composition.emplace(a, digest("base-v1"));
+    auto previous_build = tool.cook(std::span{&tracked, 1}, settings, 3);
+    tracked.composition.at(a) = digest("base-v2");
+    auto changed = tool.cook(std::span{&tracked, 1}, settings, 4);
+    check(previous_build && changed &&
+          previous_build->products.at({b, 4}) != changed->products.at({b, 4}));
     application app;
     check(app.start() == start_result::ready);
     auto& host = *app.project();
@@ -1345,11 +1363,39 @@ void write_import_scene(const std::filesystem::path& folder) {
         {caors::guid::v5(c, name), child.address,
          scene::property_override{renderer.instance_id, path, *value, renderer.type}});
   }
+  // 同一组覆盖放入 Variant，再由外层模板同时实例化 Variant 和原模板。
+  auto save = [&](const char* name, scene::object_graph graph, caors::guid base) {
+    auto path = folder / name;
+    auto doc = scene::capture_document(scene::document_kind::prefab, std::move(graph), *types,
+                                       asset::ref<scene::prefab_asset>{base});
+    check(doc && stage_document(path, "", *doc) && recover_document(path));
+    auto meta = path;
+    meta += ".meta";
+    auto ids = reconcile({}, std::array<std::string, 1>{"prefab"});
+    check(ids && stage_identity(meta, {}, *ids) && recover_identity(meta));
+    return asset::ref<scene::prefab_asset>{ids->entries.at("prefab").asset};
+  };
+  scene::object_graph variant;
+  variant.overrides = level.prefab_instances.front().overrides;
+  auto derived = save("derived.json", std::move(variant), id);
+  scene::object_graph outer;
+  outer.objects.push_back({{{}, c}, {}, 0, "root", true, {}});
+  outer.prefab_instances.push_back({a, derived, {outer.objects.front().address}});
+  outer.prefab_instances.push_back(
+      {b, asset::ref<scene::prefab_asset>{id}, {outer.objects.front().address, 1}});
+  auto container = save("outer.json", std::move(outer), {});
+  scene::object_graph nested;
+  nested.prefab_instances.push_back({c, container, {}});
+  auto nested_doc = scene::capture_document(scene::document_kind::scene, std::move(nested), *types);
+  auto nested_path = folder / "nested.json";
+  check(nested_doc && stage_document(nested_path, "", *nested_doc) &&
+        recover_document(nested_path));
   auto doc = scene::capture_document(scene::document_kind::scene, std::move(level), *types);
   auto path = folder / "level.json";
   check(doc && stage_document(path, "", *doc) && recover_document(path));
 }
-void check_import_scene(const std::filesystem::path& folder, caors::guid level, caors::guid child) {
+void check_import_scene(const std::filesystem::path& folder, caors::guid level, caors::guid child,
+                        bool nested) {
   application app;
   check(app.start() == start_result::ready);
   auto& host = *app.project();
@@ -1379,8 +1425,14 @@ void check_import_scene(const std::filesystem::path& folder, caors::guid level, 
   auto live = std::move(*spawning).get();
   check(live && app.tick(std::chrono::milliseconds{0}));
   auto& entities = world.entities();
-  auto left = live->find(entities, scene::object_address{{a}, child});
-  auto right = live->find(entities, scene::object_address{{b}, child});
+  auto find = [&](caors::guid instance) {
+    scene::object_address address{{instance}, child};
+    if (nested)
+      address.instance_path.insert(address.instance_path.begin(), c);
+    return live->find(entities, address);
+  };
+  auto left = find(a);
+  auto right = find(b);
   check(left && right && left != right && entities.version<mesh_renderer>(left) &&
         entities.version<mesh_renderer>(right));
   auto bindings = [&](ecs::entity_id entity) {
@@ -1408,12 +1460,12 @@ int main(int argc, char** argv) {
     write_import_scene(argv[2]);
     return 0;
   }
-  if (argc == 5 && std::string_view(argv[1]) == "--check-import-scene") {
+  if ((argc == 5 || argc == 6) && std::string_view(argv[1]) == "--check-import-scene") {
     auto level = caors::guid::parse(argv[3]);
     auto prefab = caors::guid::parse(argv[4]);
     check(level && prefab);
     check_import_scene(argv[2], *level,
-                       caors::guid::v5(*prefab, "22222222-aaaa-4222-8222-222222222222"));
+                       caors::guid::v5(*prefab, "22222222-aaaa-4222-8222-222222222222"), argc == 6);
     return 0;
   }
   if (argc == 3 && std::string_view(argv[1]) == "--check-collection") {

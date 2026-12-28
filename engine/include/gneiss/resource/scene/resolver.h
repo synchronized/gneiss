@@ -5,6 +5,7 @@
 #include <caors/data/patch.h>
 #include <gneiss/infrastructure/asset/ref.h>
 #include <gneiss/resource/scene/graph.h>
+#include <set>
 
 namespace gneiss::scene {
 struct hierarchy_attachment {
@@ -134,10 +135,13 @@ struct replay_item {
   std::optional<caors::value_path> failed_path{};
 };
 using replay_report = std::vector<replay_item>;
+// sources 每次重置，记录实际访问的模板 GUID（含 Base、嵌套实例及模板自身），失败时仅含已访问部分。
 // report 每次重置。依赖仅指同一文档内在前的操作。
 // 调用方提供同一快照内的源文档。失败不修改输入，entry 定位首个冲突操作。
 [[nodiscard]] caors::result<scene_asset, diagnostic>
-resolve_scene(const object_graph&, const prefab_library&, replay_report* report = nullptr);
+resolve_scene(const object_graph&, const prefab_library&, replay_report* report = nullptr,
+              std::set<guid>* sources = nullptr);
 [[nodiscard]] caors::result<prefab_asset, diagnostic>
-resolve_prefab(asset::ref<prefab_asset>, const prefab_library&, replay_report* report = nullptr);
+resolve_prefab(asset::ref<prefab_asset>, const prefab_library&, replay_report* report = nullptr,
+               std::set<guid>* sources = nullptr);
 }

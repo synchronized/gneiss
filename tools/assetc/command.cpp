@@ -47,18 +47,19 @@ std::string_view explain(tools::problem p) {
   }
   return "未知错误";
 }
-std::optional<scene::author_document> author_scene(const std::string& bytes) {
+std::optional<scene::author_document> author_input(const std::string& bytes, bool prefab) {
   auto value = caors::serialization::json::decode(bytes);
   if (!value)
     return {};
   auto doc = scene::read_document(*value);
-  if (!doc || doc->kind != scene::document_kind::scene)
+  if (!doc || doc->kind != (prefab ? scene::document_kind::prefab : scene::document_kind::scene))
     return {};
   return std::move(*doc);
 }
 
 // 覆盖 ID 在作者文档内唯一。源模板缺失时没有覆盖 ID，仍输出模板资产身份。
-void report_conflict(caors::guid level, const scene::object_graph& doc, scene::diagnostic error) {
+void report_conflict(caors::guid level, const scene::object_graph& root, scene::diagnostic error,
+                     const scene::prefab_library& library) {
   std::cerr << "场景展开失败，场景 " << level.string();
   if (error.source)
     std::cerr << "，来源 " << error.source.string();
@@ -77,7 +78,8 @@ void report_conflict(caors::guid level, const scene::object_graph& doc, scene::d
             std::cerr << "/" << id->identity.string();
       }
     };
-    if (!error.source) {
+    if (!error.source || library.contains(error.source)) {
+      const auto& doc = error.source ? library.at(error.source).contents : root;
       for (const auto& op : doc.overrides)
         if (op.id == error.entry)
           describe(op);
@@ -142,61 +144,89 @@ bool check_slots(caors::guid level, const scene::graph& objects,
 // 输入顺序不影响模板查找。只展开作者文档，运行时场景继续由原加载器验证。
 bool expand_scenes(std::vector<tools::source_input>& inputs,
                    const reflection_generation& generation, std::size_t budget) {
-  // 按最终场景大小结算，避免先展开较大的场景时误占其他场景即将释放的预算。
+  // 先冻结所有模板，展开结果不能替换后续解析需要的作者图。
+  scene::prefab_library library;
+  std::map<caors::guid, std::size_t> counts;
+  std::map<caors::guid, caors::sha256_digest> snapshots;
+  std::set<caors::guid> authors;
+  for (const auto& input : inputs) {
+    if (input.group && input.domain == tools::kind::geometry)
+      counts.emplace(input.asset_id, input.group->material_slots.at(input.asset_id));
+    if (input.domain != tools::kind::prefab)
+      continue;
+    const auto& bytes = input.group ? input.group->prefabs.at(input.asset_id) : input.json;
+    auto [it, added] = library.try_emplace(input.asset_id);
+    if (!added)
+      return false;
+    snapshots.emplace(input.asset_id, tools::digest(bytes));
+    if (auto doc = author_input(bytes, true)) {
+      auto current = scene::migrate_document(*doc, generation);
+      if (!current)
+        return false;
+      it->second = {current->base, std::move(current->contents)};
+      authors.insert(input.asset_id);
+      budget += input.json.size();
+    } else {
+      auto plan = generation.plan<scene::prefab_asset>();
+      auto value = caors::serialization::json::decode(bytes);
+      if (!plan || !value)
+        return false;
+      auto restored = plan->construct(*value);
+      if (!restored)
+        return false;
+      auto* prefab = restored->try_cast<scene::prefab_asset>();
+      if (!prefab)
+        return false;
+      it->second.contents.objects = std::move(prefab->objects);
+    }
+  }
   for (const auto& input : inputs)
     if (input.domain == tools::kind::scene_graph)
       budget += input.json.size();
-  std::map<caors::guid, std::size_t> counts;
-  std::optional<scene::prefab_library> library;
+
   for (auto& input : inputs) {
-    if (input.domain != tools::kind::scene_graph)
-      continue;
-    auto doc = author_scene(input.json);
-    if (!doc) {
-      if (input.json.size() > budget)
+    std::set<caors::guid> sources;
+    auto finish = [&](auto& resolved, const scene::object_graph& root, auto encode) {
+      if (!resolved) {
+        report_conflict(input.asset_id, root, resolved.error(), library);
         return false;
-      budget -= input.json.size();
-      continue;
-    }
-    auto current = scene::migrate_document(*doc, generation);
-    if (!current)
-      return false;
-    if (!library) {
-      library.emplace();
-      auto plan = generation.plan<scene::prefab_asset>();
-      if (!plan)
-        return false;
-      for (const auto& source : inputs) {
-        if (source.group && source.domain == tools::kind::geometry)
-          counts.emplace(source.asset_id, source.group->material_slots.at(source.asset_id));
-        if (source.domain != tools::kind::prefab)
-          continue;
-        const auto& bytes = source.group ? source.group->prefabs.at(source.asset_id) : source.json;
-        auto value = caors::serialization::json::decode(bytes);
-        if (!value)
-          return false;
-        auto restored = plan->construct(*value);
-        if (!restored)
-          return false;
-        auto* prefab = restored->try_cast<scene::prefab_asset>();
-        auto [it, added] = library->try_emplace(source.asset_id);
-        if (!prefab || !added)
-          return false;
-        it->second.contents.objects = std::move(prefab->objects);
       }
+      if (!check_slots(input.asset_id, resolved->objects, generation, counts))
+        return false;
+      auto expanded = encode(input.source_id, input.asset_id, std::move(*resolved));
+      if (!expanded || expanded->json.size() > budget || expanded->json.size() > (16u << 20))
+        return false;
+      for (auto id : sources)
+        expanded->composition.emplace(id, snapshots.at(id));
+      budget -= expanded->json.size();
+      input = std::move(*expanded);
+      return true;
+    };
+    if (input.domain == tools::kind::prefab && authors.contains(input.asset_id)) {
+      auto resolved = scene::resolve_prefab(asset::ref<scene::prefab_asset>{input.asset_id},
+                                            library, nullptr, &sources);
+      if (!finish(resolved, library.at(input.asset_id).contents,
+                  [](auto source, auto id, auto value) {
+                    return tools::prefab_source(source, id, std::move(value));
+                  }))
+        return false;
+    } else if (input.domain == tools::kind::scene_graph) {
+      auto doc = author_input(input.json, false);
+      if (!doc) {
+        if (input.json.size() > budget)
+          return false;
+        budget -= input.json.size();
+        continue;
+      }
+      auto current = scene::migrate_document(*doc, generation);
+      if (!current)
+        return false;
+      auto resolved = scene::resolve_scene(current->contents, library, nullptr, &sources);
+      if (!finish(resolved, current->contents, [](auto source, auto id, auto value) {
+            return tools::scene_source(source, id, std::move(value));
+          }))
+        return false;
     }
-    auto resolved = scene::resolve_scene(current->contents, *library);
-    if (!resolved) {
-      report_conflict(input.asset_id, current->contents, resolved.error());
-      return false;
-    }
-    if (!check_slots(input.asset_id, resolved->objects, generation, counts))
-      return false;
-    auto expanded = tools::scene_source(input.source_id, input.asset_id, std::move(*resolved));
-    if (!expanded || expanded->json.size() > budget || expanded->json.size() > (16u << 20))
-      return false;
-    budget -= expanded->json.size();
-    input = std::move(*expanded);
   }
   return true;
 }
@@ -326,8 +356,9 @@ int run(int argc, char** argv, register_project extend, tools::shader_factory fa
     if (!recover) {
       auto json = tools::read_input(args[0], 16u << 20);
       auto generation = build_generation(extend);
-      if (!json || !generation || (graph && fs::exists(std::string(args[0]) + ".pending")) ||
-          (!(graph && author_scene(*json)) &&
+      if (!json || !generation ||
+          ((graph || prefab) && fs::exists(std::string(args[0]) + ".pending")) ||
+          (!((graph || prefab) && author_input(*json, prefab)) &&
            !((graph || prefab)
                  ? bool(generation->loaders
                             .find(graph ? scene::scene_asset::type : scene::prefab_asset::type)
@@ -438,7 +469,8 @@ int run(int argc, char** argv, register_project extend, tools::shader_factory fa
       std::cerr << "当前工具配置不支持资产类型 " << role << "\n";
       return 1;
     }
-    if (kind->second == tools::kind::scene_graph && fs::exists(std::string(args[i]) + ".pending")) {
+    if ((kind->second == tools::kind::scene_graph || kind->second == tools::kind::prefab) &&
+        fs::exists(std::string(args[i]) + ".pending")) {
       std::cerr << "场景文档有未恢复的写入日志\n";
       return 1;
     }
