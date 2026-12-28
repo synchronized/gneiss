@@ -316,7 +316,9 @@ void lifetime() {
   check(s.install(id, ref) && ref.use_count() == 2);
   auto old = *s.version<ptr>(id);
   check(s.remove<ptr>(id) && ref.use_count() == 1 && s.install(id, ref));
-  check(!s.replace(old, ref) && s.destroy(id) && live == 0 && ref.use_count() == 1);
+  // 被拒绝的按值参数可能活到整个表达式结束，之后再核对组件释放的引用。
+  check(!s.replace(old, ref));
+  check(s.destroy(id) && live == 0 && ref.use_count() == 1);
   transaction tx;
   auto root = tx.create(), child = tx.create();
   check(tx.parent(child, root) && tx.install(child, number{4}));

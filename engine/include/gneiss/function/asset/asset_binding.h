@@ -11,8 +11,8 @@ namespace gneiss {
 template <class T> struct asset_slot {
   asset::ref<T> source;
   asset::variant profile{};
-  std::optional<asset::snapshot<T>> value;
-  std::optional<asset::error> failure;
+  std::optional<asset::snapshot<T>> value{};
+  std::optional<asset::error> failure{};
 };
 // 描述只记录逻辑引用。变更来源会使旧快照和诊断失效，具体加载由宿主显式提交。
 template <class T> struct ecs::component_traits<asset_slot<T>> {

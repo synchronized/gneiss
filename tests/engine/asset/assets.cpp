@@ -105,6 +105,8 @@ buffer unhex(std::string_view s) {
 }
 void world_binding() {
   using slot = asset_slot<scene_record>;
+  const slot initial{scene};
+  check(initial.source == scene && !initial.profile && !initial.value && !initial.failure);
   using reference = asset::ref<scene_record>;
   fixture f([](caors::meta::registry_builder& builder) {
     return !builder
