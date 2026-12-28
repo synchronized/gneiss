@@ -33,6 +33,7 @@ struct request {
   caors::sha256_digest signature;
   const shader_plan& shader;
   const material_template* compiled;
+  const scene::manifest& project;
 };
 outcome<caors::value> import_graph(const request& ctx) {
   if (ctx.compiled || (ctx.input.group && ctx.input.domain == kind::render_material)) {
@@ -46,11 +47,17 @@ outcome<caors::value> import_graph(const request& ctx) {
                          ? ctx.input.group->prefabs.at(ctx.input.asset_id)
                          : ctx.input.json;
   auto* descriptor = ctx.generation.loaders.find(ctx.type);
-  if (!descriptor ||
-      !descriptor->ops.build()(ctx.generation, std::as_bytes(std::span{json}), encoding::json))
-    return caors::unexpected{problem::invalid_input};
   auto decoded = caors::serialization::json::decode(json);
-  if (!decoded)
+  if (!descriptor || !decoded)
+    return caors::unexpected{problem::invalid_input};
+  if (!ctx.project.empty() &&
+      (ctx.input.domain == kind::scene_graph || ctx.input.domain == kind::prefab)) {
+    auto kind_id = ctx.input.domain == kind::prefab ? scene::document_kind::prefab
+                                                    : scene::document_kind::scene;
+    if (!scene::validate_cook_graph(*decoded, kind_id, ctx.generation, ctx.project))
+      return caors::unexpected{problem::invalid_input};
+  } else if (!descriptor->ops.build()(ctx.generation, std::as_bytes(std::span{json}),
+                                      encoding::json))
     return caors::unexpected{problem::invalid_input};
   return std::move(*decoded);
 }
@@ -463,8 +470,8 @@ outcome<bundle> cooker::cook(std::span<const source_input> inputs, recipe settin
                    : in.domain == kind::shader   ? shaders
                    : in.domain == kind::audio    ? sounds
                                                  : textures;
-      auto result =
-          plan->run({*generation_, in, settings, type, deps, signature, shader, compiled});
+      auto result = plan->run(
+          {*generation_, in, settings, type, deps, signature, shader, compiled, project_});
       if (!result)
         return caors::unexpected{result.error()};
       value = std::move(*result);

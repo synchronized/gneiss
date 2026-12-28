@@ -591,6 +591,12 @@ void history(application& app, world& world, const prefab_asset& prefab) {
   check(!invalid_schema_data && invalid_schema_data.error().reason == document_error::component);
   auto standalone = build_generation();
   check(standalone && !scan_references(detached->contents.objects, *standalone));
+  auto offline = migrate_document(base, *standalone, routes, exported);
+  check(offline && *encode(*offline) == *encode(*source));
+  auto flat = encode(prefab_asset{offline->contents.objects});
+  check(flat && validate_cook_graph(*flat, document_kind::prefab, *standalone, exported));
+  check(!validate_cook_graph(*flat, document_kind::scene, *standalone, exported));
+  check(!validate_cook_graph(*flat, document_kind::prefab, *standalone, {}));
   // 正式 Cook 还会调用运行时加载器验证组件目录和依赖。对照同一份已迁移数据。
   auto payload = ser::json::encode(*encode(prefab_asset{detached->contents.objects}));
   check(bool(payload));

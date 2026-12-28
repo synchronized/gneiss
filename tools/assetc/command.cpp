@@ -19,6 +19,59 @@ namespace {
 using namespace gneiss;
 namespace fs = std::filesystem;
 namespace tools = asset::tools;
+namespace ser = caors::serialization;
+constexpr auto schema_v1 = caors::guid::literal("34ae9c7a-34d2-4567-849b-460d15fe18e3");
+constexpr std::size_t schema_limit = 16u << 20;
+
+bool export_project(const reflection_generation& types) {
+  std::vector<caors::sequence_element> entries;
+  for (const auto& entry : types.components.entries()) {
+    if (!entry.ops.persistent())
+      continue;
+    const auto& schema = types.description_schemas.at(entry.description.stable_id());
+    auto data = ser::encode_schema(schema);
+    if (!data)
+      return false;
+    entries.push_back({entry.type.stable_id().value(), *data});
+  }
+  if (entries.empty() || entries.size() > 65536)
+    return false;
+  auto list = caors::value::sequence(caors::sequence_mode::identified, entries);
+  if (!list)
+    return false;
+  const caors::record_field fields[] = {{"components", *list}};
+  auto root = caors::value::record(schema_v1, fields);
+  if (!root)
+    return false;
+  auto json = ser::json::encode(*root);
+  if (!json || json->size() > schema_limit)
+    return false;
+  return bool(std::cout.write(json->data(), json->size()).flush());
+}
+
+// 只接受显式提供的项目目标。引擎保留的逻辑类型始终由本工具解释。
+bool read_project(const std::string& bytes, const reflection_generation& types,
+                  scene::manifest& project) {
+  auto value = ser::json::decode(bytes);
+  if (!value)
+    return false;
+  auto* root = value->as_record();
+  auto* field = value->find_field("components");
+  if (!root || root->type != schema_v1 || root->fields.size() != 1 || !field)
+    return false;
+  auto* entries = field->content.as_sequence();
+  if (!entries || entries->mode() != caors::sequence_mode::identified || entries->empty() ||
+      entries->size() > 65536)
+    return false;
+  for (std::size_t i = 0; i < entries->size(); ++i) {
+    caors::stable_type_id id{*entries->identity_at(i)};
+    auto schema = ser::decode_schema((*entries)[i]);
+    if (!schema || !id || types.registry.resolve(id) ||
+        id == mesh_renderer_description::component_type || !project.emplace(id, *schema).second)
+      return false;
+  }
+  return true;
+}
 template <class T> bool number(std::string_view arg, T& value) {
   auto [p, ec] = std::from_chars(arg.data(), arg.data() + arg.size(), value);
   return ec == std::errc{} && p == arg.data() + arg.size();
@@ -143,7 +196,8 @@ bool check_slots(caors::guid level, const scene::graph& objects,
 
 // 输入顺序不影响模板查找。只展开作者文档，运行时场景继续由原加载器验证。
 bool expand_scenes(std::vector<tools::source_input>& inputs,
-                   const reflection_generation& generation, std::size_t budget) {
+                   const reflection_generation& generation, std::size_t budget,
+                   const scene::manifest& project) {
   // 先冻结所有模板，展开结果不能替换后续解析需要的作者图。
   scene::prefab_library library;
   std::map<caors::guid, std::size_t> counts;
@@ -160,7 +214,7 @@ bool expand_scenes(std::vector<tools::source_input>& inputs,
       return false;
     snapshots.emplace(input.asset_id, tools::digest(bytes));
     if (auto doc = author_input(bytes, true)) {
-      auto current = scene::migrate_document(*doc, generation);
+      auto current = scene::migrate_document(*doc, generation, {}, project);
       if (!current)
         return false;
       it->second = {current->base, std::move(current->contents)};
@@ -218,7 +272,7 @@ bool expand_scenes(std::vector<tools::source_input>& inputs,
         budget -= input.json.size();
         continue;
       }
-      auto current = scene::migrate_document(*doc, generation);
+      auto current = scene::migrate_document(*doc, generation, {}, project);
       if (!current)
         return false;
       auto resolved = scene::resolve_scene(current->contents, library, nullptr, &sources);
@@ -254,6 +308,13 @@ int run(int argc, char** argv, register_project extend, tools::shader_factory fa
   actions->add_flag("--init", init, "初始化单网格场景");
   actions->add_flag("--recover", recover, "恢复身份日志");
   std::string pbr, split;
+  bool exporting{};
+  std::string schema_file;
+  if (extend)
+    cli.add_flag("--export-schema", exporting, "向标准输出写入项目组件 Schema JSON");
+  else
+    cli.add_option("--schema", schema_file, "打包时使用可信项目组件 Schema JSON")
+        ->check(CLI::ExistingFile);
   auto* template_option = cli.add_option("--pbr", pbr, "GLB 材质模板 GUID");
   auto* split_option = cli.add_option("--split", split, "每包条数");
   tools::recipe settings{};
@@ -269,6 +330,18 @@ int run(int argc, char** argv, register_project extend, tools::shader_factory fa
   const bool glb_action = inspect || sync || glb;
   const bool identity_action = glb_action || graph || prefab || wav || mesh_input || image_input ||
                                material || init || recover;
+  if (exporting) {
+    if (argc != 2)
+      return 2;
+    auto generation = build_generation(extend);
+    if (!generation || !export_project(*generation)) {
+      std::cerr << "项目组件 Schema 导出失败\n";
+      return 1;
+    }
+    return 0;
+  }
+  if (identity_action && !schema_file.empty())
+    return 2;
   if (identity_action &&
       ((args.size() != 1 && !(sync && args.size() == 2)) || split_option->count() ||
        settings.compiler.deflate || (factory && cli.count("--slang"))))
@@ -486,11 +559,20 @@ int run(int argc, char** argv, register_project extend, tools::shader_factory fa
       return importer(item, requests, shaders.at(item.asset_id));
     };
   auto types = build_generation(extend);
-  if (!types || !expand_scenes(sources, *types, budget)) {
+  scene::manifest project;
+  if (!schema_file.empty()) {
+    auto bytes = tools::read_input(schema_file, schema_limit);
+    if (!types || !bytes || !read_project(*bytes, *types, project)) {
+      std::cerr << "项目组件 Schema 无效或与引擎类型冲突\n";
+      return 1;
+    }
+    inputs.push_back({schema_file, tools::digest(*bytes), std::nullopt});
+  }
+  if (!types || !expand_scenes(sources, *types, budget, project)) {
     std::cerr << "场景展开失败，请检查文档版本、Prefab 输入与覆盖目标\n";
     return 1;
   }
-  tools::cooker cooker{types, std::move(plan)};
+  tools::cooker cooker{types, std::move(plan), std::move(project)};
   auto result = cooker.cook(sources, settings, generation);
   if (!result) {
     std::cerr << "资产构建失败 " << explain(result.error()) << "\n";

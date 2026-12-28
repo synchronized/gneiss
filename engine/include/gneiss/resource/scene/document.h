@@ -116,6 +116,10 @@ struct schema_component_reference {
 /// 同步借用输入，缺少描述、遇到不透明数据或图无效时整体失败。发布仍须原生加载校验。
 [[nodiscard]] std::optional<std::vector<schema_component_reference>>
 scan_component_references(const graph&, const manifest& target_schemas);
+/// 离线校验展开后的场景或模板。同步借用输入，仅未注册组件使用可信项目描述。
+/// 保留原生变换、组件及链接检查，失败不产生运行时对象。
+[[nodiscard]] bool validate_cook_graph(const caors::value&, document_kind,
+                                       const reflection_generation&, const manifest& project);
 enum class address_role { parent, link, target, anchor, instance_target, instance_anchor };
 /// 作者文档中的显式地址。声明者为本地对象或实例，文档级操作的声明者为空。
 struct author_reference {
@@ -159,10 +163,12 @@ using migration_routes = std::map<caors::stable_type_id, migration_route>;
 [[nodiscard]] document_result<author_document> capture_document(document_kind, object_graph,
                                                                 const reflection_generation&,
                                                                 asset::ref<prefab_asset> base = {});
-// 在副本上前向迁移。先验证历史快照，再同步升级组件数据与指向继承组件的覆盖路径。
-[[nodiscard]] document_result<author_document>
-migrate_document(const author_document&, const reflection_generation&,
-                 const migration_routes& routes = {});
+/// 在副本上前向迁移，先验证历史快照，再同步升级组件数据与指向继承组件的覆盖路径。
+/// 同步借用注册代和可选的可信项目描述，项目描述仅补充未注册类型。
+[[nodiscard]] document_result<author_document> migrate_document(const author_document&,
+                                                                const reflection_generation&,
+                                                                const migration_routes& routes = {},
+                                                                const manifest& project = {});
 /// 以独立的目标描述 Schema 迁移作者数据。调用方须提供同批、可信的组件类型映射与迁移规则。
 /// 不加载原生组件，也不验证运行时实例化能力。缺少目标类型或规则时保留原文档并返回错误。
 [[nodiscard]] document_result<author_document>

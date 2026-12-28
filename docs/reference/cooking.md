@@ -9,11 +9,29 @@
 
 启用资产工具和 `GNEISS_BUILD_SHADER_TOOLS` 后，通用 `gneiss_assetc` 可用
 `--slang <spirv-val> <tint>` 构建 Shader、模板和材质，不要求窗口宿主。
-`gneiss_client_assetc` 使用同一实现，额外注册客户端组件。含这些组件的场景仍须使用客户端工具。
+`gneiss_client_assetc` 额外注册客户端组件，可直接打包，也可单独导出组件描述。
+
+## 项目组件描述
+
+在同一项目构建中，先运行注册了项目类型的工具，再把标准输出的 UTF-8 JSON 交给通用工具。
+[Crystals 构建脚本](../../examples/crystals/cook.cmake) 使用 CMake 的 `OUTPUT_FILE` 保存原始字节。
+以下命令假定工具在 PATH 中，场景已有配套的 `.meta`，输出目录尚不存在。
+
+```sh
+gneiss_client_assetc --export-schema > project.json
+gneiss_assetc --schema project.json 1 1 msgpack output level.json
+```
+
+导出文件按逻辑组件 ID 保存持久组件的描述图，最多 16 MiB。只接受来自可信项目构建的文件。
+调用方负责与运行宿主配对。工具不从场景自动发现目标描述，也不验证文件签名或项目版本。
+发布前复核该文件的内容摘要。组件描述不随包部署，运行时仍须注册原生组件。
+
+通用工具仅在打包时接受 `--schema`。内置组件仍走原生校验，禁止覆盖已有类型。
+展开场景和 Prefab 时校验组件值、引用和链接。缺少描述、扫描失败或需要未提供的迁移时拒绝发布。
+未传此选项时沿用原生加载器。独立描述不能执行项目自定义的原生恢复逻辑。
 
 `scene::migrate_document` 可用独立的 `scene::manifest` 和迁移规则校验、迁移组件记录及属性覆盖。
-调用方提供可信的目标 Schema。正式打包还要通过加载器的组件目录和引用扫描检查，
-当前 CLI 不支持仅凭外部 Schema 文件打包未注册的项目组件。
+迁移规则由 C++ 调用方提供。导出文件不携带迁移代码或编辑器元数据。
 
 `scene::scan_component_references` 接收展开图和可信目标 `scene::manifest`，无需加载项目代码。
 Caors 0.24 的 `schema_reference` 保留稳定引用域和目标类型，值仍存为 GUID。

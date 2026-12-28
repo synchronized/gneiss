@@ -6,7 +6,7 @@
 #include <gneiss/infrastructure/asset/artifact.h>
 #include <gneiss/resource/media/material_io.h>
 #include <gneiss/resource/physics/material_io.h>
-#include <gneiss/resource/scene/resolver.h>
+#include <gneiss/resource/scene/document.h>
 #include <gneiss/resource/scene/scene_record.h>
 #include <map>
 #include <set>
@@ -96,11 +96,15 @@ using shader_planner =
 class cooker {
   shader_planner plan_shader_;
   generation_ptr generation_;
+  // 目标描述和缓存同寿命，不允许跨项目复用已验证的产物。
+  scene::manifest project_;
   std::map<caors::sha256_digest, product_ref> cache_;
 
 public:
-  explicit cooker(generation_ptr generation, shader_planner plan_shader = {})
-      : plan_shader_(std::move(plan_shader)), generation_(std::move(generation)) {}
+  explicit cooker(generation_ptr generation, shader_planner plan_shader = {},
+                  scene::manifest project = {})
+      : plan_shader_(std::move(plan_shader)), generation_(std::move(generation)),
+        project_(std::move(project)) {}
   // 同一实例由宿主串行调用。仅完整验证成功后提交新缓存，旧结果独立保活。
   [[nodiscard]] outcome<bundle> cook(std::span<const source_input> inputs, recipe settings,
                                      std::uint64_t revision, std::stop_token stop = {});

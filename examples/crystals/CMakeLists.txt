@@ -11,12 +11,18 @@ endforeach()
 set(metadata ${inputs})
 list(TRANSFORM metadata APPEND ".meta")
 add_custom_command(OUTPUT "${data}/assets.gnms" "${data}/part-0.gnpk" "${data}/manifest.txt"
-  COMMAND "${CMAKE_COMMAND}" "-Dtool=$<TARGET_FILE:gneiss_client_assetc>" "-Dinputs=${inputs}"
+  COMMAND "${CMAKE_COMMAND}" "-Dexporter=$<TARGET_FILE:gneiss_client_assetc>"
+    "-Dtool=$<TARGET_FILE:gneiss_assetc>" "-Dinputs=${inputs}"
     "-Dvalidator=${gneiss_validator}" "-Dtint=${GRANIT_TINT_EXECUTABLE}" "-Ddata=${data}" -P "${CMAKE_CURRENT_SOURCE_DIR}/cook.cmake"
-  DEPENDS gneiss_client_assetc cook.cmake ${inputs} ${metadata} "${gneiss_validator}" "${GRANIT_TINT_EXECUTABLE}" VERBATIM)
+  DEPENDS gneiss_client_assetc gneiss_assetc cook.cmake ${inputs} ${metadata} "${gneiss_validator}" "${GRANIT_TINT_EXECUTABLE}" VERBATIM)
 add_custom_target(gneiss_client_scene DEPENDS "${data}/assets.gnms" "${data}/part-0.gnpk" "${data}/manifest.txt")
 add_custom_target(gneiss_client_demo DEPENDS gneiss_client gneiss_client_scene)
 if(GNEISS_BUILD_TESTS)
+  add_test(NAME gneiss_project_schema COMMAND "${CMAKE_COMMAND}"
+    "-Dexporter=$<TARGET_FILE:gneiss_client_assetc>" "-Dtool=$<TARGET_FILE:gneiss_assetc>"
+    "-Dinputs=${inputs}" "-Ddata=${data}" "-Dvalidator=${gneiss_validator}" "-Dtint=${GRANIT_TINT_EXECUTABLE}"
+    -P "${gneiss_SOURCE_DIR}/tests/integration/rendering/check_project_schema.cmake")
+  set_tests_properties(gneiss_project_schema PROPERTIES LABELS "asset;integration;tools" TIMEOUT 60)
   add_custom_target(gneiss_client_test_data ALL DEPENDS gneiss_client_scene)
   add_test(NAME gneiss_client_present COMMAND gneiss_client --smoke)
   add_test(NAME gneiss_client_prefab COMMAND "${CMAKE_COMMAND}"

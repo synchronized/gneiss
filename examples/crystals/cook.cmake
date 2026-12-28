@@ -7,8 +7,11 @@ string(RANDOM LENGTH 16 nonce)
 set(staging "${data}/cook-${nonce}")
 file(MAKE_DIRECTORY "${data}")
 list(LENGTH inputs count)
-execute_process(COMMAND "${tool}" --slang "${validator}" "${tint}" --split "${count}" 1 1 msgpack "${staging}"
+set(schema "${staging}.json")
+execute_process(COMMAND "${exporter}" --export-schema OUTPUT_FILE "${schema}" COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${tool}" --schema "${schema}" --slang "${validator}" "${tint}" --split "${count}" 1 1 msgpack "${staging}"
   ${inputs} COMMAND_ERROR_IS_FATAL ANY)
+file(REMOVE "${schema}")
 foreach(name IN ITEMS part-0.gnpk assets.gnms)
   file(COPY_FILE "${staging}/${name}" "${data}/${name}")
 endforeach()

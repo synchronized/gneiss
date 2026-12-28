@@ -5,6 +5,8 @@
 
 ## 未发布
 
+- Crystals 示例由项目工具导出[持久组件描述](docs/reference/cooking.md#项目组件描述)，再由通用 `gneiss_assetc --schema` 打包。运行宿主仍注册原生组件。
+
 - 标准 Forward 支持[成对省略贴图](docs/reference/cooking.md#标准贴图省略规则)，同一渲染服务按需复用 Granit 中性资源。
 
 - 升级 Granit 至 0.93.0，支持基础色贴图遮罩和跨批次纹理上传。同步重编宿主与工具，重新生成标准 Shader 归档和绘制样本。标准 Forward 支持无切线的四贴图布局，GLB 缩小过滤 9728、9729 可只采样基础级。使用该配置的资产需要新版读取器。

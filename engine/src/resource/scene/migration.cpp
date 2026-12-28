@@ -164,11 +164,18 @@ document_result<author_document> capture_document(document_kind kind, object_gra
 }
 document_result<author_document> migrate_document(const author_document& input,
                                                   const reflection_generation& generation,
-                                                  const migration_routes& routes) {
+                                                  const migration_routes& routes,
+                                                  const manifest& project) {
   manifest targets;
-  for (const auto& [id, _] : input.schemas)
-    if (auto data = current(generation, id))
+  for (const auto& [id, _] : input.schemas) {
+    if (auto data = current(generation, id)) {
       targets.emplace(id, *data);
+    } else if (auto it = project.find(id); it != project.end() &&
+                                           id != mesh_renderer_description::component_type &&
+                                           !generation.registry.resolve(id)) {
+      targets.emplace(id, it->second);
+    }
+  }
   return migrate_document(input, targets, routes);
 }
 

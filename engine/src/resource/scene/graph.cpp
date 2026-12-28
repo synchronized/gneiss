@@ -277,7 +277,7 @@ template <class T> struct codec {
   }
 };
 bool scan_components(const graph& objects, const reflection_generation& generation,
-                     reference_scan* result) {
+                     reference_scan* result, const manifest* project = nullptr) {
   for (auto& object : objects)
     for (auto& c : object.components) {
       if (c.type == caors::declared_stable_type_id<caors::transform>()) {
@@ -291,8 +291,15 @@ bool scan_components(const graph& objects, const reflection_generation& generati
         continue;
       }
       auto* entry = generation.components.find(c.type);
-      if ((!entry && c.type != mesh_renderer_description::component_type) ||
-          (entry && !entry->ops.persistent()))
+      if (!entry && c.type != mesh_renderer_description::component_type) {
+        if (!project || generation.registry.resolve(c.type))
+          return false;
+        auto schema = project->find(c.type);
+        if (schema == project->end() || !schema->second.scan_references(c.data))
+          return false;
+        continue;
+      }
+      if (entry && !entry->ops.persistent())
         return false;
       auto description = generation.plans.find(
           entry ? entry->description : generation.registry.resolve<mesh_renderer_description>());
@@ -338,6 +345,16 @@ template <class T> bool register_type(caors::meta::registry_builder& builder) {
               .commit()
               .failed();
 }
+}
+bool validate_cook_graph(const value& root, document_kind kind,
+                         const reflection_generation& generation, const manifest& project) {
+  auto valid = [&](const auto& asset) {
+    return asset && !asset->objects.empty() && resolved_links(asset->objects) &&
+           scan_components(asset->objects, generation, nullptr, &project);
+  };
+  if (kind == document_kind::scene)
+    return valid(unpack<scene_asset>(root));
+  return kind == document_kind::prefab && valid(unpack<prefab_asset>(root));
 }
 std::optional<std::vector<schema_component_reference>>
 scan_component_references(const graph& objects, const manifest& target_schemas) {
