@@ -383,11 +383,10 @@ bool present(host& h, gpu::device& d, gpu::swapchain& chain,
 }
 
 rd::material prepare_binding(host& h, world& owner, service& graphics,
-                             const rendering::material_input& input,
-                             const gpu::shader_library& library) {
-  auto preparing =
-      take(owner.spawn(graphics.prepare_surface(input, library)), "World 未接纳材质任务");
-  // 任务借用设备和输入。关闭窗口时也要先排空，再退出当前作用域。
+                             rendering::material_input input, const gpu::shader_library& library) {
+  auto preparing = take(owner.spawn(graphics.prepare_surface(std::move(input), library)),
+                        "World 未接纳材质任务");
+  // 任务借用设备和归档。关闭窗口时也要先排空，再退出当前作用域。
   try {
     while (!preparing.ready()) {
       h.pump();
@@ -421,7 +420,7 @@ rd::material load_surface(host& h, world& owner, service& graphics, asset::ref<m
   auto input = take(
       h.await_asset(owner, rendering::read_material(manager, std::move(source), passes.front())),
       "读取材质程序失败");
-  return prepare_binding(h, owner, graphics, input, library);
+  return prepare_binding(h, owner, graphics, std::move(input), library);
 }
 
 struct stage {
@@ -432,10 +431,30 @@ struct stage {
   struct local_surface {
     service::mesh_resources::target target;
     rendering::material_watch watch;
-    std::optional<rd::material> binding{};
+    rendering::material_slot slot;
+    local_surface(service::mesh_resources::target value, rendering::material_watch source,
+                  service& api)
+        : target(value), watch(std::move(source)), slot(api) {}
   };
   using slot_key = std::pair<ecs::entity_id, std::size_t>;
   std::map<slot_key, local_surface> local;
+  std::vector<rendering::material_slot::preparation> retired;
+  void discard(local_surface& entry) {
+    // 先确保有空间再移交，分配失败时退出路径仍能找到在途任务。
+    if (entry.slot.preparing() && retired.size() == retired.capacity())
+      retired.reserve(retired.size() * 2 + 1);
+    if (auto task = entry.slot.discard(); task && !task->ready())
+      retired.push_back(std::move(*task));
+  }
+  ~stage() {
+    // 即使窗口退出也须在设备和归档销毁前结束借用。退出期间不再发布结果。
+    while (std::ranges::any_of(local, [](auto& pair) { return pair.second.slot.preparing(); }) ||
+           std::ranges::any_of(retired, [](auto& task) { return !task.ready(); })) {
+      runtime.root.poll();
+      runtime.app.poll();
+      SDL_Delay(1);
+    }
+  }
   host& runtime;
   const gpu::shader_library& shaders;
   stage(host& h, world& w, service& api, selection data, gpu::device& device,
@@ -506,6 +525,7 @@ struct stage {
   std::vector<service::slot_binding> bindings(const extract::scene& scene, rd::sync_point point) {
     std::vector<service::slot_binding> result;
     auto& assets = runtime.app.project()->assets();
+    std::erase_if(retired, [](auto& task) { return task.ready(); });
     std::set<slot_key> active;
     for (const auto& pose : scene.meshes) {
       if (!pose.overrides)
@@ -519,6 +539,7 @@ struct stage {
           auto old = it->second.target;
           old.renderer.revision = target.renderer.revision;
           if (old != target) {
+            discard(it->second);
             local.erase(it);
             it = local.end();
           }
@@ -526,22 +547,39 @@ struct stage {
         if (it == local.end()) {
           auto handle =
               take(assets.acquire(asset::ref<material>{target.material_id}, 1), "无法取得槽材质");
-          local_surface item{target, {assets, std::move(handle), "surface"}};
-          item.watch.sync(values);
-          it = local.emplace(key, std::move(item)).first;
+          it = local
+                   .try_emplace(key, target,
+                                rendering::material_watch{assets, std::move(handle), "surface"},
+                                graphics)
+                   .first;
+          it->second.watch.sync(values);
         } else if (it->second.target != target) {
           it->second.watch.sync(values);
           it->second.target = target;
         }
         auto& entry = it->second;
         auto change = entry.watch.poll(owner);
-        if (change && *change && (*change)->input)
-          entry.binding = prepare_binding(runtime, owner, graphics, *(*change)->input, shaders);
-        if (entry.binding)
-          result.push_back({target, *entry.binding});
+        if (!change || *change || entry.watch.refreshing())
+          discard(entry);
+        if (change && *change && !entry.slot.update_surface(owner, std::move(**change), shaders))
+          std::fputs("材质槽更新未接纳，沿用已有绑定\n", stderr);
+        if (entry.slot.pending()) {
+          auto published = entry.slot.poll();
+          if (published && !*published)
+            std::fputs("材质槽发布失败，沿用已有绑定\n", stderr);
+        }
+        if (auto* current = entry.slot.current())
+          result.push_back({target, current->binding});
       }
     }
-    std::erase_if(local, [&](const auto& item) { return !active.contains(item.first); });
+    for (auto it = local.begin(); it != local.end();) {
+      if (active.contains(it->first)) {
+        ++it;
+      } else {
+        discard(it->second);
+        it = local.erase(it);
+      }
+    }
     return result;
   }
   service::observation update(gpu::pixel_extent extent, float delta) {

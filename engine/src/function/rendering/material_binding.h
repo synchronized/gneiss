@@ -6,6 +6,7 @@
 #include <gneiss/resource/media/residency.h>
 #include <granit/rendering/material.h>
 #include <granit/standard/material/surface.h>
+#include <utility>
 
 namespace gneiss::rendering {
 class service;
@@ -54,6 +55,8 @@ public:
   asset::result<std::uint64_t> apply(std::span<const change> changes);
   // 空表示未换版或尚未就绪。读取结果可整体移交设备线程。
   asset::result<std::optional<material_update>> poll(world& scene);
+  // 已观察到新输入但还没交付，此时上一批设备候选已过期。
+  [[nodiscard]] bool refreshing() const { return dirty_ || reading_.has_value(); }
 
 private:
   struct image {
@@ -122,6 +125,16 @@ public:
   // 接收读取结果。即使读取失败也淘汰旧候选，重试须使用新修订。
   granit::rendering::material_result<void> update(std::uint64_t revision,
                                                   const asset::result<material_input>& input);
+  using preparation = caors::join_handle<granit::rendering::material_result<material_request>>;
+  // Forward 任务借用服务和归档。换版或销毁前用 discard 取走未结束任务，由宿主排空。
+  granit::rendering::material_result<void>
+  update_surface(world& scene, material_update update, const granit::gpu::shader_library& library);
+  std::optional<preparation> discard() {
+    candidate_.reset();
+    return std::exchange(preparing_, std::nullopt);
+  }
+  [[nodiscard]] bool pending() const { return preparing_ || candidate_; }
+  [[nodiscard]] bool preparing() const { return preparing_ && !preparing_->ready(); }
   // 空表示等待设备。只有成功才整体替换，重复取回返回 stale。
   std::optional<granit::rendering::material_result<void>> poll();
   // 借用至下次成功发布或槽销毁。调用方仍须核对几何、队列和附件兼容性。
@@ -132,6 +145,7 @@ public:
 private:
   service& owner_;
   std::uint64_t latest_{};
+  std::optional<preparation> preparing_;
   std::optional<material_request> candidate_;
   std::optional<published_material> current_;
 };

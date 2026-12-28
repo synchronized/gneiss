@@ -72,16 +72,10 @@ class forward_case {
   std::optional<loaded_assets> loaded;
   std::optional<gneiss::rendering::material_slot> slot;
   bool publishing{};
-  using request_result = render::material_result<gneiss::rendering::material_request>;
-  std::optional<caors::join_handle<request_result>> preparing;
-  std::optional<gneiss::rendering::material_request> stripe;
+  std::optional<gneiss::rendering::material_slot> stripe;
+  std::optional<gneiss::rendering::material_slot::preparation> retired;
   std::optional<service::mesh_resources::target> target;
   gneiss::ecs::entity_id peer;
-
-  caors::task<request_result> prepare_stripe(service& host,
-                                             gneiss::rendering::material_input input) {
-    co_return co_await host.prepare_surface(input, library);
-  }
 
   static caors::task<loaded_assets> load(gneiss::application& app) {
     using namespace gneiss;
@@ -183,9 +177,25 @@ class forward_case {
     loaded->watch.sync(next->meshes.front().overrides->at(0));
     auto update = loaded->watch.poll(world);
     CHECK(update && *update && (*update)->input);
-    auto task = world.spawn(prepare_stripe(host, std::move(*(*update)->input)));
-    CHECK(task);
-    preparing.emplace(std::move(*task));
+    auto previous = stripe->current();
+    CHECK(previous);
+    // 先让旧蓝色输入进入准备，再用红色覆盖。旧任务完成也不得回写。
+    auto sequence = (*update)->sequence;
+    loaded->watch.sync({});
+    auto blue = loaded->watch.poll(world);
+    CHECK(blue && *blue && (*blue)->input && (*blue)->sequence > sequence);
+    CHECK(stripe->update_surface(world, std::move(**blue), library));
+    CHECK(stripe->pending() && stripe->current() == previous);
+    retired = stripe->discard();
+    CHECK(retired && !stripe->pending() && stripe->current() == previous);
+    auto stale = stripe->update_surface(world, std::move(**update), library);
+    CHECK(!stale && stale.error() == render::material_issue::stale);
+    loaded->watch.sync(next->meshes.front().overrides->at(0));
+    CHECK(loaded->watch.refreshing());
+    auto red_input = loaded->watch.poll(world);
+    CHECK(red_input && *red_input && !loaded->watch.refreshing());
+    CHECK(stripe->update_surface(world, std::move(**red_input), library));
+    CHECK(stripe->pending() && stripe->current() == previous);
   }
   void bind_receiver(service& host, gneiss::world& world, gneiss::asset::manager& assets,
                      const render::material& binding) {
@@ -405,15 +415,15 @@ public:
       frame = 1;
     }
     if (frame == 11 && vertices) {
-      if (!preparing) {
+      if (!stripe) {
         auto change = loaded->watch.poll(world);
         CHECK(change);
         if (!*change)
           return false;
         CHECK((*change)->input);
-        auto task = world.spawn(prepare_stripe(host, std::move(*(*change)->input)));
-        CHECK(task);
-        preparing.emplace(std::move(*task));
+        stripe.emplace(host);
+        CHECK(stripe->update_surface(world, std::move(**change), library));
+        CHECK(!stripe->current());
       }
       auto uploaded_mesh = vertices->poll();
       if (!uploaded_mesh)
@@ -422,26 +432,23 @@ public:
             resources.install(shape_id, std::move(**uploaded_mesh), std::array{0.f}));
       vertices.reset();
     }
-    if (preparing) {
-      if (!preparing->ready())
-        return false;
-      auto request = std::move(*preparing).get();
-      preparing.reset();
-      CHECK(request);
-      stripe.emplace(std::move(*request));
-    }
-    if (stripe) {
+    if (retired && retired->ready())
+      retired.reset();
+    if (stripe && stripe->pending()) {
       auto ready = stripe->poll();
       if (!ready)
         return false;
-      CHECK(*ready);
+      CHECK(*ready && stripe->current());
       if (frame == 11) {
-        resources.materials.insert_or_assign(surface_id, (**ready).binding);
+        resources.materials.insert_or_assign(surface_id, stripe->current()->binding);
         sync_receiver(host, world);
       } else {
-        bind_receiver(host, world, assets, (**ready).binding);
+        auto previous = stripe->current();
+        CHECK(!stripe->update_surface(
+            world, {0, UINT64_MAX, caors::unexpected{gneiss::asset::error::invalid}}, library));
+        CHECK(!stripe->pending() && stripe->current() == previous);
+        bind_receiver(host, world, assets, previous->binding);
       }
-      stripe.reset();
       CHECK(host.begin_forward(world, view, *renderer));
     }
     if (!graph) {
@@ -617,6 +624,7 @@ public:
         return false;
       } else if (frame == 13) {
         CHECK(pixel(32, 2) > pixel(32, 0) + 30 && pixel(52, 2) > pixel(52, 0) + 30);
+        CHECK(!retired);
         std::puts("SHADER_OK=forward-slot");
       } else {
         CHECK(pixel(32, 1) > pixel(32, 0) + 30);

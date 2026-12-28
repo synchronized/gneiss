@@ -389,8 +389,11 @@ void service::clear_material_cache() {
 }
 
 caors::task<render::material_result<material_request>>
-service::prepare_surface(const material_input& input, const gpu::shader_library& forward) {
+service::prepare_surface(material_input input, const gpu::shader_library& forward) {
   auto result = build_material(input, &forward);
+  if (result && (result->state_ != material_state{} ||
+                 !render::standard_surface::matches(result->instance_.definition())))
+    co_return caors::unexpected{issue::incompatible};
   if (!result || result->instance_.definition().resource_parameters().size() ==
                      result->images_.size() + result->samplers_.size())
     co_return std::move(result);
@@ -740,7 +743,7 @@ std::optional<render::material_result<published_material>> material_request::pol
 
 render::material_result<void> material_slot::update(std::uint64_t revision,
                                                     const asset::result<material_input>& input) {
-  if (revision <= latest_) {
+  if (preparing_ || revision <= latest_) {
     return caors::unexpected{issue::stale};
   }
   latest_ = revision;
@@ -756,7 +759,31 @@ render::material_result<void> material_slot::update(std::uint64_t revision,
   return {};
 }
 
+render::material_result<void> material_slot::update_surface(world& scene, material_update update,
+                                                            const gpu::shader_library& library) {
+  if (preparing_ || update.sequence <= latest_)
+    return caors::unexpected{issue::stale};
+  latest_ = update.sequence;
+  candidate_.reset();
+  if (!update.input)
+    return caors::unexpected{issue::invalid_resource};
+  auto task = scene.spawn(owner_.prepare_surface(std::move(*update.input), library));
+  if (!task)
+    return caors::unexpected{issue::allocation_failed};
+  preparing_.emplace(std::move(*task));
+  return {};
+}
+
 std::optional<render::material_result<void>> material_slot::poll() {
+  if (preparing_) {
+    if (!preparing_->ready())
+      return {};
+    auto request = std::move(*preparing_).get();
+    preparing_.reset();
+    if (!request)
+      return caors::unexpected{request.error()};
+    candidate_.emplace(std::move(*request));
+  }
   if (!candidate_) {
     return caors::unexpected{issue::stale};
   }

@@ -26,9 +26,9 @@ public:
   prepare_material(const material_input& input) {
     return build_material(input, nullptr);
   }
-  // 在设备线程执行。服务、输入和标准归档借用至任务结束。仅缺省的标准槽需要中性资源。
+  // 在设备线程执行。任务持有输入，服务和标准归档借用至任务结束。仅缺省的标准槽需要中性资源。
   caors::task<granit::rendering::material_result<material_request>>
-  prepare_surface(const material_input& input, const granit::gpu::shader_library& forward);
+  prepare_surface(material_input input, const granit::gpu::shader_library& forward);
   // 释放缓存持有的引用，已开始的请求和已发布的绑定继续有效。
   void clear_material_cache();
   // 在设备线程准备光照组。调用方保活三张输入纹理直到最后一次绘制提交。
