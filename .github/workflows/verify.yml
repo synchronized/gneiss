@@ -57,7 +57,7 @@ jobs:
         run: |
           spec="$RUNNER_TEMP/spec"
           git init -q "$spec"
-          git -C "$spec" fetch --depth 1 https://github.com/synchronized/engineering-agent-spec.git 74507de218ca686020fa8882dc4024c552e081c1
+          git -C "$spec" fetch --depth 1 https://github.com/synchronized/engineering-agent-spec.git abcd93d5afb47aa14c693a07f53f24ea7e8c335d
           git -C "$spec" checkout -q --detach FETCH_HEAD
           python "$spec/tools/agent_spec.py" check --project .
           python "$spec/tools/agent_spec.py" verify --project .
