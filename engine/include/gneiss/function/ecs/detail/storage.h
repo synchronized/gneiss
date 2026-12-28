@@ -144,19 +144,19 @@ public:
   template <class T> [[nodiscard]] std::optional<stamp> version(entity_id id) const {
     if (!alive(id))
       return {};
-    auto* c = registry_.try_get<cell<T>>(raw(id));
-    if (!c)
+    auto* stored = registry_.try_get<cell<T>>(raw(id));
+    if (!stored)
       return {};
-    return stamp{id, c->instance, c->revision};
+    return stamp{id, stored->instance, stored->revision};
   }
   template <class T, class F> bool inspect(entity_id id, F&& fn) {
     if (!alive(id))
       return false;
-    auto* c = std::as_const(registry_).try_get<cell<T>>(raw(id));
-    if (!c)
+    auto* stored = std::as_const(registry_).try_get<cell<T>>(raw(id));
+    if (!stored)
       return false;
     guard lock(editing_);
-    std::invoke(std::forward<F>(fn), std::as_const(c->value));
+    std::invoke(std::forward<F>(fn), std::as_const(stored->value));
     return true;
   }
   template <class T> bool install(entity_id id, T value) {

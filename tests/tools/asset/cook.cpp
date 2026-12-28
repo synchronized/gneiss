@@ -1362,11 +1362,11 @@ void write_import_scene(const std::filesystem::path& folder) {
   check(bool(swapped));
   for (auto name : {"surface", "additional_surfaces"}) {
     caors::value_path path{caors::property_step{name}};
-    auto value = caors::read_path(*swapped, path);
-    check(bool(value));
+    auto slot_value = caors::read_path(*swapped, path);
+    check(bool(slot_value));
     level.prefab_instances.front().overrides.push_back(
         {caors::guid::v5(c, name), child.address,
-         scene::property_override{renderer.instance_id, path, *value, renderer.type}});
+         scene::property_override{renderer.instance_id, path, *slot_value, renderer.type}});
   }
   // 同一组覆盖放入 Variant，再由外层模板同时实例化 Variant 和原模板。
   auto save = [&](const char* name, scene::object_graph graph, caors::guid base) {
@@ -1834,20 +1834,22 @@ int main(int argc, char** argv) {
     check(report && report->find("# current mesh.1 " + before.locations.keys.at("mesh.0").hint) !=
                         report->npos);
     auto header = report->substr(0, report->find('\n') + 1);
-    auto a = guid("mesh.0").string(), b = guid("mesh.1").string(), c = guid("image.0").string();
+    auto first_mesh = guid("mesh.0").string(), second_mesh = guid("mesh.1").string(),
+         image_key = guid("image.0").string();
     auto choice = [&](auto x, auto y, auto z) {
       return header + "mesh.0 " + x + "\nmesh.1 " + y + "\nimage.0 " + z + "\n";
     };
     check(!import_glb(moved, before, *report));
-    check(!import_glb(moved, before, choice(a, a, c)));
-    check(!import_glb(moved, before, choice(c, a, b)));
-    check(!import_glb(moved, before, choice("new", a, c)));
-    check(!import_glb(plain, before, choice(b, a, c)));
-    auto mapped = import_glb(moved, before, choice(b, a, c));
+    check(!import_glb(moved, before, choice(first_mesh, first_mesh, image_key)));
+    check(!import_glb(moved, before, choice(image_key, first_mesh, second_mesh)));
+    check(!import_glb(moved, before, choice("new", first_mesh, image_key)));
+    check(!import_glb(plain, before, choice(second_mesh, first_mesh, image_key)));
+    auto mapped = import_glb(moved, before, choice(second_mesh, first_mesh, image_key));
     check(mapped && (*mapped)->meshes.at(guid("mesh.0")).descriptor.vertices == 96 &&
           (*mapped)->metadata.entries == before.entries && (*mapped)->metadata.revision == 2);
-    check(!import_glb(moved, (*mapped)->metadata, choice(b, a, c)));
-    auto replaced = import_glb(moved, before, choice("new", a, c) + "remove " + b + "\n");
+    check(!import_glb(moved, (*mapped)->metadata, choice(second_mesh, first_mesh, image_key)));
+    auto replaced = import_glb(
+        moved, before, choice("new", first_mesh, image_key) + "remove " + second_mesh + "\n");
     check(replaced &&
           (*replaced)->metadata.entries.at(before.locations.keys.at("mesh.1").key).removed);
     auto stable = import_glb(reordered, tagged);
