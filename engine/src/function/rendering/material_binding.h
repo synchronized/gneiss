@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #pragma once
+#include <functional>
 #include <gneiss/function/world/world.h>
 #include <gneiss/resource/media/residency.h>
 #include <granit/rendering/material.h>
@@ -135,8 +136,15 @@ public:
   }
   [[nodiscard]] bool pending() const { return preparing_ || candidate_; }
   [[nodiscard]] bool preparing() const { return preparing_ && !preparing_->ready(); }
+  using accepts = std::function<bool(const granit::rendering::material&)>;
+  // 设备线程与控制域同线程时，每帧先核对最新输入，再尝试发布。空表示无变化或仍在等待。
+  // 宿主持有退役任务至结束，退出时先排空再释放归档和设备。兼容性判断只在发布前调用。
+  std::optional<granit::rendering::material_result<void>>
+  refresh_surface(world& scene, material_watch& watch, const granit::gpu::shader_library& library,
+                  std::vector<preparation>& retired, const accepts& compatible = {});
+  void retire(std::vector<preparation>& retired);
   // 空表示等待设备。只有成功才整体替换，重复取回返回 stale。
-  std::optional<granit::rendering::material_result<void>> poll();
+  std::optional<granit::rendering::material_result<void>> poll(const accepts& compatible = {});
   // 借用至下次成功发布或槽销毁。调用方仍须核对几何、队列和附件兼容性。
   [[nodiscard]] const published_material* current() const {
     return current_ ? &*current_ : nullptr;

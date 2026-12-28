@@ -79,6 +79,9 @@ public:
     };
     std::optional<target> slot(granit::rendering::sync_point point, const extract::mesh_pose& pose,
                                std::size_t index) const;
+    // 换版前检查该槽全部已驻留图元的顶点布局，包含仍在使用的粗级。
+    bool accepts(caors::guid mesh, std::size_t index,
+                 const granit::rendering::material& binding) const;
     // 每个网格先安装最粗级。距离从零严格递增，缺级保留原下标。
     bool install(caors::guid id, geometry base, std::span<const float> distances);
     // 仅接纳当前固定版本的精细级。回收只撤销本表的持有，场景更新后旧快照仍可绘制。

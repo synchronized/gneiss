@@ -48,6 +48,34 @@ service::mesh_resources::slot(render::sync_point point, const extract::mesh_pose
       point.epoch, shape->second.installation, pose.renderer, refs.geometry.id(), ref.id(), index};
 }
 
+namespace {
+bool compatible(const auto& source, const render::material& binding) {
+  auto count = binding.definition().resource_parameters().size();
+  auto inputs = count == 0   ? render::forward_inputs::basic
+                : count == 2 ? render::forward_inputs::textured
+                : count == 8 ? render::forward_inputs::mapped_no_normal
+                             : render::forward_inputs::mapped;
+  return render::check_forward_layout(source, inputs) == render::forward_layout_issue::none;
+}
+}
+
+bool service::mesh_resources::accepts(caors::guid mesh, std::size_t index,
+                                      const render::material& binding) const {
+  auto shape = meshes.find(mesh);
+  if (shape == meshes.end() || !render::standard_surface::matches(binding.definition()))
+    return false;
+  for (const auto& level : shape->second.levels) {
+    if (!level.resident)
+      continue;
+    if (index >= level.resident->material_slots())
+      return false;
+    for (const auto& part : level.resident->primitives())
+      if (part.material_slot == index && !compatible(part.source, binding))
+        return false;
+  }
+  return true;
+}
+
 render::scene_result<void> service::apply_meshes(world& world, render::sync_point next,
                                                  std::span<const extract::mesh_pose> changed,
                                                  std::span<const ecs::entity_id> removed,
@@ -118,13 +146,8 @@ render::scene_result<void> service::apply_meshes(world& world, render::sync_poin
       if (level.resident->material_slots() != materials.size())
         return caors::unexpected{issue::invalid_object};
       for (const auto& part : level.resident->primitives()) {
-        auto count = materials[part.material_slot].definition().resource_parameters().size();
-        auto inputs = count == 0   ? render::forward_inputs::basic
-                      : count == 2 ? render::forward_inputs::textured
-                      : count == 8 ? render::forward_inputs::mapped_no_normal
-                                   : render::forward_inputs::mapped;
         if (!part.source.valid_for(device_) ||
-            render::check_forward_layout(part.source, inputs) != render::forward_layout_issue::none)
+            !compatible(part.source, materials[part.material_slot]))
           return caors::unexpected{issue::invalid_object};
       }
     }

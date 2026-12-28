@@ -65,13 +65,14 @@ class forward_case {
                 tinted::standard_ids::surface_factors == render::standard_surface::surface_factors);
   struct loaded_assets {
     service::flat_mesh geometry;
-    gneiss::rendering::material_watch watch;
+    gneiss::rendering::material_watch watch, local;
     gneiss::asset::package_ref replacement, mapped;
   };
   std::optional<caors::join_handle<loaded_assets>> loading;
   std::optional<loaded_assets> loaded;
   std::optional<gneiss::rendering::material_slot> slot;
-  bool publishing{};
+  std::vector<gneiss::rendering::material_slot::preparation> draining;
+  bool rejected_layout{};
   std::optional<gneiss::rendering::material_slot> stripe;
   std::optional<gneiss::rendering::material_slot::preparation> retired;
   std::optional<service::mesh_resources::target> target;
@@ -108,8 +109,11 @@ class forward_case {
     CHECK(!service::prepare_flat_mesh(*lods, 2));
     auto handle = assets.acquire(asset::ref<gneiss::material>{surface_id});
     CHECK(handle);
-    co_return loaded_assets{
-        std::move(*geometry), {assets, std::move(*handle), "surface"}, *green, *mapped};
+    co_return loaded_assets{std::move(*geometry),
+                            {assets, *handle, "surface"},
+                            {assets, std::move(*handle), "surface"},
+                            *green,
+                            *mapped};
   }
   void check_admission(service& host, gneiss::world& world, gneiss::asset::manager& assets) {
     auto step = [&](std::span<const service::mesh_level> input, service::mesh_budget limit) {
@@ -174,15 +178,15 @@ class forward_case {
     CHECK(next && next->meshes.front().overrides);
     target = resources.slot(point, next->meshes.front(), 0);
     CHECK(target && target->renderer == *changed);
-    loaded->watch.sync(next->meshes.front().overrides->at(0));
-    auto update = loaded->watch.poll(world);
+    loaded->local.sync(next->meshes.front().overrides->at(0));
+    auto update = loaded->local.poll(world);
     CHECK(update && *update && (*update)->input);
     auto previous = stripe->current();
-    CHECK(previous);
+    CHECK(previous && slot->current());
     // 先让旧蓝色输入进入准备，再用红色覆盖。旧任务完成也不得回写。
     auto sequence = (*update)->sequence;
-    loaded->watch.sync({});
-    auto blue = loaded->watch.poll(world);
+    loaded->local.sync({});
+    auto blue = loaded->local.poll(world);
     CHECK(blue && *blue && (*blue)->input && (*blue)->sequence > sequence);
     CHECK(stripe->update_surface(world, std::move(**blue), library));
     CHECK(stripe->pending() && stripe->current() == previous);
@@ -190,10 +194,10 @@ class forward_case {
     CHECK(retired && !stripe->pending() && stripe->current() == previous);
     auto stale = stripe->update_surface(world, std::move(**update), library);
     CHECK(!stale && stale.error() == render::material_issue::stale);
-    loaded->watch.sync(next->meshes.front().overrides->at(0));
-    CHECK(loaded->watch.refreshing());
-    auto red_input = loaded->watch.poll(world);
-    CHECK(red_input && *red_input && !loaded->watch.refreshing());
+    loaded->local.sync(next->meshes.front().overrides->at(0));
+    CHECK(loaded->local.refreshing());
+    auto red_input = loaded->local.poll(world);
+    CHECK(red_input && *red_input && !loaded->local.refreshing());
     CHECK(stripe->update_surface(world, std::move(**red_input), library));
     CHECK(stripe->pending() && stripe->current() == previous);
   }
@@ -235,20 +239,12 @@ class forward_case {
   }
   bool publish(gpu::device& device, gneiss::world& world) {
     if (loaded) {
-      if (!publishing) {
-        auto change = loaded->watch.poll(world);
-        CHECK(change);
-        if (!*change)
-          return false;
-        CHECK((*change)->input && slot->update((*change)->sequence, (*change)->input));
-        publishing = true;
-      }
-      auto result = slot->poll();
+      auto result = slot->refresh_surface(world, loaded->watch, library, draining);
       if (!result)
         return false;
       CHECK(*result && slot->current());
       material.emplace(slot->current()->binding);
-      publishing = false;
+      CHECK(!slot->refresh_surface(world, loaded->watch, library, draining));
     } else {
       auto result = surface->try_publish(device, *prepared);
       if (!result)
@@ -415,15 +411,20 @@ public:
       frame = 1;
     }
     if (frame == 11 && vertices) {
-      if (!stripe) {
-        auto change = loaded->watch.poll(world);
-        CHECK(change);
-        if (!*change)
+      if (!rejected_layout) {
+        // 新材质需要 UV，旧网格只有位置与法线。发布失败须保留绿色绑定。
+        auto previous = slot->current();
+        auto changed = slot->refresh_surface(
+            world, loaded->watch, library, draining,
+            [&](const auto& binding) { return resources.accepts(shape_id, 0, binding); });
+        if (!changed)
           return false;
-        CHECK((*change)->input);
-        stripe.emplace(host);
-        CHECK(stripe->update_surface(world, std::move(**change), library));
-        CHECK(!stripe->current());
+        CHECK(!*changed && changed->error() == render::material_issue::incompatible);
+        CHECK(previous && slot->current() == previous &&
+              resources.accepts(shape_id, 0, previous->binding));
+        CHECK(resources.remove(shape_id) && !resources.remove(shape_id));
+        rejected_layout = true;
+        loaded->watch.sync({});
       }
       auto uploaded_mesh = vertices->poll();
       if (!uploaded_mesh)
@@ -432,23 +433,41 @@ public:
             resources.install(shape_id, std::move(**uploaded_mesh), std::array{0.f}));
       vertices.reset();
     }
+    if (frame == 11 && !stripe) {
+      auto recovered =
+          slot->refresh_surface(world, loaded->watch, library, draining, [&](const auto& binding) {
+            return resources.accepts(shape_id, 0, binding);
+          });
+      if (!recovered)
+        return false;
+      CHECK(*recovered && slot->current());
+      resources.materials.insert_or_assign(surface_id, slot->current()->binding);
+      sync_receiver(host, world);
+      CHECK(host.begin_forward(world, view, *renderer));
+      // 独立的局部候选与共享绑定并存。
+      stripe.emplace(host);
+    }
+    if (frame == 11 && !stripe->current()) {
+      auto ready = stripe->refresh_surface(world, loaded->local, library, draining);
+      if (!ready)
+        return false;
+      CHECK(*ready && stripe->current());
+    }
     if (retired && retired->ready())
       retired.reset();
+    if (frame == 13 &&
+        (retired || std::ranges::any_of(draining, [](auto& task) { return !task.ready(); })))
+      return false;
     if (stripe && stripe->pending()) {
       auto ready = stripe->poll();
       if (!ready)
         return false;
       CHECK(*ready && stripe->current());
-      if (frame == 11) {
-        resources.materials.insert_or_assign(surface_id, stripe->current()->binding);
-        sync_receiver(host, world);
-      } else {
-        auto previous = stripe->current();
-        CHECK(!stripe->update_surface(
-            world, {0, UINT64_MAX, caors::unexpected{gneiss::asset::error::invalid}}, library));
-        CHECK(!stripe->pending() && stripe->current() == previous);
-        bind_receiver(host, world, assets, previous->binding);
-      }
+      auto previous = stripe->current();
+      CHECK(!stripe->update_surface(
+          world, {0, UINT64_MAX, caors::unexpected{gneiss::asset::error::invalid}}, library));
+      CHECK(!stripe->pending() && stripe->current() == previous);
+      bind_receiver(host, world, assets, previous->binding);
       CHECK(host.begin_forward(world, view, *renderer));
     }
     if (!graph) {
@@ -616,6 +635,20 @@ public:
         // 同一网格与材质，中心对象变红，右侧仍是共享的蓝色。
         CHECK(pixel(32, 0) > pixel(32, 2) + 30 && pixel(52, 2) > pixel(52, 0) + 30);
         loaded->watch.sync({});
+        auto before = slot->current();
+        CHECK(before && !slot->refresh_surface(world, loaded->watch, library, draining));
+        CHECK(slot->pending());
+        auto handle = assets.acquire(gneiss::asset::ref<gneiss::material>{surface_id});
+        CHECK(handle);
+        gneiss::rendering::material_watch reading{assets, std::move(*handle), "surface"};
+        auto waiting = reading.poll(world);
+        CHECK(waiting && !*waiting && reading.refreshing());
+        CHECK(assets.remove(surface_id));
+        auto stopped = reading.poll(world);
+        CHECK(!stopped && stopped.error() == gneiss::asset::error::removed &&
+              !reading.refreshing());
+        auto removed = slot->refresh_surface(world, loaded->watch, library, draining);
+        CHECK(removed && !*removed && !slot->pending() && slot->current() == before);
         sync_receiver(host, world);
         graph.reset();
         download.reset();
@@ -624,7 +657,10 @@ public:
         return false;
       } else if (frame == 13) {
         CHECK(pixel(32, 2) > pixel(32, 0) + 30 && pixel(52, 2) > pixel(52, 0) + 30);
-        CHECK(!retired);
+        auto removed = loaded->local.poll(world);
+        CHECK(!removed && removed.error() == gneiss::asset::error::removed);
+        draining.clear();
+        std::puts("SHADER_OK=forward-reload");
         std::puts("SHADER_OK=forward-slot");
       } else {
         CHECK(pixel(32, 1) > pixel(32, 0) + 30);
@@ -648,7 +684,7 @@ public:
         CHECK(trim.resident == 1 && trim.resident_bytes == fine_bytes / 2 &&
               trim.changed.size() == 1 && trim.changed.front() == shape_id &&
               !resources.evict(both.front()) && resources.evict(both.back()));
-        CHECK(resources.remove(shape_id) && !resources.remove(shape_id));
+
         detail.reset();
         std::puts("SHADER_OK=forward-lod");
         std::puts("SHADER_OK=forward-package");

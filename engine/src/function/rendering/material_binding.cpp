@@ -145,8 +145,12 @@ asset::result<std::optional<material_update>> material_watch::poll(world& scene)
   auto status = source_.status();
   if (scene.stopping() || status.state == asset::phase::closed ||
       status.state == asset::phase::removed) {
+    // 句柄退役后再无可交付的结果。读任务只持有固定输入，不借用观察者。
+    reading_.reset();
     base_.reset();
     images_.clear();
+    local_ = {};
+    dirty_ = false;
     return caors::unexpected{status.state == asset::phase::removed ? removed : closed};
   }
   if (observed_ != status.publication)
@@ -774,7 +778,34 @@ render::material_result<void> material_slot::update_surface(world& scene, materi
   return {};
 }
 
-std::optional<render::material_result<void>> material_slot::poll() {
+void material_slot::retire(std::vector<preparation>& retired) {
+  // 分配失败时退出路径仍能找到在途任务。
+  if (preparing() && retired.size() == retired.capacity())
+    retired.reserve(retired.size() * 2 + 1);
+  if (auto task = discard(); task && !task->ready())
+    retired.push_back(std::move(*task));
+}
+
+std::optional<render::material_result<void>>
+material_slot::refresh_surface(world& scene, material_watch& watch,
+                               const gpu::shader_library& library,
+                               std::vector<preparation>& retired, const accepts& compatible) {
+  auto change = watch.poll(scene);
+  if (!change || *change || watch.refreshing())
+    retire(retired);
+  if (!change)
+    return caors::unexpected{issue::invalid_resource};
+  if (*change) {
+    auto submitted = update_surface(scene, std::move(**change), library);
+    if (!submitted)
+      return submitted;
+  }
+  if (!pending())
+    return {};
+  return poll(compatible);
+}
+
+std::optional<render::material_result<void>> material_slot::poll(const accepts& compatible) {
   if (preparing_) {
     if (!preparing_->ready())
       return {};
@@ -795,6 +826,8 @@ std::optional<render::material_result<void>> material_slot::poll() {
   if (!*next) {
     return caors::unexpected{next->error()};
   }
+  if (compatible && !compatible((**next).binding))
+    return caors::unexpected{issue::incompatible};
   current_.emplace(std::move(**next));
   return render::material_result<void>{};
 }

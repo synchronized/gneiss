@@ -382,74 +382,34 @@ bool present(host& h, gpu::device& d, gpu::swapchain& chain,
   return true;
 }
 
-rd::material prepare_binding(host& h, world& owner, service& graphics,
-                             rendering::material_input input, const gpu::shader_library& library) {
-  auto preparing = take(owner.spawn(graphics.prepare_surface(std::move(input), library)),
-                        "World 未接纳材质任务");
-  // 任务借用设备和归档。关闭窗口时也要先排空，再退出当前作用域。
-  try {
-    while (!preparing.ready()) {
-      h.pump();
-      SDL_Delay(1);
-    }
-  } catch (...) {
-    while (!preparing.ready()) {
-      h.root.poll();
-      h.app.poll();
-      SDL_Delay(1);
-    }
-    throw;
-  }
-  auto request = take(std::move(preparing).get(), "准备材质绑定失败");
-  auto published = h.wait([&] { return request.poll(); }, "发布材质绑定失败");
-  require(rd::standard_surface::matches(published.binding.definition()),
-          "材质与标准 Forward 布局不兼容");
-  return std::move(published.binding);
-}
-
-rd::material load_surface(host& h, world& owner, service& graphics, asset::ref<material> ref,
-                          const gpu::shader_library& library) {
-  auto& manager = h.app.project()->assets();
-  auto source =
-      take(h.await_asset(owner, asset::load_material(manager, ref, 1)), "材质或固定依赖加载失败");
-  auto passes = source.definition->select("surface");
-  require(passes.size() == 1, "模型需要唯一的 surface 绘制遍");
-  // 标准 Forward 统一管理深度、混合和光栅状态，不能静默忽略作者指定的其他状态。
-  require(source.definition->passes[passes.front()].state == material_state{},
-          "标准 Forward 不支持自定义绘制状态");
-  auto input = take(
-      h.await_asset(owner, rendering::read_material(manager, std::move(source), passes.front())),
-      "读取材质程序失败");
-  return prepare_binding(h, owner, graphics, std::move(input), library);
-}
-
 struct stage {
   world& owner;
   service& graphics;
   service::mesh_resources resources;
   selection selected;
-  struct local_surface {
-    service::mesh_resources::target target;
+  struct surface {
     rendering::material_watch watch;
     rendering::material_slot slot;
-    local_surface(service::mesh_resources::target value, rendering::material_watch source,
-                  service& api)
-        : target(value), watch(std::move(source)), slot(api) {}
+    bool reported{};
+    surface(rendering::material_watch source, service& api) : watch(std::move(source)), slot(api) {}
+  };
+  struct local_surface {
+    service::mesh_resources::target target;
+    surface value;
+    local_surface(service::mesh_resources::target t, rendering::material_watch source, service& api)
+        : target(t), value(std::move(source), api) {}
   };
   using slot_key = std::pair<ecs::entity_id, std::size_t>;
   std::map<slot_key, local_surface> local;
+  std::map<caors::guid, surface> shared;
   std::vector<rendering::material_slot::preparation> retired;
-  void discard(local_surface& entry) {
-    // 先确保有空间再移交，分配失败时退出路径仍能找到在途任务。
-    if (entry.slot.preparing() && retired.size() == retired.capacity())
-      retired.reserve(retired.size() * 2 + 1);
-    if (auto task = entry.slot.discard(); task && !task->ready())
-      retired.push_back(std::move(*task));
-  }
-  ~stage() {
+  ~stage() { drain(); }
+  void drain() {
     // 即使窗口退出也须在设备和归档销毁前结束借用。退出期间不再发布结果。
-    while (std::ranges::any_of(local, [](auto& pair) { return pair.second.slot.preparing(); }) ||
-           std::ranges::any_of(retired, [](auto& task) { return !task.ready(); })) {
+    while (
+        std::ranges::any_of(shared, [](auto& pair) { return pair.second.slot.preparing(); }) ||
+        std::ranges::any_of(local, [](auto& pair) { return pair.second.value.slot.preparing(); }) ||
+        std::ranges::any_of(retired, [](auto& task) { return !task.ready(); })) {
       runtime.root.poll();
       runtime.app.poll();
       SDL_Delay(1);
@@ -489,8 +449,24 @@ struct stage {
       require(!m.surface.empty() && !m.geometry.empty(), "无效的模型资产引用");
       auto bind = [&](asset::ref<material> ref) {
         require(!ref.empty(), "材质槽引用为空");
-        if (!resources.materials.contains(ref.id()))
-          resources.materials.emplace(ref.id(), load_surface(h, owner, graphics, ref, library));
+        if (resources.materials.contains(ref.id()))
+          return;
+        auto handle = take(manager.acquire(ref, 1), "无法取得共享材质");
+        auto& entry =
+            shared
+                .try_emplace(ref.id(),
+                             rendering::material_watch{manager, std::move(handle), "surface"},
+                             graphics)
+                .first->second;
+        // 首帧要求完整绑定。构造失败时 stage 的析构函数不会执行。
+        try {
+          h.wait([&] { return entry.slot.refresh_surface(owner, entry.watch, shaders, retired); },
+                 "准备材质绑定失败");
+        } catch (...) {
+          drain();
+          throw;
+        }
+        resources.materials.emplace(ref.id(), entry.slot.current()->binding);
       };
       bind(m.surface);
       for (auto ref : m.additional_surfaces)
@@ -522,10 +498,45 @@ struct stage {
     }
     require(graphics.attach(owner), "无法绑定渲染世界");
   }
+  bool refresh(surface& entry, const rendering::material_slot::accepts& compatible) {
+    auto result = entry.slot.refresh_surface(owner, entry.watch, shaders, retired, compatible);
+    if (!result)
+      return false;
+    if (!*result) {
+      if (!entry.reported)
+        std::fputs(result->error() == rd::material_issue::incompatible
+                       ? "材质与 Forward 或网格布局不兼容，沿用已有绑定\n"
+                       : "材质更新失败，沿用已有绑定\n",
+                   stderr);
+      entry.reported = true;
+      return false;
+    }
+    entry.reported = false;
+    return true;
+  }
   std::vector<service::slot_binding> bindings(const extract::scene& scene, rd::sync_point point) {
     std::vector<service::slot_binding> result;
     auto& assets = runtime.app.project()->assets();
     std::erase_if(retired, [](auto& task) { return task.ready(); });
+    for (auto& [id, entry] : shared) {
+      // 清除覆盖时也必须能回到共享绑定，因此检查包括被覆盖槽在内的所有使用者。
+      auto compatible = [&](const rd::material& binding) {
+        for (const auto& pose : scene.meshes) {
+          const auto& refs = pose.resources;
+          auto accepts = [&](auto ref, std::size_t index) {
+            return ref.id() != id || resources.accepts(refs.geometry.id(), index, binding);
+          };
+          if (!accepts(refs.surface, 0))
+            return false;
+          for (std::size_t i = 0; i < refs.additional_surfaces.size(); ++i)
+            if (!accepts(refs.additional_surfaces[i], i + 1))
+              return false;
+        }
+        return true;
+      };
+      if (refresh(entry, compatible))
+        resources.materials.at(id) = entry.slot.current()->binding;
+    }
     std::set<slot_key> active;
     for (const auto& pose : scene.meshes) {
       if (!pose.overrides)
@@ -539,7 +550,7 @@ struct stage {
           auto old = it->second.target;
           old.renderer.revision = target.renderer.revision;
           if (old != target) {
-            discard(it->second);
+            it->second.value.slot.retire(retired);
             local.erase(it);
             it = local.end();
           }
@@ -552,22 +563,15 @@ struct stage {
                                 rendering::material_watch{assets, std::move(handle), "surface"},
                                 graphics)
                    .first;
-          it->second.watch.sync(values);
+          it->second.value.watch.sync(values);
         } else if (it->second.target != target) {
-          it->second.watch.sync(values);
+          it->second.value.watch.sync(values);
           it->second.target = target;
         }
-        auto& entry = it->second;
-        auto change = entry.watch.poll(owner);
-        if (!change || *change || entry.watch.refreshing())
-          discard(entry);
-        if (change && *change && !entry.slot.update_surface(owner, std::move(**change), shaders))
-          std::fputs("材质槽更新未接纳，沿用已有绑定\n", stderr);
-        if (entry.slot.pending()) {
-          auto published = entry.slot.poll();
-          if (published && !*published)
-            std::fputs("材质槽发布失败，沿用已有绑定\n", stderr);
-        }
+        auto& entry = it->second.value;
+        refresh(entry, [&](const rd::material& binding) {
+          return resources.accepts(target.mesh_id, index, binding);
+        });
         if (auto* current = entry.slot.current())
           result.push_back({target, current->binding});
       }
@@ -576,7 +580,7 @@ struct stage {
       if (active.contains(it->first)) {
         ++it;
       } else {
-        discard(it->second);
+        it->second.value.slot.retire(retired);
         it = local.erase(it);
       }
     }
