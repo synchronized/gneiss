@@ -309,12 +309,22 @@ int run(int argc, char** argv, register_project extend, tools::shader_factory fa
   actions->add_flag("--recover", recover, "恢复身份日志");
   std::string pbr, split;
   bool exporting{};
-  std::string schema_file;
+  std::string schema_file, expected_schema;
   if (extend)
     cli.add_flag("--export-schema", exporting, "向标准输出写入项目组件 Schema JSON");
-  else
-    cli.add_option("--schema", schema_file, "打包时使用可信项目组件 Schema JSON")
-        ->check(CLI::ExistingFile);
+  else {
+    auto* schema_option =
+        cli.add_option("--schema", schema_file, "打包时使用可信项目组件 Schema JSON")
+            ->check(CLI::ExistingFile);
+    cli.add_option("--schema-sha256", expected_schema, "目标构建提供的 Schema SHA-256")
+        ->needs(schema_option)
+        ->check([](const std::string& text) -> std::string {
+          if (text.size() != 64 ||
+              text.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos)
+            return "摘要应为 64 位十六进制字符串";
+          return {};
+        });
+  }
   auto* template_option = cli.add_option("--pbr", pbr, "GLB 材质模板 GUID");
   auto* split_option = cli.add_option("--split", split, "每包条数");
   tools::recipe settings{};
@@ -562,11 +572,23 @@ int run(int argc, char** argv, register_project extend, tools::shader_factory fa
   scene::manifest project;
   if (!schema_file.empty()) {
     auto bytes = tools::read_input(schema_file, schema_limit);
-    if (!types || !bytes || !read_project(*bytes, *types, project)) {
+    if (!bytes) {
+      std::cerr << "无法读取项目组件 Schema\n";
+      return 1;
+    }
+    const auto digest = tools::digest(*bytes);
+    std::ranges::transform(expected_schema, expected_schema.begin(), [](char c) {
+      return c >= 'A' && c <= 'F' ? static_cast<char>(c - 'A' + 'a') : c;
+    });
+    if (!expected_schema.empty() && tools::hex(digest) != expected_schema) {
+      std::cerr << "项目组件 Schema 与目标构建摘要不匹配\n";
+      return 1;
+    }
+    if (!types || !read_project(*bytes, *types, project)) {
       std::cerr << "项目组件 Schema 无效或与引擎类型冲突\n";
       return 1;
     }
-    inputs.push_back({schema_file, tools::digest(*bytes), std::nullopt});
+    inputs.push_back({schema_file, digest, std::nullopt});
   }
   if (!types || !expand_scenes(sources, *types, budget, project)) {
     std::cerr << "场景展开失败，请检查文档版本、Prefab 输入与覆盖目标\n";

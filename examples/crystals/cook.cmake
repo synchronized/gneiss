@@ -8,8 +8,11 @@ set(staging "${data}/cook-${nonce}")
 file(MAKE_DIRECTORY "${data}")
 list(LENGTH inputs count)
 set(schema "${staging}.json")
-execute_process(COMMAND "${exporter}" --export-schema OUTPUT_FILE "${schema}" COMMAND_ERROR_IS_FATAL ANY)
-execute_process(COMMAND "${tool}" --schema "${schema}" --slang "${validator}" "${tint}" --split "${count}" 1 1 msgpack "${staging}"
+execute_process(COMMAND "${exporter}" --export-schema OUTPUT_VARIABLE contract ENCODING UTF-8 COMMAND_ERROR_IS_FATAL ANY)
+string(SHA256 expected "${contract}")
+file(WRITE "${schema}" "${contract}")
+execute_process(COMMAND "${tool}" --schema "${schema}" --schema-sha256 "${expected}"
+  --slang "${validator}" "${tint}" --split "${count}" 1 1 msgpack "${staging}"
   ${inputs} COMMAND_ERROR_IS_FATAL ANY)
 file(REMOVE "${schema}")
 foreach(name IN ITEMS part-0.gnpk assets.gnms)
