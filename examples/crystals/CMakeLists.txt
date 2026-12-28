@@ -18,11 +18,6 @@ add_custom_target(gneiss_client_scene DEPENDS "${data}/assets.gnms" "${data}/par
 add_custom_target(gneiss_client_demo DEPENDS gneiss_client gneiss_client_scene)
 if(GNEISS_BUILD_TESTS)
   add_custom_target(gneiss_client_test_data ALL DEPENDS gneiss_client_scene)
-  add_test(NAME gneiss_glb_material COMMAND "${CMAKE_COMMAND}"
-    "-Dtool=$<TARGET_FILE:gneiss_client_assetc>" "-Dsample=${sample}"
-    "-Dvalidator=${gneiss_validator}" "-Dtint=${GRANIT_TINT_EXECUTABLE}"
-    -P "${gneiss_SOURCE_DIR}/tests/integration/rendering/check_glb_material.cmake")
-  set_tests_properties(gneiss_glb_material PROPERTIES LABELS "asset;shader;integration" TIMEOUT 60)
   add_test(NAME gneiss_client_present COMMAND gneiss_client --smoke)
   add_test(NAME gneiss_client_prefab COMMAND "${CMAKE_COMMAND}"
     "-Dclient=$<TARGET_FILE:gneiss_client>" "-Dfixtures=$<TARGET_FILE:gneiss_cook_test>"

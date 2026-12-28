@@ -26,6 +26,18 @@ Client 与 Server 可在 `runtime/app` 下分别组装所需服务。Headless �
 不创建占位渲染设备。Server 产品选择不隐含网络服务实现。Editor 不加载 Gameplay DLL。
 参见[运行时生命周期](runtime-lifecycle.md)和[编辑与 Play](editor.md)。
 
+### 项目组件进入离线构建的边界
+
+- Project Model 描述项目与目标选择，保持轻依赖。项目配置不持有设备、World 或可执行代码地址。
+- Gameplay 提供原生组件注册和业务实现。[独立 Schema 导出进程](editor.md#schema-export-与属性编辑)
+  按同一项目构建交付组件身份、持久描述 Schema、迁移信息和编辑器元数据。Editor 不加载 Gameplay DLL。
+- 作者数据迁移按逻辑组件类型查找目标描述。历史文档中的 Schema 只解释旧值，不能自行决定目标类型。
+  缺少可信映射、迁移规则或引用语义时拒绝正式发布。
+- Cooker 组合项目数据契约与目标需要的导入器。是否编译 Shader 与是否注册某个项目的组件分别决定。
+  复用同一套场景解析和引用规则。运行宿主按相容的注册代恢复组件并负责生命周期。
+
+这些约束不预设 CLI 数量、项目文件格式或 DLL 加载协议。当前可用入口见[离线构建资产](../reference/cooking.md)。
+
 ## 正式契约
 
 - GRL01: 当前未完成迁移目录不作为目标约束

@@ -78,7 +78,7 @@ foreach(path IN LISTS files)
     if(line MATCHES "^[ \t]*(#[ \t]*include|[a-z_]+[ \t]*[(]|target_)" AND
        (line MATCHES "legacy/" OR (line MATCHES "(granit::|granit/|[(]granit[ )])" AND
          NOT path STREQUAL "${root}/cmake/dependencies/granit.cmake" AND
-         NOT path MATCHES "/(tests/integration/rendering|engine/src/function/rendering|runtime/app/client|tools/assetc/client)/")))
+         NOT path MATCHES "/(tests/integration/rendering|engine/src/function/rendering|runtime/app/client)/")))
       message(FATAL_ERROR "基础构建引用旧工程或图形依赖：${path}：${line}")
     endif()
   endforeach()

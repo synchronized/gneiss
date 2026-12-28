@@ -503,9 +503,13 @@ int run(int argc, char** argv, register_project extend, tools::shader_factory fa
   return 0;
 }
 }
-int gneiss::asset::tools::command(int argc, char** argv, register_project extend,
-                                  tools::shader_factory factory) {
+int gneiss::asset::tools::command(int argc, char** argv, register_project extend) {
   try {
+#if GNEISS_ASSETC_SLANG
+    constexpr shader_factory factory = make_slang_importer;
+#else
+    constexpr shader_factory factory = nullptr;
+#endif
     return run(argc, argv, extend, factory);
   } catch (const std::exception& e) {
     std::cerr << e.what() << "\n";

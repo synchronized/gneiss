@@ -115,6 +115,8 @@ static prepared prepare(const source_input& input, const shader_modules& modules
   if (!files.emplace("granit/standard/slang/effects.slangh", standard_effects).second ||
       !files.emplace("gneiss/lighting.slangh", lighting_module).second)
     throw std::runtime_error("内建光照模块路径冲突");
+  // 显式提供的表面模块属于调用方快照，缺省使用锁定版本。
+  files.try_emplace("granit/standard/slang/surface.slangh", standard_surface);
   auto count = files.size();
   auto session = open(std::move(files), validators);
   auto catalog = require(session.analyze(roots));

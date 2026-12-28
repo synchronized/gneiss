@@ -165,6 +165,16 @@ document_result<author_document> capture_document(document_kind kind, object_gra
 document_result<author_document> migrate_document(const author_document& input,
                                                   const reflection_generation& generation,
                                                   const migration_routes& routes) {
+  manifest targets;
+  for (const auto& [id, _] : input.schemas)
+    if (auto data = current(generation, id))
+      targets.emplace(id, *data);
+  return migrate_document(input, targets, routes);
+}
+
+document_result<author_document> migrate_document(const author_document& input,
+                                                  const manifest& targets,
+                                                  const migration_routes& routes) {
   if (auto issue = detail::validate_document(input))
     return caors::unexpected{*issue};
   auto out = input;
@@ -176,9 +186,10 @@ document_result<author_document> migrate_document(const author_document& input,
   };
   std::map<type_id, std::vector<step>> chains;
   for (auto& [id, old] : out.schemas) {
-    auto target = current(generation, id);
-    if (!target)
+    auto found_target = targets.find(id);
+    if (found_target == targets.end())
       return caors::unexpected{document_issue{document_error::schema, id}};
+    const auto* target = &found_target->second;
     if (same(old, *target))
       continue;
     auto it = routes.find(id);

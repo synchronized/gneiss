@@ -155,6 +155,11 @@ using migration_routes = std::map<caors::stable_type_id, migration_route>;
 [[nodiscard]] document_result<author_document>
 migrate_document(const author_document&, const reflection_generation&,
                  const migration_routes& routes = {});
+/// 以独立的目标描述 Schema 迁移作者数据。调用方须提供同批、可信的组件类型映射与迁移规则。
+/// 不加载原生组件，也不验证运行时实例化能力。缺少目标类型或规则时保留原文档并返回错误。
+[[nodiscard]] document_result<author_document>
+migrate_document(const author_document&, const manifest& target_schemas,
+                 const migration_routes& routes = {});
 // 整批模板统一到同一个注册代。任一文档失败时，不交付部分升级的模板库。
 [[nodiscard]] document_result<prefab_library>
 migrate_library(const std::map<guid, author_document>&, const reflection_generation&,

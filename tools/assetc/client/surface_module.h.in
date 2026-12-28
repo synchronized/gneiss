@@ -1,5 +1,0 @@
-// SPDX-License-Identifier: MIT
-// Copyright (c) 2026 Gneiss contributors
-
-#pragma once
-inline constexpr char surface_module[] = R"gneiss(@surface_module@)gneiss";

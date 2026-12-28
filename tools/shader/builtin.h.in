@@ -4,6 +4,7 @@
 #pragma once
 
 namespace gneiss::asset::tools {
+inline constexpr char standard_surface[] = R"gneiss(@surface_module@)gneiss";
 inline constexpr char standard_effects[] = R"gneiss(@effects@)gneiss";
 inline constexpr char lighting_module[] = R"gneiss(@lighting@)gneiss";
 }

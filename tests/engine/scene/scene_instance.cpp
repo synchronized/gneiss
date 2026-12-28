@@ -536,6 +536,27 @@ void history(application& app, world& world, const prefab_asset& prefab) {
   check(migrated_addition &&
         std::get<add_component>(migrated_addition->contents.overrides.front().action).component ==
             prefab.objects.front().components.front());
+  // 仅使用往返序列化后的描述图，迁移不查询项目注册表。
+  auto exported = persisted(*source).schemas;
+  auto detached = migrate_document(base, exported, routes);
+  check(detached && *encode(*detached) == *encode(*source));
+  auto missing = migrate_document(base, manifest{}, routes);
+  check(!missing && missing.error().reason == document_error::schema);
+  auto malformed = base;
+  malformed.contents.objects.front().components.front().data = {};
+  auto invalid_schema_data = migrate_document(malformed, exported, routes);
+  check(!invalid_schema_data && invalid_schema_data.error().reason == document_error::component);
+  auto standalone = build_generation();
+  check(standalone && !scan_references(detached->contents.objects, *standalone));
+  // 正式 Cook 还会调用运行时加载器验证组件目录和依赖。对照同一份已迁移数据。
+  auto payload = ser::json::encode(*encode(prefab_asset{detached->contents.objects}));
+  check(bool(payload));
+  auto accepts = [&](const reflection_generation& types) {
+    auto loader = types.loaders.find(prefab_asset::type);
+    auto bytes = std::as_bytes(std::span{payload->data(), payload->size()});
+    return loader && bool(loader->ops.build()(types, bytes, asset::encoding::json));
+  };
+  check(!accepts(*standalone) && accepts(generation));
   auto upgraded = migrate_document(base, generation, routes);
   check(upgraded && upgraded->contents.objects == prefab.objects &&
         *encode(*upgraded) == *encode(*source));
@@ -551,6 +572,8 @@ void history(application& app, world& world, const prefab_asset& prefab) {
                                           weight_type}});
   auto updated = migrate_document(persisted(variant), generation, routes);
   check(updated && updated->contents.overrides.front().id == root);
+  auto detached_variant = migrate_document(persisted(variant), exported, routes);
+  check(detached_variant && *encode(*detached_variant) == *encode(*updated));
   auto library = migrate_library({{left, base}, {right, variant}}, generation, routes);
   check(bool(library));
   // 两个实例共享同一个来源，只有左侧需要迁移自己的属性覆盖。

@@ -7,6 +7,14 @@
 用 `-DGNEISS_BUILD_ASSET_TOOLS=OFF` 排除两者。父工程嵌入时默认关闭，交叉编译不构建宿主工具。
 [独立消费者](../../cmake/testing/fixtures/asset_tools_consumer/CMakeLists.txt) 演示通过仓内目标复用构建库。
 
+启用资产工具和 `GNEISS_BUILD_SHADER_TOOLS` 后，通用 `gneiss_assetc` 可用
+`--slang <spirv-val> <tint>` 构建 Shader、模板和材质，不要求窗口宿主。
+`gneiss_client_assetc` 使用同一实现，额外注册客户端组件。含这些组件的场景仍须使用客户端工具。
+
+`scene::migrate_document` 可用独立的 `scene::manifest` 和迁移规则校验、迁移组件记录及属性覆盖。
+调用方提供可信的目标 Schema。正式打包还要通过加载器的组件目录和引用扫描检查，
+当前 CLI 不支持仅凭外部 Schema 文件打包未注册的项目组件。
+
 构建库的 `scene_source` 和 `prefab_source` 将上述作者文档合成为独立构建输入。
 缓存指纹包含展开后的内容，已展开模板无需作为运行时依赖随包发布。
 命令行用 `--init-scene level.json` 和 `--init-prefab unit.json` 初始化已展开的自描述 JSON，
@@ -59,7 +67,7 @@ $scene = Join-Path $work.FullName "scene.json"
 
 [Shader 宿主工具](../guides/building.md#slang-归档与模块依赖)的 `--package` 模式接受一份带身份文件的
 Slang 源码，使用目标编号 0 和 MessagePack 描述符。它复用通用 Cooker 和输出目录发布逻辑，
-每个资产生成一个从 0 编号的 `part-N.gnpk`，整组生成 `assets.gnms` 和清单末行的 `GNMS1` 记录。普通 `gneiss_assetc` 无需 Shader 工具链。
+每个资产生成一个从 0 编号的 `part-N.gnpk`，整组生成 `assets.gnms` 和清单末行的 `GNMS1` 记录。关闭 `GNEISS_BUILD_SHADER_TOOLS` 时，`gneiss_assetc` 无需 Shader 工具链。
 
 在构建库中，用 `kind::shader` 标记根源码，在构造 Cooker 时传入生成计划的回调。
 [Slang 计划](../../tools/shader/program.cpp)以宿主提供的模块表为快照。每次查询缓存前重新分析，
