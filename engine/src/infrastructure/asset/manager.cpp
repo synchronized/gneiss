@@ -154,6 +154,8 @@ void detail::entry::retire(phase reason) {
   std::lock_guard lock(mutex);
   previous = std::move(current);
   publication = 0;
+  target_revision = 0;
+  attempt = 0;
   state = reason;
   last_error.reset();
 }
@@ -200,11 +202,12 @@ void manager::refresh(caors::guid id, record& row) {
   if (row.item) {
     // 每次新的定位使旧操作失去发布权。无驻留需求时延迟到下次显式请求。
     auto& item = *row.item;
-    item.attempt = 0;
     item.pending.reset();
     item.active.reset();
     {
       std::lock_guard lock(item.mutex);
+      item.target_revision = row.location.revision;
+      item.attempt = 0;
       item.state = phase::idle;
     }
     if (item.demand.load())
@@ -323,7 +326,12 @@ result<manager::ticket> manager::ensure(caors::guid id, record& row) {
   CAORS_PROFILE_SCOPE("asset.start");
   const auto attempt = ++next_attempt_;
   CAORS_PROFILE_PLOT("asset.started_attempt", attempt);
-  item.attempt = attempt;
+  {
+    std::lock_guard lock(item.mutex);
+    item.target_revision = row.location.revision;
+    item.attempt = attempt;
+    item.state = phase::loading;
+  }
   auto pair = caors::make_completion<result<pinned>>(tasks_);
   if (pair) {
     auto operation = std::make_shared<detail::operation>();
@@ -336,9 +344,6 @@ result<manager::ticket> manager::ensure(caors::guid id, record& row) {
     if (job) {
       item.active = std::move(operation);
       item.pending.emplace(std::move(pair->second));
-      std::lock_guard lock(item.mutex);
-      item.state = phase::loading;
-
       return ticket{{}, item.pending, item.active};
     }
     operation->finish("asset.rejected");

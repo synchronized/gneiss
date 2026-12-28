@@ -29,6 +29,10 @@ struct status {
   std::optional<failure> last_error;
   std::uint64_t current_revision{};
   std::uint64_t publication{};
+  /// 当前请求的源版本。移除或关闭后为零，加载时可与 current_revision 不同。
+  std::uint64_t target_revision{};
+  /// 当前目标的最近一次尝试编号。尚未启动、移除或关闭时为零。
+  std::uint64_t target_attempt{};
 };
 namespace detail {
 struct lease;
@@ -67,8 +71,8 @@ struct entry {
   pinned current;
   std::uint64_t publication{};
   std::optional<failure> last_error;
+  std::uint64_t target_revision{}, attempt{};
   // 以下字段只由控制域读写。
-  std::uint64_t attempt{};
   std::optional<completion> pending;
   operation_ptr active;
   void retire(phase reason);
@@ -152,8 +156,10 @@ public:
       return {};
     auto& item = *lease_->owner;
     std::lock_guard lock(item.mutex);
-    return {item.state, item.demand.load(), item.last_error,
-            item.current ? item.current->revision : 0, item.publication};
+    return {item.state,       item.demand.load(),
+            item.last_error,  item.current ? item.current->revision : 0,
+            item.publication, item.target_revision,
+            item.attempt};
   }
   [[nodiscard]] bool ready() const { return try_snapshot().has_value(); }
   [[nodiscard]] std::optional<snapshot<T>> try_snapshot() const {

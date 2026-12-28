@@ -27,6 +27,9 @@ if (!waiting)
 - `acquire` 建立驻留需求。复制 Handle 共享一份需求，独立获取分别计数。最后一个副本释放只撤销需求。无需求且没有当前加载任务时可用 `evict` 回收条目。
 - `load_async` 在调用时确定版本并接纳生产者。多个等待者共享读取和解码。单个 World 取消不会撤销项目生产者。只需一次结果时可直接使用它。
 - `try_snapshot` 和 `find_resident` 不发起读取。重新加载失败时，Handle 仍可取得上一次成功的版本，通过 `status().last_error` 查看失败原因。
+- 一次 `status()` 同时返回已发布的 `current_revision`、目标版本 `target_revision` 和该目标最近的尝试编号 `target_attempt`。
+  重试期间保留上次失败，比较 `last_error->attempt` 和 `target_attempt` 可区分同一版本的不同尝试。
+  发布成功清除错误。移除或关闭后两个目标字段归零，已取得的快照仍有效。
 - `remove` 使已有 Handle 停止提供快照。同一 GUID 重新登记时建立新条目。删除前接纳的固定版本等待者可以收到旧结果，旧结果不能再次发布。
 - 应用停止后继续推进清理。存活的 Handle 无法再取得新快照。已经取得的 CPU Snapshot 独立保活数据、预算凭证和注册代。
 

@@ -715,6 +715,16 @@ void residency() {
     check(report.state == phase::failed && report.last_error->reason == error::decode &&
           report.last_error->revision == 3);
     check(survivor.ready() && survivor.try_snapshot()->revision() == 2);
+    auto retry = *m.acquire(scene);
+    auto loading = retry.status();
+    check(loading.state == phase::loading && loading.current_revision == 2 &&
+          loading.target_revision == 3 && loading.target_attempt > report.target_attempt &&
+          loading.last_error && loading.last_error->attempt == report.target_attempt);
+    f.drain();
+    auto retried = survivor.status();
+    check(retried.state == phase::failed && retried.last_error &&
+          retried.last_error->attempt == loading.target_attempt &&
+          retried.publication == report.publication && retried.current_revision == 2);
 #if defined(__cpp_exceptions)
     f.set(4, "throws");
     f.drain();
@@ -725,7 +735,8 @@ void residency() {
     check(survivor.status().last_error->cause == io::error::not_found && survivor.ready());
     check(m.set_source(scene_id, {f.type(), 3, "res://first", 1024}).error() == error::stale);
   }
-  check(survivor.status().state == phase::closed && !survivor.ready());
+  check(survivor.status().state == phase::closed && !survivor.ready() &&
+        !survivor.status().target_revision && !survivor.status().target_attempt);
   check(!generation.expired() && (*retained)->revision == 2);
 #if !CAORS_PLATFORM_WEB
   std::jthread late([h = std::move(survivor), s = std::move(retained)]() mutable {
@@ -898,7 +909,9 @@ void out_of_order(bool remove) {
     }
   }
   check(late == 1 && success == 1);
-  check(m.remove(scene_id) && !current.ready() && !m.find_resident(scene) && (*s)->revision == 1);
+  check(m.remove(scene_id) && !current.status().target_revision &&
+        !current.status().target_attempt && !current.ready() && !m.find_resident(scene) &&
+        (*s)->revision == 1);
 }
 void publication() {
   fixture f;
@@ -924,11 +937,17 @@ void publication() {
   check(fixed && fixed->attempt() < failed.last_error->attempt &&
         h.status().last_error->attempt == failed.last_error->attempt);
   f.set(4, "second");
-  check(h.status().last_error && h.status().state == phase::loading);
+  auto loading = h.status();
+  check(loading.state == phase::loading && loading.current_revision == 1 &&
+        loading.target_revision == 4 && loading.target_attempt > failed.target_attempt &&
+        loading.last_error && loading.last_error->attempt == failed.target_attempt &&
+        failed.target_revision == 3 && failed.target_attempt == failed.last_error->attempt);
   f.drain();
   check(!h.status().last_error && h.status().publication == initial.publication + 1 &&
         h.status().current_revision == 4);
   auto snapshot = h.try_snapshot();
+  check(snapshot && snapshot->attempt() == loading.target_attempt &&
+        h.status().target_attempt == loading.target_attempt && h.status().target_revision == 4);
 #if !CAORS_PLATFORM_WEB
   std::atomic_bool start{};
   std::jthread release([&start, lease = std::move(h)]() mutable {
@@ -947,7 +966,8 @@ void publication() {
 #endif
   auto rebuilt = *m.acquire(scene);
   f.drain();
-  check(rebuilt.try_snapshot()->attempt() > snapshot->attempt() && (*snapshot)->revision == 2 &&
+  check(rebuilt.status().target_attempt == rebuilt.try_snapshot()->attempt() &&
+        rebuilt.try_snapshot()->attempt() > snapshot->attempt() && (*snapshot)->revision == 2 &&
         rebuilt.status().publication == initial.publication + 2);
 }
 // 用真实的手动执行器分开 IO、解码和发布。时钟只驱动测试，不改变生产调度。
