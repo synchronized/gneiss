@@ -183,6 +183,10 @@ Cook 按 Feature GUID 顺序收集每个绘制项的完整参数组合，始终�
 发布前校验覆盖与模板及双目标反射。只改覆盖时，同一 Cooker 可复用模板和程序产物。
 [加载入口](../../engine/include/gneiss/resource/media/residency.h) `asset::load_material` 返回同一依赖链上的材质、模板、Shader 和有效纹理快照，
 从 Shader 快照读取块 1 获取程序库。参数 GUID 不产生资产依赖。
+已有材质快照时，用 `asset::resolve_material(snapshot)` 同步取得该版本固定的依赖组合。
+它不重新加载资产。空快照返回 `invalid`，缺少固定依赖或覆盖不兼容时返回 `decode`。
+内部 `material_watch` 在异步读取完成后核对发布序号，丢弃被新发布取代的结果。
+重载失败时，新观察者仍可先读取旧的已发布组合，后续轮询会报告加载错误。
 `material_residency::value` 按参数 GUID 返回覆盖或默认值，`textures` 按同一 GUID 取得选中的纹理快照，
 像素通过该快照按 mip 读取，加载材质时不创建设备对象。
 

@@ -40,38 +40,46 @@ struct material_residency {
     return {};
   }
 };
-/// 在项目控制域中加载。缺少固定引用或覆盖不匹配时不交付部分结果。
-inline caors::task<result<material_residency>> load_material(manager& assets, ref<material> id,
-                                                             variant profile = 0) {
-  auto item = co_await assets.load_async(id, profile);
+/// 只从给定快照取得固定依赖，不查询最新版本。结果独立保活整组快照，空快照返回 invalid。
+inline result<material_residency> resolve_material(const snapshot<material>& item) {
   if (!item)
-    co_return caors::unexpected{item.error()};
-  auto base = item->pinned_dependency((*item)->base, profile);
-  if (!base || !compatible_overrides(**base, **item))
-    co_return caors::unexpected{error::decode};
-  material_residency result{*item, *base, {}, {}};
+    return caors::unexpected{error::invalid};
+  auto profile = item.profile();
+  auto base = item.pinned_dependency(item->base, profile);
+  if (!base || !compatible_overrides(**base, *item))
+    return caors::unexpected{error::decode};
+  material_residency result{item, *base, {}, {}};
   for (auto& pass : (*base)->passes) {
     auto id = (*base)->shader_for(pass);
     if (result.shaders.contains(id.id()))
       continue;
     auto shader = base->pinned_dependency(id, profile);
     if (!shader)
-      co_return caors::unexpected{error::decode};
+      return caors::unexpected{error::decode};
     result.shaders.emplace(id.id(), *shader);
   }
   for (auto& p : (*base)->parameters) {
-    auto it = (*item)->overrides.find(p.id);
-    bool inherited = it == (*item)->overrides.end();
+    auto it = item->overrides.find(p.id);
+    bool inherited = it == item->overrides.end();
     auto image = std::get_if<ref<texture>>(inherited ? &p.initial : &it->second);
     if (!image)
       continue;
     auto version = inherited ? base->pinned_dependency(*image, profile)
-                             : item->pinned_dependency(*image, profile);
+                             : item.pinned_dependency(*image, profile);
     if (!version)
-      co_return caors::unexpected{error::decode};
+      return caors::unexpected{error::decode};
     result.textures.emplace(p.id, *version);
   }
-  co_return result;
+  return result;
+}
+
+/// 在项目控制域中加载。缺少固定引用或覆盖不匹配时不交付部分结果。
+inline caors::task<result<material_residency>> load_material(manager& assets, ref<material> id,
+                                                             variant profile = 0) {
+  auto item = co_await assets.load_async(id, profile);
+  if (!item)
+    co_return caors::unexpected{item.error()};
+  co_return resolve_material(*item);
 }
 
 struct texture_residency {

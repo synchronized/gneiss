@@ -26,7 +26,8 @@ class comparison {
   using material_read = gneiss::asset::result<gneiss::rendering::material_input>;
   struct cooked_assets {
     gpu::shader_program blue_program;
-    material_read inherited, failed;
+    material_read inherited, failed, wrong_shader;
+    gneiss::asset::snapshot<gneiss::material> prior;
     std::vector<material_read> sequence;
     gneiss::rendering::material_watch watch, delayed;
     gneiss::asset::package_ref replacement;
@@ -112,6 +113,13 @@ class comparison {
     mixed.textures.erase(tinted::albedo);
     auto absent = co_await rendering::read_material(assets, mixed, single.front());
     CHECK(!absent && absent.error() == asset::error::decode);
+    auto incompatible = *surface;
+    auto used = surface->definition->shader_for(surface->definition->passes[single.front()]).id();
+    for (const auto& [key, value] : surface->shaders)
+      if (key != used)
+        incompatible.shaders.at(used) = value;
+    auto wrong_shader = co_await rendering::read_material(assets, incompatible, single.front());
+    CHECK(!wrong_shader && wrong_shader.error() == asset::error::decode);
     std::vector<material_read> sequence;
     for (auto index : ordered) {
       auto input = co_await rendering::read_material(assets, *surface, index);
@@ -135,10 +143,15 @@ class comparison {
         io::bytes::copy(std::as_bytes(std::span{reload_manifest})), reload_digest,
         std::move(updated));
     CHECK(replacement);
-    co_return cooked_assets{
-        std::move(loaded),   std::move(defaults), std::move(wrong_texture),
-        std::move(sequence), {*other, "surface"}, {std::move(*other), "surface"},
-        *replacement};
+    co_return cooked_assets{std::move(loaded),
+                            std::move(defaults),
+                            std::move(wrong_texture),
+                            std::move(wrong_shader),
+                            surface->instance,
+                            std::move(sequence),
+                            {*other, "surface"},
+                            {std::move(*other), "surface"},
+                            *replacement};
   }
 
   void load_asset(gpu::device& device) {
@@ -448,6 +461,10 @@ public:
         auto failed = slot_owner->update(4, cooked_data->failed);
         CHECK(!failed && failed.error() == granit::rendering::material_issue::invalid_resource);
         CHECK(!slot_owner->update(3, cooked_data->inherited));
+        CHECK(slot_owner->update(5, cooked_data->inherited));
+        auto invalid_shader = slot_owner->update(6, cooked_data->wrong_shader);
+        CHECK(!invalid_shader &&
+              invalid_shader.error() == granit::rendering::material_issue::invalid_resource);
         auto discarded = slot_owner->poll();
         CHECK(discarded && !*discarded && slot_owner->current() == active);
         // 清空后重新申请应产生新资源，旧发布结果仍须独立完成绘制。
@@ -577,6 +594,9 @@ public:
     program = {};
     if (shared && !reloaded) {
       CHECK(assets.install_package(cooked_data->replacement));
+      auto prior = gneiss::asset::resolve_material(cooked_data->prior);
+      CHECK(prior && prior->instance.revision() == 2 && prior->definition.revision() == 2 &&
+            prior->textures.at(tinted::albedo).revision() == 2);
       reloaded = true;
       return false;
     }

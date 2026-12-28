@@ -102,12 +102,9 @@ read_material(asset::manager& assets, asset::material_residency surface, std::si
 namespace {
 caors::task<asset::result<material_input>>
 read_usage(asset::manager& assets, asset::snapshot<material> expected, std::string usage) {
-  auto surface = co_await asset::load_material(assets, expected.reference(), expected.profile());
+  auto surface = asset::resolve_material(expected);
   if (!surface) {
     co_return caors::unexpected{surface.error()};
-  }
-  if (!same_version(expected, surface->instance)) {
-    co_return caors::unexpected{asset::error::stale};
   }
   auto passes = surface->definition->select(usage);
   if (passes.size() != 1) {
@@ -142,10 +139,12 @@ asset::result<std::optional<material_update>> material_watch::poll(world& scene,
       return update;
     }
   }
-  if (status.state == asset::phase::failed && status.last_error) {
+  if (status.state == asset::phase::failed && status.last_error &&
+      status.publication == observed_) {
     return caors::unexpected{status.last_error->reason};
   }
-  if (status.state == asset::phase::idle && status.publication != observed_) {
+  // 新观察者可先取得上一次成功发布的组合，下一次轮询仍报告重载失败。
+  if (status.publication && status.publication != observed_) {
     auto snapshot = source_.try_snapshot();
     if (!snapshot) {
       return caors::unexpected{stale};
