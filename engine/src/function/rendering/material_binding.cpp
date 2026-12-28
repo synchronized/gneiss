@@ -185,6 +185,9 @@ asset::result<std::optional<material_update>> material_watch::poll(world& scene,
     return caors::unexpected{invalid};
   }
   auto status = source_.status();
+  if (status.publication != observed_ || scene.stopping() || status.state == asset::phase::closed ||
+      status.state == asset::phase::removed)
+    base_.reset();
   if (scene.stopping() || status.state == asset::phase::closed) {
     return caors::unexpected{closed};
   }
@@ -192,28 +195,34 @@ asset::result<std::optional<material_update>> material_watch::poll(world& scene,
     return caors::unexpected{removed};
   }
   std::optional<material_update> update;
-  if (reading_) {
-    if (!reading_->ready()) {
-      return update;
+  auto deliver =
+      [&](asset::result<material_input> input) -> asset::result<std::optional<material_update>> {
+    if (sequence_ == UINT64_MAX)
+      return caors::unexpected{bounds};
+    if (input) {
+      const auto& definition = *input->surface.definition;
+      if (!accepts_local(definition, definition.passes[input->pass], local_))
+        input = caors::unexpected{type_mismatch};
+      else
+        input->local_ = local_;
     }
+    delivered_ = revision_;
+    update.emplace(observed_, ++sequence_, std::move(input));
+    return std::move(update);
+  };
+  if (reading_) {
+    if (!reading_->ready())
+      return update;
     auto input = std::move(*reading_).get();
     reading_.reset();
     if (observed_ == status.publication) {
-      // 读取只依赖基材质。完成时合并最新意图，按新版定义重新核验。
-      if (input) {
-        const auto& definition = *input->surface.definition;
-        if (!accepts_local(definition, definition.passes[input->pass], local_))
-          input = caors::unexpected{type_mismatch};
-        else
-          input->local_ = local_;
-      }
-      if (sequence_ == UINT64_MAX)
-        return caors::unexpected{bounds};
-      delivered_ = revision_;
-      update.emplace(observed_, ++sequence_, std::move(input));
-      return update;
+      if (input)
+        base_ = *input;
+      return deliver(std::move(input));
     }
   }
+  if (base_ && revision_ != delivered_)
+    return deliver(*base_);
   if (status.state == asset::phase::failed && status.last_error &&
       status.publication == observed_ && revision_ == delivered_) {
     return caors::unexpected{status.last_error->reason};

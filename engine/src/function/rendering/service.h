@@ -69,6 +69,16 @@ public:
       std::optional<mesh_level> source;
     };
     std::map<caors::guid, granit::rendering::material> materials;
+    // 只在同一资源表、场景和网格安装代内按图元序号定位。异步准备前取值。
+    struct target {
+      std::uint64_t epoch, installation;
+      ecs::stamp renderer;
+      caors::guid mesh_id, material_id;
+      std::size_t index;
+      bool operator==(const target&) const = default;
+    };
+    std::optional<target> slot(granit::rendering::sync_point point, const extract::mesh_pose& pose,
+                               std::size_t index) const;
     // 每个网格先安装最粗级。距离从零严格递增，缺级保留原下标。
     bool install(caors::guid id, geometry base, std::span<const float> distances);
     // 仅接纳当前固定版本的精细级。回收只撤销本表的持有，场景更新后旧快照仍可绘制。
@@ -88,6 +98,7 @@ public:
       }
     };
     struct resident_mesh {
+      std::uint64_t installation{};
       std::map<std::size_t, pending> jobs;
       struct detail {
         std::uint64_t read_bytes{}, vertex_bytes{};
@@ -100,7 +111,7 @@ public:
     };
     resident_mesh* find_detail(const mesh_level& level);
     std::map<caors::guid, resident_mesh> meshes;
-    std::uint64_t tick{};
+    std::uint64_t tick{}, installation_{};
   };
   // 设备线程发起，服务须存活至请求完成或丢弃。提交完成后交付一次网格。
   class mesh_upload {
@@ -133,12 +144,16 @@ public:
   // 上传字节在发起设备请求时计一次，驻留仅计表内顶点。调用方重交 changed 对应的代理。
   mesh_progress stream_meshes(world& owner, asset::manager& assets, mesh_resources& ready,
                               std::span<const mesh_level> desired, mesh_budget budget);
+  struct slot_binding {
+    mesh_resources::target target;
+    granit::rendering::material binding;
+  };
+  // changed 中每个实体提供完整的局部绑定，省略的槽恢复共享材质。旧目标或重复目标整批拒绝。
   // 单网格通道，每实体一个代理。未列出的实体保留，资源换版时重交受影响的代理。
-  granit::rendering::scene_result<void> apply_meshes(world& world,
-                                                     granit::rendering::sync_point next,
-                                                     std::span<const extract::mesh_pose> changed,
-                                                     std::span<const ecs::entity_id> removed,
-                                                     const mesh_resources& ready);
+  granit::rendering::scene_result<void>
+  apply_meshes(world& world, granit::rendering::sync_point next,
+               std::span<const extract::mesh_pose> changed, std::span<const ecs::entity_id> removed,
+               const mesh_resources& ready, std::span<const slot_binding> local = {});
 
   struct observation {
     std::uint64_t id;

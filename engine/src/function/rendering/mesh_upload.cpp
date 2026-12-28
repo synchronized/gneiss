@@ -278,6 +278,9 @@ bool service::mesh_resources::install(caors::guid id, geometry base,
   }
   entry.levels.back().resident = std::move(base.value);
   entry.radius = base.radius;
+  if (installation_ == UINT64_MAX)
+    return false;
+  entry.installation = ++installation_;
   meshes.insert_or_assign(id, std::move(entry));
   return true;
 }

@@ -74,6 +74,8 @@ class forward_case {
   using request_result = render::material_result<gneiss::rendering::material_request>;
   std::optional<caors::join_handle<request_result>> preparing;
   std::optional<gneiss::rendering::material_request> stripe;
+  std::optional<service::mesh_resources::target> target;
+  gneiss::ecs::entity_id peer;
 
   caors::task<request_result> prepare_stripe(service& host,
                                              gneiss::rendering::material_input input) {
@@ -143,6 +145,56 @@ class forward_case {
     CHECK(chosen.reads == 1 && chosen.pending == 1 && chosen.read_bytes == bytes);
     auto retained = step(demands, {0, 0, 1});
     CHECK(retained.pending == 1 && !retained.cancelled);
+  }
+  void edit_receiver(service& host, gneiss::world& world, gneiss::asset::manager& assets) {
+    auto& ecs = world.entities();
+    peer = ecs.create();
+    caors::transform pose;
+    pose.translation = {0.65f, 0, 0};
+    pose.scale = {0.4f, 0.4f, 1};
+    auto current = gneiss::extract::read(world, observer, light, {&receiver, 1});
+    CHECK(current);
+    auto& item = current->meshes.front();
+    auto point = *host.applied(world);
+    CHECK(!resources.slot(point, item, 1));
+    target = resources.slot(point, item, 0);
+    CHECK(target && ecs.install(peer, pose) && ecs.install(peer, item.resources) &&
+          ecs.propagate());
+    using change = gneiss::rendering::material_watch::change;
+    const change red[]{{tinted::standard_ids::base_color, caors::vec4{0, 0, 0, 1}},
+                       {tinted::standard_ids::emission_metallic, caors::vec4{4, 0, 0, 0}}};
+    CHECK(loaded->watch.apply(red));
+    auto update = loaded->watch.poll(world, assets);
+    CHECK(update && *update && (*update)->input);
+    auto task = world.spawn(prepare_stripe(host, std::move(*(*update)->input)));
+    CHECK(task);
+    preparing.emplace(std::move(*task));
+  }
+  void bind_receiver(service& host, gneiss::world& world, const render::material& binding) {
+    const std::array entities{receiver, peer};
+    auto batch = gneiss::extract::read(world, observer, light, entities);
+    CHECK(batch && target);
+    auto point = *host.applied(world);
+    ++point.sequence;
+    service::slot_binding local{*target, binding};
+    auto apply = [&](std::span<const service::slot_binding> slots) {
+      return host.apply_meshes(world, point, batch->meshes, {}, resources, slots);
+    };
+    const std::array duplicate{local, local};
+    CHECK(!apply(duplicate));
+    ++local.target.installation;
+    CHECK(!apply({&local, 1}));
+    local.target = *target;
+    ++local.target.epoch;
+    CHECK(!apply({&local, 1}));
+    local.target = *target;
+    CHECK(apply({&local, 1}));
+    // 同一实体重新写入相同资产引用，旧组件修订上的在途绑定仍须失效。
+    CHECK(world.entities().replace(target->renderer, batch->meshes.front().resources));
+    batch = gneiss::extract::read(world, observer, light, entities);
+    CHECK(batch);
+    ++point.sequence;
+    CHECK(!apply({&local, 1}));
   }
   void sync_receiver(service& host, gneiss::world& world) {
     auto base = gneiss::extract::read(world, observer, light, {&receiver, 1});
@@ -355,9 +407,13 @@ public:
       if (!ready)
         return false;
       CHECK(*ready);
-      resources.materials.insert_or_assign(surface_id, (**ready).binding);
+      if (frame == 11) {
+        resources.materials.insert_or_assign(surface_id, (**ready).binding);
+        sync_receiver(host, world);
+      } else {
+        bind_receiver(host, world, (**ready).binding);
+      }
       stripe.reset();
-      sync_receiver(host, world);
       CHECK(host.begin_forward(world, view, *renderer));
     }
     if (!graph) {
@@ -516,6 +572,29 @@ public:
       if (frame == 11) {
         CHECK(pixel(32, 2) > pixel(32, 0) + 30 && pixel(32, 2) > pixel(32, 1) + 30);
         std::puts("SHADER_OK=forward-uv1");
+        edit_receiver(host, world, assets);
+        graph.reset();
+        download.reset();
+        ++frame;
+        return false;
+      } else if (frame == 12) {
+        // 同一网格与材质，中心对象变红，右侧仍是共享的蓝色。
+        CHECK(pixel(32, 0) > pixel(32, 2) + 30 && pixel(52, 2) > pixel(52, 0) + 30);
+        using change = gneiss::rendering::material_watch::change;
+        const change clear[]{{tinted::standard_ids::base_color, {}},
+                             {tinted::standard_ids::emission_metallic, {}}};
+        CHECK(loaded->watch.apply(clear));
+        auto inherited = loaded->watch.poll(world, assets);
+        CHECK(inherited && *inherited && (*inherited)->input);
+        sync_receiver(host, world);
+        graph.reset();
+        download.reset();
+        ++frame;
+        CHECK(host.begin_forward(world, view, *renderer));
+        return false;
+      } else if (frame == 13) {
+        CHECK(pixel(32, 2) > pixel(32, 0) + 30 && pixel(52, 2) > pixel(52, 0) + 30);
+        std::puts("SHADER_OK=forward-slot");
       } else {
         CHECK(pixel(32, 1) > pixel(32, 0) + 30);
       }

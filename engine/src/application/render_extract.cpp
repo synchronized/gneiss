@@ -42,16 +42,22 @@ std::optional<scene> read(world& world, ecs::entity_id observer, ecs::entity_id 
     if (!pose || !seen.insert(id).second)
       return {};
     mesh_renderer_description refs;
-    if (!data.inspect<mesh_renderer>(id,
-                                     [&](const auto& value) {
-                                       refs = ecs::component_traits<mesh_renderer>::capture(value);
-                                     }) &&
-        !data.inspect<mesh_renderer_description>(id, [&](const auto& value) { refs = value; }))
-      return {};
+    auto renderer = data.version<mesh_renderer>(id);
+    if (renderer) {
+      if (!data.inspect<mesh_renderer>(id, [&](const auto& value) {
+            refs = ecs::component_traits<mesh_renderer>::capture(value);
+          }))
+        return {};
+    } else {
+      renderer = data.version<mesh_renderer_description>(id);
+      if (!renderer ||
+          !data.inspect<mesh_renderer_description>(id, [&](const auto& value) { refs = value; }))
+        return {};
+    }
     if (refs.geometry.empty() || refs.surface.empty()) {
       return {};
     }
-    out.meshes.push_back({id, *pose, std::move(refs)});
+    out.meshes.push_back({id, *pose, std::move(refs), *renderer});
   }
   return out;
 }

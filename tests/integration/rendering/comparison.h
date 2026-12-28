@@ -367,6 +367,9 @@ public:
       if (shared) {
         auto change = cooked_data->watch.poll(world, assets);
         CHECK(change);
+        // 纯数值更新在首次轮询即交付，不再发起程序或纹理异步读取。
+        if (edited || cleared)
+          CHECK(*change);
         if (!*change)
           return false;
         CHECK((*change)->input);

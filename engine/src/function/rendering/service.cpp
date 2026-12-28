@@ -32,16 +32,38 @@ std::optional<render::sync_point> service::applied(world& world) const {
   return it->second.scene.applied();
 }
 
+std::optional<service::mesh_resources::target>
+service::mesh_resources::slot(render::sync_point point, const extract::mesh_pose& pose,
+                              std::size_t index) const {
+  const auto& refs = pose.resources;
+  auto shape = meshes.find(refs.geometry.id());
+  if (!point.epoch || !pose.source || pose.renderer.entity != pose.source ||
+      !pose.renderer.instance || shape == meshes.end() || index > refs.additional_surfaces.size() ||
+      index >= shape->second.levels.back().resident->material_slots())
+    return {};
+  auto ref = index ? refs.additional_surfaces[index - 1] : refs.surface;
+  if (ref.empty())
+    return {};
+  return target{
+      point.epoch, shape->second.installation, pose.renderer, refs.geometry.id(), ref.id(), index};
+}
+
 render::scene_result<void> service::apply_meshes(world& world, render::sync_point next,
                                                  std::span<const extract::mesh_pose> changed,
                                                  std::span<const ecs::entity_id> removed,
-                                                 const mesh_resources& ready) {
+                                                 const mesh_resources& ready,
+                                                 std::span<const slot_binding> local) {
   using issue = render::scene_issue;
   auto scene = scenes_.find(&world);
   if (scene == scenes_.end() || world.stopping() ||
       scene->second.scene.applied().epoch != next.epoch) {
     return caors::unexpected{issue::invalid_epoch};
   }
+  std::map<std::pair<ecs::entity_id, std::size_t>, const slot_binding*> overrides;
+  for (const auto& entry : local)
+    if (!overrides.emplace(std::pair{entry.target.renderer.entity, entry.target.index}, &entry)
+             .second)
+      return caors::unexpected{issue::invalid_object};
   auto& ids = scene->second.meshes;
   std::set<ecs::entity_id> seen;
   std::vector<render::change> changes;
@@ -65,6 +87,19 @@ render::scene_result<void> service::apply_meshes(world& world, render::sync_poin
     auto& change = changes.emplace_back();
     auto& materials = change.value.materials;
     auto bind = [&](asset::ref<material> ref) {
+      if (!overrides.empty()) {
+        const auto index = materials.size();
+        auto it = overrides.find({item.source, index});
+        if (it != overrides.end()) {
+          const auto& entry = *it->second;
+          if (ready.slot(next, item, index) != entry.target ||
+              !render::standard_surface::matches(entry.binding.definition()))
+            return false;
+          materials.push_back(entry.binding);
+          overrides.erase(it);
+          return true;
+        }
+      }
       auto found = ready.materials.find(ref.id());
       if (ref.empty() || found == ready.materials.end() ||
           !render::standard_surface::matches(found->second.definition()))
@@ -119,6 +154,8 @@ render::scene_result<void> service::apply_meshes(world& world, render::sync_poin
                                         shape->second.radius * std::sqrt(bound)};
     object.levels = shape->second.levels;
   }
+  if (!overrides.empty())
+    return caors::unexpected{issue::invalid_object};
   // 对象身份由 apply 返回。先用无效身份预分配节点，避免提交后分配失败使两个索引分离。
   auto& versions = scene->second.versions;
   using node = decltype(world_scene::versions)::node_type;

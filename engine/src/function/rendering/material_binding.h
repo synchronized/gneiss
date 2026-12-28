@@ -60,6 +60,8 @@ private:
   asset::handle<material> source_;
   std::string usage_;
   std::map<caors::guid, material_value> local_;
+  // 仅保留当前发布的未覆盖输入。像素块共享已有预算与底层存储。
+  std::optional<material_input> base_;
   std::uint64_t observed_{}, revision_{}, delivered_{}, sequence_{};
   std::optional<caors::join_handle<asset::result<material_input>>> reading_;
 };

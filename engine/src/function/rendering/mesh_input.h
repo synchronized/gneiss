@@ -11,5 +11,6 @@ struct mesh_pose {
   ecs::entity_id source;
   caors::mat4 world;
   mesh_renderer_description resources;
+  ecs::stamp renderer{};
 };
 }
