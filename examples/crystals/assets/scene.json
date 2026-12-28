@@ -1,0 +1,847 @@
+{
+  "$format": "caors.value",
+  "$version": 1,
+  "$value": {
+    "$kind": "record",
+    "$type": "724e8b5d-52b6-4d41-a081-f3ce6252f45f",
+    "$value": {
+      "objects": {
+        "$kind": "sequence",
+        "$mode": "positional",
+        "$value": [
+          {
+            "$kind": "record",
+            "$value": {
+              "address": {
+                "$kind": "sequence",
+                "$mode": "positional",
+                "$value": [
+                  {
+                    "$kind": "guid",
+                    "$value": "516da0e5-f45a-4667-a267-1cb311d09da3"
+                  }
+                ]
+              },
+              "components": {
+                "$kind": "sequence",
+                "$mode": "identified",
+                "$value": [
+                  {
+                    "$id": "d8c48012-1976-40a1-9c1c-cf24d2f12bef",
+                    "$value": {
+                      "$kind": "record",
+                      "$value": {
+                        "data": {
+                          "$kind": "record",
+                          "$type": "86864fe6-e765-4888-8616-fde6b951368c",
+                          "$value": {
+                            "rotation": {
+                              "$kind": "record",
+                              "$type": "4c7a7131-724f-4e57-bc0c-eccd4f260474",
+                              "$value": {
+                                "w": {
+                                  "$kind": "f32",
+                                  "$value": 1
+                                },
+                                "x": {
+                                  "$kind": "f32",
+                                  "$value": 0
+                                },
+                                "y": {
+                                  "$kind": "f32",
+                                  "$value": 0
+                                },
+                                "z": {
+                                  "$kind": "f32",
+                                  "$value": 0
+                                }
+                              }
+                            },
+                            "scale": {
+                              "$kind": "record",
+                              "$type": "aeade0ca-3df1-4b81-b8d6-85a1f0d92a56",
+                              "$value": {
+                                "x": {
+                                  "$kind": "f32",
+                                  "$value": 1
+                                },
+                                "y": {
+                                  "$kind": "f32",
+                                  "$value": 1
+                                },
+                                "z": {
+                                  "$kind": "f32",
+                                  "$value": 1
+                                }
+                              }
+                            },
+                            "translation": {
+                              "$kind": "record",
+                              "$type": "aeade0ca-3df1-4b81-b8d6-85a1f0d92a56",
+                              "$value": {
+                                "x": {
+                                  "$kind": "f32",
+                                  "$value": 0
+                                },
+                                "y": {
+                                  "$kind": "f32",
+                                  "$value": 0
+                                },
+                                "z": {
+                                  "$kind": "f32",
+                                  "$value": 4.5
+                                }
+                              }
+                            }
+                          }
+                        },
+                        "type": {
+                          "$kind": "guid",
+                          "$value": "86864fe6-e765-4888-8616-fde6b951368c"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "$id": "516da0e5-f45a-4667-a267-1cb311d09da3",
+                    "$value": {
+                      "$kind": "record",
+                      "$value": {
+                        "data": {
+                          "$kind": "record",
+                          "$type": "81c4ae74-9216-4fd7-a555-f3399c974776",
+                          "$value": {
+                            "far_distance": {
+                              "$kind": "f32",
+                              "$value": 1000
+                            },
+                            "near_distance": {
+                              "$kind": "f32",
+                              "$value": 0.1
+                            },
+                            "vertical_fov": {
+                              "$kind": "f32",
+                              "$value": 1
+                            }
+                          }
+                        },
+                        "type": {
+                          "$kind": "guid",
+                          "$value": "81c4ae74-9216-4fd7-a555-f3399c974776"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "$id": "044c129e-6ffd-4558-baa5-3aa3b37c62b7",
+                    "$value": {
+                      "$kind": "record",
+                      "$value": {
+                        "type": {
+                          "$kind": "guid",
+                          "$value": "9b9411d3-edbd-4818-9103-002a75f6e83a"
+                        },
+                        "data": {
+                          "$kind": "record",
+                          "$type": "9b9411d3-edbd-4818-9103-002a75f6e83a",
+                          "$value": {
+                            "faces": {
+                              "$kind": "guid",
+                              "$value": "503bb44e-1715-459b-8c7a-c36818f2ca57"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                ]
+              },
+              "enabled": {
+                "$kind": "bool",
+                "$value": true
+              },
+              "links": {
+                "$kind": "sequence",
+                "$mode": "identified",
+                "$value": []
+              },
+              "name": {
+                "$kind": "string",
+                "$value": "Camera"
+              },
+              "order": {
+                "$kind": "u64",
+                "$value": "0"
+              },
+              "parent": {
+                "$kind": "null"
+              }
+            }
+          },
+          {
+            "$kind": "record",
+            "$value": {
+              "address": {
+                "$kind": "sequence",
+                "$mode": "positional",
+                "$value": [
+                  {
+                    "$kind": "guid",
+                    "$value": "916da0e5-f45a-4667-a267-1cb311d09da3"
+                  }
+                ]
+              },
+              "components": {
+                "$kind": "sequence",
+                "$mode": "identified",
+                "$value": [
+                  {
+                    "$id": "d8c48012-1976-40a1-9c1c-cf24d2f12bef",
+                    "$value": {
+                      "$kind": "record",
+                      "$value": {
+                        "data": {
+                          "$kind": "record",
+                          "$type": "86864fe6-e765-4888-8616-fde6b951368c",
+                          "$value": {
+                            "rotation": {
+                              "$kind": "record",
+                              "$type": "4c7a7131-724f-4e57-bc0c-eccd4f260474",
+                              "$value": {
+                                "w": {
+                                  "$kind": "f32",
+                                  "$value": 0.94765073
+                                },
+                                "x": {
+                                  "$kind": "f32",
+                                  "$value": -0.3193088
+                                },
+                                "y": {
+                                  "$kind": "f32",
+                                  "$value": 0
+                                },
+                                "z": {
+                                  "$kind": "f32",
+                                  "$value": 0
+                                }
+                              }
+                            },
+                            "scale": {
+                              "$kind": "record",
+                              "$type": "aeade0ca-3df1-4b81-b8d6-85a1f0d92a56",
+                              "$value": {
+                                "x": {
+                                  "$kind": "f32",
+                                  "$value": 1
+                                },
+                                "y": {
+                                  "$kind": "f32",
+                                  "$value": 1
+                                },
+                                "z": {
+                                  "$kind": "f32",
+                                  "$value": 1
+                                }
+                              }
+                            },
+                            "translation": {
+                              "$kind": "record",
+                              "$type": "aeade0ca-3df1-4b81-b8d6-85a1f0d92a56",
+                              "$value": {
+                                "x": {
+                                  "$kind": "f32",
+                                  "$value": 0
+                                },
+                                "y": {
+                                  "$kind": "f32",
+                                  "$value": 0
+                                },
+                                "z": {
+                                  "$kind": "f32",
+                                  "$value": 0
+                                }
+                              }
+                            }
+                          }
+                        },
+                        "type": {
+                          "$kind": "guid",
+                          "$value": "86864fe6-e765-4888-8616-fde6b951368c"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "$id": "916da0e5-f45a-4667-a267-1cb311d09da3",
+                    "$value": {
+                      "$kind": "record",
+                      "$value": {
+                        "data": {
+                          "$kind": "record",
+                          "$type": "c3b34126-12f2-45c5-902c-a6e07fa6fb16",
+                          "$value": {
+                            "color": {
+                              "$kind": "record",
+                              "$type": "aeade0ca-3df1-4b81-b8d6-85a1f0d92a56",
+                              "$value": {
+                                "x": {
+                                  "$kind": "f32",
+                                  "$value": 1
+                                },
+                                "y": {
+                                  "$kind": "f32",
+                                  "$value": 1
+                                },
+                                "z": {
+                                  "$kind": "f32",
+                                  "$value": 1
+                                }
+                              }
+                            },
+                            "lux": {
+                              "$kind": "f32",
+                              "$value": 5
+                            }
+                          }
+                        },
+                        "type": {
+                          "$kind": "guid",
+                          "$value": "c3b34126-12f2-45c5-902c-a6e07fa6fb16"
+                        }
+                      }
+                    }
+                  }
+                ]
+              },
+              "enabled": {
+                "$kind": "bool",
+                "$value": true
+              },
+              "links": {
+                "$kind": "sequence",
+                "$mode": "identified",
+                "$value": []
+              },
+              "name": {
+                "$kind": "string",
+                "$value": "Sun"
+              },
+              "order": {
+                "$kind": "u64",
+                "$value": "0"
+              },
+              "parent": {
+                "$kind": "null"
+              }
+            }
+          },
+          {
+            "$kind": "record",
+            "$value": {
+              "address": {
+                "$kind": "sequence",
+                "$mode": "positional",
+                "$value": [
+                  {
+                    "$kind": "guid",
+                    "$value": "316da0e5-f45a-4667-a267-1cb311d09da3"
+                  }
+                ]
+              },
+              "components": {
+                "$kind": "sequence",
+                "$mode": "identified",
+                "$value": [
+                  {
+                    "$id": "d8c48012-1976-40a1-9c1c-cf24d2f12bef",
+                    "$value": {
+                      "$kind": "record",
+                      "$value": {
+                        "data": {
+                          "$kind": "record",
+                          "$type": "86864fe6-e765-4888-8616-fde6b951368c",
+                          "$value": {
+                            "rotation": {
+                              "$kind": "record",
+                              "$type": "4c7a7131-724f-4e57-bc0c-eccd4f260474",
+                              "$value": {
+                                "w": {
+                                  "$kind": "f32",
+                                  "$value": 0.99280864
+                                },
+                                "x": {
+                                  "$kind": "f32",
+                                  "$value": 0.119712204
+                                },
+                                "y": {
+                                  "$kind": "f32",
+                                  "$value": 0
+                                },
+                                "z": {
+                                  "$kind": "f32",
+                                  "$value": 0
+                                }
+                              }
+                            },
+                            "scale": {
+                              "$kind": "record",
+                              "$type": "aeade0ca-3df1-4b81-b8d6-85a1f0d92a56",
+                              "$value": {
+                                "x": {
+                                  "$kind": "f32",
+                                  "$value": 1.2
+                                },
+                                "y": {
+                                  "$kind": "f32",
+                                  "$value": 1.2
+                                },
+                                "z": {
+                                  "$kind": "f32",
+                                  "$value": 1.2
+                                }
+                              }
+                            },
+                            "translation": {
+                              "$kind": "record",
+                              "$type": "aeade0ca-3df1-4b81-b8d6-85a1f0d92a56",
+                              "$value": {
+                                "x": {
+                                  "$kind": "f32",
+                                  "$value": 0
+                                },
+                                "y": {
+                                  "$kind": "f32",
+                                  "$value": 0
+                                },
+                                "z": {
+                                  "$kind": "f32",
+                                  "$value": 0
+                                }
+                              }
+                            }
+                          }
+                        },
+                        "type": {
+                          "$kind": "guid",
+                          "$value": "86864fe6-e765-4888-8616-fde6b951368c"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "$id": "f2b03ac8-be1d-4c40-bcc0-2a8411e6b30f",
+                    "$value": {
+                      "$kind": "record",
+                      "$value": {
+                        "type": {
+                          "$kind": "guid",
+                          "$value": "dfd1a24b-c8e4-43b4-8d06-56ebd708387b"
+                        },
+                        "data": {
+                          "$kind": "record",
+                          "$type": "aedcd196-537d-4125-935f-bc29228bea58",
+                          "$value": {
+                            "geometry": {
+                              "$kind": "guid",
+                              "$value": "cffd9813-9b88-4785-b96c-6fe813d46ef6"
+                            },
+                            "surface": {
+                              "$kind": "guid",
+                              "$value": "548e0eb3-2ef2-4370-adb4-7501b24e142d"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "$id": "2795faa5-eb01-4a0e-99b2-6a5dedb49465",
+                    "$value": {
+                      "$kind": "record",
+                      "$value": {
+                        "type": {
+                          "$kind": "guid",
+                          "$value": "e3d38a4b-802d-4a84-994e-a077a8ef72e8"
+                        },
+                        "data": {
+                          "$kind": "record",
+                          "$type": "e3d38a4b-802d-4a84-994e-a077a8ef72e8",
+                          "$value": {
+                            "spin": {
+                              "$kind": "f32",
+                              "$value": 0.6
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                ]
+              },
+              "enabled": {
+                "$kind": "bool",
+                "$value": true
+              },
+              "links": {
+                "$kind": "sequence",
+                "$mode": "identified",
+                "$value": []
+              },
+              "name": {
+                "$kind": "string",
+                "$value": "Azure"
+              },
+              "order": {
+                "$kind": "u64",
+                "$value": "0"
+              },
+              "parent": {
+                "$kind": "null"
+              }
+            }
+          },
+          {
+            "$kind": "record",
+            "$value": {
+              "address": {
+                "$kind": "sequence",
+                "$mode": "positional",
+                "$value": [
+                  {
+                    "$kind": "guid",
+                    "$value": "416da0e5-f45a-4667-a267-1cb311d09da3"
+                  }
+                ]
+              },
+              "components": {
+                "$kind": "sequence",
+                "$mode": "identified",
+                "$value": [
+                  {
+                    "$id": "d8c48012-1976-40a1-9c1c-cf24d2f12bef",
+                    "$value": {
+                      "$kind": "record",
+                      "$value": {
+                        "data": {
+                          "$kind": "record",
+                          "$type": "86864fe6-e765-4888-8616-fde6b951368c",
+                          "$value": {
+                            "rotation": {
+                              "$kind": "record",
+                              "$type": "4c7a7131-724f-4e57-bc0c-eccd4f260474",
+                              "$value": {
+                                "w": {
+                                  "$kind": "f32",
+                                  "$value": 0.9921977
+                                },
+                                "x": {
+                                  "$kind": "f32",
+                                  "$value": -0.12467473
+                                },
+                                "y": {
+                                  "$kind": "f32",
+                                  "$value": 0
+                                },
+                                "z": {
+                                  "$kind": "f32",
+                                  "$value": 0
+                                }
+                              }
+                            },
+                            "scale": {
+                              "$kind": "record",
+                              "$type": "aeade0ca-3df1-4b81-b8d6-85a1f0d92a56",
+                              "$value": {
+                                "x": {
+                                  "$kind": "f32",
+                                  "$value": 0.7
+                                },
+                                "y": {
+                                  "$kind": "f32",
+                                  "$value": 0.7
+                                },
+                                "z": {
+                                  "$kind": "f32",
+                                  "$value": 0.7
+                                }
+                              }
+                            },
+                            "translation": {
+                              "$kind": "record",
+                              "$type": "aeade0ca-3df1-4b81-b8d6-85a1f0d92a56",
+                              "$value": {
+                                "x": {
+                                  "$kind": "f32",
+                                  "$value": -1.85
+                                },
+                                "y": {
+                                  "$kind": "f32",
+                                  "$value": 0
+                                },
+                                "z": {
+                                  "$kind": "f32",
+                                  "$value": 0
+                                }
+                              }
+                            }
+                          }
+                        },
+                        "type": {
+                          "$kind": "guid",
+                          "$value": "86864fe6-e765-4888-8616-fde6b951368c"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "$id": "f62ef0b0-1fc6-4688-9408-b1fa60687805",
+                    "$value": {
+                      "$kind": "record",
+                      "$value": {
+                        "type": {
+                          "$kind": "guid",
+                          "$value": "dfd1a24b-c8e4-43b4-8d06-56ebd708387b"
+                        },
+                        "data": {
+                          "$kind": "record",
+                          "$type": "aedcd196-537d-4125-935f-bc29228bea58",
+                          "$value": {
+                            "geometry": {
+                              "$kind": "guid",
+                              "$value": "cffd9813-9b88-4785-b96c-6fe813d46ef6"
+                            },
+                            "surface": {
+                              "$kind": "guid",
+                              "$value": "25fa0fc1-b0be-407d-b8f6-33f82a44d578"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "$id": "911c8c9a-ed3d-4219-989d-902615b6f89c",
+                    "$value": {
+                      "$kind": "record",
+                      "$value": {
+                        "type": {
+                          "$kind": "guid",
+                          "$value": "e3d38a4b-802d-4a84-994e-a077a8ef72e8"
+                        },
+                        "data": {
+                          "$kind": "record",
+                          "$type": "e3d38a4b-802d-4a84-994e-a077a8ef72e8",
+                          "$value": {
+                            "spin": {
+                              "$kind": "f32",
+                              "$value": -0.8
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                ]
+              },
+              "enabled": {
+                "$kind": "bool",
+                "$value": true
+              },
+              "links": {
+                "$kind": "sequence",
+                "$mode": "identified",
+                "$value": []
+              },
+              "name": {
+                "$kind": "string",
+                "$value": "Amber"
+              },
+              "order": {
+                "$kind": "u64",
+                "$value": "0"
+              },
+              "parent": {
+                "$kind": "null"
+              }
+            }
+          },
+          {
+            "$kind": "record",
+            "$value": {
+              "address": {
+                "$kind": "sequence",
+                "$mode": "positional",
+                "$value": [
+                  {
+                    "$kind": "guid",
+                    "$value": "616da0e5-f45a-4667-a267-1cb311d09da3"
+                  }
+                ]
+              },
+              "components": {
+                "$kind": "sequence",
+                "$mode": "identified",
+                "$value": [
+                  {
+                    "$id": "d8c48012-1976-40a1-9c1c-cf24d2f12bef",
+                    "$value": {
+                      "$kind": "record",
+                      "$value": {
+                        "data": {
+                          "$kind": "record",
+                          "$type": "86864fe6-e765-4888-8616-fde6b951368c",
+                          "$value": {
+                            "rotation": {
+                              "$kind": "record",
+                              "$type": "4c7a7131-724f-4e57-bc0c-eccd4f260474",
+                              "$value": {
+                                "w": {
+                                  "$kind": "f32",
+                                  "$value": 0.98472655
+                                },
+                                "x": {
+                                  "$kind": "f32",
+                                  "$value": 0.17410813
+                                },
+                                "y": {
+                                  "$kind": "f32",
+                                  "$value": 0
+                                },
+                                "z": {
+                                  "$kind": "f32",
+                                  "$value": 0
+                                }
+                              }
+                            },
+                            "scale": {
+                              "$kind": "record",
+                              "$type": "aeade0ca-3df1-4b81-b8d6-85a1f0d92a56",
+                              "$value": {
+                                "x": {
+                                  "$kind": "f32",
+                                  "$value": 0.7
+                                },
+                                "y": {
+                                  "$kind": "f32",
+                                  "$value": 0.7
+                                },
+                                "z": {
+                                  "$kind": "f32",
+                                  "$value": 0.7
+                                }
+                              }
+                            },
+                            "translation": {
+                              "$kind": "record",
+                              "$type": "aeade0ca-3df1-4b81-b8d6-85a1f0d92a56",
+                              "$value": {
+                                "x": {
+                                  "$kind": "f32",
+                                  "$value": 1.85
+                                },
+                                "y": {
+                                  "$kind": "f32",
+                                  "$value": 0
+                                },
+                                "z": {
+                                  "$kind": "f32",
+                                  "$value": 0
+                                }
+                              }
+                            }
+                          }
+                        },
+                        "type": {
+                          "$kind": "guid",
+                          "$value": "86864fe6-e765-4888-8616-fde6b951368c"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "$id": "1ffc9b2b-da0e-4cd3-8abe-7cf8f37b641a",
+                    "$value": {
+                      "$kind": "record",
+                      "$value": {
+                        "type": {
+                          "$kind": "guid",
+                          "$value": "dfd1a24b-c8e4-43b4-8d06-56ebd708387b"
+                        },
+                        "data": {
+                          "$kind": "record",
+                          "$type": "aedcd196-537d-4125-935f-bc29228bea58",
+                          "$value": {
+                            "geometry": {
+                              "$kind": "guid",
+                              "$value": "f2ecd456-2fce-4ce3-8dc7-b9f956aa0da6"
+                            },
+                            "surface": {
+                              "$kind": "guid",
+                              "$value": "b6e25031-f5a9-4c6e-9784-6e97766613a8"
+                            },
+                            "additional_surfaces": {
+                              "$kind": "sequence",
+                              "$mode": "positional",
+                              "$value": [
+                                {
+                                  "$kind": "guid",
+                                  "$value": "25fa0fc1-b0be-407d-b8f6-33f82a44d578"
+                                }
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "$id": "1a6a29d3-89fb-43a6-af10-11dfd4fbeca9",
+                    "$value": {
+                      "$kind": "record",
+                      "$value": {
+                        "type": {
+                          "$kind": "guid",
+                          "$value": "e3d38a4b-802d-4a84-994e-a077a8ef72e8"
+                        },
+                        "data": {
+                          "$kind": "record",
+                          "$type": "e3d38a4b-802d-4a84-994e-a077a8ef72e8",
+                          "$value": {
+                            "spin": {
+                              "$kind": "f32",
+                              "$value": 0.8
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                ]
+              },
+              "enabled": {
+                "$kind": "bool",
+                "$value": true
+              },
+              "links": {
+                "$kind": "sequence",
+                "$mode": "identified",
+                "$value": []
+              },
+              "name": {
+                "$kind": "string",
+                "$value": "Rose"
+              },
+              "order": {
+                "$kind": "u64",
+                "$value": "0"
+              },
+              "parent": {
+                "$kind": "null"
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}

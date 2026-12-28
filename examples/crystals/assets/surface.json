@@ -1,0 +1,168 @@
+{
+  "$format": "caors.value",
+  "$version": 1,
+  "$value": {
+    "$kind": "record",
+    "$type": "507a9d4d-9917-4ae5-a437-77a203408590",
+    "$value": {
+      "parameters": {
+        "$kind": "sequence",
+        "$mode": "identified",
+        "$value": [
+          {
+            "$id": "11a06555-0ee9-4bc8-94b9-a738c855aa01",
+            "$value": {
+              "$kind": "record",
+              "$value": {
+                "field": {
+                  "$kind": "string",
+                  "$value": "base_color"
+                },
+                "initial": {
+                  "$kind": "tagged",
+                  "$domain": "a53d4efa-e03c-4721-b829-0fb8708aad94",
+                  "$case": 2,
+                  "$value": {
+                    "$kind": "sequence",
+                    "$mode": "positional",
+                    "$value": [
+                      {
+                        "$kind": "f32",
+                        "$value": 1
+                      },
+                      {
+                        "$kind": "f32",
+                        "$value": 0
+                      },
+                      {
+                        "$kind": "f32",
+                        "$value": 0
+                      },
+                      {
+                        "$kind": "f32",
+                        "$value": 1
+                      }
+                    ]
+                  }
+                },
+                "name": {
+                  "$kind": "string",
+                  "$value": "Base"
+                }
+              }
+            }
+          },
+          {
+            "$id": "11a06555-0ee9-4bc8-94b9-a738c855aa02",
+            "$value": {
+              "$kind": "record",
+              "$value": {
+                "field": {
+                  "$kind": "string",
+                  "$value": "emission_metallic"
+                },
+                "initial": {
+                  "$kind": "tagged",
+                  "$domain": "a53d4efa-e03c-4721-b829-0fb8708aad94",
+                  "$case": 2,
+                  "$value": {
+                    "$kind": "sequence",
+                    "$mode": "positional",
+                    "$value": [
+                      {
+                        "$kind": "f32",
+                        "$value": 0
+                      },
+                      {
+                        "$kind": "f32",
+                        "$value": 0
+                      },
+                      {
+                        "$kind": "f32",
+                        "$value": 0
+                      },
+                      {
+                        "$kind": "f32",
+                        "$value": 0
+                      }
+                    ]
+                  }
+                },
+                "name": {
+                  "$kind": "string",
+                  "$value": "Emission"
+                }
+              }
+            }
+          },
+          {
+            "$id": "11a06555-0ee9-4bc8-94b9-a738c855aa03",
+            "$value": {
+              "$kind": "record",
+              "$value": {
+                "field": {
+                  "$kind": "string",
+                  "$value": "surface_factors"
+                },
+                "initial": {
+                  "$kind": "tagged",
+                  "$domain": "a53d4efa-e03c-4721-b829-0fb8708aad94",
+                  "$case": 2,
+                  "$value": {
+                    "$kind": "sequence",
+                    "$mode": "positional",
+                    "$value": [
+                      {
+                        "$kind": "f32",
+                        "$value": 1
+                      },
+                      {
+                        "$kind": "f32",
+                        "$value": 1
+                      },
+                      {
+                        "$kind": "f32",
+                        "$value": 1
+                      },
+                      {
+                        "$kind": "f32",
+                        "$value": 0.5
+                      }
+                    ]
+                  }
+                },
+                "name": {
+                  "$kind": "string",
+                  "$value": "Factors"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "passes": {
+        "$kind": "sequence",
+        "$mode": "positional",
+        "$value": [
+          {
+            "$kind": "record",
+            "$value": {
+              "program": {
+                "$kind": "string",
+                "$value": "default"
+              },
+              "usage": {
+                "$kind": "string",
+                "$value": "surface"
+              }
+            }
+          }
+        ]
+      },
+      "shader": {
+        "$kind": "guid",
+        "$value": "2bbf2ca0-c7b9-497f-8720-a401343ccad1"
+      }
+    }
+  }
+}

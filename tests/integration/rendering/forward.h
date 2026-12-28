@@ -1,0 +1,748 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Gneiss contributors
+
+#pragma once
+#include "render_extract.h"
+#include "service.h"
+#include "tinted.h"
+#include <gneiss/function/ecs/entity_store.h>
+#include <gneiss/function/scene/mesh_renderer.h>
+#include <granit/gpu/shader_library.h>
+#include <granit/standard/material/surface.h>
+
+namespace shader_test {
+namespace rg = granit::render_graph;
+namespace render = granit::rendering;
+namespace gpu = granit::gpu;
+using service = gneiss::rendering::service;
+
+struct read_color {
+  render::key<rg::version> key;
+  render::readiness prepare(const render::feature_input&) const { return render::readiness::ready; }
+  bool build(const render::feature_input& input, render::blackboard&, rg::builder& graph) const {
+    auto color = input.inputs.get(key);
+    auto pass = graph.add_pass("test.forward");
+    return color && pass && graph.read(*pass, *color) && graph.side_effect(*pass) &&
+           graph.record(*pass, *color,
+                        [](const auto& value, rg::recorder& r) { r.read_texture(value); });
+  }
+};
+
+class forward_case {
+  gpu::shader_library library;
+  std::optional<render::environment_request> environment;
+  std::optional<render::environment_map> map;
+  std::optional<render::post_request> post;
+  std::optional<render::forward_renderer> renderer;
+  std::optional<service::mesh_upload> vertices;
+  std::optional<render::material_instance> surface;
+  std::optional<render::prepared_material> prepared;
+  std::optional<render::material> material;
+  std::optional<rg::execution> graph;
+  std::optional<gpu::readback> download;
+  service::observation view{
+      1,
+      {64, 64},
+      {},
+      {},
+      {.resolution = 256, .cascade_count = 1, .distance = 3, .depth_bias = 0.004f},
+      {}};
+  static constexpr float triangle[]{-0.75f, -0.75f, 0, 0, 0,     1, 0.75f, -0.75f, 0,
+                                    0,      0,      1, 0, 0.75f, 0, 0,     0,      1};
+  service::mesh_resources resources;
+  std::optional<service::mesh_level> detail;
+  std::optional<caors::join_handle<gneiss::asset::result<gneiss::asset::snapshot<gneiss::mesh>>>>
+      replacement;
+  std::vector<service::mesh_level> demands;
+  static constexpr std::uint64_t fine_bytes = 6 * 6 * sizeof(float);
+  std::uint64_t uploaded{};
+  gneiss::ecs::entity_id observer, light, receiver, blocker;
+  static constexpr auto shape_id = tinted::shape_id;
+  static constexpr auto surface_id = tinted::surface_id;
+  static_assert(tinted::standard_ids::base_color == render::standard_surface::base_color &&
+                tinted::standard_ids::emission_metallic ==
+                    render::standard_surface::emission_metallic &&
+                tinted::standard_ids::surface_factors == render::standard_surface::surface_factors);
+  struct loaded_assets {
+    service::flat_mesh geometry;
+    gneiss::rendering::material_watch watch, local;
+    gneiss::asset::package_ref replacement, mapped;
+  };
+  std::optional<caors::join_handle<loaded_assets>> loading;
+  std::optional<loaded_assets> loaded;
+  std::optional<gneiss::rendering::material_slot> slot;
+  std::vector<gneiss::rendering::material_slot::preparation> draining;
+  bool rejected_layout{};
+  std::optional<gneiss::rendering::material_slot> stripe;
+  std::optional<gneiss::rendering::material_slot::preparation> retired;
+  std::optional<service::mesh_resources::target> target;
+  gneiss::ecs::entity_id peer;
+
+  static caors::task<loaded_assets> load(gneiss::application& app) {
+    using namespace gneiss;
+    using bytes = std::span<const unsigned char>;
+    auto open = [&](bytes manifest, caors::sha256_digest digest, std::array<bytes, 4> parts) {
+      std::vector<io::file_handle> files;
+      for (auto part : parts) {
+        files.push_back(
+            io::file_handle::memory(app.storage().state(), io::bytes::copy(std::as_bytes(part))));
+      }
+      return asset::package::open_set_async(io::bytes::copy(std::as_bytes(manifest)), digest,
+                                            std::move(files));
+    };
+    auto red = co_await open(forward_red_manifest, forward_red_digest,
+                             {forward_red_0, forward_red_1, forward_red_2, forward_red_3});
+    auto green =
+        co_await open(forward_green_manifest, forward_green_digest,
+                      {forward_green_0, forward_green_1, forward_green_2, forward_green_3});
+    auto& assets = app.project()->assets();
+    auto mapped = co_await open(forward_uv_manifest, forward_uv_digest,
+                                {forward_uv_0, forward_uv_1, forward_uv_2, forward_uv_3});
+    CHECK(red && green && mapped && assets.install_package(*red));
+    auto version = co_await assets.load_async(asset::ref<gneiss::mesh>{shape_id});
+    CHECK(version);
+    auto lods = co_await asset::load_lods(assets, *version, {});
+    CHECK(lods && lods->select(0) == 2 && !service::prepare_flat_mesh(*lods, 1));
+    auto geometry = service::prepare_flat_mesh(*lods, 2);
+    CHECK(geometry && std::ranges::equal(geometry->vertices, triangle));
+    lods->indices[2] = lods->indices[2]->slice(0, 8).value();
+    CHECK(!service::prepare_flat_mesh(*lods, 2));
+    auto handle = assets.acquire(asset::ref<gneiss::material>{surface_id});
+    CHECK(handle);
+    co_return loaded_assets{std::move(*geometry),
+                            {assets, *handle, "surface"},
+                            {assets, std::move(*handle), "surface"},
+                            *green,
+                            *mapped};
+  }
+  void check_admission(service& host, gneiss::world& world, gneiss::asset::manager& assets) {
+    auto step = [&](std::span<const service::mesh_level> input, service::mesh_budget limit) {
+      auto progress = host.stream_meshes(world, assets, resources, input, limit);
+      CHECK(!progress.failed && !progress.uploads && progress.changed.empty());
+      return progress;
+    };
+    const auto& version = demands.front().version;
+    auto positions = version.chunk_size(1);
+    auto indices = version.chunk_size(2);
+    CHECK(positions && indices && indices->decoded * 6 == fine_bytes);
+    const auto bytes = positions->stored + indices->stored;
+    // 两个视图的重复反馈只算一轮。中断后重新计时，持续两轮才允许读取。
+    const service::mesh_budget delayed{2, 0, 2, bytes, 0, fine_bytes, 2};
+    CHECK(!step(demands, delayed).reads);
+    CHECK(!step({}, delayed).pending);
+    CHECK(!step(demands, delayed).reads);
+    auto start = step(demands, delayed);
+    CHECK(start.reads == 1 && start.read_bytes == bytes && start.pending == 1);
+    CHECK(step({}, delayed).cancelled == 1);
+    CHECK(!step(demands, {2, 0, 2, bytes - 1}).reads);
+    CHECK(!step(demands, {2, 0, 2, bytes, 0, fine_bytes - 1}).reads);
+
+    // 次视图的重要度更高。预取即使权重更高也不能挤掉可见需求。
+    const service::mesh_level prefetch{version, 1, service::mesh_priority::prefetch, 100};
+    const service::mesh_level middle{version, 1, service::mesh_priority::visible, 1};
+    const std::array competing{prefetch, demands.front(), middle, demands.back()};
+    auto chosen = step(competing, {2, 0, 1});
+    CHECK(chosen.reads == 1 && chosen.pending == 1 && chosen.read_bytes == bytes);
+    auto retained = step(demands, {0, 0, 1});
+    CHECK(retained.pending == 1 && !retained.cancelled);
+  }
+  void edit_receiver(service& host, gneiss::world& world, gneiss::asset::manager& assets) {
+    auto& ecs = world.entities();
+    peer = ecs.create();
+    caors::transform pose;
+    pose.translation = {0.65f, 0, 0};
+    pose.scale = {0.4f, 0.4f, 1};
+    auto current = gneiss::extract::read(world, observer, light, {&receiver, 1});
+    CHECK(current);
+    auto& item = current->meshes.front();
+    auto point = *host.applied(world);
+    CHECK(!resources.slot(point, item, 1));
+    CHECK(ecs.install(peer, pose) && ecs.install(peer, item.resources) && ecs.propagate());
+    using change = gneiss::rendering::material_watch::change;
+    const change red[]{{tinted::standard_ids::base_color, caors::vec4{0, 0, 0, 1}},
+                       {tinted::standard_ids::emission_metallic, caors::vec4{4, 0, 0, 0}}};
+    using renderer = gneiss::mesh_renderer;
+    CHECK(!renderer::apply(ecs, assets, item.renderer, 1, red));
+    auto changed = renderer::apply(ecs, assets, item.renderer, 0, red);
+    CHECK(changed && *changed != item.renderer && !item.overrides);
+    CHECK(ecs.inspect<renderer>(receiver, [&](const auto& component) {
+      auto saved = gneiss::ecs::component_traits<renderer>::capture(component);
+      CHECK(saved.geometry == item.resources.geometry && saved.surface == item.resources.surface &&
+            saved.additional_surfaces == item.resources.additional_surfaces);
+      CHECK(!renderer::apply(ecs, assets, *changed, 0, red));
+    }));
+    CHECK(!renderer::apply(ecs, assets, item.renderer, 0, red));
+    auto repeated = renderer::apply(ecs, assets, *changed, 0, red);
+    CHECK(repeated && *repeated == *changed);
+    auto next = gneiss::extract::read(world, observer, light, {&receiver, 1});
+    CHECK(next && next->meshes.front().overrides);
+    target = resources.slot(point, next->meshes.front(), 0);
+    CHECK(target && target->renderer == *changed);
+    loaded->local.sync(next->meshes.front().overrides->at(0));
+    auto update = loaded->local.poll(world);
+    CHECK(update && *update && (*update)->input);
+    auto previous = stripe->current();
+    CHECK(previous && slot->current());
+    // 先让旧蓝色输入进入准备，再用红色覆盖。旧任务完成也不得回写。
+    auto sequence = (*update)->sequence;
+    loaded->local.sync({});
+    auto blue = loaded->local.poll(world);
+    CHECK(blue && *blue && (*blue)->input && (*blue)->sequence > sequence);
+    CHECK(stripe->update_surface(world, std::move(**blue), library));
+    CHECK(stripe->pending() && stripe->current() == previous);
+    retired = stripe->discard();
+    CHECK(retired && !stripe->pending() && stripe->current() == previous);
+    auto stale = stripe->update_surface(world, std::move(**update), library);
+    CHECK(!stale && stale.error() == render::material_issue::stale);
+    loaded->local.sync(next->meshes.front().overrides->at(0));
+    CHECK(loaded->local.refreshing());
+    auto red_input = loaded->local.poll(world);
+    CHECK(red_input && *red_input && !loaded->local.refreshing());
+    CHECK(stripe->update_surface(world, std::move(**red_input), library));
+    CHECK(stripe->pending() && stripe->current() == previous);
+  }
+  void bind_receiver(service& host, gneiss::world& world, gneiss::asset::manager& assets,
+                     const render::material& binding) {
+    const std::array entities{receiver, peer};
+    auto batch = gneiss::extract::read(world, observer, light, entities);
+    CHECK(batch && target);
+    auto point = *host.applied(world);
+    ++point.sequence;
+    service::slot_binding local{*target, binding};
+    auto apply = [&](std::span<const service::slot_binding> slots) {
+      return host.apply_meshes(world, point, batch->meshes, {}, resources, slots);
+    };
+    const std::array duplicate{local, local};
+    CHECK(!apply(duplicate));
+    ++local.target.installation;
+    CHECK(!apply({&local, 1}));
+    local.target = *target;
+    ++local.target.epoch;
+    CHECK(!apply({&local, 1}));
+    local.target = *target;
+    CHECK(apply({&local, 1}));
+    // 清除最后一项后旧组件修订上的在途绑定失效，已提交的帧仍可使用旧值。
+    const gneiss::mesh_renderer::change clear[]{{tinted::standard_ids::base_color, {}},
+                                                {tinted::standard_ids::emission_metallic, {}}};
+    CHECK(gneiss::mesh_renderer::apply(world.entities(), assets, target->renderer, 0, clear));
+    CHECK(batch->meshes.front().overrides && !batch->meshes.back().overrides);
+    batch = gneiss::extract::read(world, observer, light, entities);
+    CHECK(batch && !batch->meshes.front().overrides);
+    ++point.sequence;
+    CHECK(!apply({&local, 1}));
+  }
+  void sync_receiver(service& host, gneiss::world& world) {
+    auto base = gneiss::extract::read(world, observer, light, {&receiver, 1});
+    auto point = *host.applied(world);
+    ++point.sequence;
+    CHECK(base && host.apply_meshes(world, point, base->meshes, {}, resources));
+  }
+  bool publish(gpu::device& device, gneiss::world& world) {
+    if (loaded) {
+      auto result = slot->refresh_surface(world, loaded->watch, library, draining);
+      if (!result)
+        return false;
+      CHECK(*result && slot->current());
+      material.emplace(slot->current()->binding);
+      CHECK(!slot->refresh_surface(world, loaded->watch, library, draining));
+    } else {
+      auto result = surface->try_publish(device, *prepared);
+      if (!result)
+        return false;
+      CHECK(*result);
+      material.emplace(**result);
+    }
+    return true;
+  }
+
+  void sample(gneiss::world& world) {
+    auto frame_data = gneiss::extract::read(world, observer, light, {});
+    CHECK(frame_data);
+    auto& s = *frame_data;
+    view.camera = {s.eye,
+                   s.forward,
+                   s.up,
+                   s.projection.near_distance,
+                   s.projection.far_distance,
+                   s.projection.vertical_fov,
+                   s.projection.orthographic_height};
+    view.sun = {s.direction, s.light.lux, s.light.color};
+  }
+  int frame{}, bright{}, shadowed{};
+
+public:
+  explicit forward_case(gpu::device& device, std::span<const std::byte> bytes,
+                        gneiss::application& app, gneiss::world& world, service& host) {
+    auto malformed = host.upload({{0.f, 0.f, 0.f, 0.f, 0.f, 1.f}, 1.f});
+    auto rejected = malformed.poll();
+    CHECK(rejected && !*rejected && rejected->error() == render::scene_issue::invalid_object);
+    auto shaders = gpu::shader_library::load_archive(bytes);
+    CHECK(shaders);
+    library = *shaders;
+    // 双目标样本必须用当前编译器重新生成。旧归档只含纯色程序，不能充当贴图模板。
+    for (auto input : {render::forward_inputs::textured, render::forward_inputs::mapped_no_normal,
+                       render::forward_inputs::mapped}) {
+      auto definition = render::standard_surface::create(library, input);
+      CHECK(definition && render::standard_surface::matches(*definition));
+      CHECK(definition->group_index() == 1);
+      CHECK(definition->resource_parameters().size() ==
+            (input == render::forward_inputs::textured           ? 2u
+             : input == render::forward_inputs::mapped_no_normal ? 8u
+                                                                 : 10u));
+    }
+    std::array<caors::vec3, 24> faces;
+    faces.fill({1, 1, 1});
+    auto baked = render::environment_asset::bake(2, faces, 16);
+    CHECK(baked);
+    environment.emplace(device, *baked);
+    auto tone = render::post_request::begin(device, library, render::post_effect::tone_map,
+                                            gpu::texture_format::rgba8_unorm);
+    CHECK(tone);
+    post.emplace(std::move(*tone));
+    if (std::size(forward_red_manifest)) {
+      auto task = world.spawn(load(app));
+      CHECK(task);
+      loading.emplace(std::move(*task));
+      slot.emplace(host);
+      return;
+    }
+    // 无宿主资产工具的独立 Shader 测试仍覆盖原有标准材质路径。
+    vertices.emplace(host.upload({{std::begin(triangle), std::end(triangle)}, 1.1f}));
+    auto definition = render::standard_surface::create(library, render::forward_inputs::basic);
+    CHECK(definition);
+    surface.emplace(*definition);
+    CHECK(surface->set(render::standard_surface::base_color, caors::vec4{1, 0, 0, 1}));
+    auto candidate = surface->prepare(device);
+    CHECK(candidate);
+    prepared.emplace(std::move(*candidate));
+  }
+  bool poll(service& host, gneiss::world& world, gpu::device& device,
+            gneiss::asset::manager& assets) {
+    if (!map) {
+      auto next = environment->try_take(device);
+      if (!next)
+        return false;
+      CHECK(*next);
+      map.emplace(**next);
+    }
+    if (!renderer) {
+      auto tone = post->try_take(device);
+      if (!tone)
+        return false;
+      CHECK(*tone);
+      auto config = render::forward_renderer::create(device, library, **tone, {*map, 0.2f});
+      CHECK(config);
+      renderer.emplace(*config);
+    }
+    if (loading) {
+      if (!loading->ready())
+        return false;
+      loaded.emplace(std::move(*loading).get());
+      loading.reset();
+      vertices.emplace(host.upload(std::move(loaded->geometry)));
+    }
+    if (!material && !publish(device, world))
+      return false;
+    auto& ecs = world.entities();
+    using namespace gneiss::extract;
+    if (!frame) {
+      auto v = vertices->poll();
+      if (!v)
+        return false;
+      CHECK(*v);
+      auto consumed = vertices->poll();
+      CHECK(consumed && !*consumed);
+      observer = ecs.create();
+      light = ecs.create();
+      receiver = ecs.create();
+      blocker = ecs.create();
+      caors::transform camera_pose;
+      camera_pose.translation.z = 2;
+      caors::transform pose;
+      pose.scale = {0.45f, 0.45f, 1};
+      pose.translation = {-0.55f, 0, 0.55f};
+      CHECK(ecs.install(observer, camera_pose) && ecs.install(observer, camera{0.1f, 10, 1, 2}) &&
+            ecs.install(light, sun{5}) && ecs.install(blocker, pose));
+      CHECK(!read(world, observer, light, {&blocker, 1}));
+      CHECK(ecs.propagate());
+      CHECK(!read(world, observer, light, {&blocker, 1}));
+      gneiss::mesh_renderer_description refs{gneiss::asset::ref<gneiss::mesh>{shape_id},
+                                             gneiss::asset::ref<gneiss::material>{surface_id}};
+      if (loaded) {
+        auto geometry = assets.acquire(refs.geometry);
+        auto color = assets.acquire(refs.surface);
+        CHECK(geometry && color && ecs.install(receiver, gneiss::mesh_renderer{*geometry, *color}));
+      } else {
+        CHECK(ecs.install(receiver, refs));
+      }
+      CHECK(ecs.install(blocker, refs) && ecs.propagate());
+      sample(world);
+      auto frozen = read(world, observer, light, {&blocker, 1});
+      CHECK(frozen && frozen->meshes.front().source == blocker);
+      gneiss::ecs::entity_id repeated[]{blocker, blocker};
+      CHECK(!read(world, observer, light, repeated));
+      CHECK(
+          ecs.inspect<sun>(light, [&](const auto&) { CHECK(!read(world, observer, light, {})); }));
+      auto base = read(world, observer, light, {&receiver, 1});
+      CHECK(base);
+      if (loaded) {
+        CHECK((**v).source && (**v).source->index == 2);
+        CHECK(!resources.install(shape_id, **v, std::array{0.f, 2.f, 2.f}));
+        CHECK(resources.install(shape_id, **v, std::array{0.f, 2.5f, 4.f}));
+        CHECK(!resources.evict(*(**v).source) && !resources.refine(**v));
+      } else {
+        CHECK(resources.install(shape_id, std::move(**v), std::array{0.f}));
+      }
+      CHECK(!host.applied(world) && !host.begin_forward(world, view, *renderer));
+      CHECK(host.attach(world));
+      auto point = *host.applied(world);
+      ++point.sequence;
+      CHECK(!host.apply_meshes(world, point, base->meshes, {}, resources));
+      resources.materials.emplace(surface_id, *material);
+      CHECK(host.apply_meshes(world, point, base->meshes, {}, resources) &&
+            !host.apply_meshes(world, point, base->meshes, {}, resources) &&
+            host.applied(world) == point);
+      auto wrong = view;
+      wrong.camera.forward = {};
+      CHECK(!host.begin_forward(world, wrong, *renderer));
+      auto initial = host.begin_forward(world, view, *renderer);
+      CHECK(initial && initial->size() == (loaded ? 1U : 0U));
+      CHECK(!host.begin_forward(world, view, *renderer));
+      frame = 1;
+    }
+    if (frame == 11 && vertices) {
+      if (!rejected_layout) {
+        // 新材质需要 UV，旧网格只有位置与法线。发布失败须保留绿色绑定。
+        auto previous = slot->current();
+        auto changed = slot->refresh_surface(
+            world, loaded->watch, library, draining,
+            [&](const auto& binding) { return resources.accepts(shape_id, 0, binding); });
+        if (!changed)
+          return false;
+        CHECK(!*changed && changed->error() == render::material_issue::incompatible);
+        CHECK(previous && slot->current() == previous &&
+              resources.accepts(shape_id, 0, previous->binding));
+        CHECK(resources.remove(shape_id) && !resources.remove(shape_id));
+        rejected_layout = true;
+        loaded->watch.sync({});
+      }
+      auto uploaded_mesh = vertices->poll();
+      if (!uploaded_mesh)
+        return false;
+      CHECK(*uploaded_mesh &&
+            resources.install(shape_id, std::move(**uploaded_mesh), std::array{0.f}));
+      vertices.reset();
+    }
+    if (frame == 11 && !stripe) {
+      auto recovered =
+          slot->refresh_surface(world, loaded->watch, library, draining, [&](const auto& binding) {
+            return resources.accepts(shape_id, 0, binding);
+          });
+      if (!recovered)
+        return false;
+      CHECK(*recovered && slot->current());
+      resources.materials.insert_or_assign(surface_id, slot->current()->binding);
+      sync_receiver(host, world);
+      CHECK(host.begin_forward(world, view, *renderer));
+      // 独立的局部候选与共享绑定并存。
+      stripe.emplace(host);
+    }
+    if (frame == 11 && !stripe->current()) {
+      auto ready = stripe->refresh_surface(world, loaded->local, library, draining);
+      if (!ready)
+        return false;
+      CHECK(*ready && stripe->current());
+    }
+    if (retired && retired->ready())
+      retired.reset();
+    if (frame == 13 &&
+        (retired || std::ranges::any_of(draining, [](auto& task) { return !task.ready(); })))
+      return false;
+    if (stripe && stripe->pending()) {
+      auto ready = stripe->poll();
+      if (!ready)
+        return false;
+      CHECK(*ready && stripe->current());
+      auto previous = stripe->current();
+      CHECK(!stripe->update_surface(
+          world, {0, UINT64_MAX, caors::unexpected{gneiss::asset::error::invalid}}, library));
+      CHECK(!stripe->pending() && stripe->current() == previous);
+      bind_receiver(host, world, assets, previous->binding);
+      CHECK(host.begin_forward(world, view, *renderer));
+    }
+    if (!graph) {
+      auto next = host.take_forward(world, view.id);
+      if (!next)
+        return false;
+      CHECK(*next && host.take_forward(world, view.id)->failed());
+      auto& recipe = **next;
+      recipe.definition.add(render::requirement::required,
+                            [key = recipe.color](const auto&) { return read_color{key}; });
+      auto pipeline = recipe.definition.instantiate(device);
+      CHECK(pipeline);
+      auto built = pipeline->build(device, {static_cast<std::uint64_t>(frame), 1, 1, 64, 64,
+                                            gpu::texture_format::rgba16_float});
+      CHECK(built);
+      graph.emplace(std::move(built->plan));
+      CHECK(graph->begin(device));
+      if (frame == 9) {
+        // 旧图尚未提交。撤销驻留并更新场景，当前图仍须画出精细级。
+        auto drop = host.stream_meshes(world, assets, resources, demands, {0, 0, 0});
+        CHECK(drop.changed.size() == 1 && drop.changed.front() == shape_id && !drop.resident &&
+              !drop.pending && !resources.evict(*detail));
+        sync_receiver(host, world);
+      }
+    }
+    if (!download) {
+      auto ready = graph->poll(device);
+      CHECK(ready);
+      if (!*ready)
+        return false;
+      auto result = graph->submit(device);
+      CHECK(result && result->status == gpu::submit_status::accepted && result->download);
+      download = std::move(result->download);
+    }
+    auto result = download->status();
+    if (!result)
+      return false;
+    CHECK(*result);
+    auto bytes = (**result).bytes.view();
+    CHECK(bytes.size() == 64 * 64 * 4);
+    auto pixel = [&](int x, int channel) {
+      return std::to_integer<int>(bytes[(32 * 64 + x) * 4 + channel]);
+    };
+    if (frame == 1) {
+      bright = pixel(32, 0);
+      CHECK(bright > pixel(32, 1) + 30 && pixel(2, 1) > 0);
+      CHECK(ecs.replace(*ecs.version<sun>(light), sun{0.01f}));
+    } else if (frame == 2) {
+      CHECK(pixel(32, 0) + 20 < bright);
+      caors::transform moved;
+      moved.translation = {0.75f, 0, 2};
+      CHECK(ecs.replace(*ecs.version<caors::transform>(observer), moved));
+      CHECK(!read(world, observer, light, {}));
+      CHECK(ecs.replace(*ecs.version<sun>(light), sun{5}));
+    } else if (frame == 3) {
+      CHECK(pixel(32, 0) == pixel(32, 1) && pixel(8, 0) > pixel(8, 1) + 30);
+      caors::transform moved, tilted;
+      moved.translation.z = 2;
+      tilted.rotation = glm::angleAxis(-0.78539816f, caors::vec3{0, 1, 0});
+      CHECK(ecs.replace(*ecs.version<caors::transform>(observer), moved) &&
+            ecs.install(light, tilted));
+      CHECK(ecs.propagate());
+      auto caster = read(world, observer, light, {&blocker, 1});
+      CHECK(caster);
+      auto point = *host.applied(world);
+      ++point.sequence;
+      auto gap = point;
+      ++gap.sequence;
+      CHECK(!host.apply_meshes(world, gap, caster->meshes, {}, resources));
+      CHECK(host.apply_meshes(world, point, caster->meshes, {}, resources));
+    } else if (frame == 4) {
+      shadowed = pixel(32, 0);
+      auto snapshot = read(world, observer, light, {&blocker, 1});
+      CHECK(snapshot && ecs.destroy(blocker));
+      CHECK(!read(world, observer, light, {&blocker, 1}) &&
+            snapshot->meshes.front().world[3].z == 0.55f);
+      auto point = *host.applied(world);
+      ++point.sequence;
+      CHECK(!host.apply_meshes(world, point, snapshot->meshes, {&blocker, 1}, resources));
+      CHECK(host.apply_meshes(world, point, {}, {&blocker, 1}, resources));
+      if (loaded) {
+        CHECK(assets.install_package(loaded->replacement));
+      } else {
+        CHECK(surface->set(render::standard_surface::base_color, caors::vec4{0, 1, 0, 1}));
+        auto next = surface->prepare(device);
+        CHECK(next);
+        prepared.emplace(std::move(*next));
+      }
+    } else if (frame == 5) {
+      CHECK(pixel(32, 0) > shadowed + 20);
+      if (!publish(device, world))
+        return false;
+      resources.materials.insert_or_assign(surface_id, *material);
+      auto base = read(world, observer, light, {&receiver, 1});
+      auto point = *host.applied(world);
+      ++point.sequence;
+      CHECK(base && !host.apply_meshes(world, point, {}, {&blocker, 1}, resources));
+      CHECK(host.apply_meshes(world, point, base->meshes, {}, resources));
+    } else if (frame == 6 && loaded) {
+      CHECK(pixel(32, 1) > pixel(32, 0) + 30 && pixel(16, 0) == pixel(16, 1));
+      if (!replacement) {
+        auto task =
+            world.spawn(assets.load_async(detail->version.reference(), detail->version.profile()));
+        CHECK(task);
+        replacement.emplace(std::move(*task));
+      }
+      if (!replacement->ready()) {
+        return false;
+      }
+      if (!uploaded) {
+        auto blocked =
+            host.stream_meshes(world, assets, resources, demands, {0, 1, 1, 0, fine_bytes - 1});
+        CHECK(!blocked.uploads && !blocked.upload_bytes && blocked.pending == 1);
+      }
+      auto progress = host.stream_meshes(world, assets, resources, demands,
+                                         {0, 1, 1, 0, fine_bytes, fine_bytes});
+      uploaded += progress.upload_bytes;
+      CHECK(uploaded <= fine_bytes);
+      CHECK(!progress.failed && !progress.reads && progress.uploads <= 1);
+      if (progress.pending) {
+        CHECK(progress.changed.empty() && progress.pending == 1);
+        return false;
+      }
+      CHECK(progress.resident == 1 && progress.changed.size() == 1 &&
+            progress.changed.front() == shape_id);
+      CHECK(uploaded == fine_bytes && progress.resident_bytes == fine_bytes);
+      auto current = std::move(*replacement).get();
+      CHECK(current && current->revision() > detail->version.revision());
+      service::mesh_level newer{*current, detail->index};
+      CHECK(!resources.evict(newer));
+      auto stale = host.stream_meshes(world, assets, resources, {&newer, 1}, {1, 1, 1});
+      CHECK(!stale.reads && !stale.pending && stale.changed.empty() && stale.resident == 1);
+      replacement.reset();
+      sync_receiver(host, world);
+    } else if (frame == 7 || frame == 8) {
+      // 正交投影下只改变观察距离。中间级缺失时必须回退到粗级。
+      if (frame == 7) {
+        CHECK(pixel(16, 1) > pixel(16, 0) + 30);
+      } else {
+        CHECK(pixel(16, 0) == pixel(16, 1) && pixel(32, 1) > pixel(32, 0) + 30);
+        // 中间级进入设备请求阶段后再切回近景，下一轮须撤销交付。
+        auto upload = host.stream_meshes(world, assets, resources, demands, {0, 1, 1});
+        CHECK(!upload.failed && upload.pending == 1 && upload.changed.empty());
+        if (!upload.uploads) {
+          return false;
+        }
+        auto paused = host.stream_meshes(world, assets, resources, demands, {0, 0, 1});
+        CHECK(!paused.uploads && paused.pending == 1 && paused.changed.empty());
+      }
+      caors::transform pose;
+      pose.translation.z = frame == 7 ? 3.f : 2.f;
+      CHECK(ecs.replace(*ecs.version<caors::transform>(observer), pose));
+    } else if (frame == 9) {
+      CHECK(pixel(16, 1) > pixel(16, 0) + 30);
+    } else {
+      if (frame == 11) {
+        CHECK(pixel(32, 2) > pixel(32, 0) + 30 && pixel(32, 2) > pixel(32, 1) + 30);
+        std::puts("SHADER_OK=forward-uv1");
+        edit_receiver(host, world, assets);
+        graph.reset();
+        download.reset();
+        ++frame;
+        return false;
+      } else if (frame == 12) {
+        // 同一网格与材质，中心对象变红，右侧仍是共享的蓝色。
+        CHECK(pixel(32, 0) > pixel(32, 2) + 30 && pixel(52, 2) > pixel(52, 0) + 30);
+        loaded->watch.sync({});
+        auto before = slot->current();
+        CHECK(before && !slot->refresh_surface(world, loaded->watch, library, draining));
+        CHECK(slot->pending());
+        auto handle = assets.acquire(gneiss::asset::ref<gneiss::material>{surface_id});
+        CHECK(handle);
+        gneiss::rendering::material_watch reading{assets, std::move(*handle), "surface"};
+        auto waiting = reading.poll(world);
+        CHECK(waiting && !*waiting && reading.refreshing());
+        CHECK(assets.remove(surface_id));
+        auto stopped = reading.poll(world);
+        CHECK(!stopped && stopped.error() == gneiss::asset::error::removed &&
+              !reading.refreshing());
+        auto removed = slot->refresh_surface(world, loaded->watch, library, draining);
+        CHECK(removed && !*removed && !slot->pending() && slot->current() == before);
+        sync_receiver(host, world);
+        graph.reset();
+        download.reset();
+        ++frame;
+        CHECK(host.begin_forward(world, view, *renderer));
+        return false;
+      } else if (frame == 13) {
+        CHECK(pixel(32, 2) > pixel(32, 0) + 30 && pixel(52, 2) > pixel(52, 0) + 30);
+        auto removed = loaded->local.poll(world);
+        CHECK(!removed && removed.error() == gneiss::asset::error::removed);
+        draining.clear();
+        std::puts("SHADER_OK=forward-reload");
+        std::puts("SHADER_OK=forward-slot");
+      } else {
+        CHECK(pixel(32, 1) > pixel(32, 0) + 30);
+      }
+      if (loaded && frame == 10) {
+        CHECK(frame == 10 && pixel(16, 0) == pixel(16, 1));
+        // 同时恢复两级，每轮最多发起一次读取和推进一次上传。
+        const std::array both{*detail, service::mesh_level{detail->version, 1}};
+        auto restore = host.stream_meshes(world, assets, resources, both, {1, 1, 2});
+        CHECK(!restore.failed && restore.reads <= 1 && restore.uploads <= 1 &&
+              restore.changed.size() <= 1);
+        if (restore.resident != 2) {
+          CHECK(restore.pending);
+          return false;
+        }
+        CHECK(restore.resident_bytes == fine_bytes + fine_bytes / 2);
+        auto touch = host.stream_meshes(world, assets, resources, {&both.back(), 1}, {0, 0, 2});
+        CHECK(touch.resident == 2 && touch.changed.empty());
+        auto trim =
+            host.stream_meshes(world, assets, resources, {}, {0, 0, 2, 0, 0, fine_bytes / 2});
+        CHECK(trim.resident == 1 && trim.resident_bytes == fine_bytes / 2 &&
+              trim.changed.size() == 1 && trim.changed.front() == shape_id &&
+              !resources.evict(both.front()) && resources.evict(both.back()));
+
+        detail.reset();
+        std::puts("SHADER_OK=forward-lod");
+        std::puts("SHADER_OK=forward-package");
+        // 红、红、蓝、红。只有 UV1 的 0.375 加上槽偏移 0.25 才命中蓝色。
+        CHECK(assets.install_package(loaded->mapped));
+        service::flat_mesh mapped{{}, 1.1f, {}, 10};
+        for (std::size_t i = 0; i < std::size(triangle); i += 6) {
+          auto vertex = std::span{triangle}.subspan(i, 6);
+          mapped.vertices.insert(mapped.vertices.end(), vertex.begin(), vertex.end());
+          mapped.vertices.insert(mapped.vertices.end(), {0.125f, 0.5f, 0.375f, 0.5f});
+        }
+        vertices.emplace(host.upload(std::move(mapped)));
+        graph.reset();
+        download.reset();
+        ++frame;
+        return false;
+      }
+      CHECK(host.release_view(world, view.id) && !host.release_view(world, view.id));
+      CHECK(host.begin_forward(world, view, *renderer) && host.detach(world));
+      CHECK(host.take_forward(world, view.id)->failed());
+      std::puts("SHADER_OK=forward");
+      return true;
+    }
+    download.reset();
+    graph.reset();
+    ++frame;
+    CHECK(ecs.propagate());
+    sample(world);
+    auto feedback = host.begin_forward(world, view, *renderer);
+    CHECK(feedback);
+    if (loaded) {
+      CHECK(feedback->size() == 1 && feedback->front().index == (frame == 8 ? 1U : 0U));
+      if (frame == 6) {
+        detail.emplace(feedback->front());
+        auto second = view;
+        second.id = 2;
+        second.importance = 2;
+        auto other = host.begin_forward(world, second, *renderer);
+        CHECK(other && other->size() == 1 && other->front().importance == 2 &&
+              host.release_view(world, second.id));
+        demands = *feedback;
+        demands.push_back(other->front());
+        check_admission(host, world, assets);
+      } else if (frame == 8) {
+        demands = *feedback;
+        auto middle = host.stream_meshes(world, assets, resources, demands, {1, 0, 1});
+        CHECK(middle.reads == 1 && middle.pending == 1 && middle.resident == 1 &&
+              middle.changed.empty());
+      } else if (frame == 9) {
+        demands = *feedback;
+        auto back = host.stream_meshes(world, assets, resources, demands, {1, 1, 1});
+        CHECK(back.cancelled == 1 && !back.pending && !back.reads && !back.uploads &&
+              back.resident == 1 && back.changed.empty());
+      }
+    } else {
+      CHECK(feedback->empty());
+    }
+    return false;
+  }
+};
+}

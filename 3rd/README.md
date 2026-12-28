@@ -1,44 +1,12 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- Copyright (c) 2026 Gneiss contributors -->
 
-# 第三方依赖
+# 第三方源码
 
-可选性能采集另通过 FetchContent 获取 Tracy；锁定版本、许可证、替代方案和安装影响见
-[ADR-060](../docs/decisions/ADR-060-optional-cpu-profiler.md)。默认构建不获取该依赖。
-
-本目录保存 Gneiss 可复现构建所需的第三方源码。除 Gneiss 自己的 CMake 包装外，不直接修改上游
-源码。
-
-| 依赖 | 版本 | 来源 | 许可证 | 用途 |
-| --- | --- | --- | --- | --- |
-| EnTT | 3.15.0 | <https://github.com/skypjack/entt/tree/v3.15.0> | MIT | 内部 ECS 存储与查询 |
-| yyjson | 0.12.0 | <https://github.com/ibireme/yyjson/tree/0.12.0> | MIT | 内部 JSON 读写与错误定位 |
-| libspng | 0.7.4 | <https://github.com/randy408/libspng/tree/v0.7.4> | BSD-2-Clause | PNG 内存解码 |
-| miniz | 3.1.2 | <https://github.com/richgel999/miniz/tree/3.1.2> | MIT | libspng 的 Deflate 实现 |
-
-工具构建还会通过 CMake FetchContent 下载以下锁定依赖，不写入本目录，也不进入 Runtime 或安装
-package：
-
-| 依赖 | 版本/提交 | 许可证 | 用途 |
-| --- | --- | --- | --- |
-| fastgltf | v0.9.0 / `0d1b67a28c4950ea2deb796702006dcbe31e02b3` | MIT | glTF 2.0/GLB 离线解析 |
-| simdjson | 3.12.3（fastgltf 随附） | Apache-2.0 | fastgltf 的 JSON 解析实现 |
-| MikkTSpace | `3e895b49d05ea07e4c2133156cfa94369e19e409` | Zlib | 导入工具生成与法线烘焙兼容的切线空间 |
-
-MikkTSpace 来源为 <https://github.com/mmikk/MikkTSpace>，仅由离线导入工具私有静态链接，不进入
-Runtime、公共头文件或安装 SDK 的链接接口。源码保留原许可证，不修改上游代码。
-替代方案是自写切线算法，但无法保证与作者工具烘焙约定一致；因此优先使用 glTF 推荐的标准实现。
-
-第三方源码通过 Git submodule 锁定。首次检出仓库后执行：
+依赖用途、版本和许可见[第三方声明](../THIRD_PARTY_NOTICES.md)。子模块以本仓库记录的提交为准，更新时同步核对许可及构建选项。
 
 ```sh
-git submodule update --init --recursive
+git submodule update --init 3rd/entt 3rd/miniaudio 3rd/miniz
 ```
 
-EnTT 只作为 Gneiss 内部实现依赖，不进入公共头文件、C ABI、持久化场景格式或稳定类型标识。
-编辑器、反射和序列化由未来的 Gneiss Schema 层提供。
-
-yyjson 固定构建为内部静态库，不安装、不传播其头文件，也不决定 Gneiss 的公共 Schema 类型。
-
-libspng 与 miniz 固定构建为内部对象库，只提供 PNG 到 RGBA8 的解码实现；二者不安装、不导出，
-也不出现在公共头文件或 CMake package 的链接接口中。
+CaorsBuild、Caors 和可选的 libuv 使用[构建缓存](../docs/guides/building.md#依赖与运行库)。

@@ -7,19 +7,24 @@
   },
   "configurePresets": [
     {
+      "name": "base",
+      "hidden": true,
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "GNEISS_BUILD_TESTS": true
+      }
+    },
+    {
       "name": "base-ninja",
       "hidden": true,
       "generator": "Ninja",
-      "binaryDir": "${sourceDir}/build/${presetName}",
       "environment": {
         "NINJA_STATUS": "[%f/%t] "
       },
       "cacheVariables": {
-        "CMAKE_EXPORT_COMPILE_COMMANDS": true,
-        "GNEISS_BUILD_TESTING": true,
-        "GNEISS_BUILD_EXAMPLES": true,
-        "GNEISS_WARNINGS_AS_ERRORS": true
-      }
+        "CMAKE_EXPORT_COMPILE_COMMANDS": true
+      },
+      "inherits": "base"
     },
     {
       "name": "config-debug",
@@ -39,14 +44,14 @@
       "name": "linkage-shared",
       "hidden": true,
       "cacheVariables": {
-        "BUILD_SHARED_LIBS": true
+        "CAORS_LIBRARY_TYPE": "SHARED"
       }
     },
     {
       "name": "linkage-static",
       "hidden": true,
       "cacheVariables": {
-        "BUILD_SHARED_LIBS": false
+        "CAORS_LIBRARY_TYPE": "STATIC"
       }
     },
     {
@@ -101,103 +106,117 @@
     {
       "name": "generator-vs2022",
       "hidden": true,
-      "inherits": "platform-windows",
+      "inherits": ["base", "platform-windows"],
       "generator": "Visual Studio 17 2022",
-      "binaryDir": "${sourceDir}/build/${presetName}",
-      "architecture": "x64",
-      "cacheVariables": {
-        "GNEISS_BUILD_TESTING": true,
-        "GNEISS_BUILD_EXAMPLES": true,
-        "GNEISS_WARNINGS_AS_ERRORS": true
-      }
+      "architecture": "x64"
     },
     {
       "name": "windows-vs2022-debug",
-      "displayName": "Windows x64 Visual Studio 2022 Shared Debug",
+      "displayName": "Windows x64 Visual Studio 2022 Debug (Shared Caors)",
       "inherits": ["generator-vs2022", "linkage-shared"]
     },
     {
       "name": "windows-vs2022-release",
-      "displayName": "Windows x64 Visual Studio 2022 Shared Release",
+      "displayName": "Windows x64 Visual Studio 2022 Release (Shared Caors)",
       "inherits": ["generator-vs2022", "linkage-shared"]
     },
     {
       "name": "windows-vs2022-static-debug",
-      "displayName": "Windows x64 Visual Studio 2022 Static Debug",
+      "displayName": "Windows x64 Visual Studio 2022 Debug (Static Caors)",
       "inherits": ["generator-vs2022", "linkage-static"]
     },
     {
       "name": "windows-vs2022-static-release",
-      "displayName": "Windows x64 Visual Studio 2022 Static Release",
+      "displayName": "Windows x64 Visual Studio 2022 Release (Static Caors)",
       "inherits": ["generator-vs2022", "linkage-static"]
     },
     {
       "name": "windows-clang-debug",
-      "displayName": "Windows x64 Clang Shared Debug",
+      "displayName": "Windows x64 Clang Debug (Shared Caors)",
       "inherits": ["platform-windows", "toolchain-clang", "config-debug", "linkage-shared"]
     },
     {
       "name": "windows-clang-release",
-      "displayName": "Windows x64 Clang Shared Release",
+      "displayName": "Windows x64 Clang Release (Shared Caors)",
       "inherits": ["platform-windows", "toolchain-clang", "config-release", "linkage-shared"]
     },
     {
       "name": "windows-clang-profiling",
-      "displayName": "Windows Clang Tracy CPU Profiling",
+      "displayName": "Windows x64 Clang RelWithDebInfo (Shared Caors, no Tracy)",
       "inherits": "windows-clang-release",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "RelWithDebInfo",
-        "GNEISS_ENABLE_PROFILING": true
+        "CAORS_PROFILING_BACKEND": "NONE"
+      }
+    },
+    {
+      "name": "windows-clang-tracy-basic",
+      "displayName": "Windows x64 Clang RelWithDebInfo (Shared Caors, Tracy BASIC)",
+      "inherits": "windows-clang-profiling",
+      "cacheVariables": {
+        "CAORS_PROFILING_BACKEND": "TRACY",
+        "CAORS_PROFILING_LEVEL": "BASIC",
+        "TRACY_STATIC": "OFF"
+      }
+    },
+    {
+      "name": "windows-clang-tracy-detailed",
+      "displayName": "Windows x64 Clang RelWithDebInfo (Shared Caors, Tracy DETAILED)",
+      "inherits": "windows-clang-profiling",
+      "cacheVariables": {
+        "CAORS_PROFILING_BACKEND": "TRACY",
+        "CAORS_PROFILING_LEVEL": "DETAILED",
+        "TRACY_STATIC": "OFF"
       }
     },
     {
       "name": "windows-clang-static-debug",
-      "displayName": "Windows x64 Clang Static Debug",
+      "displayName": "Windows x64 Clang Debug (Static Caors)",
       "inherits": ["platform-windows", "toolchain-clang", "config-debug", "linkage-static"]
     },
     {
       "name": "windows-clang-static-release",
-      "displayName": "Windows x64 Clang Static Release",
+      "displayName": "Windows x64 Clang Release (Static Caors)",
       "inherits": ["platform-windows", "toolchain-clang", "config-release", "linkage-static"]
     },
     {
       "name": "linux-clang-debug",
-      "displayName": "Linux Clang Shared Debug",
+      "displayName": "Linux Clang Debug (Shared Caors)",
       "inherits": ["platform-linux", "toolchain-clang", "config-debug", "linkage-shared"]
     },
     {
       "name": "linux-clang-release",
-      "displayName": "Linux Clang Shared Release",
+      "displayName": "Linux Clang Release (Shared Caors)",
       "inherits": ["platform-linux", "toolchain-clang", "config-release", "linkage-shared"]
     },
     {
       "name": "linux-clang-static-debug",
-      "displayName": "Linux Clang Static Debug",
+      "displayName": "Linux Clang Debug (Static Caors)",
       "inherits": ["platform-linux", "toolchain-clang", "config-debug", "linkage-static"]
     },
     {
       "name": "linux-clang-static-release",
-      "displayName": "Linux Clang Static Release",
+      "displayName": "Linux Clang Release (Static Caors)",
       "inherits": ["platform-linux", "toolchain-clang", "config-release", "linkage-static"]
     },
     {
       "name": "linux-gcc-debug",
-      "displayName": "Linux GCC Shared Debug",
+      "displayName": "Linux GCC Debug (Shared Caors)",
       "inherits": ["platform-linux", "toolchain-gcc", "config-debug", "linkage-shared"]
     },
     {
       "name": "linux-gcc-release",
-      "displayName": "Linux GCC Shared Release",
+      "displayName": "Linux GCC Release (Shared Caors)",
       "inherits": ["platform-linux", "toolchain-gcc", "config-release", "linkage-shared"]
     },
     {
       "name": "linux-gcc-static-debug",
-      "displayName": "Linux GCC Static Debug",
+      "displayName": "Linux GCC Debug (Static Caors)",
       "inherits": ["platform-linux", "toolchain-gcc", "config-debug", "linkage-static"]
     },
     {
       "name": "linux-gcc-static-release",
-      "displayName": "Linux GCC Static Release",
+      "displayName": "Linux GCC Release (Static Caors)",
       "inherits": ["platform-linux", "toolchain-gcc", "config-release", "linkage-static"]
     }
   ],
@@ -253,6 +272,21 @@
       "name": "windows-clang-release",
       "inherits": "build-windows",
       "configurePreset": "windows-clang-release"
+    },
+    {
+      "name": "windows-clang-profiling",
+      "inherits": "build-windows",
+      "configurePreset": "windows-clang-profiling"
+    },
+    {
+      "name": "windows-clang-tracy-basic",
+      "inherits": "build-windows",
+      "configurePreset": "windows-clang-tracy-basic"
+    },
+    {
+      "name": "windows-clang-tracy-detailed",
+      "inherits": "build-windows",
+      "configurePreset": "windows-clang-tracy-detailed"
     },
     {
       "name": "windows-clang-static-debug",
@@ -370,6 +404,21 @@
       "name": "windows-clang-release",
       "inherits": "test-windows",
       "configurePreset": "windows-clang-release"
+    },
+    {
+      "name": "windows-clang-profiling",
+      "inherits": "test-windows",
+      "configurePreset": "windows-clang-profiling"
+    },
+    {
+      "name": "windows-clang-tracy-basic",
+      "inherits": "test-windows",
+      "configurePreset": "windows-clang-tracy-basic"
+    },
+    {
+      "name": "windows-clang-tracy-detailed",
+      "inherits": "test-windows",
+      "configurePreset": "windows-clang-tracy-detailed"
     },
     {
       "name": "windows-clang-static-debug",

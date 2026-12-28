@@ -1,12 +1,9 @@
 [submodule "3rd/entt"]
 	path = 3rd/entt
 	url = https://github.com/skypjack/entt.git
-[submodule "3rd/yyjson"]
-	path = 3rd/yyjson
-	url = https://github.com/ibireme/yyjson.git
-[submodule "3rd/libspng"]
-	path = 3rd/libspng
-	url = https://github.com/randy408/libspng.git
 [submodule "3rd/miniz"]
 	path = 3rd/miniz
 	url = https://github.com/richgel999/miniz.git
+[submodule "3rd/miniaudio"]
+	path = 3rd/miniaudio
+	url = https://github.com/mackron/miniaudio.git

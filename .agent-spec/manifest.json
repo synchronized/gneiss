@@ -2,7 +2,7 @@
   "schema_version": 1,
   "project_id": "gneiss",
   "profile_version": "0.1.0",
-  "workflow_version": "0.1.0",
+  "workflow_version": "0.2.0",
   "adapters": [
     "delivery-verification",
     "design-evaluation",

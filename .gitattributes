@@ -8,3 +8,5 @@
 3rd/** -text !eol
 
 *.glb binary
+*.ppm binary
+*.png binary

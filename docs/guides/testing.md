@@ -10,11 +10,9 @@
 
 ## 目录归属
 
-引擎测试位于 `tests/engine/`，按 core、meta、serialization、asset、scene、render、
-application、platform 等领域就近维护 CMake 目标；World 与场景层级测试统一归 scene。
-Tooling、Editor、Runtime、Project、Protocol 测试位于同名目录，跨模块流程归 integration。
-共享辅助和输入保留在 support、data、fixtures；不要为目录迁移复制夹具或生产源码。
-独立浏览器任务宿主位于 `tests/engine/task_web/`，不加入桌面默认构建。
+引擎测试位于 `tests/engine/`，按 application、asset、headers、io 和 scene 组织。World 与 ECS 测试归 scene。
+工具测试位于 `tests/tools/`，集成入口见 [Caors 集成测试](../../tests/integration/caors/)。
+独立消费工程位于 `cmake/testing/fixtures/` 和 `tests/engine/headers/`。浏览器测试按[构建指南](building.md#浏览器区间读取)单独执行。
 
 ## 测试目标的 CMake 约定
 
@@ -83,20 +81,15 @@ set_target_properties(gneiss_example_test PROPERTIES FOLDER "Tests")
 GPU、外部大场景、跨平台和发布矩阵按任务风险及发布要求执行。
 未运行项必须说明，编译通过不能描述为运行验收通过。
 
-测试分类按实际依赖审核，不能从目录名称推断。目标标签是 cpu（不需要 GPU）、
-integration（跨模块或真实 I/O/进程）、gpu、death（预期异常退出）；标签可以重叠。
-benchmark 是显式测量工具，默认不加入常规正确性套件。新增 add_test 必须就近标注执行环境；
-条件启用或新平台条目也须核查，不能把没有 gpu 标签的条目直接当作 CPU 安全集合。
-
-已标注用例可以按执行环境选择（以 Windows Clang Debug 为例）：
+测试分类按实际依赖审核。新增 add_test 必须就近标注执行环境，条件启用或新平台条目也须核查。
+标签可以重叠。按领域选择时先枚举，使用 `--no-tests=error` 防止空集合被当作通过。
+benchmark 是显式测量工具，默认不加入常规正确性套件。
 
 ```sh
-ctest --preset windows-clang-debug -L "^cpu$" --output-on-failure
-ctest --preset windows-clang-debug -L "^gpu$" --output-on-failure
+ctest --preset windows-clang-debug --show-only=json-v1
+ctest --preset windows-clang-debug -L "asset|scene|tools" --no-tests=error --output-on-failure
+ctest --preset windows-clang-debug -L "world|headless" --no-tests=error --output-on-failure
 ```
 
-以上分别运行已审查的 CPU 或 GPU 集合，不代表另一集合已经验证。当前 Windows 配置已补齐标签，
-其他配置仍应检查枚举结果；标签表示执行条件，不是测试通过证明。
-完整枚举使用 `ctest --preset windows-clang-debug --show-only=json-v1`。
-安装/打包流程单独使用 `-R "^gneiss.runtime.installed-smoke$"`，其 Runtime smoke
-会创建渲染后端，需要可用 GPU；不能把安装检查默认视为纯 CPU 测试。
+现有[安装消费](building.md#安装与独立消费)使用独立工程。远端范围见[候选验收与发布](releasing.md)。
+无窗口验证不覆盖实际 GPU。新后端接入后须单独核实设备要求和适用矩阵。

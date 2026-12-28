@@ -1,444 +1,203 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
-#include <gneiss/engine/resource/scene/scene_record.hpp>
-#include <gneiss/serialization/value.hpp>
-#include <gneiss/engine/resource/scene/scene_validation.hpp>
-#include <algorithm>
-#include <map>
-#include <set>
+
+#include <caors/integration/math_type_declaration.h>
+#include <caors/meta/cap/identity_reference/model.h>
+#include <caors/serialization/json.h>
+#include <caors/serialization/messagepack.h>
+#include <gneiss/resource/media/material.h>
+#include <gneiss/resource/media/mesh_renderer_description.h>
+#include <gneiss/resource/physics/material_io.h>
+#include <gneiss/resource/scene/graph.h>
+#include <gneiss/resource/scene/scene_record.h>
+#include <utility>
+#include <vector>
+
 namespace gneiss {
-bool component_override_record::operator==(const component_override_record&) const = default;
-bool prefab_reference_record::operator==(const prefab_reference_record& other) const {
-  if (uri != other.uri || components != other.components ||
-      overrides.size() != other.overrides.size())
-    return false;
-  for (std::size_t i = 0; i < overrides.size(); ++i)
-    if (overrides[i].key != other.overrides[i].key ||
-        overrides[i].operation != other.overrides[i].operation)
-      return false;
-  return true;
-}
-bool object_record::operator==(const object_record& other) const {
-  return uuid == other.uuid && parent == other.parent && name == other.name &&
-         transform.translation == other.transform.translation &&
-         transform.rotation == other.transform.rotation &&
-         transform.scale == other.transform.scale && components == other.components &&
-         prefab == other.prefab;
-}
+namespace ser = caors::serialization;
+namespace meta = caors::meta;
 namespace {
-result<component_record> capture_component(const meta::registry_ref& registry,
-                                           const component_description& source, guid uuid) {
-  if (!source || !uuid)
-    return error::invalid_argument;
-  auto identified = with_component_identity(registry, source, uuid);
-  if (!identified)
-    return identified.error();
-  auto content = serialization::capture_value(serialization::write_context{registry}, *identified);
-  if (!content)
-    return content.error().error;
-  return component_record{uuid, source->guid(registry), std::move(*content)};
-}
-result<component_description> restore_component(const meta::registry_ref& registry,
-                                                const component_record& source) {
-  auto restored = serialization::restore_value<component_description>(
-      serialization::read_context{registry}, source.properties);
-  if (!restored)
-    return restored.error().error;
-  if (!*restored || (*restored)->guid(registry) != source.type)
-    return error::invalid_argument;
-  return with_component_identity(registry, *restored, source.uuid);
-}
-result<std::vector<object_record>>
-capture_objects(const meta::registry_ref& registry,
-                const std::vector<game_object_description>& source) {
-  std::vector<object_record> output;
-  output.reserve(source.size());
-  for (const auto& object : source) {
-    object_record record;
-    record.uuid = object.uuid;
-    record.parent = object.parent;
-    record.name = object.name;
-    record.transform = object.transform;
-    for (const auto& component : object.components) {
-      auto copied = capture_component(registry, component, component->uuid);
-      if (!copied)
-        return copied.error();
-      record.components.push_back(std::move(*copied));
-    }
-    if (object.prefab) {
-      auto status = validate_prefab_reference_description(registry, *object.prefab);
-      if (status.error.failed())
-        return status.error;
-      record.prefab.emplace();
-      record.prefab->uri = object.prefab->uri;
-      record.prefab->overrides = object.prefab->overrides;
-      for (const auto& entry : object.prefab->component_overrides) {
-        component_override_record change;
-        change.source_node_uuid = entry.source_node_uuid;
-        change.component_uuid = entry.component_uuid;
-        change.type = entry.type_guid;
-        if (entry.added) {
-          auto copied = capture_component(registry, *entry.added, entry.component_uuid);
-          if (!copied)
-            return copied.error();
-          change.added = std::move(*copied);
-        }
-        record.prefab->components.push_back(std::move(change));
-      }
-    }
-    output.push_back(std::move(record));
-  }
-  return output;
-}
-result<std::vector<game_object_description>>
-restore_objects(const meta::registry_ref& registry, const std::vector<object_record>& source) {
-  std::vector<game_object_description> output;
-  output.reserve(source.size());
-  for (const auto& record : source) {
-    game_object_description object;
-    object.uuid = record.uuid;
-    object.parent = record.parent;
-    object.name = record.name;
-    object.transform = record.transform;
-    std::vector<component_description> components;
-    for (const auto& component : record.components) {
-      auto restored = restore_component(registry, component);
-      if (!restored)
-        return restored.error();
-      components.push_back(std::move(*restored));
-    }
-    auto status = object.components.replace(components);
-    if (status.failed())
-      return status;
-    if (record.prefab) {
-      object.prefab.emplace();
-      object.prefab->uri = record.prefab->uri;
-      object.prefab->overrides = record.prefab->overrides;
-      for (const auto& entry : record.prefab->components) {
-        prefab_component_override change;
-        change.source_node_uuid = entry.source_node_uuid;
-        change.component_uuid = entry.component_uuid;
-        change.type_guid = entry.type;
-        if (entry.added) {
-          auto restored = restore_component(registry, *entry.added);
-          if (!restored)
-            return restored.error();
-          change.added = std::move(*restored);
-        }
-        object.prefab->component_overrides.push_back(std::move(change));
-      }
-      auto status_prefab = validate_prefab_reference_description(registry, *object.prefab);
-      if (status_prefab.error.failed())
-        return status_prefab.error;
-    }
-    auto status_object = validate_game_object_description(registry, object);
-    if (status_object.error.failed())
-      return status_object.error;
-    output.push_back(std::move(object));
-  }
-  return output;
-}
-}
-result<scene_record> capture_scene_record(const meta::registry_ref& registry,
-                                          const scene_description& source) {
-  auto objects = capture_objects(registry, source.objects);
-  if (!objects)
-    return objects.error();
-  return scene_record{scene_record_data{source.uuid, std::move(*objects)}};
-}
-result<prefab_record> capture_prefab_record(const meta::registry_ref& registry,
-                                            const prefab_description& source) {
-  auto objects = capture_objects(registry, source.objects);
-  if (!objects)
-    return objects.error();
-  return prefab_record{prefab_record_data{source.uuid, source.root_uuid, std::move(*objects)}};
-}
-result<scene_description> restore_scene_record(const meta::registry_ref& registry,
-                                               const scene_record& source) {
-  auto objects = restore_objects(registry, source.get().objects);
-  if (!objects)
-    return objects.error();
-  scene_description result{source.get().uuid, std::move(*objects)};
-  auto status = validate_scene_description(registry, result);
-  if (status.error.failed())
-    return status.error;
-  return result;
-}
-result<prefab_description> restore_prefab_record(const meta::registry_ref& registry,
-                                                 const prefab_record& source) {
-  auto objects = restore_objects(registry, source.get().objects);
-  if (!objects)
-    return objects.error();
-  prefab_description result{source.get().uuid, source.get().root_uuid, std::move(*objects)};
-  auto status = validate_prefab_description(registry, result);
-  if (status.error.failed())
-    return status.error;
-  return result;
-}
-namespace {
-struct record_remapper {
-  const meta::registry_ref& registry;
-  guid source_document;
-  guid target_document;
-  const std::map<guid, guid>& objects;
-  mutable error failure{error::success};
-  value rewrite(const value& source) const {
-    return std::visit(
-        [&](const auto& item) -> value {
-          using T = std::decay_t<decltype(item)>;
-          if constexpr (std::is_same_v<T, object_reference_value>) {
-            auto copied = item;
-            if (item.document == source_document) {
-              if (auto found = objects.find(item.object); found != objects.end()) {
-                copied.document = target_document;
-                copied.object = found->second;
-              }
-            }
-            return value{copied};
-          } else if constexpr (std::is_same_v<T, record_value>) {
-            // 反射捕获的显式引用结构也按类型恢复，避免硬编码字段编号。
-            if (item.get().type == object_reference_value::type_guid) {
-              auto reference = serialization::restore_value<object_reference_value>(
-                  serialization::read_context{registry}, value{item});
-              if (!reference) {
-                failure = reference.error().error;
-                return source;
-              }
-              auto changed = rewrite(value{*reference});
-              auto captured =
-                  serialization::capture_value(serialization::write_context{registry},
-                                               std::get<object_reference_value>(changed.payload));
-              if (!captured) {
-                failure = captured.error().error;
-                return source;
-              }
-              return std::move(*captured);
-            }
-            auto copied = item.get();
-            for (auto& field : copied.properties)
-              field.content = rewrite(field.content);
-            return value{record_value{copied}};
-          } else if constexpr (std::is_same_v<T, sequence_value>) {
-            auto copied = item.get();
-            for (auto& element : copied.elements)
-              element = rewrite(element);
-            return value{sequence_value{copied}};
-          } else if constexpr (std::is_same_v<T, map_value>) {
-            auto copied = item.get();
-            for (auto& entry : copied.entries) {
-              entry.key = rewrite(entry.key);
-              entry.content = rewrite(entry.content);
-            }
-            return value{map_value{copied}};
-          } else if constexpr (std::is_same_v<T, optional_value>) {
-            auto copied = item.get();
-            if (copied.content)
-              copied.content = rewrite(*copied.content);
-            return value{optional_value{copied}};
-          } else if constexpr (std::is_same_v<T, variant_value>) {
-            auto copied = item.get();
-            copied.content = rewrite(copied.content);
-            return value{variant_value{copied}};
-          } else
-            return value{item};
-        },
-        source.payload);
-  }
-  error component(component_record& component) const {
-    auto status = validate_persistent_value(component.properties);
-    if (status.failed())
-      return status;
-    component.uuid = guid::generate();
-    component.properties = rewrite(component.properties);
-    if (failure.failed())
-      return failure;
-    auto restored = restore_component(registry, component);
-    if (!restored)
-      return restored.error();
-    auto captured = serialization::capture_value(serialization::write_context{registry}, *restored);
-    if (!captured)
-      return captured.error().error;
-    component.properties = std::move(*captured);
-    return validate_persistent_value(component.properties);
-  }
-  error operation(value_operation& operation) const {
-    auto status = validate_value_operation(operation);
-    if (status.failed())
-      return status;
-    std::visit(
-        [&](auto& item) {
-          if constexpr (requires { item.content; })
-            item.content = rewrite(item.content);
-          if constexpr (requires { item.key; })
-            item.key = rewrite(item.key);
-        },
-        operation);
-    return failure.failed() ? failure : validate_value_operation(operation);
+template <class T> struct asset_binding {
+  static constexpr bool enabled = true;
+  using domain_type = asset::domain;
+  using target_type = T;
+  using value_type = asset::ref<T>;
+  static caors::guid read(const asset::ref<T>& ref) { return ref.id(); }
+  static bool write(asset::ref<T>& ref, caors::guid id) {
+    ref = asset::ref<T>{id};
+    return true;
   }
 };
-}
-result<scene_record> remap_scene_record(const meta::registry_ref& registry,
-                                        const scene_record& source, guid target_document,
-                                        std::span<const uuid_mapping> mappings) {
-  const auto& original = source.get();
-  if (!original.uuid || !target_document || mappings.size() != original.objects.size())
-    return error::invalid_argument;
-  std::map<guid, guid> objects;
-  std::set<guid> targets;
-  for (const auto& entry : mappings)
-    if (!entry.source_uuid || !entry.target_uuid ||
-        !objects.emplace(entry.source_uuid, entry.target_uuid).second ||
-        !targets.insert(entry.target_uuid).second)
-      return error::invalid_argument;
-  std::set<guid> sources;
-  for (const auto& object : original.objects)
-    if (!objects.contains(object.uuid) || !sources.insert(object.uuid).second ||
-        (object.parent.object && !objects.contains(object.parent.object)))
-      return error::invalid_argument;
-  auto candidate = original;
-  candidate.uuid = target_document;
-  record_remapper remapper{registry, original.uuid, target_document, objects};
-  for (auto& object : candidate.objects) {
-    object.uuid = objects.at(object.uuid);
-    if (object.parent.object)
-      object.parent.object = objects.at(object.parent.object);
-    for (auto& component : object.components) {
-      auto status = remapper.component(component);
-      if (status.failed())
-        return status;
-    }
-    if (object.prefab) {
-      for (auto& entry : object.prefab->overrides) {
-        auto status = remapper.operation(entry.operation);
-        if (status.failed())
-          return status;
-      }
-      for (auto& entry : object.prefab->components)
-        if (entry.added) {
-          auto status = remapper.component(*entry.added);
-          if (status.failed())
-            return status;
-          entry.component_uuid = entry.added->uuid;
-        }
-    }
+
+std::optional<decoded_scene> decode(const ser::plan& plan, ser::reader_node root) {
+  const auto count = root.size();
+  if (!count || !root.find("revision"))
+    return {};
+  const bool has_geometry = bool(root.find("geometry"));
+  if (*count != (has_geometry ? 2u : 1u))
+    return {};
+  auto hits = plan.scan_references(root);
+  if (!hits || hits->size() > 1)
+    return {};
+  scene_record record{};
+  // 在同一个只读输入上完成扫描、定位和恢复，避免二次解析。
+  if (!plan.restore_into(meta::make_any_ref(plan.root_type(), record), root))
+    return {};
+  if (!hits->empty()) {
+    const auto& ref = hits->front();
+    if (!has_geometry || ref.domain != caors::type_id_of<asset::domain>() ||
+        ref.target_type != caors::type_id_of<mesh>() || ref.id != record.geometry.id() ||
+        !ref.locate(root))
+      return {};
+    return decoded_scene{record, reference_state::unresolved};
   }
-  return scene_record{candidate};
+  if (!record.geometry.empty())
+    return {};
+  return decoded_scene{record, has_geometry ? reference_state::empty : reference_state::missing};
+}
+} // namespace
+
+std::optional<decoded_scene> read_scene(const reflection_generation& current,
+                                        std::string_view text) {
+  auto plan = current.plan<scene_record>();
+  if (!plan)
+    return {};
+  auto reader = ser::json::open_reader(*plan, text);
+  if (!reader)
+    return {};
+  return decode(*plan, (*reader)->root());
+}
+
+std::optional<decoded_scene> read_scene(const reflection_generation& current,
+                                        std::span<const std::byte> bytes) {
+  auto plan = current.plan<scene_record>();
+  if (!plan)
+    return {};
+  auto reader = ser::messagepack::open_reader(*plan, bytes);
+  if (!reader)
+    return {};
+  return decode(*plan, (*reader)->root());
 }
 
 namespace {
-struct reference_inspector {
-  const meta::registry_ref& registry;
-  document_object_view document;
-  std::span<const document_object_view> external;
-  std::vector<object_reference_issue> issues;
-  guid object, component;
-  void reference(const object_reference_value& target) {
-    if (!target.document && !target.object)
-      return;
-    auto status = error{error::success};
-    if (!target.document || !target.object) {
-      status = error::invalid_argument;
-    } else {
-      const document_object_view* source = &document;
-      if (target.document != document.document) {
-        auto found = std::ranges::find(external, target.document, &document_object_view::document);
-        source = found == external.end() ? nullptr : &*found;
-      }
-      if (!source)
-        status = error::not_ready;
-      else if (std::ranges::find(source->objects, target.object, &object_record::uuid) ==
-               source->objects.end())
-        status = error::not_found;
-    }
-    if (status.failed())
-      issues.push_back({document.document, object, component, target, status});
-  }
-  error inspect(const value& source) {
-    return std::visit(
-        [&](const auto& item) -> error {
-          using T = std::decay_t<decltype(item)>;
-          if constexpr (std::is_same_v<T, object_reference_value>) {
-            reference(item);
-          } else if constexpr (std::is_same_v<T, record_value>) {
-            if (item.get().type == object_reference_value::type_guid) {
-              auto decoded = serialization::restore_value<object_reference_value>(
-                  serialization::read_context{registry}, source);
-              if (!decoded)
-                return decoded.error().error;
-              reference(*decoded);
-            } else {
-              for (const auto& property : item.get().properties) {
-                auto status = inspect(property.content);
-                if (status.failed())
-                  return status;
-              }
-            }
-          } else if constexpr (std::is_same_v<T, sequence_value>) {
-            for (const auto& element : item.get().elements) {
-              auto status = inspect(element);
-              if (status.failed())
-                return status;
-            }
-          } else if constexpr (std::is_same_v<T, map_value>) {
-            for (const auto& entry : item.get().entries) {
-              auto status = inspect(entry.key);
-              if (status.ok())
-                status = inspect(entry.content);
-              if (status.failed())
-                return status;
-            }
-          } else if constexpr (std::is_same_v<T, optional_value>) {
-            if (item.get().content)
-              return inspect(*item.get().content);
-          } else if constexpr (std::is_same_v<T, variant_value>) {
-            return inspect(item.get().content);
-          }
-          return error::success;
-        },
-        source.payload);
-  }
-};
+std::optional<scene_record> build_scene(const reflection_generation& generation,
+                                        std::span<const std::byte> bytes, scene_format format) {
+  if (bytes.empty())
+    return {};
+  auto decoded =
+      format == scene_format::messagepack
+          ? read_scene(generation, bytes)
+          : read_scene(generation,
+                       std::string_view{reinterpret_cast<const char*>(bytes.data()), bytes.size()});
+  if (!decoded)
+    return {};
+  return decoded->record;
 }
-result<std::vector<object_reference_issue>>
-inspect_object_references(const meta::registry_ref& registry, document_object_view document,
-                          std::span<const document_object_view> external) {
-  reference_inspector inspector{registry, document, external, {}, {}, {}};
-  for (const auto& object : document.objects) {
-    inspector.object = object.uuid;
-    for (const auto& component : object.components) {
-      inspector.component = component.uuid;
-      auto status = inspector.inspect(component.properties);
-      if (status.failed())
-        return status;
-    }
-    if (!object.prefab)
+}
+generation_ptr build_generation(register_project extend, register_project runtime) {
+  meta::registry_builder types;
+  if (types
+          .type<asset::domain>(
+              caors::stable_type_id::literal("8053b04e-d0cf-482e-87cd-b8719644b6ad"))
+          .commit()
+          .failed())
+    return {};
+  using contract = meta::cap::identity_reference;
+  auto reference = [&]<class T>(caors::stable_type_id id) {
+    return !types.type<asset::ref<T>>(id)
+                .template capability<contract>(meta::cap::model<contract, asset_binding<T>>::make())
+                .commit()
+                .failed();
+  };
+  if (!reference.operator()<mesh>(
+          caors::stable_type_id::literal("bc271deb-9444-4683-857a-8313deeed4be")) ||
+      !reference.operator()<material>(
+          caors::stable_type_id::literal("4e138ee6-aeca-47f4-952d-c611e08803d0")) ||
+      !reference.operator()<texture>(
+          caors::stable_type_id::literal("fd235c47-02ec-4cd0-a133-31a6359ac13c")))
+    return {};
+  if (types
+          .type<scene_record>(
+              caors::stable_type_id::literal("b46a50da-fbd7-46a2-8f3c-3a327e0f1705"))
+          .property<&scene_record::revision>("revision")(ser::field{.required = true})
+          .property<&scene_record::geometry>("geometry")(ser::field{})
+          .capability<asset::loader>({asset::loader_ops::reflected<scene_record, build_scene>()})
+          .metadata(ser::record{})
+          .commit()
+          .failed()) {
+    return {};
+  }
+  using mesh_data = mesh_renderer_description;
+  if (types.type<mesh_data>(mesh_data::schema)
+          .property<&mesh_data::geometry>("geometry")(ser::field{.required = true})
+          .property<&mesh_data::surface>("surface")(ser::field{.required = true})
+          .property<&mesh_data::additional_surfaces>("additional_surfaces")(ser::field{})
+          .metadata(ser::record{})
+          .commit()
+          .failed())
+    return {};
+  if (!scene::register_graphs(types) || !register_material(types) || !register_media(types))
+    return {};
+  if (!(runtime ? runtime(types) : scene::register_transforms(types)))
+    return {};
+  if (extend && !extend(types))
+    return {};
+  auto registry = types.build();
+  if (!registry)
+    return {};
+  ser::plan_set_builder builder{*registry};
+  // 从冻结注册表收集引擎与项目的加载器，同一份根列表用于生成计划和校验目录。
+  const auto operations = ser::plan_operation::capture | ser::plan_operation::restore_into;
+  std::vector<caors::stable_type_id> roots;
+  for (auto type : registry->types()) {
+    auto loader = type.capability<asset::loader>();
+    if (!loader.valid())
       continue;
-    for (const auto& component : object.prefab->components) {
-      if (!component.added)
-        continue;
-      inspector.component = component.component_uuid;
-      auto status = inspector.inspect(component.added->properties);
-      if (status.failed())
-        return status;
-    }
-    for (const auto& entry : object.prefab->overrides) {
-      inspector.component = entry.key.target.component_uuid;
-      auto status = std::visit(
-          [&](const auto& operation) -> error {
-            if constexpr (requires { operation.content; }) {
-              auto status = inspector.inspect(operation.content);
-              if (status.failed())
-                return status;
-            }
-            if constexpr (requires { operation.key; })
-              return inspector.inspect(operation.key);
-            return error::success;
-          },
-          entry.operation);
-      if (status.failed())
-        return status;
-    }
+    auto requested =
+        loader.operations().is_document() ? ser::plan_operation::construct : operations;
+    if (builder.add_root(type, requested).failed())
+      return {};
+    roots.push_back(type.stable_id());
   }
-  return std::move(inspector.issues);
+  auto components = ecs::component_catalog::derive(*registry, builder);
+  if (!components)
+    return {};
+  if (!runtime && (builder.add_root<caors::transform>(operations).failed() ||
+                   builder.add_root<mesh_data>(operations).failed()))
+    return {};
+  auto plans = builder.build();
+  if (!plans)
+    return {};
+  auto root = plans->find(registry->resolve<scene_record>());
+  if (!root)
+    return {};
+  auto schema = root->export_schema();
+  if (!schema)
+    return {};
+  decltype(reflection_generation::description_schemas) descriptions;
+  auto collect = [&](meta::type description) {
+    auto id = description.stable_id();
+    if (descriptions.contains(id))
+      return true;
+    auto plan = plans->find(description);
+    if (!plan)
+      return false;
+    auto snapshot = plan->export_schema();
+    return snapshot && descriptions.emplace(id, *snapshot).second;
+  };
+  for (const auto& entry : components->entries())
+    if (entry.ops.persistent() && !collect(entry.description))
+      return {};
+  // 离线工具不装配 ECS 适配器，仍须能保存和迁移变换与网格描述。
+  if (!runtime &&
+      (!collect(registry->resolve<caors::transform>()) || !collect(registry->resolve<mesh_data>())))
+    return {};
+  auto loaders = asset::catalog::build(*registry, *plans, roots);
+  if (!loaders)
+    return {};
+  return std::make_shared<const reflection_generation>(std::move(*registry), std::move(*plans),
+                                                       std::move(*schema), std::move(descriptions),
+                                                       std::move(*loaders), std::move(*components));
 }
-}
+
+} // namespace gneiss

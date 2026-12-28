@@ -1,174 +1,143 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Gneiss contributors
 
-# 基础模块独立构建；Engine 仅装配运行领域及其直接依赖。
-add_subdirectory(base)
-add_subdirectory(math)
-add_subdirectory(core)
-add_subdirectory(meta)
-add_subdirectory(serialization)
-add_subdirectory(events)
-add_subdirectory(async)
-add_subdirectory(logging)
-add_subdirectory(src/resource)
-add_subdirectory(src/platform)
-add_subdirectory(src/function/files)
-add_subdirectory(src/function/ipc)
+include(GNUInstallDirs)
+option(GNEISS_NATIVE_IO "启用 libuv 可信目录异步区间读取" OFF)
+foreach(feature IN ITEMS NATIVE_IO OFFLINE_AUDIO AUDIO_DEVICE)
+  set(GNEISS_HAS_${feature} "${GNEISS_${feature}}")
+endforeach()
+configure_file(config.h.in include/gneiss/config.h @ONLY)
 
-add_library(gneiss_engine)
+add_library(gneiss_headers INTERFACE)
+add_library(gneiss::headers ALIAS gneiss_headers)
+target_include_directories(gneiss_headers INTERFACE
+  "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
+  "$<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/include>"
+  "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
+target_compile_features(gneiss_headers INTERFACE cxx_std_20)
+add_library(gneiss_foundation INTERFACE)
+target_link_libraries(gneiss_foundation INTERFACE gneiss_headers "$<BUILD_INTERFACE:caors::caors>")
+
+add_library(gneiss_scene_data STATIC
+  src/resource/scene/scene_record.cpp
+  src/resource/scene/graph.cpp
+  src/resource/scene/resolver.cpp
+  src/resource/scene/document.cpp
+  src/resource/scene/migration.cpp
+  src/resource/scene/override_edit.cpp
+  src/resource/scene/instance_edit.cpp
+  src/resource/scene/transforms.cpp
+  src/resource/physics/material.cpp
+  src/resource/media/material.cpp
+  src/resource/media/media.cpp)
+target_link_libraries(gneiss_scene_data PUBLIC gneiss_foundation PRIVATE caors::math_serialization)
+gneiss_compile_options(gneiss_scene_data)
+
+add_library(gneiss_io STATIC src/infrastructure/io/file.cpp src/infrastructure/io/http.cpp)
+add_library(gneiss_vfs STATIC src/infrastructure/vfs/vfs.cpp src/infrastructure/vfs/http.cpp src/infrastructure/vfs/package.cpp)
+target_link_libraries(gneiss_io PUBLIC gneiss_foundation)
+gneiss_compile_options(gneiss_io)
+target_link_libraries(gneiss_vfs PUBLIC gneiss_io)
+gneiss_compile_options(gneiss_vfs)
+
+add_library(gneiss_artifact STATIC src/infrastructure/asset/artifact.cpp)
+target_link_libraries(gneiss_artifact PUBLIC gneiss_vfs)
+gneiss_compile_options(gneiss_artifact)
+option(GNEISS_DEFLATE "使用仓库固定的 miniz 读写独立压缩块" OFF)
+if(GNEISS_DEFLATE)
+  enable_language(C)
+  set(miniz_root "${CMAKE_CURRENT_SOURCE_DIR}/../3rd/miniz")
+  if(NOT EXISTS "${miniz_root}/miniz.c")
+    message(FATAL_ERROR "启用 GNEISS_DEFLATE 前请初始化 3rd/miniz 子模块")
+  endif()
+  file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/miniz_export.h" "#pragma once\n#define MINIZ_EXPORT\n")
+  add_library(gneiss_miniz STATIC "${miniz_root}/miniz.c" "${miniz_root}/miniz_tinfl.c")
+  if(GNEISS_BUILD_ASSET_TOOLS AND NOT CMAKE_CROSSCOMPILING)
+    target_sources(gneiss_miniz PRIVATE "${miniz_root}/miniz_tdef.c")
+  endif()
+  target_include_directories(gneiss_miniz SYSTEM PUBLIC "$<BUILD_INTERFACE:${miniz_root}>" "$<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}>")
+  target_compile_definitions(gneiss_miniz PUBLIC MINIZ_NO_ZLIB_APIS MINIZ_NO_ZLIB_COMPATIBLE_NAMES
+    MINIZ_NO_STDIO MINIZ_NO_TIME MINIZ_NO_ARCHIVE_APIS)
+  target_compile_definitions(gneiss_miniz INTERFACE GNEISS_DEFLATE)
+  target_link_libraries(gneiss_artifact PRIVATE gneiss_miniz)
+endif()
+
+add_library(gneiss_assets STATIC
+  src/infrastructure/asset/chunks.cpp
+  src/infrastructure/asset/index.cpp
+  src/infrastructure/asset/manager.cpp
+)
+target_link_libraries(gneiss_assets PUBLIC gneiss_artifact)
+gneiss_compile_options(gneiss_assets)
+set(entt_root "${CMAKE_CURRENT_SOURCE_DIR}/../3rd/entt/src")
+if(NOT EXISTS "${entt_root}/entt/entity/registry.hpp")
+  message(FATAL_ERROR "构建 World 需要 git submodule update --init 3rd/entt")
+endif()
+add_library(gneiss_world STATIC
+  src/function/world/world.cpp
+  src/function/ecs/storage.cpp
+  src/function/ecs/scheduler.cpp
+  src/function/transform/hierarchy.cpp)
+target_include_directories(gneiss_world SYSTEM PUBLIC
+  "$<BUILD_INTERFACE:${entt_root}>"
+  "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/gneiss-deps>")
+target_link_libraries(gneiss_world PUBLIC gneiss_foundation caors::math)
+gneiss_compile_options(gneiss_world)
+add_library(gneiss_scene_runtime STATIC
+  src/function/scene/scene_instance.cpp
+  src/function/scene/scene_components.cpp)
+target_link_libraries(gneiss_scene_runtime PUBLIC gneiss_assets gneiss_scene_data gneiss_world caors::math_serialization)
+gneiss_compile_options(gneiss_scene_runtime)
+
+add_library(gneiss_application STATIC src/application/application.cpp)
+if(NOT gneiss_backend STREQUAL "NONE")
+  target_sources(gneiss_application PRIVATE src/application/render_extract.cpp)
+  target_include_directories(gneiss_application PRIVATE src/function/rendering)
+endif()
+foreach(domain IN ITEMS application world assets io)
+  target_link_libraries(gneiss_${domain} PRIVATE caors::profiling)
+endforeach()
+target_link_libraries(gneiss_application PUBLIC gneiss_scene_runtime)
+gneiss_compile_options(gneiss_application)
+if(GNEISS_OFFLINE_AUDIO)
+  add_library(gneiss_audio STATIC
+    src/function/audio/audio_context.cpp
+    src/function/audio/mixer.cpp
+    src/function/audio/device.cpp)
+  target_link_libraries(gneiss_audio PUBLIC gneiss_assets gneiss_scene_data gneiss_world PRIVATE gneiss_miniaudio)
+  gneiss_compile_options(gneiss_audio)
+  target_link_libraries(gneiss_application PUBLIC gneiss_audio)
+endif()
+
+if(GNEISS_NATIVE_IO)
+  include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/dependencies/libuv.cmake")
+  gneiss_native_io()
+  target_sources(gneiss_vfs PRIVATE src/infrastructure/vfs/directory.cpp)
+endif()
+
+if(gneiss_target_SYSTEM STREQUAL "Emscripten")
+  target_sources(gneiss_io PRIVATE src/infrastructure/io/browser.cpp)
+  # Emscripten 默认允许 throw 却移除捕获路径。协程生产者与系统回调需要交付失败并排空。
+  target_compile_options(gneiss_foundation INTERFACE "$<$<COMPILE_LANGUAGE:CXX>:-fexceptions>")
+  target_link_options(gneiss_foundation INTERFACE -fexceptions)
+endif()
+
+# 默认宿主组合。领域测试与工具继续只链接实际使用的目标。
+add_library(gneiss_engine INTERFACE)
 add_library(gneiss::engine ALIAS gneiss_engine)
-add_subdirectory(src/function)
-target_link_libraries(gneiss_engine PRIVATE gneiss_libassert)
-if(GNEISS_TASK_THREADS AND NOT EMSCRIPTEN)
-  target_compile_definitions(gneiss_engine PRIVATE GNEISS_ASSET_LIBUV)
+target_link_libraries(gneiss_engine INTERFACE gneiss_application)
+
+set(gneiss_domains headers foundation io vfs artifact assets scene_data world scene_runtime application engine)
+if(TARGET gneiss_audio)
+  list(APPEND gneiss_domains audio)
 endif()
-gneiss_target_profiling(gneiss_engine)
-gneiss_target_output_directories(gneiss_engine)
-
-set(GNEISS_GENERATED_INCLUDE_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated/include")
-set(GNEISS_GENERATED_VERSION_HEADER
-    "${GNEISS_GENERATED_INCLUDE_DIR}/gneiss/engine/core/build_version.h")
-
-file(MAKE_DIRECTORY "${GNEISS_GENERATED_INCLUDE_DIR}/gneiss/engine/core")
-configure_file(
-  "${PROJECT_SOURCE_DIR}/engine/src/core/build_version.h.in"
-  "${GNEISS_GENERATED_VERSION_HEADER}"
-  @ONLY
-)
-
-target_sources(
-  gneiss_engine
-  PRIVATE
-    "${PROJECT_SOURCE_DIR}/engine/src/core/version.cpp"
-    "${PROJECT_SOURCE_DIR}/engine/src/asset/loose_registry.cpp"
-    "${PROJECT_SOURCE_DIR}/engine/src/asset/loose_storage.cpp"
-    "${PROJECT_SOURCE_DIR}/engine/src/asset/manager.cpp"
-    "${PROJECT_SOURCE_DIR}/engine/src/asset/builtin_loaders.cpp"
-    "${PROJECT_SOURCE_DIR}/engine/src/function/asset/loaders/loose_codecs.cpp"
-)
-
-set(granit_pbr_asset_dir "${GNEISS_GRANIT_RENDER_PIPELINE_ASSET_DIR}/libraries")
-set(granit_pbr_assets pbr_standard.grshlib)
-if(NOT GNEISS_GRANIT_RENDER_PIPELINE_ASSET_DIR)
-  message(FATAL_ERROR "Granit Render Pipeline 未提供标准资产目录")
-endif()
-foreach(granit_pbr_asset IN LISTS granit_pbr_assets)
-  if(NOT EXISTS "${granit_pbr_asset_dir}/${granit_pbr_asset}")
-    message(FATAL_ERROR "缺少 Granit 标准 PBR 资产：${granit_pbr_asset_dir}/${granit_pbr_asset}")
+foreach(domain IN LISTS gneiss_domains)
+  set_target_properties(gneiss_${domain} PROPERTIES EXPORT_NAME "${domain}")
+  if(NOT TARGET gneiss::${domain})
+    add_library(gneiss::${domain} ALIAS gneiss_${domain})
   endif()
 endforeach()
-set(granit_pbr_material_archive
-    "${GNEISS_GRANIT_RENDER_PIPELINE_ASSET_DIR}/materials/pbr_standard.grmat")
-if(NOT EXISTS "${granit_pbr_material_archive}")
-  message(FATAL_ERROR "缺少 Granit 标准 PBR Material：${granit_pbr_material_archive}")
-endif()
-set(gneiss_pbr_embedded_dir "${CMAKE_CURRENT_BINARY_DIR}/generated/pbr")
-set(gneiss_pbr_embedded_sources)
-foreach(granit_pbr_asset IN LISTS granit_pbr_assets)
-  set(gneiss_pbr_embedded_source "${gneiss_pbr_embedded_dir}/${granit_pbr_asset}.inc")
-  add_custom_command(
-    OUTPUT "${gneiss_pbr_embedded_source}"
-    COMMAND "${CMAKE_COMMAND}" -E make_directory "${gneiss_pbr_embedded_dir}"
-    COMMAND
-      "${CMAKE_COMMAND}" "-DINPUT=${granit_pbr_asset_dir}/${granit_pbr_asset}"
-      "-DOUTPUT=${gneiss_pbr_embedded_source}"
-      -P "${PROJECT_SOURCE_DIR}/cmake/scripts/embed_binary.cmake"
-    DEPENDS
-      "${granit_pbr_asset_dir}/${granit_pbr_asset}"
-      "${PROJECT_SOURCE_DIR}/cmake/scripts/embed_binary.cmake"
-    VERBATIM
-  )
-  list(APPEND gneiss_pbr_embedded_sources "${gneiss_pbr_embedded_source}")
-endforeach()
-set(gneiss_pbr_material_include "${gneiss_pbr_embedded_dir}/pbr_standard.grmat.inc")
-add_custom_command(
-  OUTPUT "${gneiss_pbr_material_include}"
-  COMMAND "${CMAKE_COMMAND}" -E make_directory "${gneiss_pbr_embedded_dir}"
-  COMMAND
-    "${CMAKE_COMMAND}" "-DINPUT=${granit_pbr_material_archive}"
-    "-DOUTPUT=${gneiss_pbr_material_include}"
-    -P "${PROJECT_SOURCE_DIR}/cmake/scripts/embed_binary.cmake"
-  DEPENDS "${granit_pbr_material_archive}" "${PROJECT_SOURCE_DIR}/cmake/scripts/embed_binary.cmake"
-  VERBATIM
-)
-add_custom_command(
-  TARGET gneiss_engine
-  POST_BUILD
-  COMMAND "${CMAKE_COMMAND}" -E make_directory
-          "$<TARGET_FILE_DIR:gneiss_engine>/assets/granit/materials"
-  COMMAND
-    "${CMAKE_COMMAND}" -E copy_if_different "${granit_pbr_material_archive}"
-    "$<TARGET_FILE_DIR:gneiss_engine>/assets/granit/materials"
-  VERBATIM
-)
-list(APPEND gneiss_pbr_embedded_sources "${gneiss_pbr_material_include}")
-target_sources(gneiss_engine PRIVATE ${gneiss_pbr_embedded_sources})
-if(GNEISS_TASK_THREADS AND NOT EMSCRIPTEN)
-  target_compile_definitions(gneiss_engine PRIVATE GNEISS_NATIVE_LOOP_WAIT)
-endif()
-target_include_directories(gneiss_engine PRIVATE "${gneiss_pbr_embedded_dir}")
-target_link_libraries(
-  gneiss_engine PRIVATE granit::granit granit::render_pipeline
-)
-add_custom_command(
-  TARGET gneiss_engine
-  POST_BUILD
-  COMMAND "${CMAKE_COMMAND}" -E make_directory
-          "$<TARGET_FILE_DIR:gneiss_engine>/assets/granit/libraries"
-  COMMAND
-    "${CMAKE_COMMAND}" -E copy_if_different
-    ${granit_pbr_assets}
-    "$<TARGET_FILE_DIR:gneiss_engine>/assets/granit/libraries"
-  WORKING_DIRECTORY "${granit_pbr_asset_dir}"
-  COMMAND_EXPAND_LISTS
-  VERBATIM
-)
-get_target_property(granit_runtime_is_imported granit::granit IMPORTED)
-get_target_property(granit_runtime_type granit::granit TYPE)
-if(WIN32 AND BUILD_SHARED_LIBS AND granit_runtime_is_imported AND granit_runtime_type STREQUAL "SHARED_LIBRARY")
-  # Windows 不会沿链接信息查找 DLL；把已安装 package 的运行时依赖放到 Gneiss 同目录。
-  add_custom_command(
-    TARGET gneiss_engine
-    POST_BUILD
-    COMMAND
-      "${CMAKE_COMMAND}" -E copy_if_different $<TARGET_RUNTIME_DLLS:gneiss_engine>
-      $<TARGET_FILE_DIR:gneiss_engine>
-    COMMAND_EXPAND_LISTS
-    VERBATIM
-  )
-endif()
-
-target_compile_features(gneiss_engine PRIVATE cxx_std_20)
-target_link_libraries(gneiss_engine PUBLIC gneiss_window gneiss_resource gneiss_files gneiss_tasks gneiss_logging gneiss_base gneiss_math gneiss_data gneiss_meta gneiss_serialization_json $<BUILD_INTERFACE:gneiss_events>)
-gneiss_target_compile_warnings(gneiss_engine)
-target_link_libraries(
-  gneiss_engine
-  PRIVATE
-    $<BUILD_INTERFACE:EnTT::EnTT>
-    $<BUILD_INTERFACE:gneiss_yyjson>
-    $<BUILD_INTERFACE:gneiss_png>
-)
-target_include_directories(
-  gneiss_engine
-  PUBLIC "$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/engine/include>"
-  PRIVATE "${PROJECT_SOURCE_DIR}/engine/src" "${GNEISS_GENERATED_INCLUDE_DIR}"
-)
-target_compile_definitions(
-  gneiss_engine
-  PRIVATE GNEISS_BUILDING_ENGINE
-  PUBLIC $<$<NOT:$<BOOL:${BUILD_SHARED_LIBS}>>:GNEISS_ENGINE_STATIC_DEFINE>
-)
-set_target_properties(
-  gneiss_engine
-  PROPERTIES
-    EXPORT_NAME engine
-    CXX_VISIBILITY_PRESET hidden
-    VISIBILITY_INLINES_HIDDEN YES
-)
-
-
-if(EMSCRIPTEN)
-  # C++ 内部异常传播必须在编译与最终链接时同时启用。
-  target_compile_options(gneiss_engine PUBLIC $<$<COMPILE_LANGUAGE:CXX>:-fexceptions>)
-  target_link_options(gneiss_engine PUBLIC -fexceptions)
+option(GNEISS_INSTALL "安装原生 C++ 头、库与 CMake 包" ${PROJECT_IS_TOP_LEVEL})
+if(GNEISS_INSTALL)
+  include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/install.cmake")
 endif()

@@ -1,0 +1,810 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Gneiss contributors
+
+#define SDL_MAIN_HANDLED
+#include "compatibility.h"
+#include "components.h"
+#include "service.h"
+#include "standard.h"
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_main.h>
+#include <algorithm>
+#include <array>
+#include <charconv>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <gneiss/application/application.h>
+#include <gneiss/function/ecs/entity_store.h>
+#include <gneiss/function/scene/mesh_renderer.h>
+#include <gneiss/function/scene/scene_instance.h>
+#include <granit/gpu/shader_library.h>
+#include <granit/integrations/sdl3/gpu_surface.h>
+#include <granit/standard/material/surface.h>
+#include <memory>
+#include <optional>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace {
+using namespace gneiss;
+namespace gpu = granit::gpu;
+namespace rd = granit::rendering;
+namespace sdl = granit::integration::sdl3;
+namespace fs = std::filesystem;
+using rendering::service;
+using clock_type = std::chrono::steady_clock;
+constexpr auto sample_id = caors::guid::literal("6a45e7c2-648e-45a2-aef7-d3e22a3b84d9");
+void require(bool valid, const char* message) {
+  if (!valid) {
+    throw std::runtime_error(message);
+  }
+}
+
+template <class T> auto take(T result, const char* message) {
+  require(bool(result), message);
+  return std::move(result).value();
+}
+
+struct quit {};
+// 主线程独占。等待设备和资产任务时仍处理窗口事件，不递归推进模拟帧。
+struct host {
+  application& app;
+  gpu::instance& root;
+  SDL_Window* window;
+  const char* capture{};
+  std::optional<rd::post_filter> preview;
+  bool prefab{};
+
+  void pump() {
+    SDL_Event event;
+    while (SDL_PollEvent(&event)) {
+      if (event.type == SDL_EVENT_QUIT ||
+          (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED &&
+           event.window.windowID == SDL_GetWindowID(window)) ||
+          (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE)) {
+        throw quit{};
+      }
+    }
+    root.poll();
+    app.poll();
+  }
+
+  template <class F> auto wait(F next, const char* message) {
+    for (;;) {
+      pump();
+      auto result = next();
+      if (result) {
+        return take(std::move(*result), message);
+      }
+      SDL_Delay(1);
+    }
+  }
+
+  template <class T> auto await_result(T handle) {
+    while (!handle.ready()) {
+      pump();
+      SDL_Delay(1);
+    }
+    return std::move(handle).get();
+  }
+  template <class T> auto await_asset(world& owner, T task) {
+    return await_result(take(owner.spawn(std::move(task)), "World 未接纳加载任务"));
+  }
+  gpu::pixel_extent pixels() const {
+    int width{}, height{};
+    if (!SDL_GetWindowSizeInPixels(window, &width, &height)) {
+      throw std::runtime_error(SDL_GetError());
+    }
+    if ((SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) || width <= 0 || height <= 0) {
+      return {};
+    }
+    return {static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height)};
+  }
+};
+
+io::bytes read_file(const fs::path& path, std::size_t limit) {
+  std::ifstream file(path, std::ios::binary | std::ios::ate);
+  const auto size = file.tellg();
+  require(size > 0 && static_cast<std::uint64_t>(size) <= limit, "场景文件缺失、为空或超过限制");
+  std::vector<std::byte> data(static_cast<std::size_t>(size));
+  file.seekg(0);
+  require(bool(file.read(reinterpret_cast<char*>(data.data()), size)), "场景文件读取失败");
+  return io::bytes::copy(data);
+}
+
+// 只接受 assetc 生成的单分包目录。清单与包放在一起，只用于一致性检查。
+caors::sha256_digest manifest_digest(const fs::path& folder) {
+  const auto bytes = read_file(folder / "manifest.txt", 4096);
+  const auto data = bytes.view();
+  std::string_view text{reinterpret_cast<const char*>(data.data()), data.size()};
+  constexpr std::string_view marker = "\nGNMS1 1 ";
+  auto pos = text.find(marker);
+  require(pos != text.npos, "需要单分包 GNMS1 构建清单");
+  text.remove_prefix(pos + marker.size());
+  caors::sha256_digest digest{};
+  require(text.size() >= 64 && text.find_first_not_of("\r\n", 64) == text.npos, "清单摘要长度错误");
+  for (auto& byte : digest) {
+    unsigned value{};
+    auto end = text.data() + 2;
+    auto decoded = std::from_chars(text.data(), end, value, 16);
+    require(decoded.ec == std::errc{} && decoded.ptr == end, "清单摘要格式错误");
+    byte = static_cast<std::byte>(value);
+    text.remove_prefix(2);
+  }
+  return digest;
+}
+
+struct selection {
+  std::optional<scene::instance> instance;
+  ecs::entity_id observer{}, light{};
+  std::vector<ecs::entity_id> models;
+  asset::ref<texture> sky;
+};
+selection load_scene(host& h, world& owner, const fs::path& folder, caors::guid entry) {
+  auto& manager = h.app.project()->assets();
+  auto digest = manifest_digest(folder);
+  auto manifest = read_file(folder / "assets.gnms", 1u << 20);
+  std::vector<io::file_handle> files;
+  files.push_back(io::file_handle::memory(h.app.storage().state(),
+                                          read_file(folder / "part-0.gnpk", 64u << 20)));
+  auto package = take(h.await_asset(owner, asset::package::open_set_async(
+                                               std::move(manifest), digest, std::move(files))),
+                      "场景分包校验失败");
+  require(bool(manager.install_package(package)), "安装场景包失败");
+  auto& entities = owner.entities();
+  selection result;
+  auto preview_view = [&] {
+    result.observer = entities.create();
+    result.light = entities.create();
+    caors::transform eye, lamp;
+    eye.translation.z = 3.6f;
+    lamp.rotation = glm::angleAxis(-0.65f, caors::vec3{1, 0, 0});
+    require(entities.install(result.observer, eye) &&
+                entities.install(result.observer, extract::camera{}) &&
+                entities.install(result.light, lamp) &&
+                entities.install(result.light, extract::sun{5}),
+            "无法创建预览视图");
+  };
+  auto instantiate = [&](auto source, const scene::graph& objects) {
+    auto preparing = take(scene::prepared::instantiate_async(*h.app.project(), owner, source, 1),
+                          "场景任务未接纳");
+    result.instance = take(h.await_result(std::move(preparing)), "场景组件恢复失败");
+    require(h.app.tick(std::chrono::milliseconds{0}) &&
+                result.instance->status() == ecs::outcome::committed,
+            "场景事务提交失败");
+    for (const auto& object : objects) {
+      if (!object.enabled)
+        continue;
+      auto id = result.instance->find(entities, object.address);
+      require(bool(id), "场景对象失效");
+      if (entities.version<extract::camera>(id)) {
+        require(!result.observer, "场景有多个相机");
+        result.observer = id;
+      }
+      if (entities.version<extract::sun>(id)) {
+        require(!result.light, "场景有多个方向光");
+        result.light = id;
+      }
+      if (entities.version<client_scene::environment>(id)) {
+        require(result.sky.empty() &&
+                    entities.inspect<client_scene::environment>(
+                        id, [&](const auto& v) { result.sky = v.faces; }) &&
+                    !result.sky.empty(),
+                "场景环境纹理无效或重复");
+      }
+      bool embedded = bool(entities.version<client_scene::model>(id));
+      bool linked = bool(entities.version<client_scene::mesh_instance>(id));
+      bool native = bool(entities.version<mesh_renderer>(id));
+      require(int(embedded) + int(linked) + int(native) <= 1, "模型重复声明表面");
+      if (embedded || linked || native)
+        result.models.push_back(id);
+    }
+  };
+  auto source = asset::ref<scene::scene_asset>{entry};
+  auto graph = h.await_asset(owner, manager.load_async(source, 1));
+  if (graph) {
+    instantiate(source, (*graph)->objects);
+  } else {
+    require(graph.error() == asset::error::type_mismatch, "目标 1 的场景图加载失败");
+    auto ref = asset::ref<scene::prefab_asset>{entry};
+    auto prefab = h.await_asset(owner, manager.load_async(ref, 1));
+    if (prefab) {
+      h.prefab = true;
+      instantiate(ref, (*prefab)->objects);
+      if (!result.observer && !result.light)
+        preview_view();
+    } else {
+      require(prefab.error() == asset::error::type_mismatch, "目标 1 的预制体加载失败");
+      auto old = take(h.await_asset(owner, manager.load_async(asset::ref<scene_record>{entry}, 1)),
+                      "入口类型不支持");
+      preview_view();
+      auto model = entities.create();
+      caors::transform pose;
+      pose.rotation = glm::angleAxis(0.24f, caors::vec3{1, 0, 0});
+      require(
+          entities.install(model, pose) &&
+              entities.install(
+                  model, client_scene::model{old->geometry, {.08f, .65f, .82f}, .18f, .32f, .6f}),
+          "无法创建旧场景预览");
+      result.models.push_back(model);
+    }
+  }
+  require(result.observer && result.light && !result.models.empty(), "场景缺少相机、方向光或模型");
+  return result;
+}
+
+rd::post_filter filter(host& h, gpu::device& d, const gpu::shader_library& library,
+                       rd::post_effect effect, gpu::texture_format format) {
+  auto pending = take(rd::post_request::begin(d, library, effect, format), "创建后处理请求失败");
+  return h.wait([&] { return pending.try_take(d); }, "后处理管线准备失败");
+}
+
+rd::forward_renderer renderer(host& h, gpu::device& d, const gpu::shader_library& library,
+                              world& owner, asset::ref<texture> sky) {
+  std::array<caors::vec3, 24> faces;
+  if (sky.empty()) {
+    faces.fill({0.03f, 0.055f, 0.105f});
+  } else {
+    auto& manager = h.app.project()->assets();
+    auto version = take(h.await_asset(owner, manager.load_async(sky, 1)), "环境纹理加载失败");
+    require(version->width == 2 && version->height == 12, "环境纹理需要 2×12 的六面条带");
+    auto mip =
+        take(h.await_asset(owner, manager.read_chunk_async(version, 1)), "环境纹理像素读取失败");
+    auto rgba = mip.view();
+    require(rgba.size() == faces.size() * 4, "环境纹理数据大小不符");
+    for (std::size_t i = 0; i < faces.size(); ++i) {
+      for (int channel = 0; channel < 3; ++channel)
+        faces[i][channel] = std::to_integer<unsigned>(rgba[i * 4 + channel]) / 255.0f;
+    }
+  }
+  auto baked = take(rd::environment_asset::bake(2, faces, 16), "环境光生成失败");
+  rd::environment_request request(d, baked);
+  auto map = h.wait([&] { return request.try_take(d); }, "环境光上传失败");
+  auto tone = filter(h, d, library, rd::post_effect::tone_map, gpu::texture_format::rgba8_unorm);
+  return take(rd::forward_renderer::create(d, library, tone, {map, 0.45f}),
+              "创建 Forward 管线失败");
+}
+
+rd::material material_for(host& h, gpu::device& d, const gpu::shader_library& library,
+                          const client_scene::model& m) {
+  auto definition =
+      take(rd::standard_surface::create(library, rd::forward_inputs::basic), "标准材质程序缺失");
+  rd::material_instance item(definition);
+  require(rd::standard_surface::apply(item, {.base_color = {m.color.x, m.color.y, m.color.z, 1},
+                                             .metallic = m.metallic,
+                                             .roughness = m.roughness})
+              .ok(),
+          "标准材质布局不兼容");
+  auto prepared = take(item.prepare(d), "材质准备失败");
+  return h.wait([&] { return item.try_publish(d, prepared); }, "材质发布失败");
+}
+
+// 仅窗口验收启用。读回与呈现取自同一帧的色调映射输出。
+void verify_frame(host& h, gpu::readback_data image) {
+  const auto bytes = image.bytes.view();
+  require(image.width && image.height && bytes.size() == 4ull * image.width * image.height,
+          "读回尺寸无效");
+  auto center = (std::size_t{image.height / 2} * image.width + image.width / 2) * 4;
+  // 在相机中心线两侧按像素高度定位，窗口宽高比变化时仍落在三个模型内部。
+  auto offset = std::size_t{image.height} * 3 / 8;
+  require(offset < image.width / 2, "窗口验收画面过窄");
+  auto rgb = [&](std::size_t index) {
+    return std::array{std::to_integer<int>(bytes[index]), std::to_integer<int>(bytes[index + 1]),
+                      std::to_integer<int>(bytes[index + 2])};
+  };
+  auto left = rgb(center - 4 * offset), middle = rgb(center), right = rgb(center + 4 * offset);
+  std::printf("frame %ux%u RGB (%d,%d,%d) (%d,%d,%d) (%d,%d,%d)\n", image.width, image.height,
+              left[0], left[1], left[2], middle[0], middle[1], middle[2], right[0], right[1],
+              right[2]);
+  auto tip = rgb(center + 4 * (h.prefab ? 0 : offset) + 4ull * image.width * (image.height / 10));
+  if (h.prefab) {
+    std::printf("prefab RGB (%d,%d,%d) (%d,%d,%d)\n", middle[0], middle[1], middle[2], tip[0],
+                tip[1], tip[2]);
+    // 验收夹具的父子平移相抵，青色主体居中，半透明下部与背景、主体均不同。
+    require(middle[1] > middle[0] + 40 && middle[2] > middle[0] + 40 && middle[1] > left[1] + 40 &&
+                middle[1] > right[1] + 40 && tip[2] + 20 < left[2] && tip[2] + 20 < right[2],
+            "预制体层级或材质槽颜色不符");
+    return;
+  }
+  require(left[0] > left[1] && left[1] > left[2] && middle[1] > middle[0] + 20 &&
+              middle[2] > middle[0] + 20 && right[0] > right[2] && right[2] > right[1],
+          "场景模型颜色或位置不符");
+  // 右侧 GLB 的下部图元绑定琥珀色，中心图元保持玫红色。
+  require(tip[0] > tip[1] && tip[1] > tip[2], "GLB 第二材质槽颜色不符");
+  if (h.capture) {
+    std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> pixels{
+        SDL_CreateSurface(static_cast<int>(image.width), static_cast<int>(image.height),
+                          SDL_PIXELFORMAT_RGBA32),
+        SDL_DestroySurface};
+    require(pixels &&
+                SDL_ConvertPixels(pixels->w, pixels->h, SDL_PIXELFORMAT_RGBA32, bytes.data(),
+                                  pixels->w * 4, pixels->format, pixels->pixels, pixels->pitch) &&
+                SDL_SavePNG(pixels.get(), h.capture),
+            "写入预览图失败");
+    h.capture = nullptr;
+  }
+}
+
+// 一旦提交已接纳，只能重试呈现，不能再次提交同一组命令。
+bool present(host& h, gpu::device& d, gpu::swapchain& chain,
+             granit::render_graph::execution& graph) {
+  take(graph.begin(d), "开始录制失败");
+  while (!take(graph.poll(d), "录制失败")) {
+    h.pump();
+    SDL_Delay(1);
+  }
+  auto acquired = chain.try_acquire();
+  while (!acquired && acquired.error().issue == gpu::acquire_issue::not_ready) {
+    h.pump();
+    if (!h.pixels().width) {
+      return false;
+    }
+    SDL_Delay(1);
+    acquired = chain.try_acquire();
+  }
+  if (!acquired && (acquired.error().issue == gpu::acquire_issue::outdated ||
+                    acquired.error().issue == gpu::acquire_issue::paused)) {
+    return false;
+  }
+  auto image = take(std::move(acquired), "交换链图像获取失败");
+  auto sent = take(graph.submit(d, image), "图形提交失败");
+  while (sent.retry_after_poll()) {
+    h.pump();
+    SDL_Delay(1);
+    sent = take(graph.submit(d, image), "图形重试失败");
+  }
+  require(sent.accepted() && sent.observer.has_value(), "设备未接纳图形提交");
+  for (;;) {
+    auto shown = chain.present(image, sent.observer->point());
+    if (shown.disposition == gpu::present_disposition::retained &&
+        shown.error == caors::errc::pending) {
+      h.pump();
+      SDL_Delay(1);
+      continue;
+    }
+    if (shown.state == gpu::target_state::outdated) {
+      return false;
+    }
+    require(shown.error.ok() && image.empty(), "呈现失败");
+    break;
+  }
+  h.wait([&] { return sent.observer->status(); }, "绘制未正常完成");
+  if (h.preview) {
+    require(sent.download.has_value(), "缺少窗口验收读回");
+    verify_frame(h, h.wait([&] { return sent.download->status(); }, "窗口帧读回失败"));
+  }
+  return true;
+}
+
+struct stage {
+  world& owner;
+  service& graphics;
+  service::mesh_resources resources;
+  selection selected;
+  struct surface {
+    rendering::material_watch watch;
+    rendering::material_slot slot;
+    bool reported{};
+    surface(rendering::material_watch source, service& api) : watch(std::move(source)), slot(api) {}
+  };
+  struct local_surface {
+    service::mesh_resources::target target;
+    surface value;
+    local_surface(service::mesh_resources::target t, rendering::material_watch source, service& api)
+        : target(t), value(std::move(source), api) {}
+  };
+  using slot_key = std::pair<ecs::entity_id, std::size_t>;
+  std::map<slot_key, local_surface> local;
+  std::map<caors::guid, surface> shared;
+  std::vector<rendering::material_slot::preparation> retired;
+  ~stage() { drain(); }
+  void drain() {
+    // 即使窗口退出也须在设备和归档销毁前结束借用。退出期间不再发布结果。
+    while (
+        std::ranges::any_of(shared, [](auto& pair) { return pair.second.slot.preparing(); }) ||
+        std::ranges::any_of(local, [](auto& pair) { return pair.second.value.slot.preparing(); }) ||
+        std::ranges::any_of(retired, [](auto& task) { return !task.ready(); })) {
+      runtime.root.poll();
+      runtime.app.poll();
+      SDL_Delay(1);
+    }
+  }
+  host& runtime;
+  const gpu::shader_library& shaders;
+  stage(host& h, world& w, service& api, selection data, gpu::device& device,
+        const gpu::shader_library& library)
+      : owner(w), graphics(api), selected(std::move(data)), runtime(h), shaders(library) {
+    auto& entities = owner.entities();
+    auto& manager = h.app.project()->assets();
+    std::set<caors::guid> uploaded;
+    for (auto id : selected.models) {
+      mesh_renderer_description m{};
+      bool native = bool(entities.version<mesh_renderer>(id));
+      if (entities.version<client_scene::model>(id)) {
+        client_scene::model legacy{};
+        require(entities.inspect<client_scene::model>(id, [&](const auto& v) { legacy = v; }),
+                "内嵌模型无效");
+        m.geometry = legacy.geometry;
+        require(std::isfinite(legacy.spin), "转速无效");
+        auto slot = take(caors::guid::v4(), "无法分配临时材质身份");
+        m.surface = asset::ref<material>{slot};
+        require(resources.materials.emplace(slot, material_for(h, device, library, legacy)).second,
+                "内嵌材质身份重复");
+      } else if (native) {
+        require(
+            entities.inspect<mesh_renderer>(
+                id, [&](const auto& v) { m = ecs::component_traits<mesh_renderer>::capture(v); }),
+            "网格组件无效");
+      } else {
+        require(entities.inspect<client_scene::mesh_instance>(
+                    id, [&](const auto& v) { m = {v.geometry, v.surface, v.additional_surfaces}; }),
+                "模型无效");
+      }
+      require(!m.surface.empty() && !m.geometry.empty(), "无效的模型资产引用");
+      auto bind = [&](asset::ref<material> ref) {
+        require(!ref.empty(), "材质槽引用为空");
+        if (resources.materials.contains(ref.id()))
+          return;
+        auto handle = take(manager.acquire(ref, 1), "无法取得共享材质");
+        auto& entry =
+            shared
+                .try_emplace(ref.id(),
+                             rendering::material_watch{manager, std::move(handle), "surface"},
+                             graphics)
+                .first->second;
+        // 首帧要求完整绑定。构造失败时 stage 的析构函数不会执行。
+        try {
+          h.wait([&] { return entry.slot.refresh_surface(owner, entry.watch, shaders, retired); },
+                 "准备材质绑定失败");
+        } catch (...) {
+          drain();
+          throw;
+        }
+        resources.materials.emplace(ref.id(), entry.slot.current()->binding);
+      };
+      bind(m.surface);
+      for (auto ref : m.additional_surfaces)
+        bind(ref);
+      if (uploaded.insert(m.geometry.id()).second) {
+        auto geometry =
+            take(h.await_asset(owner, manager.load_async(m.geometry, 1)), "场景网格加载失败");
+        auto levels = take(h.await_asset(owner, asset::load_lods(manager, geometry, {})),
+                           "网格基础级读取失败");
+        auto mesh =
+            take(service::prepare_flat_mesh(levels, geometry.chunk_count() - 2), "网格基础级无效");
+        auto upload = graphics.upload(std::move(mesh));
+        auto ready = h.wait([&] { return upload.poll(); }, "上传几何失败");
+        require(resources.install(m.geometry.id(), std::move(ready), std::array{0.f}),
+                "窗口样例需要单级网格");
+      }
+      if (!native) {
+        require(entities.install(id, std::move(m)), "安装模型材质失败");
+        // 旧模型的内嵌转速只在入口读取，独立组件优先。
+        if (!entities.version<client_scene::rotation_speed>(id)) {
+          client_scene::rotation_speed speed{};
+          auto read = [&](const auto& value) { speed.spin = value.spin; };
+          require(entities.inspect<client_scene::mesh_instance>(id, read) ||
+                      entities.inspect<client_scene::model>(id, read),
+                  "读取旧模型转速失败");
+          require(entities.install(id, speed), "安装模型转速失败");
+        }
+      }
+    }
+    require(graphics.attach(owner), "无法绑定渲染世界");
+  }
+  bool refresh(surface& entry, const rendering::material_slot::accepts& compatible) {
+    auto result = entry.slot.refresh_surface(owner, entry.watch, shaders, retired, compatible);
+    if (!result)
+      return false;
+    if (!*result) {
+      if (!entry.reported)
+        std::fputs(result->error() == rd::material_issue::incompatible
+                       ? "材质与 Forward 或网格布局不兼容，沿用已有绑定\n"
+                       : "材质更新失败，沿用已有绑定\n",
+                   stderr);
+      entry.reported = true;
+      return false;
+    }
+    entry.reported = false;
+    return true;
+  }
+  std::vector<service::slot_binding> bindings(const extract::scene& scene, rd::sync_point point) {
+    std::vector<service::slot_binding> result;
+    auto& assets = runtime.app.project()->assets();
+    std::erase_if(retired, [](auto& task) { return task.ready(); });
+    for (auto& [id, entry] : shared) {
+      // 清除覆盖时也必须能回到共享绑定，因此检查包括被覆盖槽在内的所有使用者。
+      auto compatible = [&](const rd::material& binding) {
+        for (const auto& pose : scene.meshes) {
+          const auto& refs = pose.resources;
+          auto accepts = [&](auto ref, std::size_t index) {
+            return ref.id() != id || resources.accepts(refs.geometry.id(), index, binding);
+          };
+          if (!accepts(refs.surface, 0))
+            return false;
+          for (std::size_t i = 0; i < refs.additional_surfaces.size(); ++i)
+            if (!accepts(refs.additional_surfaces[i], i + 1))
+              return false;
+        }
+        return true;
+      };
+      if (refresh(entry, compatible))
+        resources.materials.at(id) = entry.slot.current()->binding;
+    }
+    std::set<slot_key> active;
+    for (const auto& pose : scene.meshes) {
+      if (!pose.overrides)
+        continue;
+      for (const auto& [index, values] : *pose.overrides) {
+        auto target = take(resources.slot(point, pose, index), "材质覆盖目标已失效");
+        auto key = slot_key{pose.source, index};
+        active.insert(key);
+        auto it = local.find(key);
+        if (it != local.end()) {
+          auto old = it->second.target;
+          old.renderer.revision = target.renderer.revision;
+          if (old != target) {
+            it->second.value.slot.retire(retired);
+            local.erase(it);
+            it = local.end();
+          }
+        }
+        if (it == local.end()) {
+          auto handle =
+              take(assets.acquire(asset::ref<material>{target.material_id}, 1), "无法取得槽材质");
+          it = local
+                   .try_emplace(key, target,
+                                rendering::material_watch{assets, std::move(handle), "surface"},
+                                graphics)
+                   .first;
+          it->second.value.watch.sync(values);
+        } else if (it->second.target != target) {
+          it->second.value.watch.sync(values);
+          it->second.target = target;
+        }
+        auto& entry = it->second.value;
+        refresh(entry, [&](const rd::material& binding) {
+          return resources.accepts(target.mesh_id, index, binding);
+        });
+        if (auto* current = entry.slot.current())
+          result.push_back({target, current->binding});
+      }
+    }
+    for (auto it = local.begin(); it != local.end();) {
+      if (active.contains(it->first)) {
+        ++it;
+      } else {
+        it->second.value.slot.retire(retired);
+        it = local.erase(it);
+      }
+    }
+    return result;
+  }
+  service::observation update(gpu::pixel_extent extent, float delta) {
+    auto& entities = owner.entities();
+    for (auto id : selected.models) {
+      float spin{};
+      auto read_spin = [&](const auto& m) { spin = m.spin; };
+      if (!entities.inspect<client_scene::rotation_speed>(id, read_spin))
+        continue;
+      require(std::isfinite(spin), "转速无效");
+      if (!spin)
+        continue;
+      caors::transform pose;
+      auto version = entities.version<caors::transform>(id);
+      require(version && entities.inspect<caors::transform>(id, [&](const auto& v) { pose = v; }),
+              "模型缺少姿态");
+      pose.rotation =
+          glm::normalize(pose.rotation * glm::angleAxis(delta * spin, caors::vec3{0, 1, 0}));
+      require(entities.replace(*version, pose), "更新场景姿态失败");
+    }
+    require(entities.propagate(), "场景姿态传播失败");
+    auto scene = extract::read(owner, selected.observer, selected.light, selected.models);
+    auto point = graphics.applied(owner);
+    require(scene && point, "提取场景失败");
+    ++point->sequence;
+    auto slots = bindings(*scene, *point);
+    take(graphics.apply_meshes(owner, *point, scene->meshes, {}, resources, slots),
+         "应用网格变更失败");
+    const auto& projection = scene->projection;
+    return {1,
+            extent,
+            {scene->eye, scene->forward, scene->up, projection.near_distance,
+             projection.far_distance, projection.vertical_fov, projection.orthographic_height},
+            {scene->direction, scene->light.lux, scene->light.color},
+            {.resolution = 1024, .cascade_count = 1, .distance = 6, .depth_bias = 0.004f},
+            {}};
+  }
+};
+
+bool draw(host& h, gpu::device& device, gpu::swapchain& chain, stage& scene,
+          const rd::forward_renderer& forward, const rd::post_filter& encode,
+          const service::observation& view, std::uint64_t frame) {
+  take(scene.graphics.begin_forward(scene.owner, view, forward), "准备 Forward 视图失败");
+  auto recipe = h.wait([&] { return scene.graphics.take_forward(scene.owner, view.id); },
+                       "生成 Forward 绘制失败");
+  if (h.preview) {
+    auto copy = take(h.preview->apply(recipe.color), "创建验收颜色转换失败");
+    recipe.definition.add(rd::requirement::required, [copy](const auto&) { return copy; });
+    recipe.definition.add_texture_readback("Gneiss.Client", copy.color());
+  }
+  auto output = take(encode.to_surface(recipe.color), "交换链颜色编码失败");
+  recipe.definition.add(rd::requirement::required, [output](const auto&) { return output; });
+  auto pipeline = take(recipe.definition.instantiate(device), "实例化渲染管线失败");
+  auto built = take(pipeline.build(device, {frame, 1, 1, view.extent.width, view.extent.height,
+                                            gpu::texture_format::rgba16_float}),
+                    "渲染图构建失败");
+  granit::render_graph::execution graph(std::move(built.plan));
+  return present(h, device, chain, graph);
+}
+
+void run(host& h, const fs::path& folder, caors::guid entry, bool smoke) {
+  auto* owner = h.app.project()->create_world();
+  require(owner != nullptr, "创建 World 失败");
+  auto data = load_scene(h, *owner, folder, entry);
+  auto surface = take(sdl::create_surface(h.root, h.window), "SDL 窗口不支持 Vulkan Surface");
+  const std::array targets{surface.ref()};
+  auto opening = h.root.request_device({.required_surfaces = targets});
+  auto device = h.wait([&] { return opening.try_take(); }, "未找到支持当前窗口的 Vulkan 设备");
+  service graphics(device);
+  auto library =
+      take(gpu::shader_library::load_archive(gneiss_standard::archive()), "标准 Shader 归档无效");
+  if (smoke) {
+    h.preview =
+        filter(h, device, library, rd::post_effect::encode_srgb, gpu::texture_format::rgba8_unorm);
+  }
+  stage scene(h, *owner, graphics, std::move(data), device, library);
+  if (smoke)
+    std::printf("surface_defaults=%llu\n",
+                static_cast<unsigned long long>(graphics.material_allocations().surface_defaults));
+  auto forward = renderer(h, device, library, *owner, scene.selected.sky);
+  auto config = [&](gpu::pixel_extent extent) {
+    auto caps = take(device.query_surface(surface.ref()), "查询 Surface 失败");
+    return take(caps.recommend(extent), "无法为窗口选择交换链");
+  };
+  auto requested = h.pixels();
+  while (!requested.width) {
+    h.pump();
+    SDL_Delay(16);
+    requested = h.pixels();
+  }
+  auto pending = device.request_swapchain(surface.ref(), config(requested));
+  auto chain = h.wait([&] { return pending.try_take(); }, "创建交换链失败");
+  auto actual = take(chain.configuration(), "交换链配置不可用");
+  auto encode = filter(h, device, library, rd::post_effect::encode_srgb, actual.color.format);
+  std::uint64_t frame = 0;
+  unsigned shown = 0;
+  bool resized = false, outdated = false;
+  auto last = clock_type::now();
+
+  for (;;) {
+    h.pump();
+    auto pixels = h.pixels();
+    if (!pixels.width) {
+      SDL_Delay(16);
+      last = clock_type::now();
+      continue;
+    }
+    if (outdated || pixels.width != requested.width || pixels.height != requested.height ||
+        chain.state() == gpu::target_state::outdated) {
+      take(chain.request_reconfigure(config(pixels)), "交换链重配失败");
+      while (chain.state() == gpu::target_state::reconfiguring) {
+        h.pump();
+        SDL_Delay(1);
+      }
+      auto next = take(chain.configuration(), "新交换链配置不可用");
+      if (next.color.format != actual.color.format) {
+        encode = filter(h, device, library, rd::post_effect::encode_srgb, next.color.format);
+      }
+      resized |=
+          next.pixels.width != actual.pixels.width || next.pixels.height != actual.pixels.height;
+      requested = pixels;
+      actual = next;
+      outdated = false;
+      continue;
+    }
+    const auto now = clock_type::now();
+    auto delta = std::min(0.1, std::chrono::duration<double>(now - last).count());
+    last = now;
+    require(h.app.tick(simulation_clock::seconds{delta}), "模拟帧失败");
+
+    auto view = scene.update(actual.pixels, static_cast<float>(delta));
+    if (!draw(h, device, chain, scene, forward, encode, view, ++frame)) {
+      outdated = true;
+      continue;
+    }
+    if (smoke) {
+      ++shown;
+      if (shown == 1) {
+        require(SDL_SetWindowSize(h.window, 720, 480), "请求窗口缩放失败");
+      } else if (resized && shown >= 3) {
+        break;
+      }
+    }
+  }
+  require(graphics.detach(*owner), "解绑 World 失败");
+  if (scene.selected.instance)
+    require(scene.selected.instance->unload(owner->entities()), "场景卸载失败");
+}
+
+int client(const fs::path& folder, caors::guid entry, bool smoke, const char* capture) {
+  using window_ptr = std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)>;
+  window_ptr window(
+      SDL_CreateWindow("Gneiss", 960, 600, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY),
+      SDL_DestroyWindow);
+  require(window != nullptr, SDL_GetError());
+  auto kind = take(sdl::presentation_source(), "当前 SDL 驱动不支持呈现");
+  gpu::instance_desc desc;
+  desc.presentation_sources = {&kind, 1};
+  auto root = take(gpu::create_instance(desc), "Vulkan 实例创建失败");
+  application app;
+  int status = 0;
+  try {
+    require(app.start(client_scene::register_types) == start_result::ready, "应用启动失败");
+    host h{app, root, window.get(), capture, {}};
+    run(h, folder, entry, smoke);
+  } catch (const quit&) {
+    if (smoke) {
+      status = 1;
+    }
+  } catch (const std::exception& error) {
+    std::fprintf(stderr, "%s\n", error.what());
+    status = 1;
+  }
+  // 所有绘制、交换链和 Surface 的持有者已经退出，窗口仍保持有效。
+  app.request_stop();
+  root.request_close();
+  while (app.phase() != application_phase::stopped || !root.close_status().drained()) {
+    app.poll();
+    root.poll();
+    SDL_Delay(1);
+  }
+  require(root.close_status().error().ok(), "设备排空时发生故障");
+  if (smoke && status == 0) {
+    std::puts("CLIENT_OK");
+  }
+  return status;
+}
+}
+
+int main(int argc, char** argv) {
+  SDL_SetMainReady();
+  bool smoke = (argc >= 2 && argc <= 4) && std::string_view{argv[1]} == "--smoke";
+  auto entry = sample_id;
+  bool external = argc == (smoke ? 4 : 3);
+  if (external) {
+    auto parsed = caors::guid::parse(argv[argc - 1]);
+    if (!parsed || parsed->is_nil()) {
+      return 2;
+    }
+    entry = *parsed;
+  } else if (argc != 1 && !smoke) {
+    std::fputs("用法 gneiss_client [--smoke [预览.png] | [--smoke] 分包目录 场景或预制体GUID]\n",
+               stderr);
+    return 2;
+  }
+  int status = 1;
+  try {
+    if (!SDL_Init(SDL_INIT_VIDEO)) {
+      throw std::runtime_error(SDL_GetError());
+    }
+    const auto* base = SDL_GetBasePath();
+    require(base != nullptr, "无法定位程序目录");
+    std::string_view utf8{external ? argv[argc - 2] : base};
+    fs::path path{std::u8string(utf8.begin(), utf8.end())};
+    if (!external) {
+      path /= "scene";
+    }
+    status = client(path, entry, smoke, smoke && argc == 3 ? argv[2] : nullptr);
+  } catch (const std::exception& error) {
+    std::fprintf(stderr, "%s\n", error.what());
+  }
+  SDL_Quit();
+  return status;
+}

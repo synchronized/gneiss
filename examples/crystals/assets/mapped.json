@@ -1,0 +1,418 @@
+{
+  "$format": "caors.value",
+  "$version": 1,
+  "$value": {
+    "$kind": "record",
+    "$type": "507a9d4d-9917-4ae5-a437-77a203408590",
+    "$value": {
+      "parameters": {
+        "$kind": "sequence",
+        "$mode": "identified",
+        "$value": [
+          {
+            "$id": "11a06555-0ee9-4bc8-94b9-a738c855aa01",
+            "$value": {
+              "$kind": "record",
+              "$value": {
+                "field": {
+                  "$kind": "string",
+                  "$value": "base_color"
+                },
+                "initial": {
+                  "$kind": "tagged",
+                  "$domain": "a53d4efa-e03c-4721-b829-0fb8708aad94",
+                  "$case": 2,
+                  "$value": {
+                    "$kind": "sequence",
+                    "$mode": "positional",
+                    "$value": [
+                      {
+                        "$kind": "f32",
+                        "$value": 1
+                      },
+                      {
+                        "$kind": "f32",
+                        "$value": 1
+                      },
+                      {
+                        "$kind": "f32",
+                        "$value": 1
+                      },
+                      {
+                        "$kind": "f32",
+                        "$value": 1
+                      }
+                    ]
+                  }
+                },
+                "name": {
+                  "$kind": "string",
+                  "$value": "Base"
+                }
+              }
+            }
+          },
+          {
+            "$id": "11a06555-0ee9-4bc8-94b9-a738c855aa02",
+            "$value": {
+              "$kind": "record",
+              "$value": {
+                "field": {
+                  "$kind": "string",
+                  "$value": "emission_metallic"
+                },
+                "initial": {
+                  "$kind": "tagged",
+                  "$domain": "a53d4efa-e03c-4721-b829-0fb8708aad94",
+                  "$case": 2,
+                  "$value": {
+                    "$kind": "sequence",
+                    "$mode": "positional",
+                    "$value": [
+                      {
+                        "$kind": "f32",
+                        "$value": 0
+                      },
+                      {
+                        "$kind": "f32",
+                        "$value": 0
+                      },
+                      {
+                        "$kind": "f32",
+                        "$value": 0
+                      },
+                      {
+                        "$kind": "f32",
+                        "$value": 0
+                      }
+                    ]
+                  }
+                },
+                "name": {
+                  "$kind": "string",
+                  "$value": "Emission"
+                }
+              }
+            }
+          },
+          {
+            "$id": "11a06555-0ee9-4bc8-94b9-a738c855aa03",
+            "$value": {
+              "$kind": "record",
+              "$value": {
+                "field": {
+                  "$kind": "string",
+                  "$value": "surface_factors"
+                },
+                "initial": {
+                  "$kind": "tagged",
+                  "$domain": "a53d4efa-e03c-4721-b829-0fb8708aad94",
+                  "$case": 2,
+                  "$value": {
+                    "$kind": "sequence",
+                    "$mode": "positional",
+                    "$value": [
+                      {
+                        "$kind": "f32",
+                        "$value": 1
+                      },
+                      {
+                        "$kind": "f32",
+                        "$value": 1
+                      },
+                      {
+                        "$kind": "f32",
+                        "$value": 1
+                      },
+                      {
+                        "$kind": "f32",
+                        "$value": 0.5
+                      }
+                    ]
+                  }
+                },
+                "name": {
+                  "$kind": "string",
+                  "$value": "Factors"
+                }
+              }
+            }
+          },
+          {
+            "$id": "11a06555-0ee9-4bc8-94b9-a738c855aa10",
+            "$value": {
+              "$kind": "record",
+              "$value": {
+                "name": {
+                  "$kind": "string",
+                  "$value": "base_color_map"
+                },
+                "field": {
+                  "$kind": "string",
+                  "$value": "base_color_map"
+                },
+                "initial": {
+                  "$kind": "tagged",
+                  "$domain": "a53d4efa-e03c-4721-b829-0fb8708aad94",
+                  "$case": 3,
+                  "$value": {
+                    "$kind": "guid",
+                    "$value": "f605aa58-da6d-4614-83ac-c5e0e8252ce1"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "$id": "11a06555-0ee9-4bc8-94b9-a738c855aa11",
+            "$value": {
+              "$kind": "record",
+              "$value": {
+                "name": {
+                  "$kind": "string",
+                  "$value": "base_color_sampler"
+                },
+                "field": {
+                  "$kind": "string",
+                  "$value": "base_color_sampler"
+                },
+                "initial": {
+                  "$kind": "tagged",
+                  "$domain": "a53d4efa-e03c-4721-b829-0fb8708aad94",
+                  "$case": 4,
+                  "$value": {
+                    "$kind": "u64",
+                    "$value": "2"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "$id": "11a06555-0ee9-4bc8-94b9-a738c855aa12",
+            "$value": {
+              "$kind": "record",
+              "$value": {
+                "name": {
+                  "$kind": "string",
+                  "$value": "metallic_roughness_map"
+                },
+                "field": {
+                  "$kind": "string",
+                  "$value": "metallic_roughness_map"
+                },
+                "initial": {
+                  "$kind": "tagged",
+                  "$domain": "a53d4efa-e03c-4721-b829-0fb8708aad94",
+                  "$case": 3,
+                  "$value": {
+                    "$kind": "guid",
+                    "$value": "aa18015a-7dff-47f1-89aa-71c299ab3003"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "$id": "11a06555-0ee9-4bc8-94b9-a738c855aa13",
+            "$value": {
+              "$kind": "record",
+              "$value": {
+                "name": {
+                  "$kind": "string",
+                  "$value": "metallic_roughness_sampler"
+                },
+                "field": {
+                  "$kind": "string",
+                  "$value": "metallic_roughness_sampler"
+                },
+                "initial": {
+                  "$kind": "tagged",
+                  "$domain": "a53d4efa-e03c-4721-b829-0fb8708aad94",
+                  "$case": 4,
+                  "$value": {
+                    "$kind": "u64",
+                    "$value": "2"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "$id": "11a06555-0ee9-4bc8-94b9-a738c855aa14",
+            "$value": {
+              "$kind": "record",
+              "$value": {
+                "name": {
+                  "$kind": "string",
+                  "$value": "normal_map"
+                },
+                "field": {
+                  "$kind": "string",
+                  "$value": "normal_map"
+                },
+                "initial": {
+                  "$kind": "tagged",
+                  "$domain": "a53d4efa-e03c-4721-b829-0fb8708aad94",
+                  "$case": 3,
+                  "$value": {
+                    "$kind": "guid",
+                    "$value": "3e0fc7b4-d524-438e-8543-3ce8ad1f1935"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "$id": "11a06555-0ee9-4bc8-94b9-a738c855aa15",
+            "$value": {
+              "$kind": "record",
+              "$value": {
+                "name": {
+                  "$kind": "string",
+                  "$value": "normal_sampler"
+                },
+                "field": {
+                  "$kind": "string",
+                  "$value": "normal_sampler"
+                },
+                "initial": {
+                  "$kind": "tagged",
+                  "$domain": "a53d4efa-e03c-4721-b829-0fb8708aad94",
+                  "$case": 4,
+                  "$value": {
+                    "$kind": "u64",
+                    "$value": "2"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "$id": "11a06555-0ee9-4bc8-94b9-a738c855aa16",
+            "$value": {
+              "$kind": "record",
+              "$value": {
+                "name": {
+                  "$kind": "string",
+                  "$value": "occlusion_map"
+                },
+                "field": {
+                  "$kind": "string",
+                  "$value": "occlusion_map"
+                },
+                "initial": {
+                  "$kind": "tagged",
+                  "$domain": "a53d4efa-e03c-4721-b829-0fb8708aad94",
+                  "$case": 3,
+                  "$value": {
+                    "$kind": "guid",
+                    "$value": "aa18015a-7dff-47f1-89aa-71c299ab3003"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "$id": "11a06555-0ee9-4bc8-94b9-a738c855aa17",
+            "$value": {
+              "$kind": "record",
+              "$value": {
+                "name": {
+                  "$kind": "string",
+                  "$value": "occlusion_sampler"
+                },
+                "field": {
+                  "$kind": "string",
+                  "$value": "occlusion_sampler"
+                },
+                "initial": {
+                  "$kind": "tagged",
+                  "$domain": "a53d4efa-e03c-4721-b829-0fb8708aad94",
+                  "$case": 4,
+                  "$value": {
+                    "$kind": "u64",
+                    "$value": "2"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "$id": "11a06555-0ee9-4bc8-94b9-a738c855aa18",
+            "$value": {
+              "$kind": "record",
+              "$value": {
+                "name": {
+                  "$kind": "string",
+                  "$value": "emission_map"
+                },
+                "field": {
+                  "$kind": "string",
+                  "$value": "emission_map"
+                },
+                "initial": {
+                  "$kind": "tagged",
+                  "$domain": "a53d4efa-e03c-4721-b829-0fb8708aad94",
+                  "$case": 3,
+                  "$value": {
+                    "$kind": "guid",
+                    "$value": "72913c53-8d05-422b-9fb8-1039347c73de"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "$id": "11a06555-0ee9-4bc8-94b9-a738c855aa19",
+            "$value": {
+              "$kind": "record",
+              "$value": {
+                "name": {
+                  "$kind": "string",
+                  "$value": "emission_sampler"
+                },
+                "field": {
+                  "$kind": "string",
+                  "$value": "emission_sampler"
+                },
+                "initial": {
+                  "$kind": "tagged",
+                  "$domain": "a53d4efa-e03c-4721-b829-0fb8708aad94",
+                  "$case": 4,
+                  "$value": {
+                    "$kind": "u64",
+                    "$value": "2"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "passes": {
+        "$kind": "sequence",
+        "$mode": "positional",
+        "$value": [
+          {
+            "$kind": "record",
+            "$value": {
+              "program": {
+                "$kind": "string",
+                "$value": "default"
+              },
+              "usage": {
+                "$kind": "string",
+                "$value": "surface"
+              }
+            }
+          }
+        ]
+      },
+      "shader": {
+        "$kind": "guid",
+        "$value": "c9a41d67-5984-4247-b9ab-cb4fe14803f9"
+      }
+    }
+  }
+}

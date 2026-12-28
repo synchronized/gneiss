@@ -3,647 +3,463 @@
 
 # 构建与测试 Gneiss
 
-可选 CPU 与任务时间线采集见 [Tracy 性能采集](profiling.md)。
+从仓库根目录运行。准备 CMake 3.23 以上、C 和 C++20 编译器。首次联网配置会引入
+[CaorsBuild v0.3.0](../../cmake/dependencies/bootstrap.cmake) 和
+[caors-core v0.24.0](../../cmake/dependencies/caors_pin.cmake)。两者独立版本化。
+[构建入口](../../cmake/dependencies/caors.cmake)通过 CaorsBuild 探测目标系统和 C++ 编译器。
+下例使用 PowerShell。Windows 安装 LLVM、Ninja、Visual Studio C++ 构建工具和 Windows SDK 后，
+可用[根工程预设](../../CMakePresets.json)构建 Debug 版本。确保 `clang`、`clang++` 和 `ninja` 在 PATH 中。
 
-## 适用场景
-
-本指南用于配置、构建并验证当前 Gneiss 工程、version、属性检查、Granit 图形示例、Runtime 宿主和
-Editor。
-
-## 前置条件
-
-- CMake 3.23 或更高版本。
-- libassert/cpptrace 通过锁定归档自动获取，支持 `GNEISS_DEPENDENCY_OFFLINE=ON` 复用缓存。
-  桌面 Unix 的断言符号解析使用运行时 PATH 中的 addr2line（macOS 为 atos）；Windows 使用 DbgHelp。
-- 支持 C++20 的 C/C++ 编译器。
-- 使用 Ninja preset 时需要安装 Ninja。
-- GLM 1.0.1 为内部头文件依赖，由 CMake 获取锁定归档并校验 SHA-256；已有依赖缓存时可离线复用，无需单独安装 GLM。
-- 启用 Granit 运行时适配时需要已安装的 Granit `0.74.x`（锁定 `0.74.1`） 核心、Window 与 RenderPipeline
-  组件，或由父工程提供 `granit::granit`、`granit::window` 和
-  `granit::render_pipeline` 目标。
-- 离线工具或测试还需要 Granit `AssetTools` 组件。FETCH 自动启用其 SDK；PACKAGE 或父工程模式
-  必须提供 `granit::asset_tools`。引擎 Runtime 不链接该工具组件。
-
-## 操作步骤
-
-先查看当前平台可用的 preset：
-
-```sh
-cmake --list-presets
-```
-
-选择一个 preset 进行配置、构建和测试，例如 Windows Clang Debug：
-
-```sh
+```powershell
+git submodule update --init 3rd/entt 3rd/miniaudio
 cmake --preset windows-clang-debug
 cmake --build --preset windows-clang-debug
 ctest --preset windows-clang-debug
 ```
 
-运行 version 示例：
+用 `cmake --list-presets=all` 查看当前系统可选项。配置、构建和测试使用同一个名称，
+生成目录为 `build/<预设名>`。若目录仍有旧引擎缓存，先将其移走。
+
+| 名称前缀 | 工具链 | 示例 |
+| --- | --- | --- |
+| `windows-clang` | LLVM 和 Ninja | `windows-clang-debug` |
+| `windows-vs2022` | Visual Studio 2022 x64，构建和测试预设选择配置 | `windows-vs2022-static-release` |
+| `linux-clang` | Clang 和 Ninja | `linux-clang-release` |
+| `linux-gcc` | GCC 和 Ninja | `linux-gcc-static-debug` |
+
+每个前缀均支持 `-debug`、`-release`、`-static-debug`、`-static-release`。
+前两种使用动态 Caors，带 `-static-` 的使用静态 Caors。Gneiss 各领域库保持静态链接。
+额外的 `windows-clang-profiling` 使用动态 Caors 和 `RelWithDebInfo`，可供外部采样分析，
+显式选择 NONE。原生 CPU 插桩由 Caors 提供。使用匹配的 Tracy 0.15.0 工具，在两个终端先启动样例，再在四秒内连接本机。
 
 ```powershell
-./build/windows-clang-debug/bin/gneiss_version_test.exe
+cmake --preset windows-clang-tracy-basic
+cmake --build --preset windows-clang-tracy-basic --target gneiss_profile_test
+build/windows-clang-tracy-basic/tests/integration/caors/gneiss_profile_test.exe --capture
+# 另一个终端
+tracy-capture -a 127.0.0.1 -o build/two-frames.tracy > build/two-frames.log
+# 用 --poll 替换 --capture，另存为 build/poll.tracy 和 build/poll.log，再核对两次采集
+python tests/engine/scene/check_profile.py build/poll.tracy build/two-frames.tracy
 ```
 
-运行无 UI 的属性检查示例：
+将预设和路径换成 `windows-clang-tracy-detailed` 可查看逐次 `ecs.update`，核对时增加 `--detailed`。
+两种预设使用共享 Caors 和同一份动态 Client。静态构建配合 `CAORS_LIBRARY_TYPE=STATIC` 和 `TRACY_STATIC=ON`。
+安装树消费者需要部署对应运行库，见[独立消费者](../../tests/engine/headers/CMakeLists.txt)。
+预编译 Caors 的后端与级别必须匹配。退出采集工具即断开，彻底去掉插桩可在新目录执行
+`cmake --preset windows-clang-profiling -B build/clean-none`，再执行 `cmake --build build/clean-none` 与 `ctest --test-dir build/clean-none`。
+
+样例默认运行双 World 场景，`--poll` 仅轮询和关闭，`--capture` 跑两个有效帧，`--bench` 再测 4096 次同步 tick（微秒）。
+对照同一工具的零帧捕获，检查主帧增量及一次解码。每次采集使用新文件。
+`asset.started_attempt`、`asset.published_attempt` 和 `asset.completed_attempt` 分别表示管理器内的启动、成功发布与交付入口编号。
+曲线只辅助定位，不能唯一标识跨管理器请求。启用原生 IO 时，`io.native.active_slots` 表示工作线程占用槽数，含打开操作，不含排队请求。
+需要按生产和等待者区分跨帧加载时，运行同一样例的 [`--trace` 模式](../reference/assets.md#追踪跨帧加载)，NONE 构建同样可用。
+完整范围见[专题验收](../engineering/checklists/profiling.md)。
+
+也可手动配置 Release 构建。
 
 ```powershell
-./build/windows-clang-debug/bin/gneiss_property_inspector_test.exe
+git submodule update --init 3rd/entt 3rd/miniaudio
+cmake -S . -B build/foundation -DCMAKE_BUILD_TYPE=Release -DGNEISS_BUILD_TESTS=ON
+cmake --build build/foundation --config Release
+ctest --test-dir build/foundation -C Release --output-on-failure --no-tests=error
 ```
 
-该检查程序使用仓内 C++20 原生接口：枚举 Transform 与 Camera 元数据，通过稳定 Type ID 和 Field ID
-修改场景实体属性，将当前场景序列化到临时目录，再创建新的 Application 重新加载并校验。它使用仓内反射与场景接口，运行完成后会清理自己创建的临时目录。
+首次验证请使用空构建目录。旧缓存可能引用已隔离的源码和 Granit。顶层默认启用测试，父工程嵌入时默认关闭。
+[引擎目标](../../engine/CMakeLists.txt)可通过源码或安装包消费。当前未提供编辑器。
 
-Linux 可选择 `linux-clang-debug` 或 `linux-gcc-debug`，可执行文件不带 `.exe` 后缀。
+## 可选图形构建与离屏验证
 
-### 构建资产工具
+`GNEISS_PRODUCT` 选择当前构建需要的图形依赖。产品名仅表示构建配置，客户端和编辑器还没有独立入口。
 
-顶层构建默认启用离线工具，也可通过 `GNEISS_BUILD_TOOLS=ON/OFF` 显式控制。启用后会在构建目录
-下载并静态构建锁定的 fastgltf 与 simdjson，不会把二者传播给 Runtime 或安装 package。当前可用
-的首个检查命令为：
+| 配置 | 图形后端 | 限制 |
+| --- | --- | --- |
+| HEADLESS（默认）、SERVER、COOKER | 无 | Cooker 要求本机资产工具。Server、Cooker 禁用音频设备 |
+| CLIENT、EDITOR | Vulkan | Windows、Linux 原生目标 |
+| WEB | WebGPU | Emscripten 浏览器，需要 emdawnwebgpu Port，禁用原生音频设备 |
+
+[依赖声明](../../cmake/dependencies/granit.cmake)固定 Granit v0.93.0 发布源码及摘要，沿用父工程的缓存、
+Caors 0.24.x 与可选 Tracy 目标。选择源码是为了让 Clang 构建和 CPU 插桩共享同一运行库。
+升级至 Granit 0.93.0 时同步重编宿主、插件与 Shader 工具，重新生成 Shader 归档和绘制样本。
+离线构建资产命令行工具或宿主 Shader 编译器前，需在共享依赖缓存中准备 CLI11 2.7.2 归档。
+`gneiss_assetc` 和 `gneiss_client_assetc` 共用解析入口，执行 `--help` 查看当前工具支持的参数。
+父工程也可以预先提供 `CLI11::CLI11`。引擎运行时无需链接 CLI11。
+标准 Forward 光照入口将视图资源放在组 0、材质放在组 1。独立材质入口仍使用组 0。
+窗口只编译 `forward-renderer,base-color,pbr,post` 所需程序。双后端测试使用全量标准归档，检查基色贴图与完整贴图模板的绑定组和资源槽。
+切换版本后先重建宿主的 `gneiss_shader_cases`，再编译使用这些样本的 CLIENT 和 WEB。
+静态 Caors 配静态 Granit。预编译 SDK 不包含 Tracy Client，本入口不额外加载 SDK。
+图形库只用于构建树，当前安装包仍提供无图形的基础接口。切换产品建议使用独立目录。
 
 ```powershell
-./build/windows-clang-debug/bin/gneiss_assetc.exe inspect ./tests/data/gltf/static_triangle.gltf
+cmake --preset windows-clang-tracy-basic -B build/client -DGNEISS_PRODUCT=CLIENT
+cmake --build build/client --target gneiss_gpu_test
+ctest --test-dir build/client -R "gneiss_gpu|gneiss_products" -V
+
+emcmake cmake -G Ninja -S . -B build/web-gpu -DGNEISS_PRODUCT=WEB -DCAORS_LIBRARY_TYPE=STATIC -DCMAKE_BUILD_TYPE=Release
+cmake --build build/web-gpu --target gneiss_gpu_test
+python tests/integration/rendering/check_browser.py build/web-gpu --chrome "$env:CHROME"
 ```
 
-该命令验证静态 glTF 的基础能力边界并输出场景摘要，不写入资产。
+[渲染宿主测试](../../tests/integration/rendering/gpu.cpp)创建两个 World，各自发布空场景快照。
+共用一台设备向同一离屏目标清屏两次，分别关联两个宿主帧。停止第一轮后立即开启第二轮，旧停止请求必须被拒绝。
+唯一收集者按采集代与提交点匹配来源，最多保留 64 条关联，每轮至多消费 8 条。曲线
+`gpu.clear_duration_ns` 的横轴是 CPU 发布时刻。这里每次提交只有一个清屏通道，不覆盖多视图或多通道归属。
+原生测试输出 timed 或 untimed，后者表示未获得计时能力。浏览器检查要求分别通过计时和主动禁用两种情形。
+原生程序传 `--capture` 可留出四秒连接 Tracy。传 `--disabled` 可检查不请求时间戳时的提交、回收和关闭。
+产品配置与非法组合可单独运行 `cmake -P cmake/testing/check_products.cmake` 检查。
 
-将受支持的静态 glTF 转换为 Runtime 资产目录：
+### 验证无图形服务器配置
 
 ```powershell
-./build/windows-clang-debug/bin/gneiss_assetc.exe import ./model.gltf --output ./generated-assets
+cmake --preset windows-clang-debug -B build/server -DGNEISS_PRODUCT=SERVER -DGNEISS_BUILD_WINDOWED=OFF -DGNEISS_AUDIO_DEVICE=OFF -DGNEISS_BUILD_ASSET_TOOLS=OFF -DGNEISS_BUILD_SHADER_TOOLS=OFF
+cmake --build build/server --target gneiss_headless
+ctest --test-dir build/server -R "^gneiss_headless$" --output-on-failure
 ```
 
-当前命令确定性生成 `models`、`materials`、`textures` 和 `scenes` 子目录。入口场景固定为
-`scenes/scene.scene.json`。包含多个 Primitive 的 Mesh 会拆分为独立 Mesh 资产和稳定的合成场景
-子节点；未指定材质的 Primitive 使用生成的默认材质。支持 base color、metallic-roughness、normal、occlusion、emissive 五类 PNG 贴图。导入先写入
-目标目录同级的暂存目录，全部成功后再替换目标目录，因此会清除上次导入遗留的文件；校验或写出
-失败时保留原有完整结果。
+`SERVER` 选择无 GPU 产品配置。当前可运行[无窗口宿主](../../runtime/app/headless/main.cpp)
+验证应用和 World 生命周期，尚未提供独立的联网游戏服务器。
 
-把作者资产目录 Cook 为发布时使用的运行资产，并复用内容缓存：
+### 运行原生窗口客户端
+
+`GNEISS_BUILD_WINDOWED` 默认关闭。仅原生 CLIENT 可启用，需要桌面会话、Vulkan 设备和下节的宿主 Shader 工具。
+以下命令假定 Tint 已放入 PATH，或在配置时另传下节的 `GRANIT_SHADER_TOOLCHAIN_ROOT`。
 
 ```powershell
-./build/windows-clang-debug/bin/gneiss_assetc.exe cook ./generated-assets `
-  --output ./runtime-assets --cache ./build/asset-cache
-./build/windows-clang-debug/bin/gneiss_assetc.exe inspect ./runtime-assets/textures/image-0.ktx2
+cmake --preset windows-clang-tracy-basic -B build/window -DGNEISS_PRODUCT=CLIENT -DGNEISS_BUILD_WINDOWED=ON -DGNEISS_BUILD_ASSET_TOOLS=ON -DGNEISS_BUILD_SHADER_TOOLS=ON
+cmake --build build/window --target gneiss_client_demo gneiss_cook_test
+ctest --test-dir build/window -R "^gneiss_client_" --output-on-failure
+& ./build/window/runtime/client/RelWithDebInfo/gneiss_client.exe
 ```
 
-`cook` 不覆盖已有输出目录。PNG 会转为带完整 Mip 的 RGBA8 KTX2，JSON URI 随之重写；相同源、
-颜色空间、处理器版本和目标再次构建时命中缓存。`gneiss_project package` 与 Editor 发布对话框使用
-同一个构建服务，通常不需要手动执行该命令。
+[客户端](../../runtime/app/client/CMakeLists.txt)通过 Granit 的 SDL3 解析规则复用已有目标或安装包，源码回退使用 SDL 3.4.10。
+离线源码构建还需缓存该归档。窗口与事件由 SDL3 处理，Surface、交换链和呈现由 Granit 处理。
+单独构建 `gneiss_client` 只嵌入标准 Shader 库，不生成示例场景。可关闭
+`GNEISS_BUILD_ASSET_TOOLS`，保留 `GNEISS_BUILD_SHADER_TOOLS`，启动时显式指定已有分包和入口 GUID。
+开启资产工具后，`gneiss_client_demo` 同时构建窗口宿主和示例数据。`gneiss_client_assetc` 导出[项目组件描述](../reference/cooking.md#项目组件描述)，通用 `gneiss_assetc` 将[示例场景和渲染资产](../../examples/crystals/assets)打包到程序旁的 `scene` 目录。
 
-导入生成的 Mesh 使用 `.gneiss-mesh` 二进制格式。可按需检查、严格验证或导出 Debug JSON：
+启动后可看到三颗旋转的晶体。左侧和中间共享 OBJ 网格，右侧使用[双图元 GLB](../../examples/crystals/assets/faceted.glb)，主体为玫红色，尖端为琥珀色。转速由场景指定。
+调整窗口大小会重配交换链，最小化暂停绘制，按 Esc 或关闭窗口退出。
+传入 `--smoke preview.png` 可保存首帧的 sRGB 读回图，检查示例中四个位置在缩放前后的颜色并自动退出。
+测试还会验证清单损坏、缺少方向光、缺少材质实例、槽数不符、贴图缺少 UV0、完整贴图缺少切线、UV 退化和缺少环境纹理时的错误退出路径。
+
+也可传入两个参数 `分包目录 入口GUID`。入口可用场景或[静态 GLB 生成的 Prefab](../reference/glb-reimport.md#从静态-glb-生成-prefab)。
+Prefab 入口使用 `.meta` 中 `glb.prefab.*` 行末的资产 GUID。相机和方向光都缺失时，客户端为 Prefab
+创建临时预览视图，相机位于 (0, 0, 3.6)，不会自动调整取景。普通场景仍须自行提供相机和方向光。
+`--smoke 分包目录 入口GUID` 用于固定验收夹具，会核对指定位置的颜色，任意模型请使用普通预览模式。
+当前只读取目标 1 的单分包，目录中须有 `manifest.txt`、
+`assets.gnms` 和 `part-0.gnpk`。清单与分包一起读取，只检查一致性。分包整包读入内存，上限 64 MiB。
+客户端用场景事务恢复对象层级和组件，选择一个启用的透视相机、一个启用的方向光及至少一个启用的模型。
+这些对象都需要变换组件。场景和 Prefab 通过引擎组件 `gneiss::mesh_renderer` 引用单级网格和材质实例。
+`mesh_renderer_description` 保存资产 GUID。异步实例化按目标取得资产句柄，未登记或类型错误会导致准备失败。
+句柄不保证内容已就绪，客户端仍需在绘制前检查加载结果。
+示例用独立的 `rotation_speed` 组件指定绕局部 Y 轴的转速（弧度每秒），省略时静止。旧版 `mesh_instance` 仍由客户端读取。
+[场景示例](../../examples/crystals/assets/scene.json)中的 `surface` 绑定第一个图元，
+可选的 `additional_surfaces` 按顺序绑定后续图元。槽数须与图元数相同，多个槽可以引用同一材质。
+客户端按固定版本读取材质、模板和 Shader 归档，选择唯一的 `surface` 绘制遍，验证并发布标准表面的三个向量。
+Forward 使用 Granit 标准光照程序，接受默认绘制状态、标准常量和[成对声明的标准贴图](../reference/cooking.md#标准贴图省略规则)。
+[基色模板](../../examples/crystals/assets/textured.json)使用 Granit 的 `base_color_map` 和 `base_color_sampler` 参数身份。
+独立 Shader 归档用于核对布局。绘制时由 Forward 选择光照程序，基色纹理按 sRGB 采样并乘以线性基色，设备可选用已上传的各级 mip。
+贴图网格须提供 [UV0](../reference/cooking.md#构建并按块读取网格和纹理)。纯色材质可用仅含位置的网格。
+[完整贴图模板](../../examples/crystals/assets/mapped.json)要求五对贴图和采样器，网格须提供位置、UV0 和法线。
+没有法线贴图时，含金属粗糙度、遮蔽或自发光贴图的材质使用 `mapped_no_normal`，无需切线。
+基色和自发光按 sRGB 采样，切线空间法线和其余数据按线性值采样。示例中的金属粗糙度和遮蔽槽共用
+`orm.ppm`，R 为遮蔽，G 为粗糙度，B 为金属度。声明了法线贴图但无法提供有效切线时，客户端拒绝绘制。
+同一场景的模型按 GUID 共享已上传的网格和已发布的材质。既有内嵌表面和 `scene_record` 单网格包仍可预览。
+
+可选的环境组件引用一张 2×12 的线性 RGB 纹理。按 +X、−X、+Y、−Y、+Z、−Z 从上到下排列六个 2×2 面。
+客户端在启动时读取第 0 级像素，生成并上传环境光。省略组件时使用默认光照，显式引用失效时启动失败。
+
+`gneiss_client_assetc` 与通用 `gneiss_assetc` 共用命令和打包逻辑，额外注册[客户端组件](../../runtime/src/client/components.cpp)。
+使用 `--slang` 后可在同一批输入中提供 Shader、模板和材质，标准表面头来自锁定的 Granit 源码。
+在前述 Windows 构建下，确保 spirv-val 和 Tint 在 PATH 中，或将下列命令中的工具参数换成可执行文件路径。
+输出目录须为新目录。修改入口资产身份后需传入对应 GUID。
 
 ```powershell
-./build/windows-clang-debug/bin/gneiss_assetc.exe inspect ./generated-assets/models/mesh-0-primitive-0.gneiss-mesh
-./build/windows-clang-debug/bin/gneiss_assetc.exe validate ./generated-assets/models/mesh-0-primitive-0.gneiss-mesh
-./build/windows-clang-debug/bin/gneiss_assetc.exe dump ./generated-assets/models/mesh-0-primitive-0.gneiss-mesh --format json
+$sample = "examples/crystals/assets"
+$files = "scene.json", "crystal.obj", "faceted.glb", "sky.ppm", "surface.slang", "surface.json", "azure.json", "amber.json", "rose.json", "textured.slang", "textured.json", "azure.ppm",
+  "mapped.slang", "mapped.json", "albedo.png", "orm.ppm", "normal.ppm", "emission.ppm" | ForEach-Object { "$sample/$_" }
+& ./build/window/tools/assetc/client/gneiss_client_assetc.exe --slang (Get-Command spirv-val).Source (Get-Command tint).Source --split $files.Count 1 1 msgpack build/window/demo @files
+& ./build/window/runtime/client/RelWithDebInfo/gneiss_client.exe build/window/demo 6a45e7c2-648e-45a2-aef7-d3e22a3b84d9
 ```
 
-### 安装并通过 CMake package 使用
+### 宿主 Shader 工具与跨后端绘制验证
 
-构建后可将库、CMake package、已启用的 Runtime、模板及运行资产安装到同一前缀；
-当前不安装原生 C++ 头文件，不提供可独立使用的对象 SDK：
+`GNEISS_BUILD_SHADER_TOOLS` 默认关闭。仅在原生宿主启用，COOKER 无需 GPU。
+宿主需要 Python 3、`spirv-val` 和 Tint。Granit 按 CaorsBuild 缓存和离线策略解析 Slang SDK 2026.24.1，
+也可用 `GRANIT_SLANG_ROOT` 指定匹配的 SDK。首次联网构建后，离线缓存需保留 Slang SDK 的 zip、
+Granit、SPIRV-Headers 和 SPIRV-Reflect 的源码归档。
+Gneiss 在 [Granit 根入口](../../cmake/dependencies/granit.cmake)一次选择所需组件。
+图形产品启用 `GRANIT_BUILD_RUNTIME`，本机 Shader 工具启用 `GRANIT_BUILD_SHADER_TOOLS`。
+两者可同时启用。仅构建宿主工具时无需图形运行库，Web 只消费原生宿主生成的样本。
+若父工程已经引入 Granit，须在首次引入时启用全部所需组件，并使用 CaorsBuild 0.3.0 和 Caors 0.24.0 或更新的 0.24.x 补丁。
 
-```sh
-cmake --install build/windows-clang-debug --prefix build/gneiss-install
-```
-
-安装 package 导出 Engine 链接目标与运行目录。仓内原生 C++ 消费者仍使用各模块的
-include/src 契约，不能把 find_package 成功等同于公共 SDK 可用。
-共享 Runtime 安装会复制 Granit 共享依赖；静态 package 继续要求 libassert 与 Granit 的
-Window/RenderPipeline 依赖。安装输出与真实启动是两种验证：后者可能需要 GPU，不能当作
-纯 CPU 检查。具体安装规则以 cmake/package/install.cmake 为准。
-
-### 启用 Granit 窗口与渲染适配
-
-Granit 是当前构建依赖；没有独立的可选 Granit 平台开关。是否创建窗口和 GPU 资源由运行
-配置与调用路径决定，核心测试按实际依赖选择。窗口应用通过 Granit 创建 Renderer、Surface
-和 Swapchain；无窗口运行不等同于 Granit headless 渲染。
-Granit 0.43 的标准 PBR 要求设备支持 `shaderDemoteToHelperInvocation`；后端查询并启用该特性，
-不支持时设备选择失败，不会继续执行依赖该能力的 Shader。
-Renderer 初始化时会查询设备的 Uniform Buffer 对齐与绑定范围；渲染服务按设备对齐创建逐帧
-Uniform Arena，并通过动态 Offset 为同一帧的不同对象提供变换与材质颜色。静态 Mesh 首次使用时
-会打包到持久 GPU 几何 Arena，多个对象实例不再逐帧重复上传相同 Vertex/Index 数据。
-依赖解析默认使用 `AUTO`
-provider：优先复用父工程目标，其次查找 package，最后把锁定的 Granit 提交下载到当前构建目录的
-`_deps`。开箱构建命令如下：
-
-```sh
-cmake -S . -B build/granit-platform -G Ninja
-cmake --build build/granit-platform
-ctest --test-dir build/granit-platform --output-on-failure
-```
-
-发行、离线或严格 CI 应只允许已安装 package：
-
-```sh
-cmake -S . -B build/granit-platform -G Ninja \
-  -DGNEISS_GRANIT_PROVIDER=PACKAGE \
-  -DCMAKE_PREFIX_PATH=/path/to/granit/install
-cmake --build build/granit-platform
-ctest --test-dir build/granit-platform --output-on-failure
-```
-
-Gneiss 当前使用 Granit 原生 Window 后端，未接入 0.30 的可选 SDL3 Window 后端。
-升级依赖不会自动切换到 SDL3；手动选择 SDL3 前仍需迁移 Gneiss 的原生句柄 Surface 创建路径。
-
-使用 `GNEISS_GRANIT_PROVIDER=FETCH` 可以强制验证下载路径，跳过 package 查找。仓库镜像和版本可
-通过 `GNEISS_GRANIT_GIT_REPOSITORY`、`GNEISS_GRANIT_GIT_TAG` 覆盖。若父工程已经定义
-`granit::granit`、`granit::window` 与 `granit::render_pipeline`，所有 provider
-都会优先直接复用。项目会自动更新仍沿用旧默认提交的构建目录，但不会改写其他自定义提交；若需
-刻意固定旧默认提交，同时设置 `GNEISS_GRANIT_UPDATE_DEFAULTS=OFF`。Windows 使用共享库 package
-时，构建会把 Granit 的运行时 DLL 自动复制到 Gneiss 的运行时输出目录，无需手动修改 `PATH`。
-
-启用 Granit 适配并完成构建后，统一使用场景查看器。默认显示神庙，A/D 环绕相机、Esc 退出：
+对比测试另需本机 `slangc` 和 `dxc`，两者齐备时注册 `gneiss_shader_cases`。
+将上述命令放入 PATH，或用 `GRANIT_SHADER_TOOLCHAIN_ROOT` 指向含 bin/tint 和 bin/dxc 的工具目录。
+已有 Windows x64 工具包可用以下命令。缓存齐备后追加 `-DCAORS_BUILD_OFFLINE=ON`。
 
 ```powershell
-./build/windows-clang-debug/bin/gneiss_scene_viewer.exe
-./build/windows-clang-debug/bin/gneiss_scene_viewer.exe --smoke
-./build/windows-clang-release/bin/gneiss_scene_viewer.exe --measure
-./build/windows-clang-debug/bin/gneiss_scene_viewer.exe --assets build/windows-clang-debug/examples/lantern_gallery/assets --scene asset://scenes/gallery.scene.json
+$root = "$PWD/vendor/cache/toolchains/shader-toolchain/granit-shader-toolchain-v20260720.160313-windows-x64"
+cmake --preset windows-clang-debug -B build/shader-host -DGNEISS_PRODUCT=COOKER -DGNEISS_BUILD_SHADER_TOOLS=ON "-DGRANIT_SHADER_TOOLCHAIN_ROOT=$root"
+cmake --build build/shader-host --target gneiss_shader_cases
 ```
 
-两个示例及参数说明见[示例入口](../../examples/README.md)。
+将 `"-DGNEISS_SHADER_CASES=$PWD/build/shader-host/shader-cases"` 追加到上节 CLIENT 和 WEB 的配置命令，
+重新构建并运行对应测试。浏览器脚本追加 `--shaders` 检查六个对照用例。宿主同时启用资产工具时，
+再追加 `--shader-asset` 核对 Shader 分包的蓝色和材质覆盖的洋红色像素回读。
+[光照样例](../../tests/tools/shader/lighting.slang)还检查四个区域，左右切换红绿数组层，
+上下分别通过和未通过深度比较，主通道应约为 148 和 128，其中 128 来自 Cube 环境贴图。
+修改样本或升级 Granit 后先重新生成，再构建消费端。
 
-动态模块模板编译检查已撤销；场景模板与 Runtime 的安装检查保留。
+宿主还用同一版本的 `granit_shader_compiler` 生成 Vulkan 和 WebGPU 共用的 `standard.grshlib`，
+嵌入测试头。[Forward 用例](../../tests/integration/rendering/forward.h)向已绑定的 World 提交网格和标准材质，
+使用上传后的环境贴图、正交相机和方向光，读取色调映射后的离屏颜色。检查日志中的 `SHADER_OK=forward`。
+相机、方向光、网格姿态和资产引用从 ECS 提取。前五帧检查天空和网格颜色、降低光强、横移相机、加入投影物和移除投影物。
+移除投影物后接收面中心应变亮。第六帧检查同一接收面从红色变为绿色。
 
-`--measure` 固定执行 60 帧预热和 300 帧采样，以单行 JSON 报告各启动阶段、退出阶段及稳定帧
-的最小值、中位数、P95 和最大值。性能基线必须使用 Release 构建并重复采样；单次输出不能作为
-回归阈值。`scripts/performance/measure_stable_runtime.py` 默认执行 1 次进程预热和 10 次有效采样，
-保存原始数据、汇总、进程峰值常驻内存及环境元数据；使用 `--help` 查看必填的版本标识参数。
-采样时必须显式填写 CPU、实际使用的 GPU 和驱动版本，不能仅凭系统枚举猜测 Vulkan 设备。
-脚本支持 `--dual-view`，保留查看器各段 JSON 并汇总队列峰值及排空后载荷；GPU 最新单帧指标仅保留
-在原始样本中，不混入宿主耗时汇总。实际 GPU 尚未确认的运行须明确标为诊断数据，不能作为硬件性能基线。
+启用宿主资产工具时，还应看到 `SHADER_OK=forward-package`、`SHADER_OK=forward-lod`、`SHADER_OK=forward-uv1` 和 `SHADER_OK=forward-slot`。
+用例从分包读取共享位置和最粗级索引，按绕序计算面法线，再换包更新同一材质实例的颜色。
+两个视图对同一版本的同级需求只发起一次读取。撤销后重新请求，旧结果不能写回。第七帧补入精细级，左侧采样点从背景变为绿色。
+第八帧拉远相机，缺失的中间级回退到粗级。中间级已发起设备上传时，零额度暂停推进，拉近相机后撤销交付。
+第九帧拉近相机，构建绘制图后、提交前撤销精细级驻留。该帧仍应显示精细级，第十帧才回退到粗级。
+读回后再加载两个精细级，单轮最多新发起一次级别读取并推进一次上传。仅访问中间级后清空需求，
+将驻留字节额度降至 72 字节，确认只保留中间级。精细级需要 144 字节，少一个字节时不得接纳上传。
+第十一帧使用双色条纹贴图。UV1 的 U 坐标加上基色槽偏移后命中蓝色，误用 UV0 或遗漏偏移都会采到红色。
+第十二帧两个对象共享网格和材质，只有中心对象的槽覆盖为红色。第十三帧清除覆盖后两者都显示蓝色。
 
-Linux Clang/GCC 可使用 `GNEISS_ENABLE_SANITIZERS=ON` 为 Gneiss 自有目标启用 AddressSanitizer、
-LeakSanitizer 和 UndefinedBehaviorSanitizer。手动 Linux Actions 使用镜像已完整提供运行库的 GCC，
-并在无头图形环境中运行
-Application、场景故障矩阵和稳定运行时样例；Sanitizer 报告任何内存错误、未定义行为或退出泄漏时
-任务失败。该选项不传播给安装后的下游项目，也不支持 Windows/MSVC。
+调度先选可见需求，再选预取和后台需求。同类按重要度从高到低处理，相同时沿用输入顺序。
+多个视图请求同一级时取最高优先级，每轮只计一次。默认有需求即可读取，`stable_ticks` 可要求连续多轮出现。
+用例设为两轮，需求中断后重新计数。该策略只延迟新读取，不改变 Granit 的绘制距离阈值。
 
-Application 与场景故障测试启用严格 LSan。Mesa 软件 Vulkan ICD 会在进程退出时留下设备枚举缓存，
-且卸载后间接分配只能显示为未知模块；为避免使用会掩盖自有问题的宽泛抑制，图形样例只运行
-ASan/UBSan，并关闭 LSan。图形 Application 销毁时会先释放 Gneiss 持有的 Granit 子资源，再执行
-后端无关的逻辑资源退出检查；仍有存活资源时，销毁返回 `invalid state`，诊断输出各资源类型数量。
-Granit 的后端待回收数量只用于诊断，不视为调用方泄漏。
+读取按[固定版本块目录](../reference/assets.md#查询固定版本的块大小)中共享位置和目标索引的存储长度计费，
+命中缓存也按相同额度接纳。上传按发起设备请求时的展开顶点长度计一次，后续轮询只占次数。
+驻留统计仅包含资源表中的精细级顶点，不包含最粗级、暂存、在途上传或旧绘制图保留的资源。
+因此这些数值不能用于推算实际磁盘流量或物理显存峰值。
 
-Linux 下运行同名且不带 `.exe` 后缀的可执行文件。查看器使用仓内原生接口，
-神庙数据及来源见[示例资产](../../examples/temple/assets/ASSET_ORIGINS.md)。
-安装路径为 `share/gneiss/examples/scene-viewer/assets`。
+距离阈值由渲染宿主提供，从零严格递增。最粗级随网格常驻，其他级可独立加入和撤销。
+驻留变化后需要重新提交受影响的场景代理。渲染服务按当前视图快照中的 Granit 对象身份反查资产版本。
+Granit 在发起几何上传时复制输入，提交完成后才交付网格。发起请求和每次轮询各占一次上传推进额度。
+撤销请求会放弃结果，已接纳的提交仍由设备完成。平面着色路径按三角形展开顶点，
+单次展开上限为 64 MiB，拒绝退化三角形。标准 Forward 要求单材质槽和符合 Granit
+`standard_surface` 的材质布局。用例引用上游 `surface.slangh`，由 Granit 标准管线负责绘制。
+未启用宿主资产工具时，用例使用内置三角形和标准材质，仅验证绘制与换色。
 
-Lantern 工作流夹具由 `gneiss_assetc` 导入 CC0 GLB，再叠加原创场景数据；
-要求 `GNEISS_BUILD_TOOLS=ON`。来源与许可见
-[Lantern 资产说明](../../examples/lantern_gallery/assets/ASSET_ORIGINS.md)。
-同样使用查看器打开，不再构建独立灯廊程序。
+#### Slang 归档与模块依赖
 
-### 构建 Runtime 宿主
-
-Runtime 宿主默认不参与普通构建，并需要 Granit 平台适配：
-
-```sh
-cmake --preset windows-clang-debug \
-  -DGNEISS_BUILD_RUNTIME=ON
-cmake --build --preset windows-clang-debug --target gneiss_runtime
-```
-
-从工程描述的 `startup_scene` 运行 Editor Demo，或固定运行三帧进行 smoke 验证：
+同时启用 `GNEISS_BUILD_ASSET_TOOLS` 和 `GNEISS_BUILD_SHADER_TOOLS` 后，可以单独构建归档。
+归档和增量测试均无需 DXC、slangc 或 GPU。沿用上面的 Windows 目录。
 
 ```powershell
-./build/windows-clang-debug/bin/gneiss_runtime.exe --project ./examples/editor_demo
-./build/windows-clang-debug/bin/gneiss_runtime.exe --smoke --project ./examples/editor_demo
-./build/windows-clang-debug/bin/gneiss_runtime.exe --project ./examples/editor_demo --log-file ./build/runtime.log
+cmake --build build/shader-host --target gneiss_shader_cook gneiss_shader_incremental gneiss_material_test
+& ./build/shader-host/tools/shader/gneiss_shader_cook.exe tests/tools/shader/blue.slang build/shader-host/blue.grshlib (Get-Command spirv-val).Source "$root/bin/tint.exe" --module palette.slang --module scale.slangh
+ctest --test-dir build/shader-host -R "gneiss_(shader_archive|shader_incremental|material_test)" --output-on-failure
 ```
 
-Runtime 宿主把 Application 与诊断事件以 `@gneiss-log-v1 ` 加单行 JSON 写入标准
-输出，并把人类可读格式写入文件；创建 Application 前的启动日志和协议降级信息保持原始文本。
-Windows 默认文件为
-`%LOCALAPPDATA%/Gneiss/logs/runtime.log`；Linux 默认遵循 `$XDG_STATE_HOME`，未设置时使用
-`$HOME/.local/state/gneiss/logs/runtime.log`。`--log-file <路径>` 可覆盖位置。日志达到 1 MiB 时旧文件
-轮转为 `.1`；文件不可写只产生警告，不覆盖工程加载或运行的原始结果。
-
-启用 Runtime 宿主后执行 `cmake --install` 会安装 `gneiss_runtime`、`gneiss_engine` 及所需 Granit
-动态库。安装后的宿主仍以工程根为入口，不依赖源码树中的专用 `main` 函数。
-
-### 构建 Editor
-
-Editor 默认不参与普通构建。启用时会下载并静态构建固定提交的 Dear ImGui Docking 分支与 ImGuizmo
-（均为 MIT），这些依赖只属于 `gneiss_editor`，不会传播到 Runtime 公共 ABI 或安装 package。
-Editor 当前需要 Granit
-平台适配。Project Manager 与正式 Editor 统一使用以 Catppuccin Mocha 为基础、Peach 为主强调色
-的 `Gneiss Mocha` 主题，并使用 Inter Regular 与 Noto Sans SC 中文回退作为界面字体；上游配色许可见
-`editor/resources/CATPPUCCIN_NOTICE.md`，字体来源与许可见 `editor/resources/fonts/README.md`：
-
-```sh
-cmake --preset windows-clang-debug \
-  -DGNEISS_BUILD_EDITOR=ON \
-  -DGNEISS_BUILD_RUNTIME=ON
-cmake --build --preset windows-clang-debug --target gneiss_editor
-```
-
-同时构建 Runtime 后，Editor 的 `Run > Run Project`（F6）会在独立进程运行当前工程；F8 发出正常
-停止请求。脏场景只提供“保存并运行”或“取消”，不会静默丢弃修改。`Console` 窗口逐条显示结构化
-事件和 Raw 输出，可组合使用级别、当前会话、来源、分类与文本筛选，并支持暂停显示、清空、复制和
-自动滚动。正常停止超过 2 秒后会强制终止并在 Console 中说明。该进程控制闭环当前已在 Windows
-验证；Linux/POSIX 后端也已通过无头图形环境验收。
-
-运行 Editor：
-
-```powershell
-./build/windows-clang-debug/bin/gneiss_editor.exe
-```
-
-不传参数时会先打开 Project Manager；可以直接输入工程目录，也可以在 Windows 使用系统目录选择器。
-选择包含 `gneiss.project.json` 的目录并通过校验后，Project Manager 会完整关闭，再启动正式 Editor。
-Project Manager 还会列出最近十个有效工程，并可从正式游戏模板创建包含初始 Camera、独立 Game
-Module、CMake preset 和源码目录的工程。运行会依次完成工程配置、模块构建和 Runtime 启动。
-也可以跳过选择界面，直接打开工程：
-
-```powershell
-./build/windows-clang-debug/bin/gneiss_editor.exe `
-  --project ./examples/editor_demo
-```
-
-`--project` 只接收工程根目录，并保留为自动化与 smoke test 入口。Editor 固定读取该目录中的
-`gneiss.project.json`；工程文件提供工程名称、资产根和初始场景，格式见
-[工程文件格式 v1](../reference/project-format.md)。Editor 不再提供独立的
-`--asset-root` 与 `--scene` 正式入口。
-
-Lantern Gallery 的导入资产由构建过程生成，因此其可运行工程位于构建树，而不是源码树。完成
-`windows-clang-debug` 构建后可以直接打开：
-
-```powershell
-./build/windows-clang-debug/bin/gneiss_editor.exe `
-  --project ./build/windows-clang-debug/examples/lantern_gallery
-```
-
-安装时，完整工程位于 `${CMAKE_INSTALL_DATADIR}/gneiss/examples/lantern-gallery`。源码目录中的
-`examples/lantern_gallery/gneiss.project.json` 是工程描述的权威来源，构建不会把 glTF 派生资产
-写回源码树。
-
-Editor Demo 会安装到 `${CMAKE_INSTALL_DATADIR}/gneiss/projects/editor-demo`，可用同一安装前缀中的
-`bin/gneiss_runtime --project <工程目录>` 启动。`gneiss.runtime.installed-smoke` 会重建隔离安装前缀，
-确认 Runtime、Engine、Granit 动态库和工程资产不依赖源码树路径。
-
-### 从游戏工程模板开始
-
-安装包在 `${CMAKE_INSTALL_DATADIR}/gneiss/templates/game` 提供纯场景工程模板。
-复制目录后使用安装目录的 `bin/gneiss_runtime --project <工程目录>` 运行，无需配置或编译游戏代码。
-
-安装了 Editor 的包提供 `gneiss_project`：
-
-```powershell
-<安装目录>/bin/gneiss_project create ./MyGame "My Game"
-<安装目录>/bin/gneiss_project package ./MyGame <Runtime路径> ./MyGamePackage development --zip
-<安装目录>/bin/gneiss_project verify ./MyGamePackage
-```
-
-Windows 从 `MyGamePackage/run.cmd` 启动，Linux 从 `MyGamePackage/run.sh` 启动。可选配置为 `debug`、
-`development` 和 `shipping`，默认使用 Development。目录包只包含工程描述、Runtime、
-动态依赖及资产，不包含 `sources/`、CMake 文件、构建目录或 SDK；`--zip` 同时生成确定性归档。
-
-当前宿主已提供场景会话、可选择的层级树和独立 Editor Camera。鼠标位于 Scene View 时，可以使用
-`W/A/S/D` 前后左右移动、`Q/E` 降低或升高、按住鼠标右键环视、滚轮沿视线移动；选择层级节点后
-按 `F` 可聚焦其世界位置。Scene Hierarchy 可以创建、重命名、拖放重挂接、复制和删除节点；右键
-菜单提供常用操作，也可使用 `F2`、`Ctrl+D` 和 `Delete`。Scene View 会以黄色边框和名称反馈当前
-选择，Inspector 可以添加或移除 Camera 和 Mesh Renderer，并展示实体上已注册的属性。Inspector
-根据 Type Registry 元数据生成布尔、
-标量、向量和四元数控件；只读字段会禁用，非法值会保留运行时原值并显示错误。输入、字体 Texture
-RID、UI Draw List 与 Granit Canvas 已完成同帧渲染。成功修改后状态显示为 `Modified`；点击
-`Save` 或按 `Ctrl+S` 会原子写回当前场景。File 菜单还提供 New Scene、Open Scene 和 Save As，
-对应快捷键为 `Ctrl+N`、`Ctrl+O` 和 `Ctrl+Shift+S`；路径必须位于工程资产根。切换场景、菜单退出
-或关闭窗口时，未保存修改统一显示 Save/Discard/Cancel。保存成功后恢复为 `Saved`，失败时保留
-源文件与脏状态并显示错误。Editor 主窗口支持系统缩放，ImGui 使用当前客户区尺寸；Scene View、
-Hierarchy、Inspector、Asset Browser 和 Console 可以拖动标题栏与边界调整位置和大小。Editor 已
-启用单窗口 Docking，可手动吸附、分栏和组成标签页。首次启动会建立左侧 Hierarchy/Assets、中央
-Scene View、右侧 Inspector 和底部 Console 的确定性默认工作区。普通启动会在用户配置根下按工程
-隔离保存布局，`Window > Reset Layout` 可恢复默认工作区；损坏或不兼容的布局不会阻止启动。可用
-`Window` 菜单关闭或重新打开 Hierarchy、Assets、Scene View、Inspector 和 Console。可用 `--smoke`
-固定运行 3 帧，验证场景加载、UI 提交与逆序清理，且不会读写开发机布局状态。关闭的主面板会随
-工程布局一并恢复；旧版 v1 布局会迁移并默认显示全部面板。
-
-## 验证结果
-
-测试应报告公共 C/C++ 接口、内部行为、固定帧数 Granit smoke test 和 version 示例通过。version
-示例输出当前项目版本：
+输入是[根源码](../../tests/tools/shader/blue.slang)和同名的
+[.slang.meta](../../tests/tools/shader/blue.slang.meta)。保留源 GUID 和有效的 `shader` 资产 GUID，
+后者用于运行时查询。默认由唯一顶点入口和片元入口自动组成 `default` 程序。
+需要多程序时，在 Shader 的 `GNMETA1` 身份行之后按键排序写入全部配对，每行依次为
+`P`、局部 Program 键、顶点函数名和片元函数名。例如两个程序共用 `vs` 时可写为
 
 ```text
-gneiss 0.50.0
+P default vs fs
+P swap vs alternate
 ```
 
-开发 preset 默认启用编译警告并将警告视为错误。
+显式配置最多 64 项，不再隐式追加程序。按阶段匹配唯一入口，缺失或重载歧义会阻止构建。
+需要材质离线变体时，在所有 `P` 行后按 Feature GUID 升序追加 `F` 行。下例只为 `swap` 保留两个变体。
 
-### 手动验证矩阵
-
-仓库不在推送、Pull Request 或合并时自动运行 Actions。需要远端验证时，在 GitHub Actions 页面手动
-触发 Linux 和 Windows 工作流；工作流使用触发时选择的分支或提交，并执行以下矩阵：
-
-- Windows Server 2022：MSVC、共享/静态安装 Consumer 与 Granit 运行时；托管 Runner 缺少 Vulkan
-  ICD，因此窗口 smoke test 由 Linux 执行。
-- Ubuntu 24.04：Clang/GCC、共享/静态核心与安装 Consumer；Clang 额外执行共享/静态 Granit 无头
-  窗口测试，并构建 Editor/Runtime，验证跨进程场景切换、取消和重试。
-- Ubuntu 24.04 独立任务：固定 Emscripten 5.0.6，构建无线程最小调度宿主并在真实 Chrome 中执行；
-  上传浏览器 DOM 和诊断日志。
-
-工作流配置位于 `.github/workflows/windows.yml` 和 `.github/workflows/linux.yml`。工作流是否通过以
-对应手动运行的 Actions 结果为准。同一候选提交的完整矩阵原则上只运行一次；仅当代码、构建、依赖
-或测试发生可能影响结果的变化时，才重跑受影响的工作流，纯文档验收更新不重复触发。
-
-当用户要求“推进版本直到完成”时，版本完成包含：本地验收、推送特性分支、创建或更新单一 Pull
-Request、手动远端验证、修复阻塞问题、合并到 `main`、创建并推送版本标签，以及按仓库既定方式
-创建发布。该表述视为对当前版本完整闭环的一次授权，不在每个远端步骤前重复确认；授权不会延续到
-下一版本，也不会扩展到 Granit 等其他仓库。
-
-## 最小无线程浏览器调度验证
-
-此入口只构建内部任务调度器，不构建完整 Editor、Runtime、Granit 或 libuv。
-本机验证工具链为 Emscripten 5.0.6；保留 C++ 异常处理，显式禁用工作线程后端。
-
-```sh
-emcmake cmake -S tests/engine/task_web -B build/task-web -G Ninja -DCMAKE_BUILD_TYPE=Debug
-cmake --build build/task-web
-python tests/engine/task_web/run_browser.py --build build/task-web --browser <Chrome或Chromium可执行文件>
+```text
+F 2d066040-cf04-4082-810d-a8f372a04f32 Mode COLOR_MODE 0 2 0 0 1 9 swap
 ```
 
-Windows 的 Emscripten PowerShell 入口需要 `EMSDK_PYTHON` 指向 SDK 的 Python，并按 SDK 配置
-设置 `EM_CONFIG`。测试驱动启动本地临时 HTTP 服务，在真实无头浏览器中检查跨事件循环延迟执行、
-异常回执、取消及非阻塞关闭；结果保存在构建目录的 `browser-dom.html` 和 `browser.log`。
-本入口没有 `-pthread`、SharedArrayBuffer 或 COOP/COEP 前提，不代表完整引擎 Web 支持。
+字段依次为稳定 GUID、名称、整数宏名、默认逻辑值（`-` 表示必填）、值对数量、
+按逻辑值升序排列的逻辑值与宏值对、按键排序的消费程序列表。沿用同一 GUID 可以修改宏编码。
+示例中省略 Mode 时宏值为 0，显式指定逻辑值 1 时宏值为 9。`default` 不消费该维度。
+源码在入口分析时也须能在未定义宏的条件下解析，可使用 `#ifndef` 提供分析用的宏值。
+默认展开每个程序消费的值域组合。只有确认某个程序的全部调用都来自本次打包的材质时，
+才在全部 `P` 行后、`F` 行前增加 `R` 行，按程序键升序排列。例如上面的程序可以这样配置。
 
-Editor 的 `--cooperative-tasks` 选项让资产服务由帧循环显式驱动，默认仍使用工作线程池。
-每次驱动最多执行 8 个任务、在任务之间检查 2 ms 时间预算；单个导入或解码不可被预算抢占。
-
-## Meta 的 WebAssembly 验证
-
-激活 Emscripten 5.0.6，使用 SDK 的 Node 运行生产 Meta、序列化代码与共享的实例、容器、能力用例。
-用例保留 C++ 异常、工作线程和栈边界检查。两条容器和实例用例会启动线程读取冻结后的对象元数据。
-
-```sh
-emcmake cmake -S tests/engine/meta_web -B build/meta-web -G Ninja -DCMAKE_BUILD_TYPE=Debug
-cmake --build build/meta-web
-ctest --test-dir build/meta-web --output-on-failure
+```text
+P default vs fs
+P swap vs alternate
+R swap
+F 2d066040-cf04-4082-810d-a8f372a04f32 Mode COLOR_MODE 0 2 0 0 1 9 swap
 ```
 
-Windows 也可以直接向 CMake 传入 SDK 的 Emscripten.cmake 和作为 CMAKE_CROSSCOMPILING_EMULATOR 的 node.exe。Web 平台断言保留表达式、源码位置与终止行为，由 libc 输出诊断。
+`R swap` 让 Cooker 按模板默认值和材质实例的完整覆盖组合保留 `swap` 变体。
+使用 `--package` 并提供相关模板和材质。独立编译缺少请求时会失败。
+有脚本、动态加载或其他未纳入打包的调用方时，应省略对应的 `R` 行。
+单个 Shader 在补齐默认值和去重后合计最多保留 64 个程序变体，包含无维度程序。超限时整批失败。
+所有程序的两个目标均验证成功且输入复核通过后，工具才替换输出文件。材质选择见[烘焙参考](../reference/cooking.md)。
 
-## 真实大场景测量
+每个外部源码用一个 `--module` 显式提供。样本通过 `import palette` 加载
+[palette.slang](../../tests/tools/shader/palette.slang)，它又通过 `#include` 读取
+[scale.slangh](../../tests/tools/shader/scale.slangh)。路径相对根源码所在目录，使用正斜杠，
+只接受规范的 `.slang` 和 `.slangh` 文件名。`source.slang` 是根源码的保留逻辑路径。
+共享模块不需身份文件。无依赖时省略所有 `--module`。
 
-Sponza 是显式下载的外部测试资产，不随仓库和源码 Release 分发。请自行准备已校验的日常和完整场景配置，
-再构建 `gneiss_scene_load_baseline`。`scripts/performance/measure_scene_loading.py --help` 给出
-Release 路径、可选 Debug 功能矩阵与输出目录参数；工具顺序运行两种模式，每配置三次，保存 JSON、呈现观测 CSV
-和 GPU 回读 PPM。输出目录必须不存在，资产缺失直接报错，不把缺少外部数据记为通过。
-性能门槛只检查 Release，两种执行模式均检查响应性。`--daily-assets`、`--full-assets`
-可指定现有 Cook 目录；默认资源数为 505，旧夹具需显式使用 `--expected-resources 458`。
-`--baseline <自备基线报告路径>` 还会比较加载中位数、进程峰值与图像。
-结构早激活后，`load_ms` 仅记录激活时间；完整资源就绪使用 `load_and_drain_ms`，
-基线吞吐比较也使用后者。最终资源数量与回读图像在视觉队列排空后采样。
-普通加载只包含 I/O/CPU 阶段，取消用例不等待 GPU 上传；GPU 生命周期单独验收。
-
-当前基准直接加载场景资产并实例化，不再经过候选激活协议。`activation_ms` 测量组合、
-实例化、相机选择及旧场景卸载的同步耗时；不能与历史候选交换耗时直接比较。
-`cancel-prepare` 表示提交后放弃本请求观察者，`cancel-ready` 表示 CPU 内容就绪后、实例化前放弃；
-`cancel_ms` 只测量取消调用，`request_released` 只证明观察者释放，不证明共享任务或 GPU 已回收。
-取消是否执行由 `cancel_requested` 判断，耗时允许为零。两个测量脚本默认只记录实例化耗时；
-需要门槛时显式传入 `--activation-budget-ms`，该预算写入报告，功能模式不执行性能门槛。
-生命周期脚本不再提供 `cancel-gpu`。`failure` 使用损坏的场景 JSON；视觉依赖缺失不属于结构打开失败。
-旧候选内存、上传预算、异步回滚清理统计不再输出或校验；仍保留进程峰值、图像、资源数量、
-关闭后保留任务数及响应性检查。GPU 与内存预算验收须单独测量，不能从删除的指标推断通过。
-
-诊断后台加载的长间隔时，可单独运行测量程序并追加 `trace`：
+归档使用 Granit GRSL，含 SPIR-V、WGSL 和目标反射。要生成[通用资产分包](../reference/cooking.md#shader-分包)，
+把输出改为尚不存在的目录，追加 `--package` 和正版本号。
 
 ```powershell
-./build/windows-clang-release/bin/gneiss_scene_load_baseline.exe <资产目录> <输出前缀> thread initial trace
+& ./build/shader-host/tools/shader/gneiss_shader_cook.exe tests/tools/shader/blue.slang build/shader-host/blue-v1 (Get-Command spirv-val).Source "$root/bin/tint.exe" --package 1 --module palette.slang --module scale.slangh
 ```
 
-输出前缀的父目录须存在。常规 JSON 额外记录样本数、P50/P99 和超过
-16.7/33.3/50/100 ms 的次数及比例；旧 P95/最大值定义保持。
-可选 `.loop.csv` 保存每次更新回调的起点、此前已观测场景阶段、回调总耗时、
-协作调度、场景工作（`scene_work_ms`）及实际睡眠耗时。阶段值 0/1/2 分别表示
-CPU 加载、视觉批次和完成。后三项嵌套于回调总耗时，不能相加后再加总耗时。
-`outside_callback_ms` 是直到下一回调的剩余时间，含渲染、下一轮事件处理和观测开销，
-尚不能归因于某个引擎调用；最后一行未闭合，使用 -1。墙钟耗时包含线程失去调度的时间。
-详细记录在测量完成后批量写出，默认关闭；开启时会增加内存与计时开销，须另作开关对照。
-宿主原有 `sleep_for(1 ms)` 保持，不能将移除等待导致的数字下降宣称为引擎优化。
+绘制测试嵌入分包、清单和预期摘要。在 World 任务中打开包集合并安装注册表，按资产 GUID
+异步读取归档，再按当前后端选择程序，检查 Uniform 数组布局、实际入口和读回颜色。
+分包样本使用内存文件，尚未覆盖磁盘或网络交付。
 
-要同时观测引擎内部，可在单个进程启动前设置 `GNEISS_LOOP_TRACE` 为可写的 CSV 路径，
-父目录须存在；诊断同样适用于实际 `gneiss_runtime --smoke --project <工程目录>`。
+独立的[材质联合校验](../reference/cooking.md#材质联合校验)用例在宿主上编译并检查另一个程序。
+在 `--package revision` 后可重复追加 `--template base.json`、`--material surface.json` 和 `--texture color.ppm`，
+文件路径相对当前工作目录或使用绝对路径。相邻的 `.meta` 分别需要有效的 `material_template`、`material` 和 `texture` 身份。纹理使用二进制 P6。
+同一分包还可用 `--mesh triangle.obj` 追加网格，要求相邻的 `.meta` 包含有效的 `mesh` 身份，
+沿用[资产构建工具](../reference/cooking.md#构建并按块读取网格和纹理)的 OBJ 与静态 GLB 导入规则。
+同一源码目录中的其他 Shader 可在分包模式下用 `--shader other.slang` 追加，分别读取自己的身份文件与 Program 配对。
+所有根源码共用已声明的模块集合，各自按实际使用的模块构建。
+绘制测试从分包读取三个材质、一个模板、两个 Shader 和两张纹理。通过引擎准备并发布材质后释放请求，
+模板参数反序存放，Shader 同时使用两张纹理和两个采样器。两张纹理共享一个采样器，
+其中一张还使用第二个采样器。核对默认绿色纹理的两种过滤配置和覆盖纹理的洋红色像素。三个材质共申请两张纹理与两个采样器。
+跨 Shader 顺序测试共用一个深度附件。首项写入深度，等深度项绘制黄色，更远的青色项通过大于比较且不写深度。
+接下来的小于比较被拒绝，保留青色。半透明黄色叠加后核对混合像素，最后重绘洋红色。
+青色绘制项只使用三个参数，字段名和绑定号均不同。
+清空缓存后重新申请并确认原绑定仍可绘制。
+
+#### 前端对照
+
+[离线脚本](../../tools/shader/cook.py)只处理独立源码的 main 入口。显式选择 `dxc`（DXC 加 Tint）、
+`slang`（Granit 调用 Slang SDK 直接生成两个目标）或 `slang-glsl`（SPIR-V 经 GLSL，WGSL 直接生成）。
+三条路径均验证三角形和带数组的材质。失败时保留上次成功的单个文件，不自动切换前端。
+JSON 和生成头仅供实验，未接入正式资产格式。反射数组大小按整个数组报告，运行时绑定布局使用单元素大小。
+
+## 依赖与运行库
+
+- 宿主资产工具通过 CaorsBuild 获取 [cgltf 1.15](https://github.com/jkuhlmann/cgltf/tree/360db1a95480fe102ae9c69b27c5d101167ff5ba)（MIT）。
+  离线构建需先缓存[锁定归档](../../tools/asset/CMakeLists.txt)。它只用于[静态 GLB 网格导入](../reference/cooking.md#构建并按块读取网格和纹理)，运行时不解析 GLB。
+- 宿主资产工具通过 CaorsBuild 获取 [stb_image 2.30](https://github.com/nothings/stb/tree/013ac3beddff3dbffafd5177e7972067cd2b5083)（MIT 或公有领域），
+  只启用 PNG 内存解码。离线构建需先缓存 [固定归档](../../tools/asset/CMakeLists.txt)。运行时和 Web 目标无需这个头文件，
+  只读取构建后的 RGBA8 块。无 PNG 需求时仍可使用 P6 PPM 输入。
+- 源码构建默认使用仓库 `vendor/cache`，锁等待 300 秒。可指定绝对路径 `CAORS_BUILD_CACHE_DIR`、
+  非负秒数 `CAORS_BUILD_LOCK_TIMEOUT` 和 `CAORS_BUILD_OFFLINE=ON`。
+  联网配置一次后，将 `archives` 中以名称和 SHA-256 命名的 caors-build、caors、glm 归档
+  复制到离线缓存的同名子目录。启用原生 IO 时还需 libuv。保留完整文件名。
+  core 使用 [Release 附件](https://github.com/synchronized/caors-core/releases/tag/v0.24.0)，
+  自动生成的源码归档不能通过该摘要。EnTT、miniaudio 和 miniz 仍按 Git 子模块固定，离线前按需初始化。
+- 已有安装包可分别指定 `CaorsBuild_DIR` 和 `caors_DIR`，两者均指向相应 Config 文件的目录。
+  也可用 `CAORS_TOOLS_ARCHIVE` 指定固定工具归档的绝对路径。切换源码和安装包时使用新构建目录。
+- 父工程先加载兼容的 CaorsBuild 0.3.0 至 0.4 之前的版本（构建 Granit 0.93.0 时必须为 0.3.0），调用 `caors_configure_dependencies` 设置全局策略，
+  再用 `caors_declare_dependency` 精确锁定 `caors` 和可选的 `libuv`。Gneiss 仅提供目录默认值，
+  接受 0.24.x 的 core 和 1.52.1 至 2.0 之前的 libuv。相同版本须匹配摘要。
+  多个子工程共享时建议由父工程先 `caors_add_dependency(caors ...)`，再 `add_subdirectory`。
+  引入预装包时在共同父目录调用 `find_package(caors ...)`，确保所有子目录可见。
+- `CAORS_LIBRARY_TYPE` 接受 `AUTO`、`STATIC` 或 `SHARED`。本地单体可用静态库，Web 使用静态库。
+  跨模块共享 CAORS 对象时，父工程选择 `SHARED`，宿主与插件使用同一套目标和同一份运行库文件，
+  工具链、配置及 CRT 必须匹配。Windows 下仓内可执行目标构建后会复制所选 DLL 到运行目录。
+  Caors 0.24.x 默认关闭性能采集（`CAORS_PROFILING_BACKEND=NONE`）。Web 保持关闭。升级时一起重编译运行库、宿主和插件。
+  安装包和宿主验证见[独立核验](../engineering/checklists/reconstruction.md#独立核验-caors)。
+
+## 源码组织和默认装配
+
+源码工程用 `add_subdirectory`，安装后用 `find_package(Gneiss CONFIG REQUIRED)`。
+两种方式均可链接 `gneiss::engine` 使用原生 C++20 对象，公开入口位于
+[engine/include/gneiss](../../engine/include/gneiss/)。消费者通过 `<gneiss/application/application.h>` 接入，使用目标提供的包含目录。
+
+```cmake
+find_package(Gneiss CONFIG REQUIRED)
+add_executable(my_host main.cpp)
+target_link_libraries(my_host PRIVATE gneiss::engine)
+```
+
+[消费者用例](../../tests/engine/headers/consumer.cpp)展示启动、创建 World、更新和停机。
+只使用无依赖值类型时可链接 `gneiss::headers`。调用领域接口时选择对应的
+`gneiss::io`、`gneiss::vfs`、`gneiss::assets`、`gneiss::world`、
+`gneiss::scene_data`、`gneiss::scene_runtime` 或 `gneiss::application`。
+`gneiss::audio` 仅在启用音频时提供。`<gneiss/config.h>` 的
+`GNEISS_HAS_NATIVE_IO`、`GNEISS_HAS_OFFLINE_AUDIO` 和 `GNEISS_HAS_AUDIO_DEVICE`
+控制可用接口。宿主与插件应使用同一配置头和匹配的工具链，不能自行修改宏。
+
+[头文件验收](../../tests/engine/headers/tests.cmake)逐头独立编译。
+公开头可以使用 Caors 类型。EnTT 由 ECS 模板的安装细节使用。
+不要直接包含 `detail/`、引用 `engine/src` 或将私有原生句柄当作业务身份。
+链接不会启动项目或自动注册业务类型。
+
+### 安装与独立消费
+
+顶层默认打开 `GNEISS_INSTALL`，作为子工程时默认关闭。以下命令在完成根工程 Release 构建后运行。
+先选择尚不存在的安装目录，再移动整个前缀，以验证消费工程不依赖原位置。
 
 ```powershell
-$gneissPreviousTrace = $env:GNEISS_LOOP_TRACE
-try {
-  $env:GNEISS_LOOP_TRACE = Join-Path (Get-Location) 'build/runtime-loop.csv'
-  ./build/windows-clang-release/bin/gneiss_runtime.exe --smoke --project <工程目录>
-} finally {
-  $env:GNEISS_LOOP_TRACE = $gneissPreviousTrace
-}
+cmake --install build/foundation --config Release --prefix build/sdk-stage
+Move-Item -LiteralPath build/sdk-stage -Destination build/sdk-relocated
+cmake -S tests/engine/headers -B build/sdk-consumer "-DCMAKE_PREFIX_PATH=$PWD/build/sdk-relocated"
+cmake --build build/sdk-consumer --config Release
+ctest --test-dir build/sdk-consumer -C Release --output-on-failure --no-tests=error
 ```
 
-每次 Application::run 结束后追加一个 CSV 表，开头记录单调时钟 origin_ns，
-最多保留最长 128 个循环及一行 maxima；maxima 的 frame 列表示该轮 run 的总循环数，
-各阶段最大值独立统计，不能相加。末尾注释统计循环累计时间及阈值超限次数。
-多个 run 的预热、加载和回读不能混作同一组；诊断路径应为本次进程单独指定。
+Gneiss 领域库采用静态归档。安装包按构建时的版本和静态或共享链接方式核对 Caors。原生对象接口不承诺跨版本二进制兼容。
+从源码引入的 Caors 随独立构建安装。使用外部 Caors 时需同时提供相同版本、相同链接配置的包前缀。
+Windows 共享模式参见[消费工程](../../tests/engine/headers/CMakeLists.txt)中的 DLL 部署。
+同进程的宿主和插件须复用同一个 Caors 共享库。
 
-`total_ms` 为本次循环体加前一循环结束后的间隔，`gap_ms` 单列循环簿记与调度间隔。
-它与测量宿主旧 event_interval 的边界不同。事件、更新、渲染与绘制列表清理为顶层阶段；
-场景推进、资产接收/发布、上传回执/提交、候选收尾与帧快照等为嵌套阶段。
-window_pump/window_events 区分平台事件泵与窗口队列接收，input_state/input_events 区分
-输入状态读取与事件转换；task_collect/task_submit 记录加载服务的任务结果接收与续步提交。
-task_submit_lock 与 task_submit_work 区分提交取锁和锁内工作；allocate/insert/notify 子项
-嵌套于 work。idle_lock 是等待前初次取锁，idle_condition 包含条件等待及其内部重新取锁。
-这些子项仍包含线程失去调度的时间，不把它们直接解释成 CPU 执行，也不重复加总。
-`task_submit_dispatch` 覆盖观测包装内的 executor.submit 调用，包含其参数迁移与返回，
-不包含进入包装前的参数构造；`task_callback_create` 记录回调构造。
-这些阶段相互嵌套，外层减去内层的差额不能直接视为锁等待或缺页耗时。
-清理计时不等同于 GPU 驱动资源已经释放；run 返回前的 finish_frames 等待及关闭不在循环体内。
-最长样本不能用于推算全量 P95。详细计时默认关闭，关闭时不读取时钟或分配每帧诊断记录；
-开启时保留固定容量数据，文件写入在循环结束后完成。应对照插桩开销，不把诊断耗时计作产品优化。
-输出失败向 stderr 报告，不改变 Application 的运行结果。
+[引擎分层和目标归属](../concepts/architecture.md) · [模块接口与示例](../reference/README.md)
 
-启用工作线程的原生 Granit Application 在循环末尾使用进展通知和最多请求 4 ms 的有限等待，
-避免无进展时持续轮询。任务终态及渲染回执可提前结束等待；未接入原生窗口等待接口时，
-输入与 IPC 依靠截止期限重新轮询。实际唤醒可能受 OS 调度推迟，不能把 4 ms 当作实测上限。
-诊断新增 idle_wait_ms，属于完整循环时间的一部分；Headless、Web 和无线程配置不启用该等待。
-资产工作线程在异步区间读取未完成时，每次推进可在原生 I/O 完成事件上最多请求 4 ms 等待；
-协作模式不使用该等待，read_operation.poll 仍保持非阻塞。Runtime 的 task_statistics 日志记录
-主循环结束时的任务提交、完成与保留数，可用于区分有意义的工作和频繁续步。
-Windows 的 gneiss_main_loop_response 测试通过独立线程发送按键与任务；可指定 JSON 输出路径，
-再加参数 stall 注入一次 50 ms 主线程停顿，用于验证测量夹具自身。可再加 `--assets <Cook资产根>`，在完整场景加载期间持续投递直到激活，并记录节点与资源数；
-它使用隐藏 320×240 窗口和单工作线程，不将耗时与 Runtime 吞吐对照混比，也不代替像素或窗口恢复验收。
-指定输出路径并加 `--trace` 可额外生成 `<输出路径>.probes.csv`，分别保留最慢的 16 个输入和任务探针。
-序号用于关联两种接收，绝对 steady_clock 纳秒时间戳可与 `GNEISS_LOOP_TRACE` 的 `origin_ns`
-对齐；输入起点在提交任务及 PostMessage 之前，任务起点在工作函数结束、终态发布之前。
-此诊断默认关闭，不改变响应门槛；未复现的超限样本不能被诊断通过覆盖。
+## 运行无窗口宿主
 
-用同一进程的两份 CSV 离线关联探针与保留的循环：
+顶层构建生成 [gneiss_headless](../../runtime/app/headless/main.cpp)。下面以 Windows 多配置生成器为例。单配置生成器的程序位于构建目录下。
 
 ```powershell
-python -X utf8 -B scripts/performance/correlate_loop_response.py `
-  <引擎循环.csv> <输出.json.probes.csv> --output <关联报告.json>
+$exe = "./build/foundation/Release/gneiss_headless.exe"
+& $exe
+Set-Content -LiteralPath build/foundation/scene.json -Encoding utf8 -Value '{"revision":29}'
+& $exe build/foundation/scene.json
 ```
 
-输出区分循环前空档、循环内部重叠与未保留时间。`total_ms` 包含 `gap_ms`，
-循环内部的结束时刻为 `start_ms + total_ms - gap_ms`。阶段耗时是整轮累计且可能嵌套，
-不能直接相加或视作探针窗口内的耗时；关联报告不代替原始门槛验收。
-场景收尾记录 `scene_build`，覆盖引用就绪后的同步实例化，不再执行来源复验。
-构建器创建、构建子阶段和资产服务重建计时项已删除；历史采样保留原字段。
+无参数时使用内置记录。指定文件时读取 UTF-8 JSON，成功打印 World B 接收的版本号并返回 0。
+输入包含必填整数 `revision` 和可选网格引用 `geometry`，本轮运行时拒绝未知字段。
+无效记录或任务失败返回 1，参数错误或文件不可读返回 2。此入口验证最小记录，未承诺完整场景格式或作者文档回写。
 
-Windows 响应夹具的 `--trace` 还保留最慢 16 次 `scene` 推进回调及 `cpu_ns`。
-`scene` 序号是回调序号，与 `key`/`task` 探针对编号独立；按绝对时间窗关联。
-CPU 值来自同线程内核态和用户态计数增量，`-1` 表示未采集或查询失败。
-计数粒度和查询边界会带来误差，零增量不代表没有执行，也不能将墙钟减去 CPU 值
-直接解释为精确的锁等待或系统调度时间。诊断关闭时不查询线程 CPU 计数。
-辅助字段 `cpu_cycles` 是线程用户态与内核态执行周期增量，`-1` 同样表示不可用；
-根据 [Windows QueryThreadCycleTime 文档](https://learn.microsoft.com/en-us/windows/win32/api/realtimeapiset/nf-realtimeapiset-querythreadcycletime)，
-不能将它直接换算为经过时间。
-循环 CSV 的 `peak:<阶段>` 行保留各阶段最大耗时所在的完整循环，不受最长 128 轮筛选影响；
-同一轮可能被多个阶段保留，关联工具按 frame 去重，且检查重复上下文一致。
+[Application](../../engine/include/gneiss/application/application.h) 启动后才提供项目借用。两个 World 共享同一次解码。
+A 暂停并取消等待后，B 仍可读取结果。无窗口示例在支持后台线程的原生平台启用两个工作线程。
+嵌入宿主默认使用手动模式，需要后台解码时在构造时选择线程数。
 
-Windows 下可使用下列工具顺序测量实际 Runtime 的进程/主线程 CPU 时间，并交替运行诊断开关：
+```cpp
+gneiss::application app{gneiss::application_options{.background_threads = 2}};
+```
+
+设置为 0 时，Game 和 Data 在宿主线程分轮推进。原生后台模式至少需要两个线程。
+Web 仅支持 0。非法配置使 `start()` 返回 `invalid_config`，不会发布项目。
+解码回调须允许后台调用，不能借用 Game 域对象。线程和队列边界见[执行域](../concepts/architecture.md#执行域)。
+
+只有 `tick` 推进帧。它先确定本帧的 World 与等待范围，再有限轮询任务，最后更新 World。
+轮询期间发起停止时跳过更新。单独 `poll` 只处理任务和清理。停止后重复调用 `poll` 直到 `stopped`，再销毁宿主。
+外部操作必须保活所属注册代。项目及 World 指针不可跨关闭完成点使用。
+可向 `create_world(config)` 传入各自的固定步长、单帧裁剪和最大步数。非法配置或停止期间返回空指针。
+注册回调返回失败时不发布项目。启用异常的宿主中，回调抛出异常时先启动清理再向调用者传播异常。
+
+仓内调用 `project.load_scene_file(path, limit)` 默认按 JSON 解码。二进制记录显式传入第三个参数
+`scene_format::messagepack`，不会按扩展名猜测。读取失败时检查 `scene_load::read_error` 获取 IO 错误。
+场景中的 `geometry` 是 [`asset::ref<mesh>`](../../engine/include/gneiss/infrastructure/asset/ref.h)，只保存 GUID。
+扫描会校验引用域和声明类型，不会触发加载。缺少字段、显式空 GUID 和未解析引用由 `decoded_scene::geometry` 区分。
+
+## 浏览器区间读取
+
+使用已激活的 Emscripten、Ninja、Python 3.10 以上和 Chrome。将 CHROME 设为浏览器可执行文件。此专项不需要窗口或 Granit。
 
 ```powershell
-python -X utf8 -B scripts/performance/measure_runtime_loop.py `
-  --runtime build/windows-clang-release/bin/gneiss_runtime.exe `
-  --daily-project <日常工程目录> --full-project <完整工程目录> `
-  --output build/runtime-cpu-baseline --repeat 3
+emcmake cmake -G Ninja -S . -B build/io-web/app -DCAORS_LIBRARY_TYPE=STATIC -DCMAKE_BUILD_TYPE=Release
+cmake --build build/io-web/app --target gneiss_browser_io gneiss_headless gneiss_application_test gneiss_ecs_test gneiss_assets_test gneiss_scene_instance_test
+node build/io-web/app/gneiss_headless.js
+node build/io-web/app/tests/integration/caors/gneiss_application_test.js
+node build/io-web/app/tests/integration/caors/gneiss_ecs_test.js
+node build/io-web/app/tests/integration/caors/gneiss_assets_test.js
+node build/io-web/app/tests/integration/caors/gneiss_scene_instance_test.js
+python tests/integration/caors/check_browser.py build/io-web/app --chrome "$env:CHROME"
 ```
 
-独立采集对照组和候选组后，用对照组的 `summary.json` 检查 CPU、吞吐、工作集和循环最大间隔；输出文件须尚不存在：
-
-```powershell
-python -X utf8 -B scripts/performance/validate_runtime_loop.py `
-  build/runtime-cpu-control/summary.json `
-  build/runtime-cpu-baseline/summary.json --output build/runtime-cpu-gates.json
-```
-
-该检查不代替资产身份、窗口输入、生命周期与图像验收；缺少三次独立样本或报告未完成即失败。
-
-两个工程须已准备好 gneiss.project.json 与工程内资产；输出目录必须尚不存在。
-工具不生成或修改资产，不清理系统缓存，每组启动独立进程；测试期间不要并行构建或运行其他 GPU 测试。
-每次保存日志、退出状态和可选循环 CSV，summary.json 持续保存已完成样本，失败不丢弃此前结果。
-成功须同时有场景激活和正常退出日志。默认每次期限 900 秒，超时只结束工具自己启动的子进程。
-
-CPU 数据包含启动与退出；主线程取进程中最早创建的线程，并保留句柄读取最终 user + kernel 时间。
-main_thread_core_equivalent 为主线程 CPU 时间 / 进程墙钟时间，1 表示约一个核心，
-不是整机 CPU 百分比。退出通过 250 ms 轮询发现，墙钟时间可能包含末尾轮询延迟与测量开销，
-不能用微小开关差异推断精确插桩成本。内存每 250 ms 查询历史工作集峰值，可能漏掉末次采样后的峰值；
-它不是 GPU 显存，也不是资产候选预算。Runtime smoke 没有测量交互输入延迟或捕获验收图像。
-
-普通 CI 使用原创小夹具进行 GPU 像素、候选原子性与 IPC 生命周期回归，不下载数 GiB 的 Sponza。
-
-## 常见问题
-
-- 找不到编译器：确认 preset 指定的编译器已加入 `PATH`，或选择其他 preset。
-- 找不到 Ninja：安装 Ninja，或在 Windows 上选择 Visual Studio 2022 preset。
-- 切换编译器或链接方式：使用对应的独立 preset，不要复用其他 preset 的构建目录。
-- Windows MSBuild 路径限制：FETCH 将 Granit 放在较短的 `_deps/granit` 构建目录。若仓库路径仍
-  过长并出现 MSB3491，可用 `cmake --preset <preset> -B <较短目录>` 配置，再对该目录执行
-  `cmake --build <目录> --config Release` 和 `ctest --test-dir <目录> -C Release`。
-- 找不到 Granit：确认安装前缀包含 `lib/cmake/granit/granitConfig.cmake`，且安装时包含 Window
-  组件；源码联调时由父工程先添加 Granit，再添加 Gneiss；无网络环境使用 `PACKAGE`，避免 AUTO
-  在 package 缺失时尝试下载。
-
-手动 Windows/Linux Actions 的 `scope` 默认为 `all`，运行完整发布矩阵。只修改 Editor/Runtime
-或其测试后可选 `editor` 补验宿主矩阵；该范围不能代替首次完整验收，未执行的核心、Web 和安装
-任务仍须单独完成。纯记录更新不重跑矩阵。
-
-## 输入资源加载
-
-Engine 内部采用 Granit 示例模型的移植版资产管理器，复用 Gneiss VFS 和任务执行器。
-线程池模式可使用 libuv 异步读取；协作模式由宿主推进，无异步能力的后端在执行器内有界回退。
-两种模式均不在 begin 调用中执行文件读取；回退及单项解析不承诺硬耗时上限。
-同步入口在调用线程读取与解析，不要求执行器，不递归驱动宿主队列。
-同步与异步输入均限制为 1 MiB；同步成功发布后，较早异步完成不能覆盖当前缓存。
-请求成功只表示已接受；映射采用在主循环 update 前完成。
-
-启用常规测试后运行：
-
-```sh
-ctest --test-dir build/windows-clang-debug -R '^gneiss.assets.' --output-on-failure
-```
-
-`gneiss.assets.application` 覆盖输入应用；`gneiss.assets.manager` 覆盖请求、缓存和发布顺序；
-`gneiss.assets.material` 在原生线程配置验证读取后源变化不撤销已解析数据，以及 CPU 文档租约。
-旧 `GNEISS_BUILD_CAORS_PROBE` 选项已删除；CAORS 不再是构建或安装依赖。
-核心及静态 consumer 不需要 caors.dll 或 CAORS package；旧构建目录可能残留历史文件，
-以干净安装前缀验证实际分发内容。Web 浏览器 fetch 与完整 Web Editor 不因换库而自动获得支持。
-
-Runtime 集成回归可运行 `gneiss.runtime.async-input-startup`（启用 Runtime）。
-`gneiss_runtime --smoke` 创建真实隐藏窗口，完成后退出；正常启动仍显示窗口。
-
-需要持续运行的自动化测试可使用 `gneiss_runtime --hidden --project <工程根>`，
-它保持真实窗口和事件处理，但不显示窗口；可配合 `--stop-file <路径>` 正常停止。
-
-## 第三方源码缓存
-
-libuv、ImGui、ImGuizmo、MikkTSpace、bc7enc_rdo、fastgltf、Granit（默认锁定版本）、
-simdjson 和 Tracy 使用仓库级
-`vendor/cache` 保存已校验归档与源码，构建产物仍在当前 preset 的 `build/<preset>/_deps`。
-
-- `GNEISS_DEPENDENCY_SOURCE_CACHE_DIR`：缓存根目录，默认仓库下 `vendor/cache`。
-- `GNEISS_DEPENDENCY_OFFLINE=ON`：缓存获取禁止下载；支持完整源码命中或从已有有效归档解压。
-  此开关目前只约束接入缓存辅助函数的依赖，不保证整个工程离线。
-- `FETCHCONTENT_SOURCE_DIR_GNEISS_<NAME>_SOURCE`：显式本地源码覆盖，优先于缓存获取；
-  `<NAME>` 可为 `LIBUV`、`IMGUI`、`IMGUIZMO`、`MIKKTSPACE`、`BC7ENC`、`TRACY`、`SIMDJSON`；
-  fastgltf 使用 `FETCHCONTENT_SOURCE_DIR_FASTGLTF`，Granit 使用
-  `FETCHCONTENT_SOURCE_DIR_GNEISS_GRANIT`。
-- 自定义 bc7enc/fastgltf/Granit 仓库或提交仍走原 Git 获取路径，不冒用默认归档摘要；离线时必须提供上述
-  本地源码覆盖。Tracy 仍按 `GNEISS_ENABLE_PROFILING` 启用，链接方式仍为共享库。
-
-缓存内容不提交 Git；不要在共享源码目录修改代码或生成编译产物。损坏归档、缺失完成标记会
-报告具体路径，工具不会自动删除用户目录。失败时 staging 可留下诊断材料，不会作为有效源码。
-首次下载校验 SHA256；完整源码缓存命中只检查完成标记和入口，不逐文件重算摘要。
-源码复用不意味着 Debug/Release、不同编译器或静态/共享模式共用库文件。
-
-fastgltf 的 simdjson 3.12.3 以独立源码缓存及私有静态目标提供，上游检测到 target 后跳过
-向自身 `deps/simdjson` 下载文件。Gneiss 不安装 fastgltf SDK；此私有链接只用于构建树。
-宿主若预先提供 `simdjson::simdjson`，沿用其 target，兼容性由宿主负责。
-
-Granit 的 PACKAGE/AUTO 查找优先级保持不变，仅 FETCH 默认版本使用归档缓存。
-Granit 附属依赖缓存默认放在当前构建目录 `_deps/granit-cache`，显式设置的
-`GRANIT_DEPENDENCY_SOURCE_CACHE_DIR` 保持优先；当前关闭其 SDL3/ImGui 获取。
-Shader 工具链仍使用 Granit 自身机制，不受 Gneiss 源码离线开关控制。
-源码缓存只共享源码、不共享构建产物；已有四项 Git submodule 保持不变。
-
-## CPU 资源共享
-
-材质文档与 Mesh 使用标准库只读共享引用，不继承第三方资源基类。
-Mesh 先读取和解析，再移动数组到共享对象；材质保留来源身份和内容摘要索引。
-这些共享对象用于减少解析数据复制；运行时资源引用跟随最新成功内容，不提供固定版本采用。
-Asset Manager 不拥有 GPU、World 或编辑历史。
-
-## 测试源码目录
-
-测试源码、脚本及专用夹具统一存放在根目录 `tests/`，`src/` 下不再放置 tests 子目录。
-共享项目配置与协议测试分别位于 `tests/project` 和 `tests/protocol`；
-Runtime 与 Editor 宿主测试分别位于 `tests/runtime` 和 `tests/editor`；
-IPC 与 libuv 测试分别位于 `tests/engine/platform/ipc` 和 `tests/engine/platform/io`。
-
-项目配置与协议测试由各自测试目录的 CMake 声明；其他测试按现有模块条件启用，依赖和编译权限保持在模块边界内。
-目录迁移不改变目标名、CTest 名称或测试运行命令。
-
-测试目标的 IDE 分组、目录归属和维护规则见[测试维护指南](testing.md#测试目标的-cmake-约定)。
-
-## CMake 文件与装配入口
-
-根 `CMakeLists.txt` 负责选项、依赖解析和生产模块装配；生产目标仍在所属模块声明。
-`cmake/` 按职责组织：
-
-- `dependencies/`：第三方依赖解析、源码缓存与版本选择。
-- `targets/`：跨模块目标约定与可选 profiling 配置。
-- `package/`：安装、导出与 package 配置模板；不安装内部 C++ 头文件。
-- `scripts/`：构建阶段执行的代码/数据生成脚本。
-- `testing/`：CMake 验收脚本及其专用配置夹具。
-
-所有生产模块建立后，根目录只通过 `add_subdirectory(tests)` 装配测试。
-模块测试是否启用由 `tests/CMakeLists.txt` 按生产模块选项决定，具体测试目标仍在对应领域目录声明。
-移动脚本时同步检查 `-P`、自定义命令 `DEPENDS`、独立测试工程和 CI 缓存键，
-不保留只转发旧路径的兼容脚本。
-
-基础模块依赖随真实 target 传播，不增加转发接口目标。Base、Math、Data、Meta、Serialization、
-JSON、Resource、Logging、Tasks、IO、Files、Window 均提供完整实现和专属导出控制。
-纯反射/序列化消费者不链接 Engine；Runtime 与 Editor 继续链接运行领域的 Engine。
-共享构建的身份表与默认服务仅由所属 DLL 持有，IO 消费者共享 libuv 动态库；静态构建复用
-同一依赖图和上游 uv_a，安装包保留链接闭包，不重复编译实现。
-安装包包含这些运行模块，不新增头文件 SDK。源码归属见
-[目录与模块所有权](../concepts/repository-layout.md)。
+[测试服务](../../tests/integration/caors/check_browser.py)仅绑定本机回环地址。浏览器按轮推进 Caors 执行器，使用同源响应检查 URL 编码、区间、强 ETag、超限拒绝和取消。
+Web 内部目标通过 `gneiss_foundation` 在 C++ 编译和链接时启用 `-fexceptions`。
+Node 运行无窗口宿主、Application、ECS 和资产测试，覆盖手动推进、后台配置拒绝、双 World 写回及文件提供器抛出异常的失败路径。
+[浏览器传输](../../engine/src/infrastructure/io/browser.cpp)仅供单线程主循环使用。清单必须指定文件大小和强 ETag。
+跨源 HTTPS 部署须允许 Range 和 If-Match 请求并暴露 Content-Range、ETag、Content-Encoding，禁止重定向和压缩变换。
+只接受与请求匹配的 206 响应。上限针对应用实际接收的正文，浏览器内部网络缓冲不在 Wasm 预算中。
+专项通过 Application 和 World 推进 Fetch、场景解码和带在途请求的停止。输出中 `sync_ms` 是最长单轮同步耗时，
+`gap_ms` 是上一轮结束到下一轮启动的最长间隔，`callback_ms` 是收到响应头到下一轮宿主推进的最长等待时间。
+这是同源无窗口验收，发布平台和跨源服务需另验。

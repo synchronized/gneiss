@@ -1,0 +1,85 @@
+{
+  "$format": "caors.value",
+  "$version": 1,
+  "$value": {
+    "$kind": "record",
+    "$type": "16929372-a038-4afd-84de-4d0eef3b4dd5",
+    "$value": {
+      "overrides": {
+        "$kind": "map",
+        "$value": [
+          [
+            {
+              "$kind": "guid",
+              "$value": "11a06555-0ee9-4bc8-94b9-a738c855aa02"
+            },
+            {
+              "$kind": "tagged",
+              "$domain": "a53d4efa-e03c-4721-b829-0fb8708aad94",
+              "$case": 2,
+              "$value": {
+                "$kind": "sequence",
+                "$mode": "positional",
+                "$value": [
+                  {
+                    "$kind": "f32",
+                    "$value": 0
+                  },
+                  {
+                    "$kind": "f32",
+                    "$value": 0
+                  },
+                  {
+                    "$kind": "f32",
+                    "$value": 0
+                  },
+                  {
+                    "$kind": "f32",
+                    "$value": 0.18
+                  }
+                ]
+              }
+            }
+          ],
+          [
+            {
+              "$kind": "guid",
+              "$value": "11a06555-0ee9-4bc8-94b9-a738c855aa03"
+            },
+            {
+              "$kind": "tagged",
+              "$domain": "a53d4efa-e03c-4721-b829-0fb8708aad94",
+              "$case": 2,
+              "$value": {
+                "$kind": "sequence",
+                "$mode": "positional",
+                "$value": [
+                  {
+                    "$kind": "f32",
+                    "$value": 0.32
+                  },
+                  {
+                    "$kind": "f32",
+                    "$value": 1
+                  },
+                  {
+                    "$kind": "f32",
+                    "$value": 1
+                  },
+                  {
+                    "$kind": "f32",
+                    "$value": 0.5
+                  }
+                ]
+              }
+            }
+          ]
+        ]
+      },
+      "template": {
+        "$kind": "guid",
+        "$value": "4f2524f4-e7fa-4d0a-aa6d-8bbacd5803e9"
+      }
+    }
+  }
+}
