@@ -15,6 +15,11 @@
 调用方提供可信的目标 Schema。正式打包还要通过加载器的组件目录和引用扫描检查，
 当前 CLI 不支持仅凭外部 Schema 文件打包未注册的项目组件。
 
+Caors 0.22.0 的独立 `data_schema` 将普通 GUID 和 `asset::ref<mesh>` 都描述为 GUID。
+[场景扫描测试](../../tests/engine/scene/scene_instance.cpp) 让两个字段保存同一个值，
+经 JSON 和 MessagePack 往返后，原生计划只报告资产引用所在的字段路径、引用域和目标类型。
+清空该引用后，普通 GUID 仍有值，扫描结果为空。因此不能把每个非空 GUID 都当作资产依赖。
+
 构建库的 `scene_source` 和 `prefab_source` 将上述作者文档合成为独立构建输入。
 缓存指纹包含展开后的内容，已展开模板无需作为运行时依赖随包发布。
 命令行用 `--init-scene level.json` 和 `--init-prefab unit.json` 初始化已展开的自描述 JSON，

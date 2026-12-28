@@ -33,6 +33,7 @@ constexpr auto right = guid::literal("9c8449b8-6e78-466f-a405-9beccc68df92");
 constexpr auto component = guid::literal("badfa71f-a298-41f3-a152-1ba092cc319a");
 struct mesh_link {
   asset::ref<mesh> geometry;
+  guid label{};
 };
 constexpr auto link_type = caors::stable_type_id::literal("0eafba21-33b6-4477-b2a1-9109339bc99b");
 struct weight {
@@ -82,6 +83,7 @@ bool register_types(caors::meta::registry_builder& builder) {
   }
   if (builder.type<mesh_link>(link_type)
           .property<&mesh_link::geometry>("geometry")(ser::field{.required = true})
+          .property<&mesh_link::label>("label")(ser::field{.required = true})
           .capability<ecs::component>(
               {ecs::component_adapter::describe<mesh_link>(ecs::component_role::authoring, true)})
           .metadata(ser::record{ser::record_policy::explicit_only, 1})
@@ -475,24 +477,53 @@ void inspect_properties(const reflection_generation& generation, const prefab_as
 }
 void scan_graph(const reflection_generation& generation, const prefab_asset& prefab) {
   auto plan = generation.plan<mesh_link>();
-  check(bool(plan));
-  mesh_link value{asset::ref<mesh>{right}};
+  check(static_cast<bool>(plan));
+  mesh_link value{.geometry = asset::ref<mesh>{right}, .label = right};
   auto data = plan->capture(caors::meta::make_any_ref(plan->root_type(), value));
-  check(bool(data));
+  check(static_cast<bool>(data));
   auto copy = prefab;
-  copy.objects.front().components.push_back({left, link_type, *data});
+  copy.objects.front().components.push_back(
+      {.instance_id = left, .type = link_type, .data = *data});
+  // 同值的普通 GUID 和资产引用在独立描述图中都表现为 GUID，不能按值猜测依赖。
+  auto document =
+      capture_document(document_kind::prefab, object_graph{.objects = copy.objects}, generation);
+  check(static_cast<bool>(document));
+  auto saved = persisted(*document);
+  const auto& schema = saved.schemas.at(link_type);
+  const auto& record = std::get<ser::schema_record>(schema.nodes()[schema.root()]);
+  check(record.fields.size() == 2);
+  for (const auto& field : record.fields) {
+    check(std::get<caors::value_kind>(schema.nodes()[field.child]) == caors::value_kind::guid);
+  }
+  copy.objects = saved.contents.objects;
+  auto& payload = copy.objects.front().components.back().data;
+  const auto* geometry = payload.find_field("geometry");
+  const auto* label = payload.find_field("label");
+  check(geometry != nullptr && label != nullptr && geometry->content == label->content);
   graph objects;
   check(append_prefab(objects, copy, left) && append_prefab(objects, copy, right));
   auto hits = scan_references(objects, generation);
-  check(hits && hits->links.size() == 4 && hits->components.size() == 2);
-  for (auto& link : hits->links)
+  if (!hits) {
+    check(false);
+    return;
+  }
+  check(hits->links.size() == 4 && hits->components.size() == 2);
+  for (auto& link : hits->links) {
     check(link.from.instance_path == link.target.object.instance_path);
-  for (auto& hit : hits->components)
-    check(hit.occurrence.id == right &&
-          hit.occurrence.domain == caors::type_id_of<asset::domain>() &&
-          hit.from.component_id == left && hit.occurrence.path.size() == 1 &&
-          hit.occurrence.path.front() == "geometry");
+  }
+  for (auto& hit : hits->components) {
+    check(
+        hit.occurrence.id == right && hit.occurrence.domain == caors::type_id_of<asset::domain>() &&
+        hit.occurrence.target_type == caors::type_id_of<mesh>() && hit.from.component_id == left &&
+        hit.occurrence.path.size() == 1 && hit.occurrence.path.front() == "geometry");
+  }
   check(hits->components[0].from.object != hits->components[1].from.object);
+  value.geometry = {};
+  auto empty = plan->capture(caors::meta::make_any_ref(plan->root_type(), value));
+  check(static_cast<bool>(empty));
+  payload = *empty;
+  auto no_hits = scan_references(copy.objects, generation);
+  check(no_hits && no_hits->components.empty());
   auto broken = objects;
   broken.front().links.at(component).object.object_id = left;
   check(!scan_references(broken, generation));
