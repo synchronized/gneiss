@@ -150,8 +150,8 @@ class comparison {
                             std::move(wrong_shader),
                             surface->instance,
                             std::move(sequence),
-                            {*other, "surface"},
-                            {std::move(*other), "surface"},
+                            {assets, *other, "surface"},
+                            {assets, std::move(*other), "surface"},
                             *replacement};
   }
 
@@ -177,7 +177,7 @@ class comparison {
   }
 
   std::optional<gneiss::rendering::material_slot> slot_owner;
-  enum class stage { original, edited, reloaded, cleared };
+  enum class stage { original, mixed, edited, reloaded, external, cleared };
   stage step{stage::original};
   std::uint64_t latest_publication{};
   gpu::texture_request depth_request;
@@ -335,6 +335,8 @@ public:
     const bool asset = index == std::size(pairs);
     const bool inherited = index == std::size(pairs) + 1;
     const bool shared = index == std::size(pairs) + 2;
+    const bool mixed = shared && step == stage::mixed;
+    const bool external = shared && step == stage::external;
     const bool edited = shared && step == stage::edited;
     const bool local = shared && step == stage::reloaded;
     const bool cleared = step == stage::cleared;
@@ -351,6 +353,8 @@ public:
                              : cross     ? "material-cross"
                              : swapped   ? "material-swap"
                              : last_pass ? "material-repeat"
+                             : mixed     ? "material-mixed"
+                             : external  ? "material-external"
                              : edited    ? "material-edited"
                              : local     ? "material-local"
                              : shared    ? (cleared ? "material-reloaded" : "material-shared")
@@ -365,7 +369,7 @@ public:
                                    gpu::shader_stage::fragment, 48};
     if (!started) {
       if (shared) {
-        auto change = cooked_data->watch.poll(world, assets);
+        auto change = cooked_data->watch.poll(world);
         CHECK(change);
         // 纯数值更新在首次轮询即交付，不再发起程序或纹理异步读取。
         if (edited || cleared)
@@ -373,24 +377,24 @@ public:
         if (!*change)
           return false;
         CHECK((*change)->input);
-        if (edited || cleared)
+        if (mixed || external || edited || cleared)
           CHECK(latest_publication == (*change)->publication);
         if (local)
           CHECK(latest_publication < (*change)->publication);
         latest_publication = (*change)->publication;
         // 第一次启动读取后故意不取结果，直到新包已发布，旧结果不得再交付。
-        if (!edited && !cleared) {
-          auto delayed = cooked_data->delayed.poll(world, assets);
+        if (step == stage::original || local) {
+          auto delayed = cooked_data->delayed.poll(world);
           CHECK(delayed && !*delayed);
         }
         if (step == stage::original)
           slot_owner.emplace(renderer);
         CHECK(slot_owner->update((*change)->sequence, (*change)->input));
-        auto unchanged = cooked_data->watch.poll(world, assets);
+        auto unchanged = cooked_data->watch.poll(world);
         CHECK(unchanged && !*unchanged);
       } else if (sampled) {
         if (first_depth) {
-          auto latest = cooked_data->delayed.poll(world, assets);
+          auto latest = cooked_data->delayed.poll(world);
           CHECK(latest);
           if (!*latest)
             return false;
@@ -415,7 +419,7 @@ public:
         auto early = sibling->poll();
         CHECK(!early || *early);
         auto counts = renderer.material_allocations();
-        CHECK(counts.textures == (inherited ? 2u : 3u) && counts.samplers == (inherited ? 1u : 2u));
+        CHECK(counts.textures == (inherited ? 2u : 4u) && counts.samplers == (inherited ? 1u : 2u));
       } else if (asset) {
         CHECK(pending);
         if (!pending->ready())
@@ -487,7 +491,7 @@ public:
         renderer.clear_material_cache();
         CHECK(renderer.prepare_material(*cooked_data->sequence.back()));
         auto counts = renderer.material_allocations();
-        CHECK(counts.textures == 4 && counts.samplers == 4);
+        CHECK(counts.textures == 5 && counts.samplers == 4);
         renderer.clear_material_cache();
         cooked_data.reset();
       }
@@ -577,7 +581,12 @@ public:
     auto bytes = status->value().bytes.view();
     CHECK(bytes.size() == 64 * 64 * 4);
     std::size_t center = 4 * (32 * 64 + 32);
-    if (edited) {
+    if (mixed) {
+      // 粉黑贴图在 u=0.375 线性过滤后红色约 0.75，局部乘数将蓝色置零。
+      auto red = std::to_integer<int>(bytes[center]);
+      CHECK(red >= 190 && red <= 192 && bytes[center + 1] == std::byte{} &&
+            bytes[center + 2] == std::byte{});
+    } else if (edited || external) {
       CHECK(bytes[center] == std::byte{} && bytes[center + 2] == std::byte{} &&
             (bytes[center + 1] == std::byte{127} || bytes[center + 1] == std::byte{128}));
     } else if (blended) {
@@ -613,11 +622,28 @@ public:
     started = binding = compiling = false;
     program = {};
     using change = gneiss::rendering::material_watch::change;
+    using image_ref = gneiss::asset::ref<gneiss::texture>;
     if (local) {
+      // 基材质的两个参数都指向粉黑纹理，改用基材质当前输入之外的绿色纹理。
+      auto& watch = cooked_data->watch;
+      const change green_map[]{{tinted::albedo, image_ref{tinted::green}},
+                               {tinted::tint, caors::vec4{0, 0, 0, 1}}};
+      auto revision = watch.apply(green_map);
+      CHECK(revision && *revision == 3);
+      auto loading = watch.poll(world);
+      CHECK(loading && !*loading);
+      // 首次像素读取尚未交付时替换乘数。只允许新组合绘制，不能先交付黑色。
+      const change latest[]{{tinted::tint, caors::vec4{0, 0.5f, 1, 1}}};
+      auto updated = watch.apply(latest);
+      CHECK(updated && *updated == 4);
+      step = stage::external;
+      return false;
+    }
+    if (external) {
       // 清除最后一项恢复新版材质的洋红色，不必再次换包。
-      const change clear[]{{tinted::tint, {}}, {tinted::gain, {}}};
+      const change clear[]{{tinted::tint, {}}, {tinted::gain, {}}, {tinted::albedo, {}}};
       auto revision = cooked_data->watch.apply(clear);
-      CHECK(revision && *revision == 2);
+      CHECK(revision && *revision == 5);
       step = stage::cleared;
       return false;
     }
@@ -632,10 +658,33 @@ public:
       CHECK(!watch.apply(duplicate) && !watch.apply(invalid));
       auto unchanged = watch.apply({&clear, 1});
       CHECK(unchanged && *unchanged == 0);
-      const change batch[]{tint, {tinted::gain, caors::vec4{1}}};
+      const change missing[]{tint, {tinted::albedo, image_ref{tinted::mask}}};
+      const change wrong[]{tint, {tinted::albedo, image_ref{tinted::shared}}};
+      const change empty[]{tint, {tinted::albedo, image_ref{}}};
+      auto bad_sampler = gneiss::sampler_desc::uniform(gneiss::sampler_filter::linear);
+      bad_sampler.base_level_only = true;
+      const change broken[]{tint, {tinted::filter, bad_sampler}};
+      CHECK(!watch.apply(missing) && !watch.apply(wrong) && !watch.apply(empty) &&
+            !watch.apply(broken));
+      auto idle = watch.poll(world);
+      CHECK(idle && !*idle);
+      const change batch[]{
+          {tinted::tint, caors::vec4{1, 1, 0, 1}},
+          {tinted::albedo, image_ref{tinted::pink}},
+          {tinted::filter, gneiss::sampler_desc::uniform(gneiss::sampler_filter::linear)}};
       auto revision = watch.apply(batch);
       auto repeated = watch.apply(batch);
       CHECK(revision && *revision == 1 && repeated && *repeated == 1);
+      step = stage::mixed;
+      return false;
+    }
+    if (mixed) {
+      const change numeric[]{{tinted::tint, caors::vec4{0, 0.5f, 1, 1}},
+                             {tinted::gain, caors::vec4{1}},
+                             {tinted::albedo, {}},
+                             {tinted::filter, {}}};
+      auto revision = cooked_data->watch.apply(numeric);
+      CHECK(revision && *revision == 2);
       step = stage::edited;
       return false;
     }

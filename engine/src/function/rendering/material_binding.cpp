@@ -131,7 +131,10 @@ bool accepts_local(const material_template& definition, const material_pass& pas
       for (int i = 0; i < 4; ++i)
         if (!std::isfinite((*v)[i]))
           return false;
-    } else {
+    } else if (auto ref = std::get_if<asset::ref<texture>>(&value)) {
+      if (ref->empty())
+        return false;
+    } else if (!std::get<sampler_desc>(value).valid()) {
       return false;
     }
   }
@@ -172,75 +175,151 @@ asset::result<std::uint64_t> material_watch::apply(std::span<const change> chang
   if (candidate != local_) {
     if (revision_ == UINT64_MAX)
       return caors::unexpected{bounds};
+    // 先取得同一目标配置下的全部新需求。失败时临时句柄释放，原绑定不变。
+    std::set<caors::guid> used;
+    decltype(images_) added;
+    for (const auto& [_, value] : candidate) {
+      auto ref = std::get_if<asset::ref<texture>>(&value);
+      if (!ref || !used.insert(ref->id()).second || images_.contains(ref->id()))
+        continue;
+      auto handle = assets_.acquire(*ref, source->profile());
+      if (!handle)
+        return caors::unexpected{handle.error()};
+      added.emplace(ref->id(), image{std::move(*handle)});
+    }
+    std::erase_if(images_, [&](const auto& entry) { return !used.contains(entry.first); });
+    images_.merge(added);
     local_.swap(candidate);
+    dirty_ = true;
     ++revision_;
   }
   return revision_;
 }
 
-asset::result<std::optional<material_update>> material_watch::poll(world& scene,
-                                                                   asset::manager& assets) {
+asset::result<std::optional<material_update>> material_watch::poll(world& scene) {
   using enum asset::error;
-  if (source_.empty()) {
+  if (source_.empty())
     return caors::unexpected{invalid};
-  }
   auto status = source_.status();
-  if (status.publication != observed_ || scene.stopping() || status.state == asset::phase::closed ||
-      status.state == asset::phase::removed)
+  if (scene.stopping() || status.state == asset::phase::closed ||
+      status.state == asset::phase::removed) {
     base_.reset();
-  if (scene.stopping() || status.state == asset::phase::closed) {
-    return caors::unexpected{closed};
+    images_.clear();
+    return caors::unexpected{status.state == asset::phase::removed ? removed : closed};
   }
-  if (status.state == asset::phase::removed) {
-    return caors::unexpected{removed};
-  }
-  std::optional<material_update> update;
-  auto deliver =
-      [&](asset::result<material_input> input) -> asset::result<std::optional<material_update>> {
+  if (observed_ != status.publication)
+    base_.reset();
+  using result = asset::result<std::optional<material_update>>;
+  const std::optional<material_update> waiting;
+  auto deliver = [&](asset::result<material_input> input) -> result {
     if (sequence_ == UINT64_MAX)
       return caors::unexpected{bounds};
-    if (input) {
-      const auto& definition = *input->surface.definition;
-      if (!accepts_local(definition, definition.passes[input->pass], local_))
-        input = caors::unexpected{type_mismatch};
-      else
-        input->local_ = local_;
-    }
-    delivered_ = revision_;
-    update.emplace(observed_, ++sequence_, std::move(input));
-    return std::move(update);
+    dirty_ = false;
+    return std::optional<material_update>{{observed_, ++sequence_, std::move(input)}};
   };
   if (reading_) {
     if (!reading_->ready())
-      return update;
+      return waiting;
     auto input = std::move(*reading_).get();
     reading_.reset();
     if (observed_ == status.publication) {
-      if (input)
-        base_ = *input;
-      return deliver(std::move(input));
+      if (!input)
+        return deliver(caors::unexpected{input.error()});
+      base_.emplace(std::move(*input));
+      dirty_ = true;
     }
   }
-  if (base_ && revision_ != delivered_)
-    return deliver(*base_);
-  if (status.state == asset::phase::failed && status.last_error &&
-      status.publication == observed_ && revision_ == delivered_) {
-    return caors::unexpected{status.last_error->reason};
-  }
-  // 新观察者可先取得上一次成功发布的组合，下一次轮询仍报告重载失败。
-  if (status.publication && (status.publication != observed_ || revision_ != delivered_)) {
+  if (!base_ && status.publication && (status.publication != observed_ || dirty_)) {
     auto snapshot = source_.try_snapshot();
-    if (!snapshot) {
+    if (!snapshot)
       return caors::unexpected{stale};
-    }
-    auto task = scene.spawn(read_usage(assets, *snapshot, usage_));
-    if (!task) {
+    auto task = scene.spawn(read_usage(assets_, *snapshot, usage_));
+    if (!task)
       return caors::unexpected{busy};
-    }
     reading_.emplace(std::move(*task));
     observed_ = status.publication;
+    return waiting;
   }
-  return update;
+  if (!base_) {
+    if (status.last_error)
+      return caors::unexpected{status.last_error->reason};
+    return waiting;
+  }
+  // 先核对整个集合，再读取任何一个未就绪的纹理，避免按参数顺序混合新旧版本。
+  for (auto& [_, item] : images_) {
+    auto state = item.handle.status();
+    if (state.state == asset::phase::loading)
+      return waiting;
+    if (state.state != asset::phase::idle) {
+      auto reason = state.last_error                       ? state.last_error->reason
+                    : state.state == asset::phase::removed ? removed
+                                                           : closed;
+      if (dirty_ || item.failure != reason) {
+        item.failure = reason;
+        item.pixels.reset();
+        item.reading.reset();
+        return deliver(caors::unexpected{reason});
+      }
+      return waiting;
+    }
+    if (state.publication != item.publication || item.failure) {
+      item.publication = state.publication;
+      item.reading.reset();
+      item.pixels.reset();
+      item.failure.reset();
+      dirty_ = true;
+    }
+  }
+  if (!dirty_) {
+    if (status.last_error && status.state == asset::phase::failed)
+      return caors::unexpected{status.last_error->reason};
+    return waiting;
+  }
+  const auto& definition = *base_->surface.definition;
+  if (!accepts_local(definition, definition.passes[base_->pass], local_))
+    return deliver(caors::unexpected{type_mismatch});
+  // 局部纹理独立发布。只复用完全相同的快照，不修改基材质固定的依赖链。
+  for (auto& [_, item] : images_) {
+    if (!item.pixels && !item.reading) {
+      auto version = item.handle.try_snapshot();
+      if (!version)
+        return caors::unexpected{stale};
+      auto found = std::ranges::find_if(base_->pixels, [&](const auto& pair) {
+        return same_version(pair.second.version, *version);
+      });
+      if (found != base_->pixels.end()) {
+        item.pixels = found->second;
+      } else {
+        auto task = scene.spawn(asset::load_mips(assets_, *version, 0));
+        if (!task)
+          return caors::unexpected{busy};
+        item.reading.emplace(std::move(*task));
+        return waiting;
+      }
+    }
+    if (item.reading) {
+      if (!item.reading->ready())
+        return waiting;
+      auto data = std::move(*item.reading).get();
+      item.reading.reset();
+      if (!data || data->failure)
+        return deliver(caors::unexpected{data ? *data->failure : data.error()});
+      item.pixels.emplace(std::move(*data));
+    }
+  }
+  auto input = *base_;
+  input.local_ = local_;
+  for (const auto& [id, value] : local_) {
+    if (auto ref = std::get_if<asset::ref<texture>>(&value)) {
+      auto found = images_.find(ref->id());
+      if (found == images_.end() || !found->second.pixels)
+        return deliver(caors::unexpected{stale});
+      const auto& pixels = *found->second.pixels;
+      input.surface.textures.at(id) = pixels.version;
+      input.pixels.at(id) = pixels;
+    }
+  }
+  return deliver(std::move(input));
 }
 
 // 快照本身保活描述符，同一资产重新加载即使 GUID 相同也不能命中旧表示。

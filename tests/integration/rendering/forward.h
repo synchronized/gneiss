@@ -113,7 +113,8 @@ class forward_case {
     CHECK(!service::prepare_flat_mesh(*lods, 2));
     auto handle = assets.acquire(asset::ref<gneiss::material>{surface_id});
     CHECK(handle);
-    co_return loaded_assets{std::move(*geometry), {std::move(*handle), "surface"}, *green, *mapped};
+    co_return loaded_assets{
+        std::move(*geometry), {assets, std::move(*handle), "surface"}, *green, *mapped};
   }
   void check_admission(service& host, gneiss::world& world, gneiss::asset::manager& assets) {
     auto step = [&](std::span<const service::mesh_level> input, service::mesh_budget limit) {
@@ -146,7 +147,7 @@ class forward_case {
     auto retained = step(demands, {0, 0, 1});
     CHECK(retained.pending == 1 && !retained.cancelled);
   }
-  void edit_receiver(service& host, gneiss::world& world, gneiss::asset::manager& assets) {
+  void edit_receiver(service& host, gneiss::world& world) {
     auto& ecs = world.entities();
     peer = ecs.create();
     caors::transform pose;
@@ -164,7 +165,7 @@ class forward_case {
     const change red[]{{tinted::standard_ids::base_color, caors::vec4{0, 0, 0, 1}},
                        {tinted::standard_ids::emission_metallic, caors::vec4{4, 0, 0, 0}}};
     CHECK(loaded->watch.apply(red));
-    auto update = loaded->watch.poll(world, assets);
+    auto update = loaded->watch.poll(world);
     CHECK(update && *update && (*update)->input);
     auto task = world.spawn(prepare_stripe(host, std::move(*(*update)->input)));
     CHECK(task);
@@ -202,10 +203,10 @@ class forward_case {
     ++point.sequence;
     CHECK(base && host.apply_meshes(world, point, base->meshes, {}, resources));
   }
-  bool publish(gpu::device& device, gneiss::world& world, gneiss::asset::manager& assets) {
+  bool publish(gpu::device& device, gneiss::world& world) {
     if (loaded) {
       if (!publishing) {
-        auto change = loaded->watch.poll(world, assets);
+        auto change = loaded->watch.poll(world);
         CHECK(change);
         if (!*change)
           return false;
@@ -314,7 +315,7 @@ public:
       loading.reset();
       vertices.emplace(host.upload(std::move(loaded->geometry)));
     }
-    if (!material && !publish(device, world, assets))
+    if (!material && !publish(device, world))
       return false;
     auto& ecs = world.entities();
     using namespace gneiss::extract;
@@ -378,7 +379,7 @@ public:
     }
     if (frame == 11 && vertices) {
       if (!preparing) {
-        auto change = loaded->watch.poll(world, assets);
+        auto change = loaded->watch.poll(world);
         CHECK(change);
         if (!*change)
           return false;
@@ -504,7 +505,7 @@ public:
       }
     } else if (frame == 5) {
       CHECK(pixel(32, 0) > shadowed + 20);
-      if (!publish(device, world, assets))
+      if (!publish(device, world))
         return false;
       resources.materials.insert_or_assign(surface_id, *material);
       auto base = read(world, observer, light, {&receiver, 1});
@@ -572,7 +573,7 @@ public:
       if (frame == 11) {
         CHECK(pixel(32, 2) > pixel(32, 0) + 30 && pixel(32, 2) > pixel(32, 1) + 30);
         std::puts("SHADER_OK=forward-uv1");
-        edit_receiver(host, world, assets);
+        edit_receiver(host, world);
         graph.reset();
         download.reset();
         ++frame;
@@ -584,7 +585,7 @@ public:
         const change clear[]{{tinted::standard_ids::base_color, {}},
                              {tinted::standard_ids::emission_metallic, {}}};
         CHECK(loaded->watch.apply(clear));
-        auto inherited = loaded->watch.poll(world, assets);
+        auto inherited = loaded->watch.poll(world);
         CHECK(inherited && *inherited && (*inherited)->input);
         sync_receiver(host, world);
         graph.reset();

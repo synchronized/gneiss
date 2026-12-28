@@ -68,8 +68,8 @@ def run(directory, chrome, disabled, shaders=False, shader_asset=False):
                 server.shutdown()
     print(output)
     if shader_asset:
-        for name in ("blue-asset", "material-inherited", "material-shared", "material-edited",
-                     "material-local", "material-reloaded", "material-override",
+        for name in ("blue-asset", "material-inherited", "material-shared", "material-mixed", "material-edited",
+                     "material-local", "material-external", "material-reloaded", "material-override",
                      "material-swap", "material-cross", "material-depth-rejected",
                      "material-alpha", "material-repeat", "lighting", "forward", "forward-package",
                      "forward-lod", "forward-uv1", "forward-slot"):

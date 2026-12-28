@@ -44,25 +44,35 @@ struct material_update {
 // World 和资产管理器须存活到任务排空，异步任务不借用观察者。
 class material_watch {
 public:
-  material_watch(asset::handle<material> source, std::string usage)
-      : source_(std::move(source)), usage_(std::move(usage)) {}
+  material_watch(asset::manager& assets, asset::handle<material> source, std::string usage)
+      : assets_(assets), source_(std::move(source)), usage_(std::move(usage)) {}
   struct change {
     caors::guid id;
     std::optional<material_value> value; // 空值恢复继承
   };
-  // 控制域同步修改当前槽，不写回资产。仅接受直接绑定的数值，不改变程序选择。
+  // 控制域同步修改当前槽，不写回资产。仅接受直接绑定的参数，不改变程序选择。
   // 整批失败保持原状。成功返回局部修订，无变化时不推进。
   asset::result<std::uint64_t> apply(std::span<const change> changes);
   // 空表示未换版或尚未就绪。读取结果可整体移交设备线程。
-  asset::result<std::optional<material_update>> poll(world& scene, asset::manager& assets);
+  asset::result<std::optional<material_update>> poll(world& scene);
 
 private:
+  struct image {
+    asset::handle<texture> handle;
+    std::uint64_t publication{};
+    std::optional<caors::join_handle<asset::result<asset::texture_residency>>> reading{};
+    std::optional<asset::texture_residency> pixels{};
+    std::optional<asset::error> failure{};
+  };
+  asset::manager& assets_;
+  std::map<caors::guid, image> images_;
   asset::handle<material> source_;
   std::string usage_;
   std::map<caors::guid, material_value> local_;
   // 仅保留当前发布的未覆盖输入。像素块共享已有预算与底层存储。
   std::optional<material_input> base_;
-  std::uint64_t observed_{}, revision_{}, delivered_{}, sequence_{};
+  std::uint64_t observed_{}, revision_{}, sequence_{};
+  bool dirty_{};
   std::optional<caors::join_handle<asset::result<material_input>>> reading_;
 };
 
