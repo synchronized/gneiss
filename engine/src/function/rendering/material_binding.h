@@ -16,6 +16,8 @@ public:
 
 private:
   friend class service;
+  friend class material_watch;
+  std::map<caors::guid, material_value> local_;
   friend caors::task<asset::result<material_input>>
   read_material(asset::manager&, asset::material_residency, std::size_t);
   material_input(asset::material_residency source, std::size_t index,
@@ -33,7 +35,8 @@ read_material(asset::manager& assets, asset::material_residency surface, std::si
 
 // 同一驻留句柄、唯一用途和绘制槽之间的更新。发布序号仅在该关联内用于排序。
 struct material_update {
-  std::uint64_t publication;
+  std::uint64_t publication; // 来源资产发布序号
+  std::uint64_t sequence;    // 同一观察者的交付顺序，包含局部变化
   asset::result<material_input> input;
 };
 
@@ -43,13 +46,21 @@ class material_watch {
 public:
   material_watch(asset::handle<material> source, std::string usage)
       : source_(std::move(source)), usage_(std::move(usage)) {}
+  struct change {
+    caors::guid id;
+    std::optional<material_value> value; // 空值恢复继承
+  };
+  // 控制域同步修改当前槽，不写回资产。仅接受直接绑定的数值，不改变程序选择。
+  // 整批失败保持原状。成功返回局部修订，无变化时不推进。
+  asset::result<std::uint64_t> apply(std::span<const change> changes);
   // 空表示未换版或尚未就绪。读取结果可整体移交设备线程。
   asset::result<std::optional<material_update>> poll(world& scene, asset::manager& assets);
 
 private:
   asset::handle<material> source_;
   std::string usage_;
-  std::uint64_t observed_{};
+  std::map<caors::guid, material_value> local_;
+  std::uint64_t observed_{}, revision_{}, delivered_{}, sequence_{};
   std::optional<caors::join_handle<asset::result<material_input>>> reading_;
 };
 

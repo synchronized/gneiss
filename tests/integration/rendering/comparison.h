@@ -8,6 +8,7 @@
 #include <gneiss/resource/media/residency.h>
 #include <granit/gpu/shader_library.h>
 #include <granit/rendering/material.h>
+#include <limits>
 #include <vector>
 
 namespace shader_test {
@@ -176,7 +177,8 @@ class comparison {
   }
 
   std::optional<gneiss::rendering::material_slot> slot_owner;
-  bool reloaded{};
+  enum class stage { original, edited, reloaded, cleared };
+  stage step{stage::original};
   std::uint64_t latest_publication{};
   gpu::texture_request depth_request;
   gpu::texture_view_request depth_view_request;
@@ -333,7 +335,10 @@ public:
     const bool asset = index == std::size(pairs);
     const bool inherited = index == std::size(pairs) + 1;
     const bool shared = index == std::size(pairs) + 2;
-    const bool green = inherited || (shared && !reloaded);
+    const bool edited = shared && step == stage::edited;
+    const bool local = shared && step == stage::reloaded;
+    const bool cleared = step == stage::cleared;
+    const bool green = inherited || (shared && step == stage::original);
     const bool swapped = index == std::size(pairs) + 4;
     const bool cross = index == std::size(pairs) + 5;
     const bool rejected = index == std::size(pairs) + 6;
@@ -346,7 +351,9 @@ public:
                              : cross     ? "material-cross"
                              : swapped   ? "material-swap"
                              : last_pass ? "material-repeat"
-                             : shared    ? (reloaded ? "material-reloaded" : "material-shared")
+                             : edited    ? "material-edited"
+                             : local     ? "material-local"
+                             : shared    ? (cleared ? "material-reloaded" : "material-shared")
                              : inherited ? "material-inherited"
                              : sampled   ? "material-override"
                                          : "blue-asset",
@@ -363,13 +370,19 @@ public:
         if (!*change)
           return false;
         CHECK((*change)->input);
+        if (edited || cleared)
+          CHECK(latest_publication == (*change)->publication);
+        if (local)
+          CHECK(latest_publication < (*change)->publication);
         latest_publication = (*change)->publication;
         // 第一次启动读取后故意不取结果，直到新包已发布，旧结果不得再交付。
-        auto delayed = cooked_data->delayed.poll(world, assets);
-        CHECK(delayed && !*delayed);
-        if (!reloaded)
+        if (!edited && !cleared) {
+          auto delayed = cooked_data->delayed.poll(world, assets);
+          CHECK(delayed && !*delayed);
+        }
+        if (step == stage::original)
           slot_owner.emplace(renderer);
-        CHECK(slot_owner->update((*change)->publication, (*change)->input));
+        CHECK(slot_owner->update((*change)->sequence, (*change)->input));
         auto unchanged = cooked_data->watch.poll(world, assets);
         CHECK(unchanged && !*unchanged);
       } else if (sampled) {
@@ -441,7 +454,7 @@ public:
       started = true;
     }
     if (sampled && !download && !program) {
-      CHECK(bool(slot_owner->current()) == (shared && reloaded));
+      CHECK(bool(slot_owner->current()) == (shared && step != stage::original));
       auto result = slot_owner->poll();
       if (!result)
         return false;
@@ -548,7 +561,7 @@ public:
       auto commands = std::move(e).finish();
       CHECK(commands.ok());
       // 录制后即释放发布结果，最后一遍连缓存和输入也已释放。命令须独立保活到执行结束。
-      if (!shared || reloaded) {
+      if (!shared || cleared) {
         slot_owner.reset();
       }
       download = device.default_queue().submit(commands.value()).download;
@@ -561,14 +574,18 @@ public:
     auto bytes = status->value().bytes.view();
     CHECK(bytes.size() == 64 * 64 * 4);
     std::size_t center = 4 * (32 * 64 + 32);
-    if (blended) {
+    if (edited) {
+      CHECK(bytes[center] == std::byte{} && bytes[center + 2] == std::byte{} &&
+            (bytes[center + 1] == std::byte{127} || bytes[center + 1] == std::byte{128}));
+    } else if (blended) {
       // 半透明黄叠到保留的青色上。UNORM 舍入允许一个量化单位。
       auto half = [](std::byte b) { return b == std::byte{127} || b == std::byte{128}; };
       CHECK(half(bytes[center]) && bytes[center + 1] == std::byte{255} && half(bytes[center + 2]));
     } else {
       const bool cyan = cross || rejected;
-      CHECK(bytes[center] ==
-                (pair.material && (!sampled || green || cyan) ? std::byte{} : std::byte{255}) &&
+      CHECK(bytes[center] == (pair.material && (!sampled || green || cyan || local)
+                                  ? std::byte{}
+                                  : std::byte{255}) &&
             bytes[center + 1] == (pair.material && !asset && (!sampled || green || swapped || cyan)
                                       ? std::byte{255}
                                       : std::byte{}) &&
@@ -592,12 +609,40 @@ public:
     group_layout.reset();
     started = binding = compiling = false;
     program = {};
-    if (shared && !reloaded) {
+    using change = gneiss::rendering::material_watch::change;
+    if (local) {
+      // 清除最后一项恢复新版材质的洋红色，不必再次换包。
+      const change clear[]{{tinted::tint, {}}, {tinted::gain, {}}};
+      auto revision = cooked_data->watch.apply(clear);
+      CHECK(revision && *revision == 2);
+      step = stage::cleared;
+      return false;
+    }
+    if (shared && step == stage::original) {
+      auto& watch = cooked_data->watch;
+      const change tint{tinted::tint, caors::vec4{0, 0.5f, 1, 1}};
+      const change clear{tinted::tint, {}};
+      const change duplicate[]{tint, clear};
+      const change invalid[]{tint, {tinted::gain, 1.f}};
+      const change nonfinite[]{{tinted::gain, caors::vec4{std::numeric_limits<float>::infinity()}}};
+      CHECK(!watch.apply(nonfinite));
+      CHECK(!watch.apply(duplicate) && !watch.apply(invalid));
+      auto unchanged = watch.apply({&clear, 1});
+      CHECK(unchanged && *unchanged == 0);
+      const change batch[]{tint, {tinted::gain, caors::vec4{1}}};
+      auto revision = watch.apply(batch);
+      auto repeated = watch.apply(batch);
+      CHECK(revision && *revision == 1 && repeated && *repeated == 1);
+      step = stage::edited;
+      return false;
+    }
+    if (edited) {
+      // 新包改用洋红色贴图，保留当前槽的乘数后应只剩蓝色。
       CHECK(assets.install_package(cooked_data->replacement));
       auto prior = gneiss::asset::resolve_material(cooked_data->prior);
       CHECK(prior && prior->instance.revision() == 2 && prior->definition.revision() == 2 &&
             prior->textures.at(tinted::albedo).revision() == 2);
-      reloaded = true;
+      step = stage::reloaded;
       return false;
     }
     return ++index == std::size(pairs) && !std::size(blue);

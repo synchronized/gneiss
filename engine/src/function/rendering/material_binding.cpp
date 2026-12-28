@@ -3,9 +3,11 @@
 
 #include "service.h"
 #include "shader.h"
+#include <cmath>
 #include <gneiss/resource/media/material_io.h>
 #include <granit/gpu/texture_upload.h>
 #include <granit/integrations/caors/standard_async.h>
+#include <set>
 
 namespace gneiss::rendering {
 namespace gpu = granit::gpu;
@@ -113,6 +115,67 @@ read_usage(asset::manager& assets, asset::snapshot<material> expected, std::stri
   }
   co_return co_await read_material(assets, std::move(*surface), passes.front());
 }
+bool accepts_local(const material_template& definition, const material_pass& pass,
+                   const std::map<caors::guid, material_value>& values) {
+  for (const auto& [id, value] : values) {
+    auto p = std::ranges::find(definition.parameters, id, &material_parameter::id);
+    if (p == definition.parameters.end() || p->initial.index() != value.index() ||
+        pass.path(*p).empty() ||
+        std::ranges::any_of(pass.feature_parameters,
+                            [&](const auto& pair) { return pair.second == id; }))
+      return false;
+    if (auto f = std::get_if<float>(&value)) {
+      if (!std::isfinite(*f))
+        return false;
+    } else if (auto v = std::get_if<caors::vec4>(&value)) {
+      for (int i = 0; i < 4; ++i)
+        if (!std::isfinite((*v)[i]))
+          return false;
+    } else {
+      return false;
+    }
+  }
+  return true;
+}
+}
+
+asset::result<std::uint64_t> material_watch::apply(std::span<const change> changes) {
+  using enum asset::error;
+  if (source_.empty())
+    return caors::unexpected{invalid};
+  auto status = source_.status();
+  if (status.state == asset::phase::closed || status.state == asset::phase::removed)
+    return caors::unexpected{status.state == asset::phase::closed ? closed : removed};
+  auto source = source_.try_snapshot();
+  if (!source)
+    return caors::unexpected{busy};
+  auto base = source->pinned_dependency((*source)->base, source->profile());
+  if (!base)
+    return caors::unexpected{decode};
+  auto passes = (*base)->select(usage_);
+  if (passes.size() != 1)
+    return caors::unexpected{invalid};
+  auto candidate = local_;
+  std::set<caors::guid> seen;
+  for (const auto& edit : changes) {
+    if (!edit.id || !seen.insert(edit.id).second)
+      return caors::unexpected{invalid};
+    if (edit.value)
+      candidate.insert_or_assign(edit.id, *edit.value);
+    else if (!candidate.erase(edit.id) &&
+             std::ranges::find((*base)->parameters, edit.id, &material_parameter::id) ==
+                 (*base)->parameters.end())
+      return caors::unexpected{invalid};
+  }
+  if (!accepts_local(**base, (*base)->passes[passes.front()], candidate))
+    return caors::unexpected{invalid};
+  if (candidate != local_) {
+    if (revision_ == UINT64_MAX)
+      return caors::unexpected{bounds};
+    local_.swap(candidate);
+    ++revision_;
+  }
+  return revision_;
 }
 
 asset::result<std::optional<material_update>> material_watch::poll(world& scene,
@@ -136,16 +199,27 @@ asset::result<std::optional<material_update>> material_watch::poll(world& scene,
     auto input = std::move(*reading_).get();
     reading_.reset();
     if (observed_ == status.publication) {
-      update.emplace(observed_, std::move(input));
+      // 读取只依赖基材质。完成时合并最新意图，按新版定义重新核验。
+      if (input) {
+        const auto& definition = *input->surface.definition;
+        if (!accepts_local(definition, definition.passes[input->pass], local_))
+          input = caors::unexpected{type_mismatch};
+        else
+          input->local_ = local_;
+      }
+      if (sequence_ == UINT64_MAX)
+        return caors::unexpected{bounds};
+      delivered_ = revision_;
+      update.emplace(observed_, ++sequence_, std::move(input));
       return update;
     }
   }
   if (status.state == asset::phase::failed && status.last_error &&
-      status.publication == observed_) {
+      status.publication == observed_ && revision_ == delivered_) {
     return caors::unexpected{status.last_error->reason};
   }
   // 新观察者可先取得上一次成功发布的组合，下一次轮询仍报告重载失败。
-  if (status.publication && status.publication != observed_) {
+  if (status.publication && (status.publication != observed_ || revision_ != delivered_)) {
     auto snapshot = source_.try_snapshot();
     if (!snapshot) {
       return caors::unexpected{stale};
@@ -341,14 +415,21 @@ service::build_material(const material_input& input, const gpu::shader_library* 
   std::vector<render::resource_parameter_desc> resources;
   std::vector<render::parameter_edit> edits;
   std::map<caors::guid, sampler_desc> modes;
+  auto override_for = [&](caors::guid id) -> const material_value* {
+    if (auto local = input.local_.find(id); local != input.local_.end())
+      return &local->second;
+    const auto& values = surface.instance->overrides;
+    auto entry = values.find(id);
+    return entry == values.end() ? nullptr : &entry->second;
+  };
   std::size_t image_count = 0;
   for (auto& p : surface.definition->parameters) {
     auto path = pass.path(p);
     if (path.empty())
       continue;
     auto name = p.name ? std::string_view(*p.name) : std::string_view{};
-    auto it = surface.instance->overrides.find(p.id);
-    auto value = it == surface.instance->overrides.end() ? &p.initial : &it->second;
+    auto selected = override_for(p.id);
+    auto value = selected ? selected : &p.initial;
     if (value->index() != p.initial.index())
       return caors::unexpected{issue::invalid_parameter};
     auto ref = std::get_if<asset::ref<texture>>(value);
@@ -391,7 +472,7 @@ service::build_material(const material_input& input, const gpu::shader_library* 
         return std::get<caors::vec4>(v);
       };
       parameters.push_back({p.id, name, path, numeric(p.initial)});
-      if (it != surface.instance->overrides.end())
+      if (selected)
         edits.push_back({p.id, numeric(*value)});
     }
   }
@@ -461,6 +542,8 @@ service::build_material(const material_input& input, const gpu::shader_library* 
     for (const auto& expected : standard::description().parameters) {
       auto field = std::ranges::find(parameters, expected.id, &render::parameter_desc::id);
       auto value = surface.value(expected.id);
+      if (auto selected = override_for(expected.id))
+        value = *selected;
       if (field == parameters.end() || field->member != expected.member || !value ||
           !std::holds_alternative<caors::vec4>(*value))
         return caors::unexpected{issue::incompatible};

@@ -157,7 +157,7 @@ class forward_case {
         CHECK(change);
         if (!*change)
           return false;
-        CHECK((*change)->input && slot->update((*change)->publication, (*change)->input));
+        CHECK((*change)->input && slot->update((*change)->sequence, (*change)->input));
         publishing = true;
       }
       auto result = slot->poll();

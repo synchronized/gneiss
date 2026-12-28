@@ -224,6 +224,13 @@ Cook 按 Feature GUID 顺序收集每个绘制项的完整参数组合，始终�
 `material_residency::value` 按参数 GUID 返回覆盖或默认值，`textures` 按同一 GUID 取得选中的纹理快照，
 像素通过该快照按 mip 读取，加载材质时不创建设备对象。
 
+内部 `material_watch::apply` 在项目控制域按参数 GUID 整批设置或清除当前观察者的局部数值。
+仅支持当前唯一绘制项直接绑定的有限 float 和 vec4，不允许通过覆盖切换离线 Feature 或资源。
+重复 GUID、类型不符或未声明的写入使整批失败。显式写入继承值仍保留覆盖意图，清除最后一项也推进局部修订。
+同一资产换版后按新定义重验，类型不兼容时交付失败，清除覆盖后可重新继承。修改不写回共享资产。
+`poll` 以 `publication` 标识来源发布，以 `sequence` 向同一设备槽交付有序更新。
+局部修改仍走固定快照读取流程，读取期间的修改合并到本次交付。此入口尚未接入场景对象的公开编辑接口。
+
 [渲染内部接口](../../engine/src/function/rendering/material_binding.h)的 `read_material` 按固定快照
 读取目标程序和所选纹理的全部 mip，先读最粗级。任一级失败都不发布新绑定。设备线程用 `service::prepare_material` 提交准备，
 由宿主推进设备并调用 `poll`。等待时返回空，失败不交付绑定，成功后由 Granit 材质快照保活布局和绑定组。
