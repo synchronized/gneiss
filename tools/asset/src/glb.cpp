@@ -26,9 +26,12 @@ void append(std::vector<std::byte>& bytes, std::uint32_t value) {
 // 只读取内嵌 BIN。先以除法核对步长和计数，再交给 cgltf 访问元素。
 bool valid_storage(const cgltf_data& model) {
   if (model.buffers_count != 1 || model.buffers[0].uri || !model.bin ||
-      model.buffers[0].size > model.bin_size || model.extensions_required_count ||
-      !model.meshes_count || model.skins_count || model.animations_count)
+      model.buffers[0].size > model.bin_size || !model.meshes_count || model.skins_count ||
+      model.animations_count)
     return false;
+  for (std::size_t i = 0; i < model.extensions_required_count; ++i)
+    if (std::string_view{model.extensions_required[i]} != "KHR_texture_transform")
+      return false;
   for (std::size_t i = 0; i < model.buffer_views_count; ++i) {
     auto& view = model.buffer_views[i];
     if (view.has_meshopt_compression || view.offset > model.buffers[0].size ||
@@ -89,21 +92,26 @@ outcome<imported<mesh>> geometry(const cgltf_mesh& source) {
     auto get = [&](cgltf_attribute_type type) { return cgltf_find_accessor(&prim, type, 0); };
     auto pos = get(cgltf_attribute_type_position);
     auto uv = get(cgltf_attribute_type_texcoord);
+    auto uv1 = cgltf_find_accessor(&prim, cgltf_attribute_type_texcoord, 1);
     auto normal = get(cgltf_attribute_type_normal);
     auto tangent = get(cgltf_attribute_type_tangent);
     if (!attribute(pos, cgltf_type_vec3) || (uv && !attribute(uv, cgltf_type_vec2)) ||
+        (uv1 && (!uv || !attribute(uv1, cgltf_type_vec2))) ||
         (normal && (!uv || !attribute(normal, cgltf_type_vec3))) ||
         (tangent && (!normal || !attribute(tangent, cgltf_type_vec4))) ||
-        prim.attributes_count != 1u + bool(uv) + bool(normal) + bool(tangent))
+        prim.attributes_count != 1u + bool(uv) + bool(uv1) + bool(normal) + bool(tangent))
       return invalid;
-    auto width = tangent ? 48u : normal ? 32u : uv ? 20u : 12u;
+    auto width = (tangent ? 48u : normal ? 32u : uv ? 20u : 12u) + (uv1 ? 8u : 0u);
     if (stride && stride != width)
       return invalid;
     stride = width;
-    usage = tangent  ? semantic::positions_uv0_normal_tangent
-            : normal ? semantic::positions_uv0_normal
-            : uv     ? semantic::positions_uv0
-                     : semantic::positions;
+    usage = uv1       ? (tangent  ? semantic::positions_uv0_normal_tangent_uv1
+                         : normal ? semantic::positions_uv0_normal_uv1
+                                  : semantic::positions_uv0_uv1)
+            : tangent ? semantic::positions_uv0_normal_tangent
+            : normal  ? semantic::positions_uv0_normal
+            : uv      ? semantic::positions_uv0
+                      : semantic::positions;
     auto idx = prim.indices;
     auto count = idx ? idx->count : pos->count;
     if (!count || count % 3 ||
@@ -114,7 +122,7 @@ outcome<imported<mesh>> geometry(const cgltf_mesh& source) {
       return invalid;
     for (std::size_t i = 0; i < pos->count; ++i) {
       float axis[3]{};
-      for (auto a : {pos, uv, normal, tangent}) {
+      for (auto a : {pos, uv, normal, tangent, uv1}) {
         if (!a)
           continue;
         float values[4]{};
@@ -168,12 +176,11 @@ std::optional<pbr_source> read_surface(const cgltf_data& doc, const cgltf_materi
   using id = caors::guid;
   const auto& pbr = source.pbr_metallic_roughness;
   auto unit = [](float v) { return v >= 0 && v <= 1; };
-  if (source.double_sided || source.unlit || source.has_pbr_specular_glossiness ||
-      source.has_clearcoat || source.has_transmission || source.has_volume || source.has_ior ||
-      source.has_specular || source.has_sheen || source.has_emissive_strength ||
-      source.has_iridescence || source.has_diffuse_transmission || source.has_anisotropy ||
-      source.has_dispersion || source.extensions_count ||
-      !std::ranges::all_of(pbr.base_color_factor, unit) ||
+  if (source.unlit || source.has_pbr_specular_glossiness || source.has_clearcoat ||
+      source.has_transmission || source.has_volume || source.has_ior || source.has_specular ||
+      source.has_sheen || source.has_emissive_strength || source.has_iridescence ||
+      source.has_diffuse_transmission || source.has_anisotropy || source.has_dispersion ||
+      source.extensions_count || !std::ranges::all_of(pbr.base_color_factor, unit) ||
       !std::ranges::all_of(source.emissive_factor, unit) || !unit(pbr.metallic_factor) ||
       !unit(pbr.roughness_factor))
     return {};
@@ -183,6 +190,8 @@ std::optional<pbr_source> read_surface(const cgltf_data& doc, const cgltf_materi
     return {};
   pbr_source result;
   result.instance.base = ref<material_template>{base};
+  result.instance.sides =
+      source.double_sided ? surface_sides::double_sided : surface_sides::single_sided;
   switch (source.alpha_mode) {
   case cgltf_alpha_mode_opaque:
     break;
@@ -202,6 +211,8 @@ std::optional<pbr_source> read_surface(const cgltf_data& doc, const cgltf_materi
   auto* emission = source.emissive_factor;
   std::vector<std::byte> evidence;
   append(evidence, static_cast<std::uint32_t>(result.instance.alpha));
+  if (source.double_sided)
+    append(evidence, 2u);
   auto constant = [&](id parameter, caors::vec4 v) {
     values.emplace(parameter, v);
     for (int i = 0; i < 4; ++i)
@@ -222,8 +233,31 @@ std::optional<pbr_source> read_surface(const cgltf_data& doc, const cgltf_materi
     }
     const auto& map = *view.texture;
     const auto* s = map.sampler;
-    if (view.texcoord || view.has_transform || !map.image || map.has_basisu || map.has_webp ||
-        map.extensions_count)
+    texture_uv uv;
+    const auto& transform = view.transform;
+    const auto set =
+        view.has_transform && transform.has_texcoord ? transform.texcoord : view.texcoord;
+    if (set < 0 || set > 1)
+      return false;
+    uv.set = static_cast<std::uint32_t>(set);
+    if (view.has_transform) {
+      uv.offset = {transform.offset[0], transform.offset[1]};
+      uv.scale = {transform.scale[0], transform.scale[1]};
+      uv.rotation = transform.rotation;
+    }
+    if (uv != texture_uv{}) {
+      if (&view == &source.normal_texture &&
+          (uv.set || uv.rotation != 0 || uv.scale.x <= 0 || uv.scale.y <= 0))
+        return false;
+      result.instance.coordinates.emplace(image, uv);
+      append(evidence, uv.set);
+      for (float v : {uv.offset.x, uv.offset.y, uv.scale.x, uv.scale.y, uv.rotation}) {
+        if (!std::isfinite(v))
+          return false;
+        append(evidence, std::bit_cast<std::uint32_t>(v));
+      }
+    }
+    if (!map.image || map.has_basisu || map.has_webp || map.extensions_count)
       return false;
     auto address = [](cgltf_wrap_mode mode) {
       switch (mode) {
@@ -419,6 +453,20 @@ outcome<std::vector<source_object>> objects(const cgltf_data& doc, std::size_t& 
       if (!surface)
         return invalid;
       result.back().content = std::move(*surface);
+    }
+    for (std::size_t i = 0; i < doc.meshes_count; ++i) {
+      const auto& mesh = doc.meshes[i];
+      for (std::size_t j = 0; j < mesh.primitives_count; ++j) {
+        const auto& prim = mesh.primitives[j];
+        if (!prim.material)
+          continue;
+        const auto index =
+            doc.meshes_count + doc.images_count + cgltf_material_index(&doc, prim.material);
+        const auto& surface = std::get<pbr_source>(result[index].content);
+        for (const auto& [_, uv] : surface.instance.coordinates)
+          if (!cgltf_find_accessor(&prim, cgltf_attribute_type_texcoord, uv.set))
+            return invalid;
+      }
     }
     for (std::size_t i = 0; i < doc.scenes_count; ++i) {
       auto id = stable_id(doc, doc.scenes[i].extras, "gneiss_prefab_id");

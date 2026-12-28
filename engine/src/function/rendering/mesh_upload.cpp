@@ -14,6 +14,10 @@ namespace render = granit::rendering;
 namespace {
 // 以 float 为单位，包含上传时生成的面法线或切线。预算与上传共用同一布局。
 std::uint32_t upload_width(std::uint64_t bytes, std::uint32_t vertices) {
+  if (bytes == 56ull * vertices || bytes == 40ull * vertices)
+    return 14;
+  if (bytes == 28ull * vertices)
+    return 10;
   if (bytes == 48ull * vertices || bytes == 32ull * vertices)
     return 12;
   if (bytes == 20ull * vertices)
@@ -58,10 +62,15 @@ asset::result<service::flat_mesh> service::prepare_flat_mesh(const asset::mesh_r
     indices = indices.first(full_size);
   }
   const auto width = upload_width(positions.size(), geometry.version->vertices);
-  const bool authored = width == 12;
+  const bool authored = width >= 12;
+  const bool uv1 = width == 10 || width == 14;
   const bool uv0 = width >= 8;
-  const bool supplied = positions.size() == 48ull * geometry.version->vertices;
-  const auto stride = supplied ? 48ull : authored ? 32ull : uv0 ? 20ull : 12ull;
+  const bool supplied = positions.size() == (uv1 ? 56ull : 48ull) * geometry.version->vertices;
+  const auto stride = (supplied   ? 48ull
+                       : authored ? 32ull
+                       : uv0      ? 20ull
+                                  : 12ull) +
+                      (uv1 ? 8ull : 0ull);
   if (positions.size() != stride * geometry.version->vertices || indices.empty() ||
       indices.size() % 12 != 0 || indices.size() > full_size ||
       (lod == 0 && indices.size() != full_size)) {
@@ -76,7 +85,7 @@ asset::result<service::flat_mesh> service::prepare_flat_mesh(const asset::mesh_r
   out.vertices.reserve(indices.size() / 4 * width);
   for (std::size_t triangle = 0; triangle < indices.size(); triangle += 12) {
     std::array<caors::vec3, 3> points;
-    std::array<caors::vec2, 3> coords{};
+    std::array<caors::vec2, 3> coords{}, secondary{};
     std::array<caors::vec3, 3> normals{};
     std::array<caors::vec4, 3> tangents{};
     for (std::size_t i = 0; i < points.size(); ++i) {
@@ -88,6 +97,9 @@ asset::result<service::flat_mesh> service::prepare_flat_mesh(const asset::mesh_r
       if (supplied)
         for (int j = 0; j < 4; ++j)
           tangents[i][j] = std::bit_cast<float>(word(position, 32 + sizeof(float) * j));
+      if (uv1)
+        secondary[i] = {std::bit_cast<float>(word(position, stride - 8)),
+                        std::bit_cast<float>(word(position, stride - 4))};
       if (uv0)
         coords[i] = {std::bit_cast<float>(word(position, 12)),
                      std::bit_cast<float>(word(position, 16))};
@@ -138,6 +150,8 @@ asset::result<service::flat_mesh> service::prepare_flat_mesh(const asset::mesh_r
       if (authored)
         out.vertices.insert(out.vertices.end(),
                             {direction.x, direction.y, direction.z, direction.w});
+      if (uv1)
+        out.vertices.insert(out.vertices.end(), {secondary[i].x, secondary[i].y});
     }
   }
   return out;
@@ -154,14 +168,14 @@ service::mesh_upload::mesh_upload(gpu::device& device, flat_mesh data)
     : device_(device), radius_(data.radius), source_(std::move(data.source)),
       ends_(std::move(data.ends)) {
   const std::size_t width = data.vertex_width;
-  if ((width != 6 && width != 8 && width != 12) || data.vertices.empty() ||
-      data.vertices.size() % (3 * width) != 0 || data.vertices.size() / width > UINT32_MAX ||
-      !(radius_ > 0) || !std::isfinite(radius_)) {
+  if ((width != 6 && width != 8 && width != 10 && width != 12 && width != 14) ||
+      data.vertices.empty() || data.vertices.size() % (3 * width) != 0 ||
+      data.vertices.size() / width > UINT32_MAX || !(radius_ > 0) || !std::isfinite(radius_)) {
     return;
   }
   const render::vertex_data stream{.bytes = std::as_bytes(std::span{data.vertices}),
                                    .stride = static_cast<std::uint32_t>(width * sizeof(float))};
-  constexpr std::array attributes{
+  std::array attributes{
       render::vertex_attribute{.location = 0, .format = gpu::vertex_format::float3},
       render::vertex_attribute{
           .location = 1, .offset = 3 * sizeof(float), .format = gpu::vertex_format::float3},
@@ -169,13 +183,20 @@ service::mesh_upload::mesh_upload(gpu::device& device, flat_mesh data)
           .location = 2, .offset = 6 * sizeof(float), .format = gpu::vertex_format::float2},
       render::vertex_attribute{
           .location = 3, .offset = 8 * sizeof(float), .format = gpu::vertex_format::float4},
+      render::vertex_attribute{
+          .location = 4, .offset = 12 * sizeof(float), .format = gpu::vertex_format::float2},
   };
+  if (width == 10) {
+    attributes[3] = attributes[4];
+    attributes[3].offset = 8 * sizeof(float);
+  }
   auto request = render::geometry_upload_request::begin(
       device_, {.vertex_count = static_cast<std::uint32_t>(data.vertices.size() / width),
                 .streams = {&stream, 1},
-                .attributes = std::span{attributes}.first(width == 12  ? 4
-                                                          : width == 8 ? 3
-                                                                       : 2)});
+                .attributes = std::span{attributes}.first(width == 14   ? 5
+                                                          : width >= 10 ? 4
+                                                          : width == 8  ? 3
+                                                                        : 2)});
   if (request) {
     request_.emplace(std::move(*request));
   } else {

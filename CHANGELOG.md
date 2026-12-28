@@ -5,6 +5,9 @@
 
 ## 未发布
 
+- 标准 Forward 支持 GLB 双面材质、UV1 和逐槽 [KHR_texture_transform](docs/reference/glb-reimport.md#转换范围)。含新顶点布局或材质字段的包需要新版读取器，已有包仍可读取。
+- 通用 AssetC 可用 `--schema-sha256` 校验目标构建提供的项目组件描述。
+
 - Crystals 示例由项目工具导出[持久组件描述](docs/reference/cooking.md#项目组件描述)，再由通用 `gneiss_assetc --schema` 打包。运行宿主仍注册原生组件。
 
 - 标准 Forward 支持[成对省略贴图](docs/reference/cooking.md#标准贴图省略规则)，同一渲染服务按需复用 Granit 中性资源。

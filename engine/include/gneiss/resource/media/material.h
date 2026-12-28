@@ -148,10 +148,21 @@ struct material_template {
 };
 /// 标准 Forward 的透明度策略，遮罩使用基础色因子和基础色贴图的透明度。
 enum class surface_alpha : std::uint32_t { opaque, mask, blend };
+/// 标准表面的面向策略，默认保留原有光栅状态。
+enum class surface_sides : std::uint32_t { unchanged, single_sided, double_sided };
+/// 贴图槽使用的 UV 集及变换。先缩放，再绕原点旋转（弧度），最后平移。
+struct texture_uv {
+  std::uint32_t set{};
+  caors::vec2 offset{0.f}, scale{1.f};
+  float rotation{};
+  bool operator==(const texture_uv&) const = default;
+};
 /// 仅存显式覆盖。删除对应键恢复继承，写入与默认值相同的值仍是覆盖。
 struct material {
   asset::ref<material_template> base;
   std::map<caors::guid, material_value> overrides;
   surface_alpha alpha{surface_alpha::opaque};
+  surface_sides sides{};
+  std::map<caors::guid, texture_uv> coordinates{};
 };
 }

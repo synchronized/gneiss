@@ -25,6 +25,21 @@ if(NOT full_log MATCHES "surface_defaults=0[\r\n]")
   message(FATAL_ERROR "完整基色布局发生了额外分配 ${full_log}")
 endif()
 
+# 第二套坐标、逐槽变换和双面光照一起经过导入、打包与真实窗口绘制。
+set(mapped "${work}/mapped.glb")
+execute_process(COMMAND "${tool}" --pbr 4f2524f4-e7fa-4d0a-aa6d-8bbacd5803e9 --init-glb "${mapped}"
+  COMMAND_ERROR_IS_FATAL ANY)
+file(STRINGS "${mapped}.meta" mapped_row REGEX "^[+] glb[.]prefab[.]")
+if(NOT mapped_row MATCHES "^[+] glb[.]prefab[.][^ ]+ ([0-9a-f-]+)$")
+  message(FATAL_ERROR "缺少 UV1 预制体入口")
+endif()
+set(mapped_entry "${CMAKE_MATCH_1}")
+execute_process(COMMAND "${tool}" --slang "${validator}" "${tint}" --split 16 1 1 msgpack
+  "${work}/mapped" "${mapped}" "${sample}/textured.json" "${sample}/textured.slang"
+  "${sample}/azure.ppm" COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${client}" --smoke "${work}/mapped" "${mapped_entry}"
+  TIMEOUT 25 COMMAND_ERROR_IS_FATAL ANY)
+
 # 同一设备上的两个材质仅声明基色与遮蔽。其余标准槽由 Granit 补齐。
 file(READ "${sample}/textured.json" partial)
 file(READ "${sample}/textured.slang" shader)

@@ -9,7 +9,7 @@ namespace gneiss {
 struct shader_archive {
   std::uint32_t bytes{};
 };
-/// 块 1 为位置及可选 UV0、法线、切线。块 i+2 为第 i 级索引。indices 不含分段表。
+/// 块 1 为位置及可选 UV0、法线、切线，UV1 追加在末尾。块 i+2 为第 i 级索引。indices 不含分段表。
 struct mesh {
   std::uint32_t vertices{}, indices{};
 };

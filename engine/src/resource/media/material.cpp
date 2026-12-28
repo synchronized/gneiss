@@ -352,12 +352,23 @@ std::optional<material_template> decode_material_template(const value& root) {
     return {};
   return result;
 }
+namespace {
+bool valid_uv(caors::guid slot, const texture_uv& uv) {
+  if (!slot || uv.set > 1 || !std::isfinite(uv.rotation) || !std::isfinite(uv.offset.x) ||
+      !std::isfinite(uv.offset.y) || !std::isfinite(uv.scale.x) || !std::isfinite(uv.scale.y))
+    return false;
+  constexpr auto normal_map = caors::guid::literal("11a06555-0ee9-4bc8-94b9-a738c855aa14");
+  return slot != normal_map || (!uv.set && uv.rotation == 0 && uv.scale.x > 0 && uv.scale.y > 0);
+}
+}
 std::optional<material> decode_material(const value& root) {
   auto base = field(root, "template").get_if<caors::guid>();
   auto overrides = field(root, "overrides").as_map();
   auto* alpha = root.find_field("alpha");
-  if (!record(root, af06.value(), alpha ? 3 : 2) || !base || !*base || !overrides ||
-      overrides->entries.size() > maximum)
+  auto* sides = root.find_field("sides");
+  auto* coordinates = root.find_field("coordinates");
+  if (!record(root, af06.value(), 2u + bool(alpha) + bool(sides) + bool(coordinates)) || !base ||
+      !*base || !overrides || overrides->entries.size() > maximum)
     return {};
   material result{asset::ref<material_template>{*base}, {}};
   if (alpha) {
@@ -365,6 +376,37 @@ std::optional<material> decode_material(const value& root) {
     if (!mode || (*mode != 1 && *mode != 2))
       return {};
     result.alpha = static_cast<surface_alpha>(*mode);
+  }
+  if (sides) {
+    auto mode = sides->content.get_if<std::uint64_t>();
+    if (!mode || (*mode != 1 && *mode != 2))
+      return {};
+    result.sides = static_cast<surface_sides>(*mode);
+  }
+  if (coordinates) {
+    auto* map = coordinates->content.as_map();
+    if (!map || map->entries.empty() || map->entries.size() > 5)
+      return {};
+    for (const auto& entry : map->entries) {
+      auto* slot = entry.key.get_if<caors::guid>();
+      auto* seq = entry.content.as_sequence();
+      if (!slot || !seq || seq->mode() != positional || seq->size() != 6)
+        return {};
+      auto* set = (*seq)[0].get_if<std::uint64_t>();
+      if (!set || *set > 1)
+        return {};
+      texture_uv uv;
+      uv.set = static_cast<std::uint32_t>(*set);
+      std::size_t i = 1;
+      for (auto* target : {&uv.offset.x, &uv.offset.y, &uv.scale.x, &uv.scale.y, &uv.rotation}) {
+        auto* f = (*seq)[i++].get_if<float>();
+        if (!f)
+          return {};
+        *target = *f;
+      }
+      if (!valid_uv(*slot, uv) || !result.coordinates.emplace(*slot, uv).second)
+        return {};
+    }
   }
   for (auto& entry : overrides->entries) {
     auto id = entry.key.get_if<caors::guid>();
@@ -494,14 +536,31 @@ std::optional<value> encode_material(const material& instance) {
   auto map = value::map(entries);
   if (!map)
     return {};
-  caors::record_field fields[] = {{"template", value{instance.base.id()}}, {"overrides", *map}};
-  if (instance.alpha == surface_alpha::opaque)
-    return *value::record(af06.value(), fields);
-  if (instance.alpha > surface_alpha::blend)
+  std::vector<caors::record_field> fields{{"template", value{instance.base.id()}},
+                                          {"overrides", *map}};
+  if (instance.alpha > surface_alpha::blend || instance.sides > surface_sides::double_sided ||
+      instance.coordinates.size() > 5)
     return {};
-  caors::record_field extended[] = {
-      fields[0], fields[1], {"alpha", value{static_cast<std::uint64_t>(instance.alpha)}}};
-  return *value::record(af06.value(), extended);
+  if (instance.alpha != surface_alpha::opaque)
+    fields.push_back({"alpha", value{static_cast<std::uint64_t>(instance.alpha)}});
+  if (instance.sides != surface_sides::unchanged)
+    fields.push_back({"sides", value{static_cast<std::uint64_t>(instance.sides)}});
+  if (!instance.coordinates.empty()) {
+    std::vector<caors::map_entry> slots;
+    for (const auto& [slot, uv] : instance.coordinates) {
+      if (!valid_uv(slot, uv))
+        return {};
+      caors::sequence_element parts[] = {{{}, value{static_cast<std::uint64_t>(uv.set)}},
+                                         {{}, value{uv.offset.x}},
+                                         {{}, value{uv.offset.y}},
+                                         {{}, value{uv.scale.x}},
+                                         {{}, value{uv.scale.y}},
+                                         {{}, value{uv.rotation}}};
+      slots.push_back({value{slot}, *value::sequence(positional, parts)});
+    }
+    fields.push_back({"coordinates", *value::map(slots)});
+  }
+  return *value::record(af06.value(), fields);
 }
 std::optional<std::vector<std::uint32_t>> feature_tuple(const material_template& definition,
                                                         const material_pass& pass,
@@ -526,8 +585,13 @@ std::optional<std::vector<std::uint32_t>> feature_tuple(const material_template&
   return values;
 }
 bool compatible_overrides(const material_template& definition, const material& instance) {
-  std::size_t count = 0;
+  std::size_t count = 0, coordinates = 0;
   for (auto& p : definition.parameters) {
+    if (auto it = instance.coordinates.find(p.id); it != instance.coordinates.end()) {
+      if (!std::holds_alternative<asset::ref<texture>>(p.initial) || !valid_uv(p.id, it->second))
+        return false;
+      ++coordinates;
+    }
     auto item = instance.overrides.find(p.id);
     if (item == instance.overrides.end())
       continue;
@@ -535,7 +599,7 @@ bool compatible_overrides(const material_template& definition, const material& i
       return false;
     ++count;
   }
-  return count == instance.overrides.size();
+  return count == instance.overrides.size() && coordinates == instance.coordinates.size();
 }
 namespace {
 template <class T, auto Decode> struct codec {

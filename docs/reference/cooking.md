@@ -148,7 +148,9 @@ Cooker 可输出 JSON 或 MessagePack。当前实现以根记录类型区分格�
 | AF06 材质 | `16929372-a038-4afd-84de-4d0eef3b4dd5` | `template` 资产 GUID、`overrides` 参数 GUID 到数值的映射，可选 `alpha` |
 
 AF06 的 `alpha` 为 uint64，省略表示不透明，1 表示遮罩，2 表示透明混合。非默认模式只用于标准 Forward，
-须使用默认绘制状态。旧读取器不能读取带此字段的实例。[GLB 转换范围](glb-reimport.md#转换范围)列出贴图限制。
+须使用默认绘制状态。`sides` 为 uint64，省略时沿用原绘制状态，1 表示单面，2 表示双面。
+可选 `coordinates` 以贴图参数 GUID 为键，值依次为坐标集编号（uint64）、偏移 XY、缩放 XY 和弧度旋转（五个 float32）。
+未指定的槽使用 UV0 和单位变换。旧读取器不能读取带新增字段的实例。[GLB 转换范围](glb-reimport.md#转换范围)列出贴图限制。
 
 `passes` 包含 1 至 256 个绘制项，每项记录非空的 `usage` 和 `program`，可用 `shader` 指定另一个 Shader，省略时引用模板默认 Shader。
 绘制项可用 `features` 映射提供材质离线选择，键为 Feature GUID，值为 32 位无符号逻辑整数。
@@ -279,9 +281,9 @@ $material = Join-Path $work.FullName "rubber.json"
 
 - `--init-mesh` 和打包按内容识别 OBJ 与[二进制 glTF 2.0（GLB）](../../tools/asset/src/glb.cpp)。
   GLB 只导入一个静态网格的局部几何，使用一个内嵌 BIN，不解析外部文件。节点变换、材质和纹理由 Gneiss 场景另行指定。
-  暂不支持文本 `.gltf`、动画、蒙皮、变形目标、压缩几何、稀疏访问器和必需扩展。
+  暂不支持文本 `.gltf`、动画、蒙皮、变形目标、压缩几何、稀疏访问器以及除 `KHR_texture_transform` 外的必需扩展。
   - 支持 1 至 256 个三角形图元，可省略索引。所有图元须采用相同属性组合。按顺序支持位置、位置加 UV0、
-    再加法线、再加四分量切线。属性均为 float32。UV0 直接使用，切线的第四分量须为 +1 或 −1。
+    再加法线、再加四分量切线。有 UV0 的组合可在顶点末尾追加 UV1，上传到位置 4。属性均为 float32。UV0 直接使用，切线的第四分量须为 +1 或 −1。
     上传时保留作者切线方向并按法线正交化。只有法线和 UV0 时按三角形生成切线。
   - 一个图元对应一个槽，按文件顺序绑定，源材质编号不作为资产 GUID。多槽网格仅支持单级。
     块 1 带作者切线时使用 `positions_uv0_normal_tangent`，依次存 XYZ、UV、法线 XYZ 和切线 XYZW。

@@ -423,10 +423,14 @@ service::build_material(const material_input& input, const gpu::shader_library* 
   if (!layout)
     return caors::unexpected{layout.error()};
   const auto alpha = surface.instance->alpha;
-  if (alpha != surface_alpha::opaque &&
-      (!forward || alpha > surface_alpha::blend || pass.state != material_state{}))
+  const auto sides = surface.instance->sides;
+  const auto& coordinates = surface.instance->coordinates;
+  const bool special =
+      alpha != surface_alpha::opaque || sides != surface_sides::unchanged || !coordinates.empty();
+  if (special && (!forward || alpha > surface_alpha::blend || sides > surface_sides::double_sided ||
+                  pass.state != material_state{}))
     return caors::unexpected{issue::incompatible};
-  const bool standard_program = textured || alpha != surface_alpha::opaque;
+  const bool standard_program = textured || special;
   if (standard_program) {
     // 独立归档验证作者入口。标准光照程序从组 1 取材质，按稳定参数身份移交值。
     const auto inputs = standard::select_inputs(
@@ -462,6 +466,37 @@ service::build_material(const material_input& input, const gpu::shader_library* 
         return caors::unexpected{issue::incompatible};
       edits.push_back({expected.id, std::get<caors::vec4>(*value)});
     }
+    if (!coordinates.empty()) {
+      render::surface_uvs uv{};
+      std::size_t assigned = 0;
+      auto assign = [&](caors::guid id, render::surface_uv& slot) {
+        const auto it = coordinates.find(id);
+        if (it == coordinates.end())
+          return true;
+        const auto& src = it->second;
+        if (src.set > 1 || !surface.textures.contains(id))
+          return false;
+        ++assigned;
+        slot = {src.set ? render::surface_uv_set::uv1 : render::surface_uv_set::uv0, src.offset,
+                src.scale, src.rotation};
+        return true;
+      };
+      if (!assign(standard::base_color_map, uv.base_color) ||
+          !assign(standard::metallic_roughness_map, uv.metallic_roughness) ||
+          !assign(standard::normal_map, uv.normal) ||
+          !assign(standard::occlusion_map, uv.occlusion) ||
+          !assign(standard::emission_map, uv.emission) || assigned != coordinates.size())
+        return caors::unexpected{issue::incompatible};
+      // 保留已按作者参数身份解析的颜色与表面值，追加 Granit 生成的坐标参数。
+      auto mapped = standard::mapped_edits(inputs, {}, uv);
+      if (!mapped)
+        return caors::unexpected{mapped.error()};
+      for (const auto& edit : *mapped) {
+        if (edit.id != standard::base_color && edit.id != standard::emission_metallic &&
+            edit.id != standard::surface_factors)
+          edits.push_back(edit);
+      }
+    }
     layout = standard::create(*forward, inputs);
     if (!layout)
       return caors::unexpected{layout.error()};
@@ -471,6 +506,13 @@ service::build_material(const material_input& input, const gpu::shader_library* 
   if (alpha != surface_alpha::opaque) {
     auto mode = result.instance_.set_alpha_mode(
         alpha == surface_alpha::blend ? render::alpha_mode::blend : render::alpha_mode::mask);
+    if (!mode)
+      return caors::unexpected{mode.error()};
+  }
+  if (sides != surface_sides::unchanged) {
+    auto mode = result.instance_.set_sidedness(sides == surface_sides::double_sided
+                                                   ? render::surface_sidedness::double_sided
+                                                   : render::surface_sidedness::single_sided);
     if (!mode)
       return caors::unexpected{mode.error()};
   }

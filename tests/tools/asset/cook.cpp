@@ -1485,8 +1485,26 @@ int main(int argc, char** argv) {
     auto tip = tagged.entries.at("glb.material.55555555-5555-4555-8555-555555555555").asset;
     const auto& translucent = (*pbr)->materials.at(tip);
     {
-      auto hierarchy = [&](bool reorder, std::string renderer) {
+      auto hierarchy = [&](bool reorder, std::string renderer, bool transformed = false,
+                           bool second_uv = false) {
         auto file = *data;
+        if (transformed) {
+          auto insert = [&](std::string_view key, std::string extra) {
+            while (extra.size() % 4)
+              extra += ' ';
+            const auto pos = file.find(key);
+            check(pos != std::string::npos);
+            file.insert(pos, extra);
+          };
+          insert(R"("name":"Body")", R"("doubleSided":true,)");
+          insert(
+              R"("index":0},"baseColorFactor")",
+              R"("extensions":{"KHR_texture_transform":{"texCoord":1,"offset":[0.25,0],"scale":[0.5,1],"rotation":0.125}},)");
+          if (second_uv) {
+            insert(R"("TEXCOORD_0":2)", R"("TEXCOORD_1":2,)");
+            insert(R"("TEXCOORD_0":7)", R"("TEXCOORD_1":7,)");
+          }
+        }
         // 让分包和窗口验收也经过仅采样基础级的材质路径。
         file.replace(file.find("9987"), 4, "9729");
         constexpr std::string_view old = R"("nodes":[{"mesh":0}],"scenes":[{"nodes":[0]}])";
@@ -1507,7 +1525,7 @@ int main(int argc, char** argv) {
           std::uint32_t length{};
           for (unsigned i = 0; i < 4; ++i)
             length |= std::uint32_t(static_cast<unsigned char>(file[offset + i])) << (8 * i);
-          length += static_cast<std::uint32_t>(replacement.size() - old.size());
+          length += static_cast<std::uint32_t>(file.size() - data->size());
           for (unsigned i = 0; i < 4; ++i)
             file[offset + i] = static_cast<char>(length >> (8 * i));
         }
@@ -1516,6 +1534,23 @@ int main(int argc, char** argv) {
       auto tree = hierarchy(false, body.string());
       auto dir = std::filesystem::path(argv[2]).parent_path();
       check(bool(std::ofstream(dir / "tree.glb", std::ios::binary) << tree));
+      check(!import_glb(hierarchy(false, body.string(), true), tagged));
+      auto transformed = hierarchy(false, body.string(), true, true);
+      auto mapped = import_glb(transformed, tagged);
+      check(bool(mapped));
+      const auto& surface = (*mapped)->materials.at(body);
+      const auto slot = caors::guid::literal("11a06555-0ee9-4bc8-94b9-a738c855aa10");
+      check(surface.sides == surface_sides::double_sided && surface.coordinates.size() == 1 &&
+            surface.coordinates.at(slot) == texture_uv{1, {0.25f, 0.f}, {0.5f, 1.f}, 0.125f});
+      auto record = encode_material(surface);
+      check(bool(record));
+      auto decoded = decode_material(*record);
+      check(decoded && decoded->sides == surface.sides &&
+            decoded->coordinates == surface.coordinates);
+      auto invalid = surface;
+      invalid.coordinates.at(slot).set = 2;
+      check(!encode_material(invalid));
+      check(bool(std::ofstream(dir / "mapped.glb", std::ios::binary) << transformed));
       // 交换两个完整图元，网格与材质的持久键和槽数都不变。
       auto swapped_tree = tree;
       auto begin = swapped_tree.find(R"({"attributes":)");

@@ -17,6 +17,9 @@ enum class semantic : std::uint32_t {
   positions_uv0,
   positions_uv0_normal,
   positions_uv0_normal_tangent,
-  section_indices
+  section_indices,
+  positions_uv0_uv1,
+  positions_uv0_normal_uv1,
+  positions_uv0_normal_tangent_uv1
 };
 }

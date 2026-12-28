@@ -58,7 +58,12 @@ bool geometry(const mesh& m, std::span<stream_part> parts) {
         (parts[0].usage == semantic::positions_uv0_normal &&
          parts[0].decoded == 32ull * m.vertices) ||
         (parts[0].usage == semantic::positions_uv0_normal_tangent &&
-         parts[0].decoded == 48ull * m.vertices)) ||
+         parts[0].decoded == 48ull * m.vertices) ||
+        (parts[0].usage == semantic::positions_uv0_uv1 && parts[0].decoded == 28ull * m.vertices) ||
+        (parts[0].usage == semantic::positions_uv0_normal_uv1 &&
+         parts[0].decoded == 40ull * m.vertices) ||
+        (parts[0].usage == semantic::positions_uv0_normal_tangent_uv1 &&
+         parts[0].decoded == 56ull * m.vertices)) ||
       parts[1].decoded < 4ull * m.indices)
     return false;
   parts[0].validate = words;
