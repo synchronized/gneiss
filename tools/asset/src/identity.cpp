@@ -210,10 +210,10 @@ std::optional<identities> parse_identities(std::string_view text) {
       if (!inserted)
         return {};
       while (input >> token) {
-        auto id = caors::guid::parse(token);
-        if (!id || it->second.size() >= 256)
+        auto slot_id = caors::guid::parse(token);
+        if (!slot_id || it->second.size() >= 256)
           return {};
-        it->second.push_back(*id);
+        it->second.push_back(*slot_id);
       }
       rest.remove_prefix(nl + 1);
       continue;
@@ -275,9 +275,9 @@ std::optional<identities> parse_identities(std::string_view text) {
       if (!guid || value.features.size() >= 64)
         return {};
       if (fallback != "-") {
-        auto end = fallback.data() + fallback.size();
-        auto [last, error] = std::from_chars(fallback.data(), end, f.fallback.emplace());
-        if (error != std::errc{} || last != end)
+        auto fallback_end = fallback.data() + fallback.size();
+        auto [last, error] = std::from_chars(fallback.data(), fallback_end, f.fallback.emplace());
+        if (error != std::errc{} || last != fallback_end)
           return {};
       }
       for (std::uint32_t i = 0; i < count; ++i) {

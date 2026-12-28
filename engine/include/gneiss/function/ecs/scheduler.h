@@ -105,8 +105,11 @@ class scheduler final : private entity_store {
   bool bind(system& entry, std::shared_ptr<S> object, R (S::*)(P...) const) {
     if (entry.config.grain) {
       constexpr int count = (0 + ... + int(is_query<P>));
-      if (count != 1 || entry.config.thread != affinity::worker ||
-          (explicit_access(static_cast<std::remove_reference_t<P>*>(nullptr)) || ...))
+      constexpr bool has_context =
+          (explicit_access(static_cast<std::remove_reference_t<P>*>(nullptr)) || ...);
+      if constexpr (count != 1 || has_context)
+        return false;
+      if (entry.config.thread != affinity::worker)
         return false;
     }
     return model<S, R, P...>(entry, object);

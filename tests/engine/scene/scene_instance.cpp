@@ -201,7 +201,8 @@ void sequence_overrides(application& app, world& world) {
   }));
   check(live.unload(entities));
   author_documents docs{{left, saved}, {right, *original}};
-  property_address field{{address, component}, path};
+  const component_address field_owner{address, component};
+  property_address field{field_owner, path};
   auto snapshot = resolve_overrides(docs, left);
   check(snapshot && !snapshot->has_conflicts() && snapshot->objects() == resolved->objects &&
         snapshot->diagnostics().size() == 4);
@@ -304,7 +305,8 @@ void reused_instance(const reflection_generation& generation, const prefab_asset
   const caors::patch_operation change{path, caors::replace_value{caors::value{std::int64_t{7}}}};
   value = *caors::apply_patch(value, std::span{&change, 1});
   const object_address target{{left}, child};
-  const property_address field{{target, component}, path};
+  const component_address field_owner{target, component};
+  const property_address field{field_owner, path};
   auto edit = [&](guid id, std::int64_t amount) {
     return override_entry{id, target,
                           property_override{component, path, caors::value{amount}, weight_type}};
@@ -400,7 +402,8 @@ void inspect_properties(const reflection_generation& generation, const prefab_as
   auto& pose = prefab.objects.back().components.back();
   const caors::value_path translation{caors::property_step{"translation"}};
   const caors::value_path x{caors::property_step{"translation"}, caors::property_step{"x"}};
-  const property_address field{{{{left}, root}, right}, x}, group{field.component, translation};
+  const component_address field_owner{object_address{{left}, root}, right};
+  const property_address field{field_owner, x}, group{field_owner, translation};
   object_graph level;
   auto ref = asset::ref<prefab_asset>{left};
   level.prefab_instances = {{left, ref, {}}, {right, ref, {}}};
@@ -660,7 +663,8 @@ void history(application& app, world& world, const prefab_asset& prefab) {
         live.unload(entities));
   saved->contents.override_order = {root, child};
   author_documents docs{{left, *source}, {right, *updated}, {component, *saved}};
-  const property_address amount{{{{left}, child}, component}, {caors::property_step{"amount"}}};
+  const component_address amount_owner{object_address{{left}, child}, component};
+  const property_address amount{amount_owner, {caors::property_step{"amount"}}};
   auto whole = query_override(docs, component, {amount.component, {}});
   check(whole && whole->state == override_state::partial);
   auto guarded = revert_property(docs, component, amount, revert_scope::exact, generation);

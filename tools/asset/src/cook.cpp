@@ -425,9 +425,9 @@ outcome<bundle> cooker::cook(std::span<const source_input> inputs, recipe settin
         auto& definition = docs.definitions.at(in.asset_id);
         compiled = &definition;
         for (auto& pass : definition.passes) {
-          auto shader = definition.shader_for(pass);
-          auto& check = programs.at(shader.id()).validate;
-          material_template projected{shader, {{pass.usage, pass.program}}, {}};
+          auto pass_shader = definition.shader_for(pass);
+          auto& check = programs.at(pass_shader.id()).validate;
+          material_template projected{pass_shader, {{pass.usage, pass.program}}, {}};
           projected.passes.front().state = pass.state;
           projected.passes.front().features = pass.features;
           for (auto& p : definition.parameters) {
