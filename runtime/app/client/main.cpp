@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #define SDL_MAIN_HANDLED
+#include "compatibility.h"
 #include "components.h"
 #include "service.h"
 #include "standard.h"
@@ -472,8 +473,18 @@ struct stage {
         require(resources.install(m.geometry.id(), std::move(ready), std::array{0.f}),
                 "窗口样例需要单级网格");
       }
-      if (!native)
+      if (!native) {
         require(entities.install(id, std::move(m)), "安装模型材质失败");
+        // 旧模型的内嵌转速只在入口读取，独立组件优先。
+        if (!entities.version<client_scene::rotation_speed>(id)) {
+          client_scene::rotation_speed speed{};
+          auto read = [&](const auto& value) { speed.spin = value.spin; };
+          require(entities.inspect<client_scene::mesh_instance>(id, read) ||
+                      entities.inspect<client_scene::model>(id, read),
+                  "读取旧模型转速失败");
+          require(entities.install(id, speed), "安装模型转速失败");
+        }
+      }
     }
     require(graphics.attach(owner), "无法绑定渲染世界");
   }
@@ -482,9 +493,7 @@ struct stage {
     for (auto id : selected.models) {
       float spin{};
       auto read_spin = [&](const auto& m) { spin = m.spin; };
-      if (!entities.inspect<client_scene::rotation_speed>(id, read_spin) &&
-          !entities.inspect<client_scene::mesh_instance>(id, read_spin) &&
-          !entities.inspect<client_scene::model>(id, read_spin))
+      if (!entities.inspect<client_scene::rotation_speed>(id, read_spin))
         continue;
       require(std::isfinite(spin), "转速无效");
       if (!spin)

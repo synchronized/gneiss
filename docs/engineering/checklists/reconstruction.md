@@ -66,7 +66,7 @@ ctest --test-dir build/check-foundation -C Release --output-on-failure
 | 任务 | 本入口可验证 | 完整验收仍需 |
 | --- | --- | --- |
 | 020、028 | 父子工程复用同一份独立 CaorsBuild 和同一份 core。检查兼容版本、离线缺包和宿主插件运行库身份 | 实际产品配置、安装传播及平台矩阵 |
-| 040、041、050 | 从根工程运行[宿主](../../../runtime/headless.cpp)和[生命周期测试](../../../tests/engine/application/application.cpp)，核对启动中止、注册失败和异常回滚、来源析构时重入停止、Game 队列与数据域续体席位耗尽、帧前停止、停帧排空。原生后台模式另查双 World 作业、独立解码和关闭竞争 | 长时间负载、其他平台、真实服务集成 |
+| 040、041、050 | 从根工程运行[宿主](../../../runtime/app/headless/main.cpp)和[生命周期测试](../../../tests/engine/application/application.cpp)，核对启动中止、注册失败和异常回滚、来源析构时重入停止、Game 队列与数据域续体席位耗尽、帧前停止、停帧排空。原生后台模式另查双 World 作业、独立解码和关闭竞争 | 长时间负载、其他平台、真实服务集成 |
 | 042、043、049 | [双 World 关闭用例](../../../tests/engine/scene/world_shutdown.cpp)验证非 Web 平台的父域关闭与提交竞争、父域取消后拒绝接纳、排队任务撤销、满队列重试、共享等待者独立取消及无新帧排空 | 真实加载器、外部服务退休及跨线程 World 请求入口 |
 | 044、045 | [固定步时钟](../../../engine/include/gneiss/function/world/simulation_clock.h)按 World 分开计数，验证不同步长和非法配置拒绝、帧间隔裁剪、缩放、暂停、余量和积压。帧、固定步及模拟时间等待分别唤醒，单独 poll 不推进时间 | World 更新、输入消费与关闭时序 |
 | 046 | [场景记录用例](../../../cmake/testing/fixtures/caors_consumer/scene_record.cpp)核对候选失败、跨代拒绝和旧操作保活。用[项目 Loader](../../../tests/engine/asset/assets.cpp)检查扩展类型加载与错误操作表拒绝，用[场景用例](../../../tests/engine/scene/scene_instance.cpp)核对持久化描述快照复用 | 可卸载模块代码寿命、并发回调审计 |
@@ -150,7 +150,7 @@ Deflate 属于容器压缩，未验收每路独立音频解码器、硬件延迟
 
 ## 无设备纵向验证（670）
 
-分别核对[宿主](../../../runtime/headless.cpp)的双 World 共享读取、[构建测试](../../../tests/tools/asset/cook.cpp)的单 World 包内实例化和
+分别核对[宿主](../../../runtime/app/headless/main.cpp)的双 World 共享读取、[构建测试](../../../tests/tools/asset/cook.cpp)的单 World 包内实例化和
 [场景实例测试](../../../tests/engine/scene/scene_instance.cpp)的结构提交。完整验收还须在同一次运行中串起以下步骤。
 
 1. 从固定包安装注册表，两个 World 同时请求同一份 `scene_asset`。推进到结构提交，逐一核对根、引用和世界矩阵。

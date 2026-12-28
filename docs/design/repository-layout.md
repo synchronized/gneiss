@@ -7,6 +7,25 @@
 
 逻辑层次约束引用方向。判断一个模块能否独立构建，需要同时检查源码包含关系和最终链接闭包。GRL06 的实施决策见 [ADR-136](../engineering/decisions/ADR-136-native-cpp.md)，头文件约定见[代码规范](../guides/coding-style.md)。
 
+## 宿主、项目与工具的物理布局
+
+按 GRL19–22、FS05 和 GC-A06 组织。下表列出目标职责，目录按实际需要建立。
+产品组合不要求逐个创建库、可执行程序或统一宿主基类。
+
+| 路径 | 职责 |
+| --- | --- |
+| `engine/{include/gneiss,src}` | 通用领域能力和 Application 组合，独立于游戏宿主 |
+| `project/{include/gneiss/project,src}` | 轻依赖的项目模型，项目宿主按需组合引擎服务 |
+| `protocol/{include/gneiss/protocol,src}` | 独立的消息、传输格式和编解码，两端适配器负责领域转换 |
+| `runtime/{include/gneiss/runtime,src,app}` | 游戏运行组合及游戏宿主入口，默认不依赖离线资产工具 |
+| `editor/{include/gneiss/editor,src,app}` | 编辑器文档、交互和预览，通过协议连接独立 Play 进程 |
+| `tools/asset`、`tools/assetc` | 可复用的资产构建库和命令行入口，可按项目注册组件 |
+| `assets`、`examples` | 共享资产和独立示例，各示例自行管理其专用输入 |
+
+Client 与 Server 可在 `runtime/app` 下分别组装所需服务。Headless 支持无图形环境，
+不创建占位渲染设备。Server 产品选择不隐含网络服务实现。Editor 不加载 Gameplay DLL。
+参见[运行时生命周期](runtime-lifecycle.md)和[编辑与 Play](editor.md)。
+
 ## 正式契约
 
 - GRL01: 当前未完成迁移目录不作为目标约束

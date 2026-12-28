@@ -63,7 +63,7 @@ function(check_include path line)
 endfunction()
 
 set(files "${root}/CMakeLists.txt")
-foreach(dir IN ITEMS engine runtime cmake tests tools/asset tools/assetc)
+foreach(dir IN ITEMS engine runtime examples cmake tests tools/asset tools/assetc)
   file(GLOB_RECURSE inputs "${root}/${dir}/*.h" "${root}/${dir}/*.hpp"
        "${root}/${dir}/*.cpp" "${root}/${dir}/*.cmake" "${root}/${dir}/CMakeLists.txt")
   list(APPEND files ${inputs})
@@ -78,7 +78,7 @@ foreach(path IN LISTS files)
     if(line MATCHES "^[ \t]*(#[ \t]*include|[a-z_]+[ \t]*[(]|target_)" AND
        (line MATCHES "legacy/" OR (line MATCHES "(granit::|granit/|[(]granit[ )])" AND
          NOT path STREQUAL "${root}/cmake/dependencies/granit.cmake" AND
-         NOT path MATCHES "/(tests/integration/rendering|engine/src/function/rendering|runtime/client)/")))
+         NOT path MATCHES "/(tests/integration/rendering|engine/src/function/rendering|runtime/app/client|tools/assetc/client)/")))
       message(FATAL_ERROR "基础构建引用旧工程或图形依赖：${path}：${line}")
     endif()
   endforeach()

@@ -33,7 +33,7 @@ if ($LASTEXITCODE -eq 0) { & $assetc 7 2 msgpack car-2 car.glb }
 ## 导入标准 PBR 材质
 
 首次导入时使用 `--pbr 模板资产GUID` 为同一 GLB 的所有显式材质选择一个项目模板。
-以下示例使用[测试模型](../../tests/tools/asset/collection.glb)和客户端的[基础色贴图模板](../../runtime/client/sample/textured.json)。
+以下示例使用[测试模型](../../tests/tools/asset/collection.glb)和客户端的[基础色贴图模板](../../examples/crystals/assets/textured.json)。
 将模型复制到可写目录，使用尚未初始化的副本。
 
 ```powershell
@@ -45,7 +45,7 @@ $template = "4f2524f4-e7fa-4d0a-aa6d-8bbacd5803e9"
   无持久标识的新增材质需要在 `--inspect-glb` 和 `--sync-glb` 前都加同一组 `--pbr $template`，在确认清单中填写 `new`。
 - 身份文件的 `T` 行保存模板 GUID，`glb.material.` 键对应独立实例。普通构建不再传模板参数。
   重导入不能直接替换模板，旧工具无法读取带有 `T` 行的文件。场景仍按图元顺序引用生成的材质 GUID。
-- 构建时使用[带 Shader 支持的宿主](../../runtime/client/assetc.cpp)，同时提供 GLB、项目模板、Shader 和默认纹理。
+- 构建时使用[带 Shader 支持的宿主](../../tools/assetc/client/main.cpp)，同时提供 GLB、项目模板、Shader 和默认纹理。
   所有实例沿用普通材质的模板参数检查和依赖固定规则。示例见[构建测试](../../tests/integration/rendering/check_glb_material.cmake)。
 
 ### 转换范围

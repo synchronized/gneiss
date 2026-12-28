@@ -3,7 +3,7 @@
 
 # 项目资产与版本读取
 
-[无窗口宿主](../../runtime/headless.cpp)将单份场景输入登记到项目的 [Asset Manager](../../engine/include/gneiss/infrastructure/asset/manager.h)。
+[无窗口宿主](../../runtime/app/headless/main.cpp)将单份场景输入登记到项目的 [Asset Manager](../../engine/include/gneiss/infrastructure/asset/manager.h)。
 示例 GUID 仅用于当前进程，文件内容不携带该 GUID。实际调用由上层提供稳定身份、不可变来源和单调递增的非零版本号。
 登记前先挂载 VFS 来源。在控制域中使用下列顺序，`id` 是资产 GUID，`world` 是项目创建的 World。
 

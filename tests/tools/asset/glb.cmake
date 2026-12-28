@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Gneiss contributors
 
 cmake_minimum_required(VERSION 3.23)
-file(COPY_FILE "${CMAKE_CURRENT_LIST_DIR}/../../../runtime/client/sample/faceted.glb" "${work}/model.glb")
+file(COPY_FILE "${CMAKE_CURRENT_LIST_DIR}/../../../examples/crystals/assets/faceted.glb" "${work}/model.glb")
 execute_process(COMMAND "${fixtures}" --check-glb "${work}/model.glb" COMMAND_ERROR_IS_FATAL ANY)
 invoke(0 --init-mesh model.glb)
 invoke(0 7 1 msgpack glb model.glb)

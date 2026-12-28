@@ -107,6 +107,17 @@ python tests/integration/rendering/check_browser.py build/web-gpu --chrome "$env
 原生程序传 `--capture` 可留出四秒连接 Tracy。传 `--disabled` 可检查不请求时间戳时的提交、回收和关闭。
 产品配置与非法组合可单独运行 `cmake -P cmake/testing/check_products.cmake` 检查。
 
+### 验证无图形服务器配置
+
+```powershell
+cmake --preset windows-clang-debug -B build/server -DGNEISS_PRODUCT=SERVER -DGNEISS_BUILD_WINDOWED=OFF -DGNEISS_AUDIO_DEVICE=OFF -DGNEISS_BUILD_ASSET_TOOLS=OFF -DGNEISS_BUILD_SHADER_TOOLS=OFF
+cmake --build build/server --target gneiss_headless
+ctest --test-dir build/server -R "^gneiss_headless$" --output-on-failure
+```
+
+`SERVER` 选择无 GPU 产品配置。当前可运行[无窗口宿主](../../runtime/app/headless/main.cpp)
+验证应用和 World 生命周期，尚未提供独立的联网游戏服务器。
+
 ### 运行原生窗口客户端
 
 `GNEISS_BUILD_WINDOWED` 默认关闭。仅原生 CLIENT 可启用，需要桌面会话、Vulkan 设备和下节的宿主 Shader 工具。
@@ -114,16 +125,18 @@ python tests/integration/rendering/check_browser.py build/web-gpu --chrome "$env
 
 ```powershell
 cmake --preset windows-clang-tracy-basic -B build/window -DGNEISS_PRODUCT=CLIENT -DGNEISS_BUILD_WINDOWED=ON -DGNEISS_BUILD_ASSET_TOOLS=ON -DGNEISS_BUILD_SHADER_TOOLS=ON
-cmake --build build/window --target gneiss_client
+cmake --build build/window --target gneiss_client_demo gneiss_cook_test
 ctest --test-dir build/window -R "^gneiss_client_" --output-on-failure
 & ./build/window/runtime/client/RelWithDebInfo/gneiss_client.exe
 ```
 
-[客户端](../../runtime/client/CMakeLists.txt)通过 Granit 的 SDL3 解析规则复用已有目标或安装包，源码回退使用 SDL 3.4.10。
+[客户端](../../runtime/app/client/CMakeLists.txt)通过 Granit 的 SDL3 解析规则复用已有目标或安装包，源码回退使用 SDL 3.4.10。
 离线源码构建还需缓存该归档。窗口与事件由 SDL3 处理，Surface、交换链和呈现由 Granit 处理。
-构建时嵌入标准 Shader 库，使用 `gneiss_client_assetc` 将[示例场景和渲染资产](../../runtime/client/sample)打包到程序旁的 `scene` 目录。
+单独构建 `gneiss_client` 只嵌入标准 Shader 库，不生成示例场景。可关闭
+`GNEISS_BUILD_ASSET_TOOLS`，保留 `GNEISS_BUILD_SHADER_TOOLS`，启动时显式指定已有分包和入口 GUID。
+开启资产工具后，`gneiss_client_demo` 同时构建窗口宿主和示例数据，使用 `gneiss_client_assetc` 将[示例场景和渲染资产](../../examples/crystals/assets)打包到程序旁的 `scene` 目录。
 
-启动后可看到三颗旋转的晶体。左侧和中间共享 OBJ 网格，右侧使用[双图元 GLB](../../runtime/client/sample/faceted.glb)，主体为玫红色，尖端为琥珀色。转速由场景指定。
+启动后可看到三颗旋转的晶体。左侧和中间共享 OBJ 网格，右侧使用[双图元 GLB](../../examples/crystals/assets/faceted.glb)，主体为玫红色，尖端为琥珀色。转速由场景指定。
 调整窗口大小会重配交换链，最小化暂停绘制，按 Esc 或关闭窗口退出。
 传入 `--smoke preview.png` 可保存首帧的 sRGB 读回图，检查示例中四个位置在缩放前后的颜色并自动退出。
 测试还会验证清单损坏、缺少方向光、缺少材质实例、槽数不符、贴图缺少 UV0、完整贴图缺少切线、UV 退化和缺少环境纹理时的错误退出路径。
@@ -139,14 +152,14 @@ Prefab 入口使用 `.meta` 中 `glb.prefab.*` 行末的资产 GUID。相机和�
 `mesh_renderer_description` 保存资产 GUID。异步实例化按目标取得资产句柄，未登记或类型错误会导致准备失败。
 句柄不保证内容已就绪，客户端仍需在绘制前检查加载结果。
 示例用独立的 `rotation_speed` 组件指定绕局部 Y 轴的转速（弧度每秒），省略时静止。旧版 `mesh_instance` 仍由客户端读取。
-[场景示例](../../runtime/client/sample/scene.json)中的 `surface` 绑定第一个图元，
+[场景示例](../../examples/crystals/assets/scene.json)中的 `surface` 绑定第一个图元，
 可选的 `additional_surfaces` 按顺序绑定后续图元。槽数须与图元数相同，多个槽可以引用同一材质。
 客户端按固定版本读取材质、模板和 Shader 归档，选择唯一的 `surface` 绘制遍，验证并发布标准表面的三个向量。
 Forward 使用 Granit 标准光照程序，接受默认绘制状态、标准常量和[成对声明的标准贴图](../reference/cooking.md#标准贴图省略规则)。
-[基色模板](../../runtime/client/sample/textured.json)使用 Granit 的 `base_color_map` 和 `base_color_sampler` 参数身份。
+[基色模板](../../examples/crystals/assets/textured.json)使用 Granit 的 `base_color_map` 和 `base_color_sampler` 参数身份。
 独立 Shader 归档用于核对布局。绘制时由 Forward 选择光照程序，基色纹理按 sRGB 采样并乘以线性基色，设备可选用已上传的各级 mip。
 贴图网格须提供 [UV0](../reference/cooking.md#构建并按块读取网格和纹理)。纯色材质可用仅含位置的网格。
-[完整贴图模板](../../runtime/client/sample/mapped.json)要求五对贴图和采样器，网格须提供位置、UV0 和法线。
+[完整贴图模板](../../examples/crystals/assets/mapped.json)要求五对贴图和采样器，网格须提供位置、UV0 和法线。
 没有法线贴图时，含金属粗糙度、遮蔽或自发光贴图的材质使用 `mapped_no_normal`，无需切线。
 基色和自发光按 sRGB 采样，切线空间法线和其余数据按线性值采样。示例中的金属粗糙度和遮蔽槽共用
 `orm.ppm`，R 为遮蔽，G 为粗糙度，B 为金属度。声明了法线贴图但无法提供有效切线时，客户端拒绝绘制。
@@ -155,16 +168,16 @@ Forward 使用 Granit 标准光照程序，接受默认绘制状态、标准常�
 可选的环境组件引用一张 2×12 的线性 RGB 纹理。按 +X、−X、+Y、−Y、+Z、−Z 从上到下排列六个 2×2 面。
 客户端在启动时读取第 0 级像素，生成并上传环境光。省略组件时使用默认光照，显式引用失效时启动失败。
 
-`gneiss_client_assetc` 与通用 `gneiss_assetc` 共用命令和打包逻辑，额外注册[客户端组件](../../runtime/client/components.cpp)。
+`gneiss_client_assetc` 与通用 `gneiss_assetc` 共用命令和打包逻辑，额外注册[客户端组件](../../runtime/src/client/components.cpp)。
 使用 `--slang` 后可在同一批输入中提供 Shader、模板和材质，标准表面头来自锁定的 Granit 源码。
 在前述 Windows 构建下，确保 spirv-val 和 Tint 在 PATH 中，或将下列命令中的工具参数换成可执行文件路径。
 输出目录须为新目录。修改入口资产身份后需传入对应 GUID。
 
 ```powershell
-$sample = "runtime/client/sample"
+$sample = "examples/crystals/assets"
 $files = "scene.json", "crystal.obj", "faceted.glb", "sky.ppm", "surface.slang", "surface.json", "azure.json", "amber.json", "rose.json", "textured.slang", "textured.json", "azure.ppm",
   "mapped.slang", "mapped.json", "albedo.png", "orm.ppm", "normal.ppm", "emission.ppm" | ForEach-Object { "$sample/$_" }
-& ./build/window/runtime/client/gneiss_client_assetc.exe --slang (Get-Command spirv-val).Source (Get-Command tint).Source --split $files.Count 1 1 msgpack build/window/demo @files
+& ./build/window/tools/assetc/client/gneiss_client_assetc.exe --slang (Get-Command spirv-val).Source (Get-Command tint).Source --split $files.Count 1 1 msgpack build/window/demo @files
 & ./build/window/runtime/client/RelWithDebInfo/gneiss_client.exe build/window/demo 6a45e7c2-648e-45a2-aef7-d3e22a3b84d9
 ```
 
@@ -388,7 +401,7 @@ Windows 共享模式参见[消费工程](../../tests/engine/headers/CMakeLists.t
 
 ## 运行无窗口宿主
 
-顶层构建生成 [gneiss_headless](../../runtime/headless.cpp)。下面以 Windows 多配置生成器为例。单配置生成器的程序位于构建目录下。
+顶层构建生成 [gneiss_headless](../../runtime/app/headless/main.cpp)。下面以 Windows 多配置生成器为例。单配置生成器的程序位于构建目录下。
 
 ```powershell
 $exe = "./build/foundation/Release/gneiss_headless.exe"
