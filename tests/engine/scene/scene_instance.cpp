@@ -632,7 +632,14 @@ void history(application& app, world& world, const prefab_asset& prefab) {
                         {right, asset::ref<prefab_asset>{left}, {}}};
   g.overrides = {
       {child, {{right}, root}, bind_reference{component, {{{left}, child}, component}}, {root}}};
-  auto migrated = migrate_document(persisted(pair), generation, routes);
+  g.override_order = {root, child};
+  auto pair_bytes = encode(pair);
+  auto migrated = migrate_document(pair, generation, routes);
+  check(pair_bytes && *encode(pair) == *pair_bytes);
+  check(migrated && migrated->contents.override_order == g.override_order &&
+        migrated->contents.overrides.front().dependencies == g.overrides.front().dependencies);
+  auto pair_roundtrip = migrate_document(persisted(pair), generation, routes);
+  check(pair_roundtrip && *encode(*pair_roundtrip) == *encode(*migrated));
   check(migrated && migrated->contents.prefab_instances[0].overrides.size() == 1);
   auto saved = capture_document(document_kind::scene, migrated->contents, generation);
   check(saved && saved->schemas.contains(weight_type));
@@ -707,6 +714,7 @@ void history(application& app, world& world, const prefab_asset& prefab) {
   auto inherited = apply_property_override(docs, right, root, left, generation);
   check(inherited && inherited->at(right).contents.overrides.empty() &&
         inherited->at(left).contents.overrides.front().id == root);
+  g.override_order.clear();
   g.overrides.front().id = root;
   check(!encode(pair));
   auto resolved = resolve_prefab(asset::ref<prefab_asset>{right}, *library);

@@ -184,7 +184,22 @@ document_result<author_document> migrate_document(const author_document& input,
                                                   const migration_routes& routes) {
   if (auto issue = detail::validate_document(input))
     return caors::unexpected{*issue};
-  auto out = input;
+  // 在已构造的操作上赋值，避免 GCC 14 在复制嵌套 variant 的异常清理路径中
+  // 将尚未完成构造的 caors::value 判为未初始化。迁移只修改独立候选。
+  auto copy_entries = [](const std::vector<override_entry>& entries) {
+    std::vector<override_entry> result(entries.size());
+    std::ranges::copy(entries, result.begin());
+    return result;
+  };
+  const auto& graph = input.contents;
+  author_document out{input.kind,
+                      input.base,
+                      {graph.objects, {}, copy_entries(graph.overrides), graph.override_order},
+                      input.schemas};
+  out.contents.prefab_instances.reserve(graph.prefab_instances.size());
+  for (const auto& instance : graph.prefab_instances)
+    out.contents.prefab_instances.push_back({instance.instance_id, instance.source,
+                                             instance.placement, copy_entries(instance.overrides)});
   struct step {
     schema from, to;
     const ser::record_revision* revision;

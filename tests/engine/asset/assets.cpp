@@ -984,7 +984,7 @@ void controlled_load() {
   check(bool(gate));
   f.input->gate = std::move(gate->second);
   check(bool(m.set_source(scene_id, {f.type(), 1, "res://delayed", 512})));
-  auto& clock = f.input->clock.emplace();
+  auto& clock = f.input->clock.emplace(files::timing{});
   auto join = [&](caors::scope& owner) {
     return owner.spawn(m.load_async(scene), caors::executor_ref{game});
   };
