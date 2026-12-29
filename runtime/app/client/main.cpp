@@ -4,7 +4,7 @@
 #define SDL_MAIN_HANDLED
 #include "compatibility.h"
 #include "components.h"
-#include "render_binding.h"
+#include "render_queue.h"
 #include "standard.h"
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -405,6 +405,7 @@ struct stage {
   service& graphics;
   render_bindings channels;
   service::binding channel;
+  std::optional<extract::mesh_queue> packets;
   service::mesh_resources resources;
   selection selected;
   struct surface {
@@ -523,6 +524,7 @@ struct stage {
     }
     channel = channels.attach(owner);
     require(bool(channel), "无法绑定渲染世界");
+    packets.emplace(owner, channel, *graphics.applied(channel), selected.models);
   }
   bool refresh(surface& entry, const rendering::material_slot::accepts& compatible) {
     auto result =
@@ -541,14 +543,17 @@ struct stage {
     entry.reported = false;
     return true;
   }
-  std::vector<service::slot_binding> bindings(const extract::scene& scene, rd::sync_point point) {
-    std::vector<service::slot_binding> result;
-    auto& assets = runtime.app.project()->assets();
+  void refresh_shared() {
+    std::optional<extract::scene> all;
     std::erase_if(retired, [](auto& task) { return task.ready(); });
     for (auto& [id, entry] : shared) {
       // 清除覆盖时也必须能回到共享绑定，因此检查包括被覆盖槽在内的所有使用者。
       auto compatible = [&](const rd::material& binding) {
-        for (const auto& pose : scene.meshes) {
+        if (!all)
+          all = extract::read(owner, selected.observer, selected.light, selected.models);
+        if (!all)
+          return false;
+        for (const auto& pose : all->meshes) {
           const auto& refs = pose.resources;
           auto accepts = [&](auto ref, std::size_t index) {
             return ref.id() != id || resources.accepts(refs.geometry.id(), index, binding);
@@ -561,9 +566,15 @@ struct stage {
         }
         return true;
       };
-      if (refresh(entry, compatible))
+      if (refresh(entry, compatible)) {
         resources.materials.at(id) = entry.slot.current()->binding;
+        packets->invalidate_resources();
+      }
     }
+  }
+  std::vector<service::slot_binding> bindings(const extract::scene& scene, rd::sync_point point) {
+    std::vector<service::slot_binding> result;
+    auto& assets = runtime.app.project()->assets();
     std::set<slot_key> active;
     for (const auto& pose : scene.meshes) {
       if (!pose.overrides)
@@ -632,19 +643,23 @@ struct stage {
       require(entities.replace(*version, pose), "更新场景姿态失败");
     }
     require(entities.propagate(), "场景姿态传播失败");
-    auto scene = extract::read(owner, selected.observer, selected.light, selected.models);
-    auto point = graphics.applied(channel);
-    require(scene && point, "提取场景失败");
-    auto slots = bindings(*scene, *point);
-    take(graphics.sync_meshes(channel, scene->meshes, resources, slots), "应用网格变更失败");
+    refresh_shared();
+    if (!local.empty())
+      packets->invalidate_resources();
+    require(packets->capture(owner, selected.observer, selected.light), "提取场景失败");
+    auto* scene = &packets->front()->values;
+    auto slots = bindings(*scene, packets->front()->base);
     const auto& projection = scene->projection;
-    return {1,
-            extent,
-            {scene->eye, scene->forward, scene->up, projection.near_distance,
-             projection.far_distance, projection.vertical_fov, projection.orthographic_height},
-            {scene->direction, scene->light.lux, scene->light.color},
-            {.resolution = 1024, .cascade_count = 1, .distance = 6, .depth_bias = 0.004f},
-            {}};
+    service::observation view{
+        1,
+        extent,
+        {scene->eye, scene->forward, scene->up, projection.near_distance, projection.far_distance,
+         projection.vertical_fov, projection.orthographic_height},
+        {scene->direction, scene->light.lux, scene->light.color},
+        {.resolution = 1024, .cascade_count = 1, .distance = 6, .depth_bias = 0.004f},
+        {}};
+    require(packets->apply(graphics, resources, slots), "应用网格变更失败");
+    return view;
   }
 };
 
@@ -796,6 +811,7 @@ void run(host& h, const fs::path& folder, caors::guid entry, bool smoke) {
       }
     }
   }
+  scene.packets->close();
   require(scene.channels.detach(*owner), "解绑 World 失败");
   if (scene.selected.instance)
     require(scene.selected.instance->unload(owner->entities()), "场景卸载失败");

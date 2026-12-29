@@ -3,8 +3,10 @@
 
 #pragma once
 #include "render_binding.h"
-#include "render_extract.h"
+#include "render_queue.h"
 #include "tinted.h"
+#include <chrono>
+#include <cstdio>
 #include <deque>
 #include <gneiss/function/ecs/entity_store.h>
 #include <gneiss/function/scene/mesh_renderer.h>
@@ -413,45 +415,96 @@ public:
       channel = bindings.attach(world);
       CHECK(channel);
       auto point = *host.applied(channel);
-      // 用两槽延迟交付模拟提取端先行。容量只用于施加背压，不作为运行时默认值。
-      struct packet {
-        service::binding target;
-        render::sync_point next;
-        std::uint64_t frame_index;
-        std::vector<gneiss::extract::mesh_pose> changed;
-        std::vector<gneiss::ecs::entity_id> removed;
-      };
-      std::deque<packet> queue;
-      auto enqueue = [&](packet&& next) {
-        if (queue.size() == 2)
-          return false;
-        queue.emplace_back(std::move(next));
-        return true;
-      };
+      gneiss::extract::mesh_queue queue(world, channel, point, {&receiver, 1}, 512);
+      auto capture = [&] { return queue.capture(world, observer, light); };
       auto apply = [&] {
-        const auto& next = queue.front();
-        if (!host.apply_meshes(next.target, next.next, next.changed, next.removed, resources))
+        if (!queue.apply(host, resources))
           return false;
-        point = next.next;
-        queue.pop_front();
+        point = *host.applied(channel);
         return true;
       };
-      auto next = point;
-      ++next.sequence;
-      CHECK(enqueue({channel, next, 1, base->meshes, {}}));
-      ++next.sequence;
-      CHECK(enqueue({channel, next, 2, {}, {receiver}}));
-      ++next.sequence;
-      packet pending{channel, next, 3, base->meshes, {}};
-      CHECK(!enqueue(std::move(pending)) && pending.changed.size() == 1);
-      CHECK(!apply() && queue.front().frame_index == 1 && host.applied(channel) == point);
+      CHECK(capture());
+      queue.select(receiver, false);
+      CHECK(capture());
+      queue.select(receiver, true);
+      CHECK(!capture());
+      CHECK(!apply() && queue.front()->frame == 1 && host.applied(channel) == point);
       CHECK(!host.sync_meshes(channel, base->meshes, resources));
       resources.materials.emplace(surface_id, *material);
-      CHECK(apply() && enqueue(std::move(pending)));
+      CHECK(apply() && capture());
       CHECK(!host.apply_meshes(channel, point, base->meshes, {}, resources));
-      CHECK(queue.front().frame_index == 2 && apply() && host.publish(channel)->objects().empty());
-      CHECK(queue.front().frame_index == 3 && apply() && queue.empty());
-      CHECK(host.applied(channel) == next && host.publish(channel)->objects().size() == 1);
+      CHECK(queue.front()->frame == 2 && apply() && host.publish(channel)->objects().empty());
+      CHECK(queue.front()->frame == 3 && apply() && !queue.front());
+      CHECK(point.sequence == 3 && host.publish(channel)->objects().size() == 1);
+      CHECK(capture() && !queue.front()->scanned && apply() && point.sequence == 3);
+      queue.invalidate_resources();
+      CHECK(capture() && queue.front()->scanned == 1 && apply() && point.sequence == 3);
+      // 用同一批实体的完整提取结果反查服务基线。完整比较应始终无需补交。
+      {
+        using clock = std::chrono::steady_clock;
+        using description = gneiss::mesh_renderer_description;
+        std::vector<gneiss::ecs::entity_id> all{receiver};
+        auto parent = ecs.create();
+        CHECK(ecs.install(parent, caors::transform{}));
+        for (int i = 0; i < 128; ++i) {
+          auto entity = ecs.create();
+          CHECK(ecs.install(entity, refs));
+          if (i < 4)
+            CHECK(ecs.reparent(entity, parent));
+          queue.select(entity, true);
+          all.push_back(entity);
+        }
+        CHECK(ecs.propagate());
+        auto compare = [&](std::size_t scanned, std::size_t structure) {
+          auto start = clock::now();
+          CHECK(capture());
+          auto captured = clock::now();
+          const auto& packet = *queue.front();
+          auto submitted = packet.values.meshes.size() + packet.removed.size();
+          CHECK(packet.scanned == scanned && packet.structure.size() == structure);
+          CHECK(apply());
+          auto before = clock::now();
+          auto full = read(world, observer, light, all);
+          auto after = clock::now();
+          CHECK(full);
+          auto extra = host.sync_meshes(channel, full->meshes, resources);
+          CHECK(extra && !*extra && host.applied(channel) == point);
+          auto us = [](auto elapsed) {
+            return std::chrono::duration<double, std::micro>(elapsed).count();
+          };
+          std::printf("mesh full=%zu scanned=%zu submitted=%zu capture_us=%.2f full_us=%.2f\n",
+                      all.size(), scanned, submitted, us(captured - start), us(after - before));
+        };
+        compare(128, 256);
+        compare(0, 0);
+        caors::transform offset;
+        offset.translation.x = 1.f;
+        CHECK(ecs.replace(*ecs.version<caors::transform>(parent), offset) && !capture());
+        CHECK(ecs.propagate());
+        compare(4, 0);
+        auto leaf = all.back();
+        CHECK(ecs.replace(*ecs.version<description>(leaf), refs));
+        CHECK(ecs.replace(*ecs.version<description>(leaf), refs));
+        compare(1, 0);
+        CHECK(ecs.remove<description>(leaf) && ecs.install(leaf, refs));
+        compare(1, 2);
+        auto previous = point;
+        for (int i = 0; i < 513; ++i)
+          CHECK(ecs.replace(*ecs.version<description>(leaf), refs));
+        compare(all.size(), 0);
+        CHECK(point.epoch > previous.epoch && !point.sequence);
+        CHECK(capture() && host.restore_meshes(channel, base->meshes, resources));
+        CHECK(!apply() && !queue.front());
+        compare(all.size(), 0);
+        while (all.size() > 1) {
+          CHECK(ecs.destroy(all.back()));
+          all.pop_back();
+        }
+        CHECK(ecs.destroy(parent));
+        compare(128, 128);
+      }
+      queue.close();
+      CHECK(!capture());
       auto sync = [&](const auto& poses, std::size_t count) {
         auto result = host.sync_meshes(channel, poses, resources);
         if (count)
