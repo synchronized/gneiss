@@ -8,6 +8,7 @@
 #include <array>
 #include <granit/rendering/geometry_upload.h>
 #include <granit/standard/forward/forward.h>
+#include <granit/standard/picking/picking.h>
 #include <map>
 #include <optional>
 #include <span>
@@ -174,6 +175,8 @@ public:
   restore_meshes(const binding& owner, std::span<const extract::mesh_pose> all,
                  const mesh_resources& ready, std::span<const slot_binding> local = {});
 
+  // 同一应用进度下的视图共享只读快照。槽满只重试发布，不能重新提交变更。
+  granit::rendering::scene_result<granit::rendering::snapshot> publish(const binding& channel);
   struct observation {
     std::uint64_t id;
     granit::gpu::pixel_extent extent;
@@ -192,6 +195,29 @@ public:
   std::optional<granit::rendering::material_result<granit::rendering::forward_recipe>>
   take_forward(const binding& channel, std::uint64_t id);
   bool release_view(const binding& channel, std::uint64_t id);
+
+  // 请求只持有提交时的身份表与 Granit 回读。销毁请求放弃结果，设备仍须推进。
+  class pick {
+    friend class service;
+    binding channel_;
+    std::weak_ptr<const granit::gpu::pixel_extent> viewport_;
+    struct readback {
+      granit::rendering::pick_request request;
+      std::unordered_map<granit::rendering::object_id, ecs::stamp> sources;
+    };
+    std::optional<readback> data_;
+    pick() = default;
+
+  public:
+    pick(pick&&) = default;
+    pick& operator=(pick&&) = default;
+  };
+  // 从刚开始的视图取得投影和物理尺寸。若场景已前进，须等待下一次有效视图。
+  granit::rendering::pick_result<pick> begin_pick(const binding& channel, std::uint64_t view_id,
+                                                  granit::rendering::pick_point pixel,
+                                                  const granit::gpu::shader_library& library);
+  // 外层空表示等待，内层空表示背景。命中返回发起时的组件身份，Game 域须再核对。
+  std::optional<granit::rendering::pick_result<std::optional<ecs::stamp>>> take_pick(pick& pending);
   std::optional<granit::gpu::capture_id> start();
   bool stop(granit::gpu::capture_id capture);
   std::optional<granit::gpu::submission>
@@ -248,9 +274,16 @@ private:
     std::vector<surface> materials{};
     bool operator==(const mesh_state&) const = default;
   };
+  struct view_state {
+    granit::rendering::forward_view_state forward;
+    std::shared_ptr<const granit::gpu::pixel_extent> viewport;
+    granit::rendering::camera camera;
+    granit::rendering::sync_point point;
+  };
   struct world_scene {
     granit::rendering::scene scene;
-    std::map<std::uint64_t, granit::rendering::forward_view_state> views;
+    std::optional<granit::rendering::snapshot> published{};
+    std::map<std::uint64_t, view_state> views{};
     std::map<ecs::entity_id, granit::rendering::object_id> meshes{};
     std::unordered_map<granit::rendering::object_id, std::optional<asset::snapshot<mesh>>>
         versions{};

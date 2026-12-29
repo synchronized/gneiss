@@ -5,6 +5,7 @@
 #include "render_binding.h"
 #include "render_extract.h"
 #include "tinted.h"
+#include <deque>
 #include <gneiss/function/ecs/entity_store.h>
 #include <gneiss/function/scene/mesh_renderer.h>
 #include <granit/gpu/shader_library.h>
@@ -32,6 +33,8 @@ struct read_color {
 class forward_case {
   gneiss::render_bindings bindings;
   service::binding channel;
+  std::optional<service::pick> center, background, removed_pick;
+  bool reinstalled{};
   gpu::shader_library library;
   std::optional<render::environment_request> environment;
   std::optional<render::environment_map> map;
@@ -410,19 +413,78 @@ public:
       channel = bindings.attach(world);
       CHECK(channel);
       auto point = *host.applied(channel);
-      ++point.sequence;
-      CHECK(!host.apply_meshes(channel, point, base->meshes, {}, resources));
+      // 用两槽延迟交付模拟提取端先行。容量只用于施加背压，不作为运行时默认值。
+      struct packet {
+        service::binding target;
+        render::sync_point next;
+        std::uint64_t frame_index;
+        std::vector<gneiss::extract::mesh_pose> changed;
+        std::vector<gneiss::ecs::entity_id> removed;
+      };
+      std::deque<packet> queue;
+      auto enqueue = [&](packet&& next) {
+        if (queue.size() == 2)
+          return false;
+        queue.emplace_back(std::move(next));
+        return true;
+      };
+      auto apply = [&] {
+        const auto& next = queue.front();
+        if (!host.apply_meshes(next.target, next.next, next.changed, next.removed, resources))
+          return false;
+        point = next.next;
+        queue.pop_front();
+        return true;
+      };
+      auto next = point;
+      ++next.sequence;
+      CHECK(enqueue({channel, next, 1, base->meshes, {}}));
+      ++next.sequence;
+      CHECK(enqueue({channel, next, 2, {}, {receiver}}));
+      ++next.sequence;
+      packet pending{channel, next, 3, base->meshes, {}};
+      CHECK(!enqueue(std::move(pending)) && pending.changed.size() == 1);
+      CHECK(!apply() && queue.front().frame_index == 1 && host.applied(channel) == point);
       CHECK(!host.sync_meshes(channel, base->meshes, resources));
       resources.materials.emplace(surface_id, *material);
-      CHECK(host.apply_meshes(channel, point, base->meshes, {}, resources) &&
-            !host.apply_meshes(channel, point, base->meshes, {}, resources) &&
-            host.applied(channel) == point);
+      CHECK(apply() && enqueue(std::move(pending)));
+      CHECK(!host.apply_meshes(channel, point, base->meshes, {}, resources));
+      CHECK(queue.front().frame_index == 2 && apply() && host.publish(channel)->objects().empty());
+      CHECK(queue.front().frame_index == 3 && apply() && queue.empty());
+      CHECK(host.applied(channel) == next && host.publish(channel)->objects().size() == 1);
       auto sync = [&](const auto& poses, std::size_t count) {
         auto result = host.sync_meshes(channel, poses, resources);
         if (count)
           ++point.sequence;
         CHECK(result && *result == count && host.applied(channel) == point);
       };
+      // 两个读者分别保留不同基线。第三次应用成功后，快照背压不能让创建命令重放。
+      {
+        auto published = host.publish(channel);
+        CHECK(published);
+        std::optional<render::snapshot> first{std::move(*published)};
+        CHECK(first && first->objects().size() == 1 && first->applied() == point);
+        auto original = first->objects().front().id;
+        auto shifted = base->meshes;
+        shifted.front().world[3].x += 1.f;
+        sync(shifted, 1);
+        auto second = host.publish(channel);
+        CHECK(second && second->applied() == point && second->objects().front().id == original);
+        CHECK(host.publish(channel)->revision() == second->revision());
+        ++shifted.front().renderer.instance;
+        sync(shifted, 2);
+        auto blocked = host.publish(channel);
+        CHECK(!blocked && blocked.error() == render::scene_issue::capacity);
+        auto waiting = host.begin_forward(channel, view, *renderer);
+        CHECK(!waiting && waiting.error() == render::material_issue::not_ready);
+        CHECK(host.applied(channel) == point && first->objects().front().id == original);
+        first.reset();
+        auto latest = host.publish(channel);
+        CHECK(latest && latest->applied() == point && latest->objects().size() == 1 &&
+              latest->objects().front().id != original);
+        CHECK(second->objects().front().id == original);
+        sync(base->meshes, 2);
+      }
       auto poses = base->meshes;
       sync(poses, 0);
       poses.front().world[3].x += 1.f;
@@ -527,6 +589,22 @@ public:
       if (!next)
         return false;
       CHECK(*next && host.take_forward(channel, view.id)->failed());
+      if (frame == 1 || frame == 11) {
+        auto outside = host.begin_pick(channel, view.id, {64, 32}, library);
+        CHECK(!outside && outside.error() == render::pick_issue::invalid_parameter);
+        auto hit = host.begin_pick(channel, view.id, {32, 32}, library);
+        auto miss = host.begin_pick(channel, view.id,
+                                    frame == 11 ? render::pick_point{23, 32} : render::pick_point{},
+                                    library);
+        CHECK(hit && miss);
+        center.emplace(std::move(*hit));
+        background.emplace(std::move(*miss));
+      }
+      if (frame == 4) {
+        auto old = host.begin_pick(channel, view.id, {14, 32}, library);
+        CHECK(old);
+        removed_pick.emplace(std::move(*old));
+      }
       auto& recipe = **next;
       recipe.definition.add(render::requirement::required,
                             [key = recipe.color](const auto&) { return read_color{key}; });
@@ -558,6 +636,47 @@ public:
     if (!result)
       return false;
     CHECK(*result);
+    // 故意跨帧轮询。相机或光照更新不改变已发出请求的像素映射。
+    if ((frame == 2 || frame == 11) && center) {
+      auto picked = host.take_pick(*center);
+      if (!picked)
+        return false;
+      CHECK(*picked && **picked && (***picked).entity == receiver);
+      auto stamp = ecs.version<gneiss::mesh_renderer>(receiver);
+      if (!stamp)
+        stamp = ecs.version<gneiss::mesh_renderer_description>(receiver);
+      CHECK(stamp && stamp->instance == (***picked).instance);
+      CHECK(host.take_pick(*center)->error() == render::pick_issue::consumed);
+      center.reset();
+    }
+    if ((frame == 2 || frame == 11) && background) {
+      auto missed = host.take_pick(*background);
+      if (!missed)
+        return false;
+      CHECK(*missed && !**missed);
+      background.reset();
+    }
+    if (frame == 4 && removed_pick) {
+      if (!reinstalled) {
+        // 同一实体仍在，组件重装后像素也不变。旧回读必须按代理身份作废。
+        auto before = read(world, observer, light, {&blocker, 1});
+        CHECK(before && ecs.remove<gneiss::mesh_renderer_description>(blocker));
+        CHECK(ecs.install(blocker, before->meshes.front().resources));
+        auto after = read(world, observer, light, {&blocker, 1});
+        CHECK(after &&
+              after->meshes.front().renderer.instance != before->meshes.front().renderer.instance);
+        auto point = *host.applied(channel);
+        ++point.sequence;
+        CHECK(host.apply_meshes(channel, point, after->meshes, {}, resources));
+        reinstalled = true;
+      }
+      auto gone = host.take_pick(*removed_pick);
+      if (!gone)
+        return false;
+      CHECK(!*gone && gone->error() == render::pick_issue::stale_object);
+      removed_pick.reset();
+      std::puts("SHADER_OK=pick");
+    }
     auto bytes = (**result).bytes.view();
     CHECK(bytes.size() == 64 * 64 * 4);
     auto pixel = [&](int x, int channel) {
@@ -684,6 +803,9 @@ public:
     } else {
       if (frame == 11) {
         CHECK(pixel(32, 2) > pixel(32, 0) + 30 && pixel(32, 2) > pixel(32, 1) + 30);
+        CHECK(pixel(23, 0) == pixel(0, 0) && pixel(23, 1) == pixel(0, 1) &&
+              pixel(23, 2) == pixel(0, 2));
+        std::puts("SHADER_OK=pick-mask");
         std::puts("SHADER_OK=forward-uv1");
         edit_receiver(host, world, assets);
         graph.reset();
@@ -749,13 +871,14 @@ public:
         detail.reset();
         std::puts("SHADER_OK=forward-lod");
         std::puts("SHADER_OK=forward-package");
-        // 红、红、蓝、红。只有 UV1 的 0.375 加上槽偏移 0.25 才命中蓝色。
+        // 中心仅在 UV1 加 0.25 偏移后命中蓝色，左侧三角形内的像素落在透明孔洞。
         CHECK(assets.install_package(loaded->mapped));
         service::flat_mesh mapped{{}, 1.1f, {}, 10};
         for (std::size_t i = 0; i < std::size(triangle); i += 6) {
           auto vertex = std::span{triangle}.subspan(i, 6);
           mapped.vertices.insert(mapped.vertices.end(), vertex.begin(), vertex.end());
-          mapped.vertices.insert(mapped.vertices.end(), {0.125f, 0.5f, 0.375f, 0.5f});
+          mapped.vertices.insert(mapped.vertices.end(),
+                                 {0.125f, 0.5f, 0.375f + 0.625f * vertex[0], 0.5f});
         }
         vertices.emplace(host.upload(std::move(mapped)));
         graph.reset();
@@ -784,8 +907,11 @@ public:
         second.id = 2;
         second.importance = 2;
         auto other = host.begin_forward(channel, second, *renderer);
-        CHECK(other && other->size() == 1 && other->front().importance == 2 &&
-              host.release_view(channel, second.id));
+        CHECK(other && other->size() == 1 && other->front().importance == 2);
+        auto abandoned = host.begin_pick(channel, second.id, {32, 32}, library);
+        CHECK(abandoned && host.release_view(channel, second.id));
+        auto gone = host.take_pick(*abandoned);
+        CHECK(gone && !*gone && gone->error() == render::pick_issue::stale_object);
         demands = *feedback;
         demands.push_back(other->front());
         check_admission(host, world, assets);

@@ -96,7 +96,7 @@ def forward_assets(args, root):
         path = root / name
         mapped = name == "forward_uv"
         stem = "mapped" if mapped else "standard"
-        extra = ["--texture", root / "stripes.ppm"] if mapped else ["--mesh", root / "triangle.obj"]
+        extra = ["--texture", root / "stripes.png"] if mapped else ["--mesh", root / "triangle.obj"]
         subprocess.run([args.asset, root / f"{stem}.slang", path, args.validator, args.tint,
                         "--package", revision, "--module", surface, "--template", root / f"{stem}.json",
                         "--material", root / ("stripe.json" if mapped else "draw.json"), *extra],
