@@ -5,6 +5,7 @@
 #include "render_binding.h"
 #include "render_extract.h"
 #include "tinted.h"
+#include <deque>
 #include <gneiss/function/ecs/entity_store.h>
 #include <gneiss/function/scene/mesh_renderer.h>
 #include <granit/gpu/shader_library.h>
@@ -410,19 +411,78 @@ public:
       channel = bindings.attach(world);
       CHECK(channel);
       auto point = *host.applied(channel);
-      ++point.sequence;
-      CHECK(!host.apply_meshes(channel, point, base->meshes, {}, resources));
+      // 用两槽延迟交付模拟提取端先行。容量只用于施加背压，不作为运行时默认值。
+      struct packet {
+        service::binding target;
+        render::sync_point next;
+        std::uint64_t frame_index;
+        std::vector<gneiss::extract::mesh_pose> changed;
+        std::vector<gneiss::ecs::entity_id> removed;
+      };
+      std::deque<packet> queue;
+      auto enqueue = [&](packet&& next) {
+        if (queue.size() == 2)
+          return false;
+        queue.emplace_back(std::move(next));
+        return true;
+      };
+      auto apply = [&] {
+        const auto& next = queue.front();
+        if (!host.apply_meshes(next.target, next.next, next.changed, next.removed, resources))
+          return false;
+        point = next.next;
+        queue.pop_front();
+        return true;
+      };
+      auto next = point;
+      ++next.sequence;
+      CHECK(enqueue({channel, next, 1, base->meshes, {}}));
+      ++next.sequence;
+      CHECK(enqueue({channel, next, 2, {}, {receiver}}));
+      ++next.sequence;
+      packet pending{channel, next, 3, base->meshes, {}};
+      CHECK(!enqueue(std::move(pending)) && pending.changed.size() == 1);
+      CHECK(!apply() && queue.front().frame_index == 1 && host.applied(channel) == point);
       CHECK(!host.sync_meshes(channel, base->meshes, resources));
       resources.materials.emplace(surface_id, *material);
-      CHECK(host.apply_meshes(channel, point, base->meshes, {}, resources) &&
-            !host.apply_meshes(channel, point, base->meshes, {}, resources) &&
-            host.applied(channel) == point);
+      CHECK(apply() && enqueue(std::move(pending)));
+      CHECK(!host.apply_meshes(channel, point, base->meshes, {}, resources));
+      CHECK(queue.front().frame_index == 2 && apply() && host.publish(channel)->objects().empty());
+      CHECK(queue.front().frame_index == 3 && apply() && queue.empty());
+      CHECK(host.applied(channel) == next && host.publish(channel)->objects().size() == 1);
       auto sync = [&](const auto& poses, std::size_t count) {
         auto result = host.sync_meshes(channel, poses, resources);
         if (count)
           ++point.sequence;
         CHECK(result && *result == count && host.applied(channel) == point);
       };
+      // 两个读者分别保留不同基线。第三次应用成功后，快照背压不能让创建命令重放。
+      {
+        auto published = host.publish(channel);
+        CHECK(published);
+        std::optional<render::snapshot> first{std::move(*published)};
+        CHECK(first && first->objects().size() == 1 && first->applied() == point);
+        auto original = first->objects().front().id;
+        auto shifted = base->meshes;
+        shifted.front().world[3].x += 1.f;
+        sync(shifted, 1);
+        auto second = host.publish(channel);
+        CHECK(second && second->applied() == point && second->objects().front().id == original);
+        CHECK(host.publish(channel)->revision() == second->revision());
+        ++shifted.front().renderer.instance;
+        sync(shifted, 2);
+        auto blocked = host.publish(channel);
+        CHECK(!blocked && blocked.error() == render::scene_issue::capacity);
+        auto waiting = host.begin_forward(channel, view, *renderer);
+        CHECK(!waiting && waiting.error() == render::material_issue::not_ready);
+        CHECK(host.applied(channel) == point && first->objects().front().id == original);
+        first.reset();
+        auto latest = host.publish(channel);
+        CHECK(latest && latest->applied() == point && latest->objects().size() == 1 &&
+              latest->objects().front().id != original);
+        CHECK(second->objects().front().id == original);
+        sync(base->meshes, 2);
+      }
       auto poses = base->meshes;
       sync(poses, 0);
       poses.front().world[3].x += 1.f;

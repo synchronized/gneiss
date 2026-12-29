@@ -21,7 +21,7 @@ service::binding service::attach(std::stop_token stop) {
   if (scene.replace({epoch_ + 1, 0}, {}).failed())
     return {};
   auto key = std::make_shared<const binding_tag>(binding_tag{std::move(stop)});
-  scenes_.emplace(key, world_scene{std::move(scene), {}});
+  scenes_.emplace(key, world_scene{std::move(scene)});
   ++epoch_;
   return key;
 }
@@ -282,6 +282,8 @@ service::submit_meshes(const binding& channel, render::sync_point next,
   if (!result) {
     return caors::unexpected{result.error()};
   }
+  // 已提交的旧版本只由仍在使用它的读者保活，服务不占用下一次发布所需的槽。
+  scene->second.published.reset();
   if (restore) {
     ++epoch_;
     versions.clear();
@@ -309,6 +311,19 @@ service::submit_meshes(const binding& channel, render::sync_point next,
   return restore ? snapshot.size() : changes.size();
 }
 
+render::scene_result<render::snapshot> service::publish(const binding& channel) {
+  auto it = scenes_.find(channel);
+  if (it == scenes_.end() || channel->stop.stop_requested())
+    return caors::unexpected{render::scene_issue::invalid_epoch};
+  auto& entry = it->second;
+  if (entry.published)
+    return *entry.published;
+  auto snapshot = entry.scene.publish();
+  if (snapshot)
+    entry.published = *snapshot;
+  return snapshot;
+}
+
 render::material_result<std::vector<service::mesh_level>>
 service::begin_forward(const binding& channel, const observation& input,
                        const render::forward_renderer& renderer) {
@@ -318,7 +333,7 @@ service::begin_forward(const binding& channel, const observation& input,
   if (!input.id)
     return caors::unexpected{render::material_issue::invalid_parameter};
   auto& entry = it->second;
-  auto snapshot = entry.scene.publish();
+  auto snapshot = publish(channel);
   if (!snapshot)
     return caors::unexpected{snapshot.error() == render::scene_issue::capacity
                                  ? render::material_issue::not_ready

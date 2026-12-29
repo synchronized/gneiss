@@ -174,6 +174,8 @@ public:
   restore_meshes(const binding& owner, std::span<const extract::mesh_pose> all,
                  const mesh_resources& ready, std::span<const slot_binding> local = {});
 
+  // 同一应用进度下的视图共享只读快照。槽满只重试发布，不能重新提交变更。
+  granit::rendering::scene_result<granit::rendering::snapshot> publish(const binding& channel);
   struct observation {
     std::uint64_t id;
     granit::gpu::pixel_extent extent;
@@ -250,7 +252,8 @@ private:
   };
   struct world_scene {
     granit::rendering::scene scene;
-    std::map<std::uint64_t, granit::rendering::forward_view_state> views;
+    std::optional<granit::rendering::snapshot> published{};
+    std::map<std::uint64_t, granit::rendering::forward_view_state> views{};
     std::map<ecs::entity_id, granit::rendering::object_id> meshes{};
     std::unordered_map<granit::rendering::object_id, std::optional<asset::snapshot<mesh>>>
         versions{};
