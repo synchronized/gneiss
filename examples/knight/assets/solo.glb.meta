@@ -1,0 +1,10 @@
+GNMETA1 366b3b0c-b301-4496-bd1d-c36e5acf68ef 1
++ glb.image.local.b5942ccf-356b-496b-8d52-179a6f13dbe7 8c00cd01-883f-4a48-92f5-38be1bf3aeae
++ glb.material.local.311575b2-6b72-488d-957e-f3dd05e4b03d 2eabbfde-551a-4fa1-b38f-dd82a09b5945
++ glb.mesh.local.57771412-a44e-4d0d-b86c-75a1b3e0d5e1 cce61959-f985-4a98-9111-7ee35f33e7c4
++ glb.prefab.4d411f3c-1921-586a-8a8f-3858dcc54929 6baac1ff-d3ed-4c9e-aee1-519748701b05
+T 4f2524f4-e7fa-4d0a-aa6d-8bbacd5803e9
+S c5e7a229d7963fa15a36b6abf4b2f33880d3bb55006b82f32d611c3d65f2a58c
+L image.0 glb.image.local.b5942ccf-356b-496b-8d52-179a6f13dbe7 48d8319e3d7fe9b2
+L material.0 glb.material.local.311575b2-6b72-488d-957e-f3dd05e4b03d 1b6503972ba3bc5f
+L mesh.0 glb.mesh.local.57771412-a44e-4d0d-b86c-75a1b3e0d5e1 86cbdc8602e8cfe3

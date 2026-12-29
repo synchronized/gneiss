@@ -24,6 +24,9 @@ add_custom_command(OUTPUT "${stairs}" "${stairs}.meta" "${a}" "${a}.meta" "${b}"
   DEPENDS gneiss_dungeon_split "${glb}" "${glb}.meta" VERBATIM)
 set(inputs "${stairs}" "${glb}" "${a}" "${b}"
   "${sample}/assets/textured.json" "${sample}/assets/textured.slang" "${sample}/assets/azure.ppm")
+if(GNEISS_KNIGHT_SOURCE)
+  set(gneiss_dungeon_inputs "${inputs}" PARENT_SCOPE)
+endif()
 set(metadata ${inputs})
 list(TRANSFORM metadata APPEND ".meta")
 # 七个原网格、多级楼梯、图集、材质、三个预制体和三个模板输入。每包一个资产。

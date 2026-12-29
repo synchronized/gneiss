@@ -35,6 +35,33 @@ ctest --test-dir build/window -R '^gneiss_knight_window$' -V
 提前关闭窗口会失败。输出 `KNIGHT_OK` 表示窗口验收通过。
 另见[原生与 WebAssembly 数值对照](../../tests/integration/animation/README.md)。
 
+## 双区往返
+
+在同一构建目录中执行以下命令。
+
+```powershell
+cmake --build build/window --target gneiss_journey_run
+ctest --test-dir build/window -R '^gneiss_journey_window$' -V
+```
+
+`--journey` 使用 20 个分包，按[地牢路线](../dungeon/README.md)切换分区。
+两个实例来自同一份单人预制体，各自拥有实体组和采样缓存。它们沿固定路径行走，
+右侧领先四分之一周期。每成功呈现一步，动画时间增加 1/24 秒。主视图跟随左侧角色，
+低频预览在第 40 步和第 126 步起跟随右侧角色取景，复用该帧已经上传的变形结果。
+角色贴图独立于地牢图集的 Mip 预算。路线驱动位移，未使用动画根运动。
+
+| 步数 | 预期模型数 | 网格数 | 事件 |
+| --- | ---: | ---: | --- |
+| 0 | 25 | 6 | A 区和两个角色 |
+| 20 | 48 | 8 | B 区进入，两个区域共享三种几何 |
+| 115 | 25 | 6 | A 区卸载，两个角色继续行走 |
+| 125 | 48 | 8 | 重新进入 A 区 |
+| 190 | 48 | 8 | 关闭预览 |
+| 220、240 | 24 | 6 | B 区和右侧角色卸载，左侧继续绘制 |
+
+程序核对采样点的快照数量、网格共享和逐实例变形身份。完整返回并退出后输出
+`JOURNEY_OK`。原有双骑士窗口仍使用直接包含两个模型的单个预制体。
+
 ## 数据和边界
 
 - [转换脚本](prepare.py)核对原文件摘要，仅处理固定样本的六个蒙皮部件。按同一顺序生成
@@ -45,7 +72,7 @@ ctest --test-dir build/window -R '^gneiss_knight_window$' -V
 - [引擎采样器](../../engine/src/function/animation/sampling.cpp)按父先子后生成模型空间矩阵。
   [示例播放器](player.cpp)在 CPU 计算蒙皮位置和法线，每帧上传两份顶点流。
   渲染服务核对组件和网格安装代，按实体使用变形结果，静态网格继续共享。
-  这条路径有逐帧上传成本，尚未覆盖顶点着色器蒙皮、根运动和分区穿越。
+  这条路径有逐帧上传成本，尚未覆盖顶点着色器蒙皮和根运动。
 - [ozz-animation](https://github.com/guillaumeblanc/ozz-animation/blob/744eb9d99f606eda849acb0b1204f7a3dc20bca1/LICENSE.md)
   使用 MIT 许可。相比自行维护采样和压缩代码，采用该库需要维护归档版本兼容和重建流程。
   库类型限于内部实现，默认构建不获取此依赖。分发含该库的程序时须附带其版权与许可声明。

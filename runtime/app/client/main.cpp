@@ -175,6 +175,7 @@ package_set read_manifest(const fs::path& folder) {
   return info;
 }
 
+constexpr auto actor_material = caors::guid::literal("2eabbfde-551a-4fa1-b38f-dd82a09b5945");
 struct selection {
   std::optional<scene::instance> instance;
   ecs::entity_id observer{}, light{};
@@ -550,7 +551,7 @@ struct stage {
                              rendering::material_watch{manager, std::move(handle), "surface"},
                              graphics)
                 .first->second;
-        entry.watch.request_mip(first_mip);
+        entry.watch.request_mip(ref.id() == actor_material ? 0u : first_mip);
         // 首帧要求完整绑定。构造失败时 stage 的析构函数不会执行。
         try {
           h.wait(
@@ -640,12 +641,14 @@ struct stage {
     constexpr auto coarse = atlas_bytes(256);
     const std::size_t budget = constrained ? 5632u * 1024 : 6u << 20;
     std::size_t current{};
-    for (const auto& [_, entry] : shared)
-      current += entry.slot.current()->texture_bytes;
+    for (const auto& [id, entry] : shared)
+      if (id != actor_material)
+        current += entry.slot.current()->texture_bytes;
     const bool fits = current == full || current <= budget - full;
     first_mip = desired.empty() || !fits ? 2u : 0u;
-    for (auto& [_, entry] : shared)
-      entry.watch.request_mip(first_mip);
+    for (auto& [id, entry] : shared)
+      if (id != actor_material)
+        entry.watch.request_mip(first_mip);
     if (desired.empty())
       detail_failed = false;
     if (detail_failed)
@@ -754,20 +757,84 @@ struct stage {
   std::optional<knight::players> actors;
   double seconds{};
   ecs::entity_id left_actor{};
+  std::array<std::optional<scene::instance>, 2> party;
+  std::array<ecs::entity_id, 2> members{};
+  void spawn_party(gpu::device& device) {
+    actors.emplace();
+    auto& entities = owner.entities();
+    auto source = asset::ref<scene::prefab_asset>{
+        caors::guid::literal("6baac1ff-d3ed-4c9e-aee1-519748701b05")};
+    for (std::size_t i = 0; i < party.size(); ++i) {
+      auto preparing =
+          take(scene::prepared::instantiate_async(*runtime.app.project(), owner, source, 1),
+               "角色请求未接纳");
+      party[i].emplace(take(runtime.await_result(std::move(preparing)), "角色恢复失败"));
+      require(runtime.app.tick(std::chrono::milliseconds{0}) &&
+                  party[i]->status() == ecs::outcome::committed,
+              "角色提交失败");
+      auto roots = party[i]->authored_roots(entities);
+      require(roots.size() == 1 && entities.version<mesh_renderer>(roots.front()),
+              "角色根网格无效");
+      members[i] = roots.front();
+    }
+    require(members[0] != members[1] && party[0]->id() != party[1]->id(), "角色身份重复");
+    left_actor = members[0];
+    prepare_models(members, device);
+    for (auto id : members) {
+      packets->select(id, true);
+      selected.models.push_back(id);
+    }
+  }
+  caors::vec3 follow(std::size_t member) {
+    caors::vec3 eye{};
+    require(owner.entities().inspect<caors::transform>(
+                members[member],
+                [&](const auto& pose) {
+                  eye = pose.translation + caors::vec3{0, 1.25f, member == 0 ? 4.f : 2.8f};
+                }),
+            "跟随的角色已失效");
+    return eye;
+  }
+  void move_party(unsigned step) {
+    auto& entities = owner.entities();
+    if (step == 220 && party[1]) {
+      packets->select(members[1], false);
+      std::erase(selected.models, members[1]);
+      require(party[1]->unload(entities), "第二个角色卸载失败");
+      require(!entities.alive(members[1]) && entities.alive(members[0]), "角色实例未独立卸载");
+      party[1].reset();
+    }
+    for (std::size_t i = 0; i < party.size(); ++i) {
+      if (!party[i])
+        continue;
+      auto version = entities.version<caors::transform>(members[i]);
+      caors::transform pose;
+      pose.translation = {i == 0 ? -0.8f : 0.8f, 0.f,
+                          -static_cast<float>(step <= 120 ? step : 240 - step) * 0.1f};
+      if (step < 120)
+        pose.rotation = glm::angleAxis(3.14159265f, caors::vec3{0, 1, 0});
+      require(version && entities.replace(*version, pose), "角色移动失败");
+    }
+    seconds = static_cast<double>(step) / 24.0;
+  }
   void animate(const extract::scene& scene) {
     using table = service::mesh_resources;
-    require(scene.meshes.size() == 2 && resources.mesh_count() == 1,
+    require(party[0] || (scene.meshes.size() == 2 && resources.mesh_count() == 1),
             "骑士预制体需要两个共享网格实例");
     if (!left_actor)
       left_actor = scene.meshes[0].world[3][0] < scene.meshes[1].world[3][0]
                        ? scene.meshes[0].source
                        : scene.meshes[1].source;
-    auto poses = actors->sample(seconds);
+    auto poses = actors->sample(seconds, bool(party[0]), !party[0] || bool(party[1]));
     std::map<ecs::entity_id, table::deformation> next;
     for (const auto& item : scene.meshes) {
+      if (party[0] && item.source != members[0] && item.source != members[1])
+        continue;
       auto binding = resources.slot(packets->front()->base, item, 0);
       require(binding &&
-                  binding->mesh_id == caors::guid::literal("1f2073ad-9811-4287-b836-bba3135a3597"),
+                  binding->mesh_id ==
+                      (party[0] ? caors::guid::literal("cce61959-f985-4a98-9111-7ee35f33e7c4")
+                                : caors::guid::literal("1f2073ad-9811-4287-b836-bba3135a3597")),
               "骑士网格与绑定不符");
       auto& pose = poses[item.source == left_actor ? 0 : 1];
       service::flat_mesh flat;
@@ -778,6 +845,7 @@ struct stage {
       auto result = runtime.wait([&] { return upload.poll(); }, "上传角色姿态失败");
       next.emplace(item.source, table::deformation{*binding, std::move(result)});
     }
+    require(next.size() == (party[0] && !party[1] ? 1u : 2u), "角色变形数量不符");
     resources.deformed.swap(next);
   }
 #endif
@@ -921,6 +989,10 @@ public:
                      lens.far_distance,
                      lens.vertical_fov,
                      lens.orthographic_height};
+#ifdef GNEISS_KNIGHT
+      if (scene.party[1])
+        view.camera.eye = scene.follow(1);
+#endif
       demand_ = take(graphics.begin_forward(scene.channel, view, renderer), "准备离屏视图失败");
       started_ = frame;
       return;
@@ -1211,8 +1283,23 @@ struct zone_route {
       if (levels.size() > 1 && levels.front().resident)
         ++fine;
     }
-    for (const auto& [_, entry] : current.shared)
-      bytes += entry.slot.current()->texture_bytes;
+    for (const auto& [id, entry] : current.shared)
+      if (id != actor_material)
+        bytes += entry.slot.current()->texture_bytes;
+#ifdef GNEISS_KNIGHT
+    if (current.party[0]) {
+      auto actors = step < 220 ? 2u : 1u;
+      auto rooms = step < 20 || (step >= 115 && step < 125) || step >= 220 ? 1u : 2u;
+      require(current.resources.deformed.size() == actors &&
+                  snapshot.objects().size() == rooms * 23 + actors &&
+                  current.resources.mesh_count() == (rooms == 1 ? 6u : 8u),
+              "跨区角色或共享资源数量错误");
+      require(current.resources.deformed.contains(current.members[0]) &&
+                  current.resources.deformed.contains(current.members[1]) == (actors == 2),
+              "角色提交身份错误");
+      std::printf("journey step=%u actors=%u rooms=%u\n", step, actors, rooms);
+    }
+#endif
     std::printf("stream step=%u fine=%zu texture_bytes=%zu\n", step, fine, bytes);
     std::printf("details step=%u uploads=%zu read_bytes=%llu upload_bytes=%llu\n", step,
                 current.detail_uploads, static_cast<unsigned long long>(current.detail_read_bytes),
@@ -1222,11 +1309,21 @@ struct zone_route {
   }
 };
 
-enum class playback { knights, knight_test, interactive, smoke_test, route_test, views, turnback };
+enum class playback {
+  journey,
+  knights,
+  knight_test,
+  interactive,
+  smoke_test,
+  route_test,
+  views,
+  turnback
+};
 
 void run(host& h, const fs::path& folder, caors::guid entry, playback mode, caors::guid second) {
   const bool turnback = mode == playback::turnback;
-  const bool views = mode == playback::views;
+  const bool journey = mode == playback::journey;
+  const bool views = journey || mode == playback::views;
   const bool route = views || mode == playback::route_test || turnback;
   const bool smoke = mode == playback::smoke_test;
   route_probe probe;
@@ -1253,6 +1350,8 @@ void run(host& h, const fs::path& folder, caors::guid entry, playback mode, caor
   }
   stage scene(h, *owner, graphics, std::move(data), device, library, bool(second));
 #ifdef GNEISS_KNIGHT
+  if (journey)
+    scene.spawn_party(device);
   if (mode == playback::knights || h.check_knights)
     scene.actors.emplace();
 #endif
@@ -1329,13 +1428,19 @@ void run(host& h, const fs::path& folder, caors::guid entry, playback mode, caor
 
     if (zones)
       zones->advance(scene, device, probe.step, turnback);
-    if (route)
+    if (route && !journey)
       probe.move(owner->entities(), scene.selected.observer);
 #ifdef GNEISS_KNIGHT
-    if (scene.actors)
+    if (journey)
+      scene.move_party(probe.step);
+    else if (scene.actors)
       scene.seconds = h.check_knights ? static_cast<double>(shown) / 24.0 : scene.seconds + delta;
 #endif
     auto view = scene.update(actual.pixels, static_cast<float>(delta));
+#ifdef GNEISS_KNIGHT
+    if (journey)
+      view.camera.eye = scene.follow(0);
+#endif
     if (views && debug && probe.step == 190) {
       debug->close(scene, device, forward, view, frame, probe.step);
       debug.reset();
@@ -1413,6 +1518,11 @@ void run(host& h, const fs::path& folder, caors::guid entry, playback mode, caor
     scene.packets->close();
     require(scene.channels.detach(*owner), "解绑 World 失败");
   }
+#ifdef GNEISS_KNIGHT
+  for (auto& actor : scene.party)
+    if (actor)
+      require(actor->unload(owner->entities()), "角色退出卸载失败");
+#endif
   if (zones)
     for (auto& instance : zones->active)
       if (instance)
@@ -1440,7 +1550,7 @@ int client(const fs::path& folder, caors::guid entry, playback mode, caors::guid
     host h{app, root, window.get(), capture, {}};
     run(h, folder, entry, mode, second);
   } catch (const quit&) {
-    if (smoke || mode == playback::knight_test) {
+    if (smoke || mode == playback::knight_test || mode == playback::journey) {
       status = 1;
     }
   } catch (const std::exception& error) {
@@ -1471,7 +1581,12 @@ int main(int argc, char** argv) {
   bool smoke = (argc >= 2 && argc <= 4) && std::string_view{argv[1]} == "--smoke";
   bool turnback = argc == 5 && std::string_view{argv[1]} == "--turnback";
   bool views = argc == 5 && std::string_view{argv[1]} == "--views";
-  bool zones = views || turnback || (argc == 5 && std::string_view{argv[1]} == "--zones");
+  bool journey = false;
+#ifdef GNEISS_KNIGHT
+  journey = argc == 5 && std::string_view{argv[1]} == "--journey";
+#endif
+  bool zones =
+      journey || views || turnback || (argc == 5 && std::string_view{argv[1]} == "--zones");
   bool route = zones || (argc == 4 && std::string_view{argv[1]} == "--route");
   caors::guid second{};
   if (zones) {
@@ -1512,7 +1627,8 @@ int main(int argc, char** argv) {
       path /= "scene";
     }
     status = client(path, entry,
-                    knights       ? playback::knights
+                    journey       ? playback::journey
+                    : knights     ? playback::knights
                     : knight_test ? playback::knight_test
                     : views       ? playback::views
                     : turnback    ? playback::turnback
@@ -1520,6 +1636,8 @@ int main(int argc, char** argv) {
                     : smoke       ? playback::smoke_test
                                   : playback::interactive,
                     second, smoke && argc == 3 ? argv[2] : nullptr);
+    if (journey && status == 0)
+      std::puts("JOURNEY_OK");
     if (knight_test && status == 0)
       std::puts("KNIGHT_OK");
   } catch (const std::exception& error) {

@@ -16,7 +16,7 @@ class players {
 public:
   players();
   ~players();
-  std::array<frame, 2> sample(double seconds);
+  std::array<frame, 2> sample(double seconds, bool walking_pair = false, bool second = true);
 
 private:
   struct state;

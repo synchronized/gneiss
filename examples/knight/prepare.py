@@ -87,9 +87,17 @@ def chunk(tag, value, pad):
     return struct.pack("<I4s", len(value), tag) + value
 
 
-chunks = chunk(b"JSON", json.dumps(result, separators=(",", ":")).encode(), b" ")
-chunks += chunk(b"BIN\0", blob, b"\0")
-(folder / "knight.glb").write_bytes(struct.pack("<4sII", b"glTF", 2, 12 + len(chunks)) + chunks)
+def write_prefab(name):
+    chunks = chunk(b"JSON", json.dumps(result, separators=(",", ":")).encode(), b" ")
+    chunks += chunk(b"BIN\0", blob, b"\0")
+    (folder / name).write_bytes(struct.pack("<4sII", b"glTF", 2, 12 + len(chunks)) + chunks)
+
+
+write_prefab("knight.glb")
+result["nodes"] = [dict(name="Knight", mesh=0, extras=dict(
+    gneiss_id=uid("single"), gneiss_renderer_id=uid("singlemesh")))]
+result["scenes"][0]["extras"]["gneiss_prefab_id"] = uid("single_scene")
+write_prefab("solo.glb")
 
 # 轨道固定为完整的 LINEAR TRS。紧凑下标只用于本次一起生成的输入。
 parents = {child: i for i, n in enumerate(doc["nodes"]) for child in n.get("children", [])}

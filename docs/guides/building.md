@@ -146,6 +146,7 @@ ctest --test-dir build/window -R "^gneiss_client_" --output-on-failure
 
 提供固定的 `GNEISS_KNIGHT_SOURCE` 后，可运行[双骑士动画窗口](../../examples/knight/README.md)。
 该选项自动启用 ozz 骨架采样，使用现有原生窗口和资产工具。
+运行 `cmake --build build/window --target gneiss_journey_run` 可验证[角色双区往返](../../examples/knight/README.md#双区往返)。
 
 开启资产工具后，`gneiss_client_demo` 同时构建窗口宿主和示例数据。`gneiss_client_assetc` 导出[项目组件描述](../reference/cooking.md#项目组件描述)，通用 `gneiss_assetc` 将[示例场景和渲染资产](../../examples/crystals/assets)打包到程序旁的 `scene` 目录。
 

@@ -72,11 +72,12 @@ struct players::state {
 };
 players::players() : data_(std::make_unique<state>()) {}
 players::~players() = default;
-std::array<frame, 2> players::sample(double seconds) {
+std::array<frame, 2> players::sample(double seconds, bool walking_pair, bool second) {
   auto& s = *data_;
   // 左侧先待机一个周期，之后两个角色共享行走片段，右侧错开四分之一周期。
-  bool moving = seconds >= s.rest.duration();
-  return {deform(s.left, moving ? s.walk : s.rest, moving ? seconds - s.rest.duration() : seconds),
-          deform(s.right, s.walk, seconds + 0.25f * s.walk.duration())};
+  const double delay = walking_pair ? 0.0 : s.rest.duration();
+  bool moving = seconds >= delay;
+  return {deform(s.left, moving ? s.walk : s.rest, moving ? seconds - delay : seconds),
+          second ? deform(s.right, s.walk, seconds + 0.25f * s.walk.duration()) : frame{}};
 }
 }
