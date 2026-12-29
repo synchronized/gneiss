@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #pragma once
+#include <caors/async/completion.h>
 #include <functional>
-#include <gneiss/function/world/world.h>
 #include <gneiss/resource/media/residency.h>
 #include <granit/rendering/material.h>
 #include <granit/standard/material/surface.h>
@@ -11,6 +11,7 @@
 
 namespace gneiss::rendering {
 class service;
+struct task_admission;
 // 控制域按固定版本读取。程序、快照和像素整体交付，调用方不能单独替换其中一项。
 class material_input {
 public:
@@ -55,7 +56,7 @@ public:
   // 整批失败保持原状。成功返回局部修订，无变化时不推进。
   asset::result<std::uint64_t> apply(std::span<const change> changes);
   // 空表示未换版或尚未就绪。读取结果可整体移交设备线程。
-  asset::result<std::optional<material_update>> poll(world& scene);
+  asset::result<std::optional<material_update>> poll(const task_admission& tasks);
   // 已观察到新输入但还没交付，此时上一批设备候选已过期。
   [[nodiscard]] bool refreshing() const { return dirty_ || reading_.has_value(); }
 
@@ -129,7 +130,8 @@ public:
   using preparation = caors::join_handle<granit::rendering::material_result<material_request>>;
   // Forward 任务借用服务和归档。换版或销毁前用 discard 取走未结束任务，由宿主排空。
   granit::rendering::material_result<void>
-  update_surface(world& scene, material_update update, const granit::gpu::shader_library& library);
+  update_surface(const task_admission& tasks, material_update update,
+                 const granit::gpu::shader_library& library);
   std::optional<preparation> discard() {
     candidate_.reset();
     return std::exchange(preparing_, std::nullopt);
@@ -140,8 +142,9 @@ public:
   // 设备线程与控制域同线程时，每帧先核对最新输入，再尝试发布。空表示无变化或仍在等待。
   // 宿主持有退役任务至结束，退出时先排空再释放归档和设备。兼容性判断只在发布前调用。
   std::optional<granit::rendering::material_result<void>>
-  refresh_surface(world& scene, material_watch& watch, const granit::gpu::shader_library& library,
-                  std::vector<preparation>& retired, const accepts& compatible = {});
+  refresh_surface(const task_admission& tasks, material_watch& watch,
+                  const granit::gpu::shader_library& library, std::vector<preparation>& retired,
+                  const accepts& compatible = {});
   void retire(std::vector<preparation>& retired);
   // 空表示等待设备。只有成功才整体替换，重复取回返回 stale。
   std::optional<granit::rendering::material_result<void>> poll(const accepts& compatible = {});

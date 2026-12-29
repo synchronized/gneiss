@@ -2,6 +2,7 @@
 # Copyright (c) 2026 Gneiss contributors
 
 add_executable(gneiss_gpu_test gpu.cpp)
+target_include_directories(gneiss_gpu_test PRIVATE "${gneiss_SOURCE_DIR}/engine/src/application")
 target_link_libraries(gneiss_gpu_test PRIVATE gneiss_rendering gneiss_application)
 gneiss_compile_options(gneiss_gpu_test)
 set_target_properties(gneiss_gpu_test PROPERTIES FOLDER Tests)
@@ -23,6 +24,6 @@ if(GNEISS_SHADER_CASES)
   if(NOT EXISTS "${GNEISS_SHADER_CASES}/shader_cases.h")
     message(FATAL_ERROR "缺少宿主生成的 shader_cases.h")
   endif()
-  target_include_directories(gneiss_gpu_test PRIVATE "${GNEISS_SHADER_CASES}" "${gneiss_SOURCE_DIR}/engine/src/application")
+  target_include_directories(gneiss_gpu_test PRIVATE "${GNEISS_SHADER_CASES}")
   target_compile_definitions(gneiss_gpu_test PRIVATE GNEISS_SHADER_CASES)
 endif()

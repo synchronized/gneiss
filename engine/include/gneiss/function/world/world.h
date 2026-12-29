@@ -72,7 +72,9 @@ public:
   }
 
   [[nodiscard]] bool faulted() const noexcept { return faulted_; }
-  [[nodiscard]] bool stopping() const noexcept { return tasks_.get_stop_token().stop_requested(); }
+  /// 在 Game 域取得只读停止令牌。副本可跨线程查询，不延长 World 寿命，也不表示排空完成。
+  [[nodiscard]] std::stop_token get_stop_token() const noexcept { return tasks_.get_stop_token(); }
+  [[nodiscard]] bool stopping() const noexcept { return get_stop_token().stop_requested(); }
 
   /// 在 Game 域查询。取消回调、系统更新和组件借用退出前不能销毁 World。
   [[nodiscard]] bool stopped() const noexcept;

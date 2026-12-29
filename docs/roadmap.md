@@ -31,7 +31,7 @@
 
 | 工作包 | 已有依据 | 待补边界 |
 | --- | --- | --- |
-| 01 分层与构建 | [引擎目标](../engine/CMakeLists.txt)把提取接在 Application，[渲染目标](../engine/src/function/rendering/CMakeLists.txt)链接 World 和 Granit | 核对渲染侧对完整 World 的依赖与 RND73 的差距，验证关闭渲染的消费路径 |
+| 01 分层与构建 | [引擎目标](../engine/CMakeLists.txt)把提取接在 Application，[渲染目标](../engine/src/function/rendering/CMakeLists.txt)通过[应用层绑定](../engine/src/application/render_binding.h)与 World 协作，独立链接 Granit | 持续复核无窗口消费、解绑与停止接纳 |
 | 02 结构与增量 | [层级传播](../engine/src/function/transform/hierarchy.cpp)有脏标记和姿态修订。[渲染服务](../engine/src/function/rendering/service.cpp)按 World 比较完整集合、提交增量，支持组件重装和基线恢复 | 仍逐项扫描，尚缺面向提取的结构日志和变化集合 |
 | 03 提取与提交 | [提取器](../engine/src/application/render_extract.cpp)按指定相机、灯光和实体集合读取，[客户端](../runtime/app/client/main.cpp)同帧调用服务 | 尚缺可延迟消费的独立同步包、队列背压和关闭排空验证 |
 | 04 资源生命周期 | [网格上传](../engine/src/function/rendering/mesh_upload.cpp)已有分级读取、上传和驻留预算，[材质绑定](../engine/src/function/rendering/material_binding.cpp)可换版和退休 | 需串联跨版本峰值、提交后取消、最后一次使用与预算返还证据 |

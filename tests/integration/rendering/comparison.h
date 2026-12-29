@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #pragma once
-#include "service.h"
+#include "render_binding.h"
 #include "shader.h"
 #include "tinted.h"
 #include <gneiss/resource/media/residency.h>
@@ -369,7 +369,7 @@ public:
                                    gpu::shader_stage::fragment, 48};
     if (!started) {
       if (shared) {
-        auto change = cooked_data->watch.poll(world);
+        auto change = cooked_data->watch.poll(render_tasks(world));
         CHECK(change);
         // 纯数值更新在首次轮询即交付，不再发起程序或纹理异步读取。
         if (edited || cleared)
@@ -384,17 +384,17 @@ public:
         latest_publication = (*change)->publication;
         // 第一次启动读取后故意不取结果，直到新包已发布，旧结果不得再交付。
         if (step == stage::original || local) {
-          auto delayed = cooked_data->delayed.poll(world);
+          auto delayed = cooked_data->delayed.poll(render_tasks(world));
           CHECK(delayed && !*delayed);
         }
         if (step == stage::original)
           slot_owner.emplace(renderer);
         CHECK(slot_owner->update((*change)->sequence, (*change)->input));
-        auto unchanged = cooked_data->watch.poll(world);
+        auto unchanged = cooked_data->watch.poll(render_tasks(world));
         CHECK(unchanged && !*unchanged);
       } else if (sampled) {
         if (first_depth) {
-          auto latest = cooked_data->delayed.poll(world);
+          auto latest = cooked_data->delayed.poll(render_tasks(world));
           CHECK(latest);
           if (!*latest)
             return false;
@@ -630,7 +630,7 @@ public:
                                {tinted::tint, caors::vec4{0, 0, 0, 1}}};
       auto revision = watch.apply(green_map);
       CHECK(revision && *revision == 3);
-      auto loading = watch.poll(world);
+      auto loading = watch.poll(render_tasks(world));
       CHECK(loading && !*loading);
       // 首次像素读取尚未交付时替换乘数。只允许新组合绘制，不能先交付黑色。
       const change latest[]{{tinted::tint, caors::vec4{0, 0.5f, 1, 1}}};
@@ -666,7 +666,7 @@ public:
       const change broken[]{tint, {tinted::filter, bad_sampler}};
       CHECK(!watch.apply(missing) && !watch.apply(wrong) && !watch.apply(empty) &&
             !watch.apply(broken));
-      auto idle = watch.poll(world);
+      auto idle = watch.poll(render_tasks(world));
       CHECK(idle && !*idle);
       const change batch[]{
           {tinted::tint, caors::vec4{1, 1, 0, 1}},

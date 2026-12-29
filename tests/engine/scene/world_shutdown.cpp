@@ -165,7 +165,14 @@ void parent_cancel() {
   caors::async_runtime host;
   auto project = host.root_scope().make_child();
   gneiss::world child{project, caors::executor_ref{game}};
+  auto token = child.get_stop_token();
+  check(!token.stop_requested());
   project.request_cancel();
+#if !CAORS_PLATFORM_WEB
+  std::jthread observer([token] { check(token.stop_requested()); });
+#else
+  check(token.stop_requested());
+#endif
   check(child.stopped() && !child.advance(10ms));
   int runs = 0;
   auto pending = increment(runs);

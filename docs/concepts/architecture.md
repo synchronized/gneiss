@@ -6,7 +6,10 @@
 [无窗口宿主](../../runtime/app/headless/main.cpp)通过 Application 组合项目与 World。World 管理模拟时钟、实体和调度，场景实例负责把场景数据转成实体。资产加载与文件读取在基础层完成，领域代码负责把结果应用到仍然有效的对象。
 
 运行时使用同一套 Caors 对象和类型身份。应用退出需等待在途工作排空，关闭路径可对照[宿主用例](../../tests/engine/headers/consumer.cpp)与[World 测试](../../tests/engine/scene/world_shutdown.cpp)。[渲染服务](../../engine/src/function/rendering/service.h)在设备线程为每个已绑定的 World 维护一份
-Granit 场景。宿主按基线和连续序号提交渲染对象变更，每个视图从当前快照准备标准 Forward 配方，
+Granit 场景。[应用层绑定表](../../engine/src/application/render_binding.h)检查项目归属并协调解绑。
+服务按绑定标识查找场景，以停止令牌拒绝后续提交。标识不保活 World 或 GPU 资源。
+网格读取、材质读取和准备任务经同步回调交回 World 接纳，服务只保存任务句柄。
+宿主按基线和连续序号提交渲染对象变更，每个视图从当前快照准备标准 Forward 配方，
 独立保存阴影缓存。宿主取得配方后追加输出并提交渲染图，解绑世界时撤销尚未取出的准备结果。
 [应用层提取](../../engine/src/application/render_extract.h)在 Game 线程读取宿主指定的相机、方向光与网格实体。
 它只在 ECS 结构边界复制已传播的世界矩阵和组件值。实体失效、同一网格实体重复出现或姿态尚未传播时整批失败。
