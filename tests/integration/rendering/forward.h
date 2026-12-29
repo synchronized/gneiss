@@ -76,7 +76,7 @@ class forward_case {
   std::optional<gneiss::rendering::material_slot> stripe;
   std::optional<gneiss::rendering::material_slot::preparation> retired;
   std::optional<service::mesh_resources::target> target;
-  gneiss::ecs::entity_id peer;
+  gneiss::ecs::entity_id peer{};
 
   static caors::task<loaded_assets> load(gneiss::application& app) {
     using namespace gneiss;
@@ -221,6 +221,9 @@ class forward_case {
     CHECK(!apply({&local, 1}));
     local.target = *target;
     CHECK(apply({&local, 1}));
+    auto unchanged = host.sync_meshes(world, batch->meshes, resources, {&local, 1});
+    CHECK(unchanged && *unchanged == 0 && host.applied(world) == point);
+    CHECK(!host.sync_meshes(world, batch->meshes, resources, duplicate));
     // 清除最后一项后旧组件修订上的在途绑定失效，已提交的帧仍可使用旧值。
     const gneiss::mesh_renderer::change clear[]{{tinted::standard_ids::base_color, {}},
                                                 {tinted::standard_ids::emission_metallic, {}}};
@@ -235,7 +238,13 @@ class forward_case {
     auto base = gneiss::extract::read(world, observer, light, {&receiver, 1});
     auto point = *host.applied(world);
     ++point.sequence;
-    CHECK(base && host.apply_meshes(world, point, base->meshes, {}, resources));
+    CHECK(base);
+    if (peer) {
+      CHECK(host.apply_meshes(world, point, base->meshes, {}, resources));
+      return;
+    }
+    auto delta = host.sync_meshes(world, base->meshes, resources);
+    CHECK(delta && *delta == 1 && host.applied(world) == point);
   }
   bool publish(gpu::device& device, gneiss::world& world) {
     if (loaded) {
@@ -398,10 +407,26 @@ public:
       auto point = *host.applied(world);
       ++point.sequence;
       CHECK(!host.apply_meshes(world, point, base->meshes, {}, resources));
+      CHECK(!host.sync_meshes(world, base->meshes, resources));
       resources.materials.emplace(surface_id, *material);
       CHECK(host.apply_meshes(world, point, base->meshes, {}, resources) &&
             !host.apply_meshes(world, point, base->meshes, {}, resources) &&
             host.applied(world) == point);
+      auto sync = [&](const auto& poses, std::size_t count) {
+        auto result = host.sync_meshes(world, poses, resources);
+        if (count)
+          ++point.sequence;
+        CHECK(result && *result == count && host.applied(world) == point);
+      };
+      auto poses = base->meshes;
+      sync(poses, 0);
+      poses.front().world[3].x += 1.f;
+      poses.push_back(poses.front());
+      CHECK(!host.sync_meshes(world, poses, resources) && host.applied(world) == point);
+      poses.pop_back();
+      sync(poses, 1);
+      sync(poses, 0);
+      sync(base->meshes, 1);
       auto wrong = view;
       wrong.camera.forward = {};
       CHECK(!host.begin_forward(world, wrong, *renderer));
@@ -547,7 +572,10 @@ public:
       auto point = *host.applied(world);
       ++point.sequence;
       CHECK(!host.apply_meshes(world, point, snapshot->meshes, {&blocker, 1}, resources));
-      CHECK(host.apply_meshes(world, point, {}, {&blocker, 1}, resources));
+      auto remaining = read(world, observer, light, {&receiver, 1});
+      CHECK(remaining);
+      auto delta = host.sync_meshes(world, remaining->meshes, resources);
+      CHECK(delta && *delta == 1 && host.applied(world) == point);
       if (loaded) {
         CHECK(assets.install_package(loaded->replacement));
       } else {
@@ -565,7 +593,8 @@ public:
       auto point = *host.applied(world);
       ++point.sequence;
       CHECK(base && !host.apply_meshes(world, point, {}, {&blocker, 1}, resources));
-      CHECK(host.apply_meshes(world, point, base->meshes, {}, resources));
+      auto delta = host.sync_meshes(world, base->meshes, resources);
+      CHECK(delta && *delta == 1 && host.applied(world) == point);
     } else if (frame == 6 && loaded) {
       CHECK(pixel(32, 1) > pixel(32, 0) + 30 && pixel(16, 0) == pixel(16, 1));
       if (!replacement) {

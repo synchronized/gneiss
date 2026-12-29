@@ -158,6 +158,11 @@ public:
                std::span<const extract::mesh_pose> changed, std::span<const ecs::entity_id> removed,
                const mesh_resources& ready, std::span<const slot_binding> local = {});
 
+  // 完整网格集合，缺席即移除。返回实际提交的代理数，无变化时保持同步点。
+  granit::rendering::scene_result<std::size_t>
+  sync_meshes(world& owner, std::span<const extract::mesh_pose> all, const mesh_resources& ready,
+              std::span<const slot_binding> local = {});
+
   struct observation {
     std::uint64_t id;
     granit::gpu::pixel_extent extent;
@@ -207,12 +212,37 @@ private:
   std::vector<std::shared_ptr<material_request::image_entry>> images_;
   std::map<sampler_desc, std::shared_ptr<material_request::sampler_entry>> samplers_;
   resource_counts allocations_;
+  granit::rendering::scene_result<std::size_t>
+  submit_meshes(world& owner, granit::rendering::sync_point next,
+                std::span<const extract::mesh_pose> changed,
+                std::span<const ecs::entity_id> removed, const mesh_resources& ready,
+                std::span<const slot_binding> local, bool complete);
+  struct mesh_state {
+    caors::mat4 world;
+    ecs::stamp renderer;
+    caors::guid geometry;
+    std::uint64_t installation;
+    float radius;
+    // 已应用场景持有不可变网格，替换或移除时同步丢弃借用的图元地址。
+    std::vector<std::pair<float, const granit::rendering::primitive*>> levels{};
+    struct surface {
+      granit::gpu::bind_group_ref group;
+      std::uint64_t revision;
+      granit::rendering::alpha_mode alpha;
+      granit::rendering::surface_sidedness sidedness;
+      bool discarded;
+      bool operator==(const surface&) const = default;
+    };
+    std::vector<surface> materials{};
+    bool operator==(const mesh_state&) const = default;
+  };
   struct world_scene {
     granit::rendering::scene scene;
     std::map<std::uint64_t, granit::rendering::forward_view_state> views;
     std::map<ecs::entity_id, granit::rendering::object_id> meshes{};
     std::unordered_map<granit::rendering::object_id, std::optional<asset::snapshot<mesh>>>
         versions{};
+    std::map<ecs::entity_id, mesh_state> baseline{};
   };
   std::map<world*, world_scene> scenes_;
   std::uint64_t epoch_{};
