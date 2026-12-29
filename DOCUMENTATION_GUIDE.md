@@ -14,6 +14,7 @@
 | 接口怎样使用 | `docs/reference/` | 当前行为、所有权、错误和限制 |
 | 模块如何协作 | `docs/concepts/` | 分层、调用链和实现原理，源码快照注明基线 |
 | 模块目标是什么 | [目标设计](docs/design/README.md) | 领域契约、候选接口、验收条件和待确认事项 |
+| 近期交付哪些能力 | [滚动路线图](docs/roadmap.md) | 当前版本范围、验收目标和后两版方向，发布后滚动更新 |
 | 怎样重复核验 | [验收清单](docs/engineering/checklists/README.md) | 检查步骤和判定条件 |
 | 为什么做出选择 | [架构决策](docs/engineering/decisions/README.md) | 已确认的长期取舍、影响和替代方案 |
 | 升级有哪些变化 | [变更日志](CHANGELOG.md) | 用户可见变化和迁移入口 |
