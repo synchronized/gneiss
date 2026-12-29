@@ -25,7 +25,7 @@ if(DEFINED second)
     set(peak 5)
   endif()
   string(REGEX MATCHALL "zones step=[0-9]+ objects=[0-9]+ meshes=[0-9]+" zones "${log}")
-  set(expected "zones step=0 objects=23 meshes=5" "zones step=20 objects=46 meshes=${peak}"
+  set(expected "zones step=0 objects=23 meshes=5" "zones step=16 objects=23 meshes=5" "zones step=20 objects=46 meshes=${peak}"
     "zones step=115 objects=23 meshes=5" "zones step=125 objects=46 meshes=${peak}"
     "zones step=220 objects=23 meshes=5" "zones step=240 objects=23 meshes=5")
   if(NOT zones STREQUAL expected)
@@ -34,6 +34,12 @@ if(DEFINED second)
 endif()
 # 缺少 B 区预制体时必须报告失败，最后可用的 A 区不能被提前撤销。
 if(DEFINED second AND NOT entry STREQUAL second)
+  execute_process(COMMAND "${client}" --turnback "${data}" "${entry}" "${second}"
+    OUTPUT_VARIABLE log ENCODING UTF-8 COMMAND_ERROR_IS_FATAL ANY)
+  if(NOT log MATCHES "zones turnback=8" OR NOT log MATCHES "zones step=16 objects=23 meshes=5"
+      OR NOT log MATCHES "route=A step=16 models=23 eye_z=5.40")
+    message(FATAL_ERROR "折返后分区状态无效 ${log}")
+  endif()
   execute_process(COMMAND "${client}" --zones "${data}" "${entry}" 11111111-1111-4111-8111-111111111111
     OUTPUT_VARIABLE log ERROR_VARIABLE detail RESULT_VARIABLE status ENCODING UTF-8)
   if(NOT status STREQUAL "1" OR NOT detail MATCHES "分区组件恢复失败"

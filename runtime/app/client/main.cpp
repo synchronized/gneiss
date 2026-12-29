@@ -136,18 +136,27 @@ io::bytes read_file(const fs::path& path, std::size_t limit) {
   return io::bytes::copy(data);
 }
 
-// 只接受 assetc 生成的单分包目录。清单与包放在一起，只用于一致性检查。
-caors::sha256_digest manifest_digest(const fs::path& folder) {
+// 分包顺序由 GNMS 决定。随包清单仅用于一致性检查。
+struct package_set {
+  unsigned count{};
+  caors::sha256_digest digest{};
+};
+package_set read_manifest(const fs::path& folder) {
   const auto bytes = read_file(folder / "manifest.txt", 4096);
   const auto data = bytes.view();
   std::string_view text{reinterpret_cast<const char*>(data.data()), data.size()};
-  constexpr std::string_view marker = "\nGNMS1 1 ";
+  constexpr std::string_view marker = "\nGNMS1 ";
   auto pos = text.find(marker);
-  require(pos != text.npos, "需要单分包 GNMS1 构建清单");
+  require(pos != text.npos, "需要 GNMS1 构建清单");
   text.remove_prefix(pos + marker.size());
-  caors::sha256_digest digest{};
+  package_set info;
+  auto count = std::from_chars(text.data(), text.data() + text.size(), info.count);
+  require(count.ec == std::errc{} && count.ptr != text.data() + text.size() && *count.ptr == ' ' &&
+              info.count && info.count <= 256,
+          "场景分包数量无效");
+  text.remove_prefix(static_cast<std::size_t>(count.ptr - text.data()) + 1);
   require(text.size() >= 64 && text.find_first_not_of("\r\n", 64) == text.npos, "清单摘要长度错误");
-  for (auto& byte : digest) {
+  for (auto& byte : info.digest) {
     unsigned value{};
     auto end = text.data() + 2;
     auto decoded = std::from_chars(text.data(), end, value, 16);
@@ -155,7 +164,7 @@ caors::sha256_digest manifest_digest(const fs::path& folder) {
     byte = static_cast<std::byte>(value);
     text.remove_prefix(2);
   }
-  return digest;
+  return info;
 }
 
 struct selection {
@@ -166,11 +175,30 @@ struct selection {
 };
 void install_package(host& h, world& owner, const fs::path& folder) {
   auto& manager = h.app.project()->assets();
-  auto digest = manifest_digest(folder);
-  auto manifest = read_file(folder / "assets.gnms", 1u << 20);
+  auto [count, digest] = read_manifest(folder);
+  auto manifest = read_file(folder / "assets.gnms", 8u << 20);
   std::vector<io::file_handle> files;
-  files.push_back(io::file_handle::memory(h.app.storage().state(),
-                                          read_file(folder / "part-0.gnpk", 64u << 20)));
+  files.reserve(count);
+  constexpr std::size_t limit = 64u << 20;
+#if GNEISS_HAS_NATIVE_IO
+  auto directory = h.app.directory(fs::absolute(folder), limit);
+  require(bool(directory), "场景分包目录无效");
+#else
+  std::size_t remaining = limit;
+#endif
+  for (unsigned i = 0; i < count; ++i) {
+    auto name = "part-" + std::to_string(i) + ".gnpk";
+#if GNEISS_HAS_NATIVE_IO
+    auto file = h.await_asset(owner, directory->open(name));
+    if (!file)
+      throw std::runtime_error("无法打开场景分包 " + name);
+    files.push_back(std::move(*file));
+#else
+    auto bytes = read_file(folder / name, remaining);
+    remaining -= bytes.view().size();
+    files.push_back(io::file_handle::memory(h.app.storage().state(), std::move(bytes)));
+#endif
+  }
   auto package = take(h.await_asset(owner, asset::package::open_set_async(
                                                std::move(manifest), digest, std::move(files))),
                       "场景分包校验失败");
@@ -870,7 +898,7 @@ void verify_switch(host& h, stage& scene, gpu::device& device, gpu::swapchain& c
 
 // 按成功呈现的帧序号采样。最小化和交换链重建期间重试同一位置。
 struct route_probe {
-  static constexpr unsigned half = 120;
+  unsigned half{120};
   clock_type::time_point start{clock_type::now()};
   unsigned step{};
   std::uint64_t resources{}, staging{};
@@ -879,7 +907,7 @@ struct route_probe {
     auto version = entities.version<caors::transform>(observer);
     caors::transform eye;
     const auto distance = step <= half ? step : 2 * half - step;
-    eye.translation = {0.f, 1.85f, 5.4f - 12.f * static_cast<float>(distance) / half};
+    eye.translation = {0.f, 1.85f, 5.4f - static_cast<float>(distance) / 10.f};
     require(version && entities.replace(*version, eye), "更新路线相机失败");
   }
 
@@ -891,7 +919,7 @@ struct route_probe {
       auto elapsed = std::chrono::duration<double, std::milli>(clock_type::now() - start);
       std::printf("route=%s step=%u models=%zu eye_z=%.2f elapsed_ms=%.2f peak_logical_bytes=%llu "
                   "peak_staging_backing=%llu\n",
-                  step == half ? "B" : "A", step, models, eye_z, elapsed.count(),
+                  step == half && half == 120 ? "B" : "A", step, models, eye_z, elapsed.count(),
                   static_cast<unsigned long long>(resources),
                   static_cast<unsigned long long>(staging));
       std::fflush(stdout);
@@ -902,7 +930,7 @@ struct route_probe {
 
 // 相机和方向光常驻。两个分区共享材质和几何，但各自持有独立的实例组。
 struct zone_route {
-  using request = caors::join_handle<caors::result<scene::instance, scene::failure>>;
+  using request = caors::join_handle<asset::result<asset::snapshot<scene::prefab_asset>>>;
   std::array<caors::guid, 2> assets;
   std::array<std::optional<scene::instance>, 2> active;
   std::optional<request> loading;
@@ -917,7 +945,11 @@ struct zone_route {
       verify(current, next_step - 1);
       throw std::runtime_error("分区组件恢复失败");
     }
-    auto incoming = std::move(*result);
+    // 预取只取得资产快照。确认进入后才允许向 World 排入结构事务。
+    auto preparing = take(
+        scene::prepared::instantiate_async(*h.app.project(), current.owner, result->reference(), 1),
+        "分区实例请求未接纳");
+    auto incoming = take(h.await_result(std::move(preparing)), "分区实例恢复失败");
     require(h.app.tick(std::chrono::milliseconds{0}) &&
                 incoming.status() == ecs::outcome::committed,
             "分区实例提交失败");
@@ -972,16 +1004,22 @@ struct zone_route {
   }
 
   // 按呈现步触发一次，交换链重试不重复发起任务。
-  void advance(stage& current, gpu::device& device, unsigned step) {
+  void advance(stage& current, gpu::device& device, unsigned step, bool turnback) {
     if (step != next_step)
       return;
     ++next_step;
     if (step == 1 || step == 116) {
       auto id = assets[step == 1 ? 1 : 0];
+      auto& manager = current.runtime.app.project()->assets();
       loading.emplace(
-          take(scene::prepared::instantiate_async(*current.runtime.app.project(), current.owner,
-                                                  asset::ref<scene::prefab_asset>{id}, 1),
+          take(current.owner.spawn(manager.load_async(asset::ref<scene::prefab_asset>{id}, 1)),
                "分区预取未接纳"));
+    } else if (turnback && step == 8) {
+      // 仅撤销此观察者。已完成的结果直接丢弃，共享读取由资产管理器收尾。
+      if (!loading->ready())
+        (void)loading->request_cancel();
+      loading.reset();
+      std::puts("zones turnback=8");
     } else if (step == 20 || step == 125) {
       enter(current, device, step == 20 ? 1 : 0);
     } else if (step == 115 || step == 220) {
@@ -990,7 +1028,8 @@ struct zone_route {
   }
 
   void verify(stage& current, unsigned step) const {
-    if (step != 0 && step != 20 && step != 115 && step != 125 && step != 220 && step != 240)
+    if (step != 0 && step != 16 && step != 20 && step != 115 && step != 125 && step != 220 &&
+        step != 240)
       return;
     auto snapshot = take(current.graphics.publish(current.channel), "分区快照发布失败");
     require(snapshot.objects().size() == current.selected.models.size(), "分区快照模型数不符");
@@ -999,12 +1038,15 @@ struct zone_route {
   }
 };
 
-enum class playback { interactive, smoke_test, route_test };
+enum class playback { interactive, smoke_test, route_test, turnback };
 
 void run(host& h, const fs::path& folder, caors::guid entry, playback mode, caors::guid second) {
-  const bool route = mode == playback::route_test;
+  const bool turnback = mode == playback::turnback;
+  const bool route = mode == playback::route_test || turnback;
   const bool smoke = mode == playback::smoke_test;
   route_probe probe;
+  if (turnback)
+    probe.half = 8;
   auto* owner = h.app.project()->create_world();
   require(owner != nullptr, "创建 World 失败");
   install_package(h, *owner, folder);
@@ -1094,7 +1136,7 @@ void run(host& h, const fs::path& folder, caors::guid entry, playback mode, caor
     require(h.app.tick(simulation_clock::seconds{delta}), "模拟帧失败");
 
     if (zones)
-      zones->advance(scene, device, probe.step);
+      zones->advance(scene, device, probe.step, turnback);
     if (route)
       probe.move(owner->entities(), scene.selected.observer);
     auto view = scene.update(actual.pixels, static_cast<float>(delta));
@@ -1206,6 +1248,9 @@ int client(const fs::path& folder, caors::guid entry, playback mode, caors::guid
     SDL_Delay(1);
   }
   require(root.close_status().error().ok(), "设备排空时发生故障");
+#if GNEISS_HAS_NATIVE_IO
+  require(!app.native_close_failed(), "场景分包关闭失败");
+#endif
   if (smoke && status == 0) {
     std::puts("CLIENT_OK");
   }
@@ -1216,7 +1261,8 @@ int client(const fs::path& folder, caors::guid entry, playback mode, caors::guid
 int main(int argc, char** argv) {
   SDL_SetMainReady();
   bool smoke = (argc >= 2 && argc <= 4) && std::string_view{argv[1]} == "--smoke";
-  bool zones = argc == 5 && std::string_view{argv[1]} == "--zones";
+  bool turnback = argc == 5 && std::string_view{argv[1]} == "--turnback";
+  bool zones = turnback || (argc == 5 && std::string_view{argv[1]} == "--zones");
   bool route = zones || (argc == 4 && std::string_view{argv[1]} == "--route");
   caors::guid second{};
   if (zones) {
@@ -1235,7 +1281,7 @@ int main(int argc, char** argv) {
     entry = *parsed;
   } else if (argc != 1 && !smoke) {
     std::fputs("用法 gneiss_client [--smoke [预览.png] | [--smoke|--route] 分包目录 "
-               "场景或预制体GUID | --zones 分包目录 A预制体GUID B预制体GUID]\n",
+               "场景或预制体GUID | --zones|--turnback 分包目录 A预制体GUID B预制体GUID]\n",
                stderr);
     return 2;
   }
@@ -1252,9 +1298,10 @@ int main(int argc, char** argv) {
       path /= "scene";
     }
     status = client(path, entry,
-                    route   ? playback::route_test
-                    : smoke ? playback::smoke_test
-                            : playback::interactive,
+                    turnback ? playback::turnback
+                    : route  ? playback::route_test
+                    : smoke  ? playback::smoke_test
+                             : playback::interactive,
                     second, smoke && argc == 3 ? argv[2] : nullptr);
   } catch (const std::exception& error) {
     std::fprintf(stderr, "%s\n", error.what());

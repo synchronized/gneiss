@@ -159,8 +159,10 @@ ctest --test-dir build/window -R "^gneiss_client_" --output-on-failure
 Prefab 入口使用 `.meta` 中 `glb.prefab.*` 行末的资产 GUID。相机和方向光都缺失时，客户端为 Prefab
 创建临时预览视图，相机位于 (0, 0, 3.6)，不会自动调整取景。普通场景仍须自行提供相机和方向光。
 `--smoke 分包目录 入口GUID` 用于固定验收夹具，会核对指定位置的颜色，任意模型请使用普通预览模式。
-当前只读取目标 1 的单分包，目录中须有 `manifest.txt`、
-`assets.gnms` 和 `part-0.gnpk`。清单与分包一起读取，只检查一致性。分包整包读入内存，上限 64 MiB。
+窗口读取目标 1 的 GNMS1 分包集。目录中须有 `manifest.txt`、`assets.gnms` 和按清单顺序从
+`part-0.gnpk` 开始连续编号的 1 至 256 个文件。随包清单用于检查一致性。启动时校验全部分包索引。
+配置时加 `-DGNEISS_NATIVE_IO=ON` 可通过原生文件句柄按范围读取内容，每个文件上限 64 MiB。
+关闭该选项时，客户端先将分包全部读入内存，合计上限 64 MiB。
 客户端用场景事务恢复对象层级和组件，选择一个启用的透视相机、一个启用的方向光及至少一个启用的模型。
 这些对象都需要变换组件。场景和 Prefab 通过引擎组件 `gneiss::mesh_renderer` 引用单级网格和材质实例。
 `mesh_renderer_description` 保存资产 GUID。异步实例化按目标取得资产句柄，未登记或类型错误会导致准备失败。

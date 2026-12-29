@@ -25,10 +25,14 @@ set(inputs "${glb}" "${a}" "${b}"
   "${sample}/assets/textured.json" "${sample}/assets/textured.slang" "${sample}/assets/azure.ppm")
 set(metadata ${inputs})
 list(TRANSFORM metadata APPEND ".meta")
-set(outputs "${data}/assets.gnms" "${data}/part-0.gnpk" "${data}/manifest.txt")
+# 七个网格、图集、材质、三个预制体和三个模板输入。每包一个资产。
+set(outputs "${data}/assets.gnms" "${data}/manifest.txt")
+foreach(i RANGE 0 14)
+  list(APPEND outputs "${data}/part-${i}.gnpk")
+endforeach()
 add_custom_command(OUTPUT ${outputs}
   COMMAND "${CMAKE_COMMAND}" "-Dexporter=$<TARGET_FILE:gneiss_client_assetc>"
-    "-Dtool=$<TARGET_FILE:gneiss_assetc>" "-Dinputs=${inputs}" -Dcount=32
+    "-Dtool=$<TARGET_FILE:gneiss_assetc>" "-Dinputs=${inputs}" -Dcount=1 -Dparts=15
     "-Dvalidator=${gneiss_validator}" "-Dtint=${GRANIT_TINT_EXECUTABLE}" "-Ddata=${data}"
     -P "${sample}/cook.cmake"
   DEPENDS gneiss_client_assetc gneiss_assetc "${sample}/cook.cmake" ${inputs} ${metadata}
@@ -39,6 +43,9 @@ add_custom_target(gneiss_dungeon_run
   DEPENDS gneiss_dungeon_demo USES_TERMINAL VERBATIM)
 add_custom_target(gneiss_dungeon_zones
   COMMAND gneiss_client --zones "${data}" "${zone_a}" "${zone_b}"
+  DEPENDS gneiss_dungeon_demo USES_TERMINAL VERBATIM)
+add_custom_target(gneiss_dungeon_turnback
+  COMMAND gneiss_client --turnback "${data}" "${zone_a}" "${zone_b}"
   DEPENDS gneiss_dungeon_demo USES_TERMINAL VERBATIM)
 if(GNEISS_BUILD_TESTS)
   add_custom_target(gneiss_dungeon_test_data ALL DEPENDS ${outputs})
