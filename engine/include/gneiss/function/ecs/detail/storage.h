@@ -9,9 +9,11 @@
 #include <gneiss/function/ecs/entity.h>
 #include <gneiss/infrastructure/math/detail/pose.h>
 #include <map>
+#include <memory>
 #include <optional>
 #include <span>
 #include <thread>
+#include <typeindex>
 #include <vector>
 
 namespace gneiss::ecs {
@@ -25,6 +27,38 @@ class command_buffer;
 class scheduler;
 template <class...> class query;
 template <class...> class system_context;
+/// Game 域的已提交变化。字段写访问保守标脏，姿态在整轮传播成功后交付。
+struct change_record {
+  enum class kind { create, install, remove, destroy, write, pose };
+  entity_id entity;
+  kind action;
+  std::type_index component{typeid(void)};
+};
+
+/// 单个观察者持有的有界收件箱。仅在结构边界读取并在接管后清空。溢出须重建完整基线。
+class change_batch {
+  friend class storage;
+  std::vector<change_record> records_;
+  std::size_t limit_;
+  bool lost_{};
+  void push(change_record change) noexcept {
+    if (records_.size() < limit_)
+      records_.push_back(change);
+    else
+      lost_ = true;
+  }
+
+public:
+  explicit change_batch(std::size_t limit) : limit_(limit) { records_.reserve(limit); }
+  change_batch(const change_batch&) = delete;
+  [[nodiscard]] std::span<const change_record> records() const { return records_; }
+  [[nodiscard]] bool overflowed() const { return lost_; }
+  void clear() noexcept {
+    records_.clear();
+    lost_ = false;
+  }
+};
+
 class storage {
   friend class transaction;
   friend class command_buffer;
@@ -94,7 +128,17 @@ class storage {
   bool valid(entity_id id) const;
   node& info(entity_id id) { return registry_.get<node>(raw(id)); }
   const node& info(entity_id id) const { return registry_.get<node>(raw(id)); }
-  void erase(entity_id id);
+  bool poses_ready_{};
+  std::weak_ptr<change_batch> changes_;
+  void notify(change_record record) noexcept {
+    if (record.action == change_record::kind::create ||
+        record.component == typeid(caors::transform))
+      poses_ready_ = false;
+    if (auto target = changes_.lock())
+      target->push(record);
+  }
+  entity_id allocate(caors::guid group);
+  void erase(entity_id id, bool publish = true);
   std::vector<entity_id> members(caors::guid group);
   bool propagate(bool publish);
   bool move(entity_id id, entity_id parent, caors::guid group, reparent_mode mode, bool transfer);
@@ -119,6 +163,14 @@ private:
 
 public:
   storage(const storage&) = delete;
+  /// 在 Game 域注册唯一的变化接收方。调用方释放最后一份引用即解除，ECS 不保留积压。
+  [[nodiscard]] std::shared_ptr<change_batch> observe_changes(std::size_t limit) {
+    if (!idle() || !limit || !changes_.expired())
+      return {};
+    auto batch = std::make_shared<change_batch>(limit);
+    changes_ = batch;
+    return batch;
+  }
   storage& operator=(const storage&) = delete;
   [[nodiscard]] bool alive(entity_id id) const { return idle() && valid(id); }
   [[nodiscard]] entity_id create(caors::guid group = {});
@@ -136,6 +188,8 @@ public:
   bool reparent(entity_id id, entity_id parent, reparent_mode mode = reparent_mode::local);
   bool transfer(entity_id id, caors::guid group, entity_id parent = {},
                 reparent_mode mode = reparent_mode::local);
+  /// 仅在结构边界查询。未传播的父级变化也会阻止增量读取。
+  [[nodiscard]] bool poses_ready() const { return idle() && poses_ready_; }
   bool propagate();
   [[nodiscard]] std::optional<caors::mat4> matrix(entity_id id) const;
   [[nodiscard]] std::uint64_t pose_revision(entity_id id) const {
@@ -166,7 +220,10 @@ public:
   // 不可移动组件使用 EnTT 原位删除策略，避免搬迁活对象。
   template <class T, class... A> bool emplace(entity_id id, A&&... args) {
     static_assert(!managed<T>, "带激活钩子的组件必须通过事务创建");
-    return construct<T>(id, std::forward<A>(args)...);
+    if (!construct<T>(id, std::forward<A>(args)...))
+      return false;
+    notify({id, change_record::kind::install, typeid(T)});
+    return true;
   }
 
 private:
@@ -197,6 +254,7 @@ public:
     auto& c = registry_.get<cell<T>>(raw(expected.entity));
     c.value = std::move(value);
     touch(expected.entity, c);
+    notify({expected.entity, change_record::kind::write, typeid(T)});
     return true;
   }
   template <class T> bool remove(entity_id id) {
@@ -204,6 +262,7 @@ public:
       return false;
     guard lock(editing_);
     registry_.remove<cell<T>>(raw(id));
+    notify({id, change_record::kind::remove, typeid(T)});
     if constexpr (std::is_same_v<T, caors::transform>)
       const_cast<node&>(std::as_const(*this).info(id)).dirty = true;
     return true;

@@ -198,6 +198,9 @@ bool scheduler::execute(frame_time time) {
   endpoint::queues external;
   requests_.drain(external, false);
   for (auto& result : outputs)
+    for (const auto& record : result->writes)
+      notify(record);
+  for (auto& result : outputs)
     result->commands.flush(*this, stop_, committed);
   for (auto& buffer : external.commands)
     buffer.flush(*this, stop_, committed);

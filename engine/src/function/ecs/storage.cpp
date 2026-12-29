@@ -23,6 +23,12 @@ bool storage::valid(entity_id id) const {
          registry_.all_of<node>(raw(id));
 }
 entity_id storage::create(caors::guid group) {
+  auto id = allocate(group);
+  if (id)
+    notify({id, change_record::kind::create});
+  return id;
+}
+entity_id storage::allocate(caors::guid group) {
   if (!idle() || !domain_)
     return {};
   guard lock(editing_);
@@ -43,7 +49,9 @@ entity_id storage::create(caors::guid group) {
   n.group = group;
   return wrap(e);
 }
-void storage::erase(entity_id id) {
+void storage::erase(entity_id id, bool publish) {
+  if (publish)
+    notify({id, change_record::kind::destroy});
   auto e = raw(id);
   if (entt::to_version(e) + 1u == traits::version_mask) {
     // 保留占位实体，清除全部用户数据和存活标记，禁止有限代次回绕。

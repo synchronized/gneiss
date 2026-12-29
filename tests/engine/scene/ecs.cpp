@@ -345,6 +345,48 @@ void lifetime() {
   check(!s.destroy(result.created()) && s.destroy(result.created(), true) &&
         !s.alive(result.created(1)));
 }
+void changes_after_commit() {
+  fixture f;
+  auto& data = f.open();
+  using kind = change_record::kind;
+  auto changes = data.observe_changes(16);
+  check(changes && !data.observe_changes(1));
+  transaction bad;
+  auto child = bad.create();
+  check(bad.install(child, number{2}) && bad.install(child, number{3}));
+  command_buffer commands;
+  auto failed = commands.submit(std::move(bad));
+  check(data.commit(commands) && failed.status() == outcome::rejected &&
+        changes->records().empty());
+  transaction tx;
+  auto parent = tx.create(), leaf = tx.create();
+  check(tx.parent(leaf, parent) && tx.install(leaf, number{1}));
+  auto created = commands.submit(std::move(tx));
+  check(data.commit(commands) && created.status() == outcome::committed);
+  auto id = created.created(1);
+  auto records = changes->records();
+  check(records.size() == 5 && records[0].action == kind::create && records[1].entity == id &&
+        records[2].action == kind::install && records[2].component == typeid(number) &&
+        records[3].entity == created.created() && records[4].entity == id &&
+        records[4].action == kind::pose);
+  changes->clear();
+  auto prior = *data.version<number>(id);
+  transaction remove;
+  check(remove.remove<number>(prior));
+  auto gone = commands.submit(std::move(remove));
+  check(data.commit(commands) && gone.status() == outcome::committed &&
+        data.install(id, number{7}));
+  check(data.version<number>(id)->instance != prior.instance && data.destroy(id));
+  records = changes->records();
+  check(records.size() == 3 && records[0].action == kind::remove &&
+        records[1].action == kind::install && records[2].action == kind::destroy);
+  changes.reset();
+  auto tiny = data.observe_changes(1);
+  auto more = data.create();
+  check(tiny && more && data.install(more, number{2}) && tiny->overflowed());
+  tiny->clear();
+  check(!tiny->overflowed() && tiny->records().empty());
+}
 void check_hierarchy() {
   fixture f;
   auto& s = f.open();
@@ -430,6 +472,7 @@ std::vector<int> schedule(bool parallel) {
   for (int i = 1; i < 64; ++i)
     check(s.install(s.create(), number{i}));
   auto old = *s.version<number>(id);
+  auto changes = s.observe_changes(256);
   check(f.active->systems().add<observe>({}, events, escaped, s));
   check(f.active->systems().add<increment>({phase::update, affinity::worker, false, 4}, worker,
                                            std::this_thread::get_id()));
@@ -439,6 +482,15 @@ std::vector<int> schedule(bool parallel) {
   f.app.poll();
   check(count == 0);
   check(f.app.tick(20ms) && count == 64 && steps == 1 && events.empty());
+  check(changes && !changes->overflowed());
+  std::vector<entity_id> written, installed;
+  for (const auto& item : changes->records()) {
+    if (item.action == change_record::kind::write && item.component == typeid(number))
+      written.push_back(item.entity);
+    if (item.action == change_record::kind::install && item.component == typeid(int))
+      installed.push_back(item.entity);
+  }
+  check(written.size() == 64 && written == installed);
   check(!escaped->each([](entity_id, const number&) {}));
   check(!s.replace(old, number{1}) && s.inspect<int>(id, [](int n) { check(n == 10); }));
   check(f.app.tick(20ms) && count == 128 && steps == 2 && events.size() == 64);
@@ -769,6 +821,7 @@ int main() {
   publication_failure();
   post_commit_failure();
   lifetime();
+  changes_after_commit();
   check_hierarchy();
   check(schedule(false) == schedule(true));
   authorization();

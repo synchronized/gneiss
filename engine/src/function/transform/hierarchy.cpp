@@ -88,6 +88,7 @@ bool storage::move(entity_id id, entity_id parent, caors::guid group, reparent_m
   if (parent)
     info(parent).children.push_back(id);
   n.parent = parent;
+  poses_ready_ = false;
   n.dirty = true;
   for (auto e : list)
     info(e).group = group;
@@ -144,11 +145,13 @@ bool storage::propagate(bool publish) {
   }
   if (!publish)
     return true;
+  poses_ready_ = true;
   for (auto& change : pending) {
     auto& n = info(change.id);
     n.matrix = change.matrix;
     n.dirty = false;
     ++n.revision;
+    notify({change.id, change_record::kind::pose});
   }
   return true;
 }

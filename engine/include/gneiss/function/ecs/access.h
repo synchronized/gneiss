@@ -34,6 +34,7 @@ using bindings = std::map<key, std::shared_ptr<void>>;
 struct output {
   command_buffer commands;
   mailbox sent;
+  std::vector<change_record> writes;
   bool success{};
 };
 struct scope {
@@ -85,6 +86,9 @@ template <class... T> class query : private detail::borrow {
     else {
       auto& writable = const_cast<C&>(c);
       data.touch(id, writable);
+      // 分片只写自己的输出，Game 域在所有分片结束后统一交付。
+      if (!data.changes_.expired())
+        call_->out.writes.push_back({id, change_record::kind::write, typeid(U)});
       return writable.value;
     }
   }

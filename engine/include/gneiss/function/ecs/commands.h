@@ -50,6 +50,7 @@ class transaction {
   friend class command_buffer;
   struct step {
     std::size_t target;
+    std::type_index type;
     caors::unique_function<bool(storage&, entity_id)> apply;
     std::optional<stamp> (*track)(const storage&, entity_id){};
     bool (*activate)(storage&, entity_id){};
@@ -98,6 +99,7 @@ class transaction {
                 static_assert(noexcept(traits::commit_update(current.value, std::move(v))));
                 traits::commit_update(current.value, std::move(v));
                 target.touch(id, current);
+                target.notify({id, change_record::kind::write, typeid(T)});
               }};
           return true;
         }};
@@ -141,11 +143,11 @@ class transaction {
           if (it->prepare)
             it->commit = {};
         for (auto it = ids.rbegin(); it != ids.rend(); ++it)
-          data.erase(*it);
+          data.erase(*it, false);
       }
     } rollback{data, ids, steps_, changes_};
     for (auto group : groups_) {
-      auto id = data.create(group);
+      auto id = data.allocate(group);
       if (!id)
         return false;
       ids.push_back(id);
@@ -189,6 +191,11 @@ class transaction {
     if (!state_->status.compare_exchange_strong(expected, outcome::applying))
       return false;
     storage::guard lock(data.editing_);
+    // 只有通过最后一次取消竞争的候选才可对外发布。此后各提交步骤均不得失败。
+    for (auto id : ids)
+      data.notify({id, change_record::kind::create});
+    for (const auto& op : steps_)
+      data.notify({ids[op.target], change_record::kind::install, op.type});
     for (auto& item : changes_)
       item.commit(data);
     for (auto it = retired.rbegin(); it != retired.rend(); ++it)
@@ -228,15 +235,15 @@ public:
   template <class T, class... A> bool emplace(pending id, A... args) {
     if (id.owner_.lock() != state_ || !state_)
       return valid_ = false;
-    steps_.push_back({id.index_, caors::unique_function<bool(storage&, entity_id)>{
-                                     [values = std::make_tuple(std::move(args)...)](
-                                         storage& data, entity_id target) mutable {
-                                       return std::apply(
-                                           [&](auto&&... v) {
-                                             return data.construct<T>(target, std::move(v)...);
-                                           },
-                                           std::move(values));
-                                     }}});
+    steps_.push_back(
+        {id.index_, typeid(T),
+         caors::unique_function<bool(storage&, entity_id)>{
+             [values = std::make_tuple(std::move(args)...)](storage& data,
+                                                            entity_id target) mutable {
+               return std::apply(
+                   [&](auto&&... v) { return data.construct<T>(target, std::move(v)...); },
+                   std::move(values));
+             }}});
     if constexpr (managed<T>) {
       static_assert(component_traits<T>::isolated_activation, "可观察的外部副作用不能进入原子批次");
       auto& op = steps_.back();
@@ -261,11 +268,13 @@ public:
                       auto& c = data.registry_.get<storage::cell<T>>(storage::raw(id));
                       c.value = std::move(v);
                       data.touch(id, c);
+                      data.notify({id, change_record::kind::write, typeid(T)});
                     });
   }
   template <class T> bool remove(stamp expected) {
     return stage<T>(expected, [id = expected.entity](storage& data) noexcept {
       data.registry_.remove<storage::cell<T>>(storage::raw(id));
+      data.notify({id, change_record::kind::remove, typeid(T)});
       if constexpr (std::is_same_v<T, caors::transform>)
         data.info(id).dirty = true;
     });
