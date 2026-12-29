@@ -140,8 +140,8 @@ ctest --test-dir build/window -R "^gneiss_client_" --output-on-failure
 `GNEISS_BUILD_ASSET_TOOLS`，保留 `GNEISS_BUILD_SHADER_TOOLS`，启动时显式指定已有分包和入口 GUID。
 使用相同配置构建并运行[双区地牢](../../examples/dungeon/README.md)，执行
 `cmake --build build/window --target gneiss_dungeon_run`。该命令会打开窗口并沿固定路线往返一次。
-只生成程序和数据可改用 `gneiss_dungeon_demo`。启用测试后可运行
-`ctest --test-dir build/window -R "^gneiss_dungeon_route$" -V` 检查采样点和退出状态。
+将目标换为 `gneiss_dungeon_zones` 可沿同一路线按区装卸。只生成程序和数据可改用 `gneiss_dungeon_demo`。
+启用测试后可运行 `ctest --test-dir build/window -R "^gneiss_dungeon_" -V` 检查采样点、共享网格和退出状态。
 
 开启资产工具后，`gneiss_client_demo` 同时构建窗口宿主和示例数据。`gneiss_client_assetc` 导出[项目组件描述](../reference/cooking.md#项目组件描述)，通用 `gneiss_assetc` 将[示例场景和渲染资产](../../examples/crystals/assets)打包到程序旁的 `scene` 目录。
 

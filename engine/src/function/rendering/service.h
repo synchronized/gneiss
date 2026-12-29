@@ -103,6 +103,8 @@ public:
     // 仅接纳当前固定版本的精细级。回收只撤销本表的持有，场景更新后旧快照仍可绘制。
     bool refine(geometry level);
     bool evict(const mesh_level& level);
+    bool contains(caors::guid id) const { return meshes.contains(id); }
+    std::size_t mesh_count() const { return meshes.size(); }
     bool remove(caors::guid id) { return meshes.erase(id) != 0; }
 
   private:

@@ -2,13 +2,42 @@
 # Copyright (c) 2026 Gneiss contributors
 
 cmake_minimum_required(VERSION 3.23)
-execute_process(COMMAND "${client}" --route "${data}" "${entry}"
+set(args --route "${data}" "${entry}")
+set(count 46)
+if(DEFINED second)
+  set(args --zones "${data}" "${entry}" "${second}")
+  set(count 23)
+endif()
+execute_process(COMMAND "${client}" ${args}
   OUTPUT_VARIABLE log ENCODING UTF-8 COMMAND_ERROR_IS_FATAL ANY)
 message("${log}")
 # 核对实际提交视图的相机位置。提前关闭窗口即使返回零也不能通过。
 string(REGEX MATCHALL "route=[AB] step=[0-9]+ models=[0-9]+ eye_z=[0-9.-]+" samples "${log}")
-set(expected "route=A step=0 models=46 eye_z=5.40"
-  "route=B step=120 models=46 eye_z=-6.60" "route=A step=240 models=46 eye_z=5.40")
+set(expected "route=A step=0 models=${count} eye_z=5.40"
+  "route=B step=120 models=${count} eye_z=-6.60" "route=A step=240 models=${count} eye_z=5.40")
 if(NOT samples STREQUAL expected)
   message(FATAL_ERROR "地牢往返采样不符")
+endif()
+if(DEFINED second)
+  # 同一份预制体重复实例化时，所有几何共享。两个不同区域仅共享三种几何。
+  set(peak 7)
+  if(entry STREQUAL second)
+    set(peak 5)
+  endif()
+  string(REGEX MATCHALL "zones step=[0-9]+ objects=[0-9]+ meshes=[0-9]+" zones "${log}")
+  set(expected "zones step=0 objects=23 meshes=5" "zones step=20 objects=46 meshes=${peak}"
+    "zones step=115 objects=23 meshes=5" "zones step=125 objects=46 meshes=${peak}"
+    "zones step=220 objects=23 meshes=5" "zones step=240 objects=23 meshes=5")
+  if(NOT zones STREQUAL expected)
+    message(FATAL_ERROR "分区对象或共享网格数量不符")
+  endif()
+endif()
+# 缺少 B 区预制体时必须报告失败，最后可用的 A 区不能被提前撤销。
+if(DEFINED second AND NOT entry STREQUAL second)
+  execute_process(COMMAND "${client}" --zones "${data}" "${entry}" 11111111-1111-4111-8111-111111111111
+    OUTPUT_VARIABLE log ERROR_VARIABLE detail RESULT_VARIABLE status ENCODING UTF-8)
+  if(NOT status STREQUAL "1" OR NOT detail MATCHES "分区组件恢复失败"
+      OR NOT log MATCHES "zones step=20 objects=23 meshes=5")
+    message(FATAL_ERROR "分区失败没有保留旧区域 (${status}) ${log} ${detail}")
+  endif()
 endif()

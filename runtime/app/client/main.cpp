@@ -446,10 +446,17 @@ struct stage {
         const gpu::shader_library& library)
       : owner(w), graphics(api), channels(*h.app.project(), api), selected(std::move(data)),
         runtime(h), shaders(library) {
+    prepare_models(selected.models, device);
+    channel = channels.attach(owner);
+    require(bool(channel), "无法绑定渲染世界");
+    packets.emplace(owner, channel, *graphics.applied(channel), selected.models);
+  }
+  void prepare_models(std::span<const ecs::entity_id> models, gpu::device& device) {
+    auto& h = runtime;
+    auto& library = shaders;
     auto& entities = owner.entities();
     auto& manager = h.app.project()->assets();
-    std::set<caors::guid> uploaded;
-    for (auto id : selected.models) {
+    for (auto id : models) {
       mesh_renderer_description m{};
       bool native = bool(entities.version<mesh_renderer>(id));
       if (entities.version<client_scene::model>(id)) {
@@ -501,7 +508,7 @@ struct stage {
       bind(m.surface);
       for (auto ref : m.additional_surfaces)
         bind(ref);
-      if (uploaded.insert(m.geometry.id()).second) {
+      if (!resources.contains(m.geometry.id())) {
         auto geometry =
             take(h.await_asset(owner, manager.load_async(m.geometry, 1)), "场景网格加载失败");
         auto levels = take(h.await_asset(owner, asset::load_lods(manager, geometry, {})),
@@ -535,9 +542,6 @@ struct stage {
         }
       }
     }
-    channel = channels.attach(owner);
-    require(bool(channel), "无法绑定渲染世界");
-    packets.emplace(owner, channel, *graphics.applied(channel), selected.models);
   }
   bool refresh(surface& entry, const rendering::material_slot::accepts& compatible) {
     auto result =
@@ -896,9 +900,108 @@ struct route_probe {
   }
 };
 
+// 相机和方向光常驻。两个分区共享材质和几何，但各自持有独立的实例组。
+struct zone_route {
+  using request = caors::join_handle<caors::result<scene::instance, scene::failure>>;
+  std::array<caors::guid, 2> assets;
+  std::array<std::optional<scene::instance>, 2> active;
+  std::optional<request> loading;
+  unsigned next_step{};
+
+  void enter(stage& current, gpu::device& device, unsigned index) {
+    auto& h = current.runtime;
+    auto& data = current.owner.entities();
+    auto result = h.await_result(std::move(*loading));
+    loading.reset();
+    if (!result) {
+      verify(current, next_step - 1);
+      throw std::runtime_error("分区组件恢复失败");
+    }
+    auto incoming = std::move(*result);
+    require(h.app.tick(std::chrono::milliseconds{0}) &&
+                incoming.status() == ecs::outcome::committed,
+            "分区实例提交失败");
+    auto nodes = incoming.authored_roots(data);
+    std::vector<ecs::entity_id> models;
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+      auto id = nodes[i];
+      require(data.group(id) == incoming.id(), "分区对象归属错误");
+      if (data.version<mesh_renderer>(id))
+        models.push_back(id);
+      auto children = data.children(id);
+      nodes.insert(nodes.end(), children.begin(), children.end());
+    }
+    require(!models.empty() && active[1 - index] && active[1 - index]->id() != incoming.id(),
+            "分区模型为空或实例身份冲突");
+    // 完整准备后再修改提取集合，加载期间原区域仍保留在渲染场景中。
+    current.prepare_models(models, device);
+    for (auto id : models)
+      current.packets->select(id, true);
+    auto& selected = current.selected.models;
+    selected.insert(selected.end(), models.begin(), models.end());
+    active[index].emplace(std::move(incoming));
+  }
+
+  void leave(stage& current, unsigned index) {
+    auto& data = current.owner.entities();
+    auto& models = current.selected.models;
+    std::set<caors::guid> retained, removed;
+    std::vector<ecs::entity_id> leaving;
+    for (auto id : models) {
+      const bool retire = data.group(id) == active[index]->id();
+      if (retire)
+        leaving.push_back(id);
+      require(data.inspect<mesh_renderer>(
+                  id,
+                  [&](const auto& m) {
+                    (retire ? removed : retained).insert(m.geometry.reference().id());
+                  }),
+              "分区网格失效");
+    }
+    require(!leaving.empty() && !retained.empty() && active[index]->unload(data), "分区卸载失败");
+    active[index].reset();
+    for (auto id : leaving) {
+      require(!data.alive(id), "分区卸载后旧实体仍存活");
+      current.packets->select(id, false);
+    }
+    std::erase_if(models, [&](auto id) { return !data.alive(id); });
+    for (auto id : removed)
+      if (!retained.contains(id))
+        require(current.resources.remove(id), "分区网格撤销失败");
+    require(current.resources.mesh_count() == retained.size(), "分区网格未完全撤销");
+  }
+
+  // 按呈现步触发一次，交换链重试不重复发起任务。
+  void advance(stage& current, gpu::device& device, unsigned step) {
+    if (step != next_step)
+      return;
+    ++next_step;
+    if (step == 1 || step == 116) {
+      auto id = assets[step == 1 ? 1 : 0];
+      loading.emplace(
+          take(scene::prepared::instantiate_async(*current.runtime.app.project(), current.owner,
+                                                  asset::ref<scene::prefab_asset>{id}, 1),
+               "分区预取未接纳"));
+    } else if (step == 20 || step == 125) {
+      enter(current, device, step == 20 ? 1 : 0);
+    } else if (step == 115 || step == 220) {
+      leave(current, step == 115 ? 0 : 1);
+    }
+  }
+
+  void verify(stage& current, unsigned step) const {
+    if (step != 0 && step != 20 && step != 115 && step != 125 && step != 220 && step != 240)
+      return;
+    auto snapshot = take(current.graphics.publish(current.channel), "分区快照发布失败");
+    require(snapshot.objects().size() == current.selected.models.size(), "分区快照模型数不符");
+    std::printf("zones step=%u objects=%zu meshes=%zu\n", step, snapshot.objects().size(),
+                current.resources.mesh_count());
+  }
+};
+
 enum class playback { interactive, smoke_test, route_test };
 
-void run(host& h, const fs::path& folder, caors::guid entry, playback mode) {
+void run(host& h, const fs::path& folder, caors::guid entry, playback mode, caors::guid second) {
   const bool route = mode == playback::route_test;
   const bool smoke = mode == playback::smoke_test;
   route_probe probe;
@@ -919,6 +1022,12 @@ void run(host& h, const fs::path& folder, caors::guid entry, playback mode) {
         filter(h, device, library, rd::post_effect::encode_srgb, gpu::texture_format::rgba8_unorm);
   }
   stage scene(h, *owner, graphics, std::move(data), device, library);
+  std::optional<zone_route> zones;
+  if (second) {
+    zones.emplace();
+    zones->assets = {entry, second};
+    zones->active[0] = std::exchange(scene.selected.instance, std::nullopt);
+  }
   if (smoke)
     std::printf("surface_defaults=%llu\n",
                 static_cast<unsigned long long>(graphics.material_allocations().surface_defaults));
@@ -984,6 +1093,8 @@ void run(host& h, const fs::path& folder, caors::guid entry, playback mode) {
     last = now;
     require(h.app.tick(simulation_clock::seconds{delta}), "模拟帧失败");
 
+    if (zones)
+      zones->advance(scene, device, probe.step);
     if (route)
       probe.move(owner->entities(), scene.selected.observer);
     auto view = scene.update(actual.pixels, static_cast<float>(delta));
@@ -991,6 +1102,8 @@ void run(host& h, const fs::path& folder, caors::guid entry, playback mode) {
       outdated = true;
       continue;
     }
+    if (zones)
+      zones->verify(scene, probe.step);
     if (route) {
       if (probe.presented(device, scene.selected.models.size(), view.camera.eye.z))
         break;
@@ -1050,11 +1163,16 @@ void run(host& h, const fs::path& folder, caors::guid entry, playback mode) {
     scene.packets->close();
     require(scene.channels.detach(*owner), "解绑 World 失败");
   }
+  if (zones)
+    for (auto& instance : zones->active)
+      if (instance)
+        require(instance->unload(owner->entities()), "分区退出卸载失败");
   if (scene.selected.instance)
     require(scene.selected.instance->unload(owner->entities()), "场景卸载失败");
 }
 
-int client(const fs::path& folder, caors::guid entry, playback mode, const char* capture) {
+int client(const fs::path& folder, caors::guid entry, playback mode, caors::guid second,
+           const char* capture) {
   const bool smoke = mode == playback::smoke_test;
   using window_ptr = std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)>;
   window_ptr window(
@@ -1070,7 +1188,7 @@ int client(const fs::path& folder, caors::guid entry, playback mode, const char*
   try {
     require(app.start(client_scene::register_types) == start_result::ready, "应用启动失败");
     host h{app, root, window.get(), capture, {}};
-    run(h, folder, entry, mode);
+    run(h, folder, entry, mode, second);
   } catch (const quit&) {
     if (smoke) {
       status = 1;
@@ -1098,19 +1216,27 @@ int client(const fs::path& folder, caors::guid entry, playback mode, const char*
 int main(int argc, char** argv) {
   SDL_SetMainReady();
   bool smoke = (argc >= 2 && argc <= 4) && std::string_view{argv[1]} == "--smoke";
-  bool route = argc == 4 && std::string_view{argv[1]} == "--route";
+  bool zones = argc == 5 && std::string_view{argv[1]} == "--zones";
+  bool route = zones || (argc == 4 && std::string_view{argv[1]} == "--route");
+  caors::guid second{};
+  if (zones) {
+    auto parsed = caors::guid::parse(argv[4]);
+    if (!parsed || parsed->is_nil())
+      return 2;
+    second = *parsed;
+  }
   auto entry = sample_id;
   bool external = route || argc == (smoke ? 4 : 3);
   if (external) {
-    auto parsed = caors::guid::parse(argv[argc - 1]);
+    auto parsed = caors::guid::parse(argv[zones ? 3 : argc - 1]);
     if (!parsed || parsed->is_nil()) {
       return 2;
     }
     entry = *parsed;
   } else if (argc != 1 && !smoke) {
-    std::fputs(
-        "用法 gneiss_client [--smoke [预览.png] | [--smoke|--route] 分包目录 场景或预制体GUID]\n",
-        stderr);
+    std::fputs("用法 gneiss_client [--smoke [预览.png] | [--smoke|--route] 分包目录 "
+               "场景或预制体GUID | --zones 分包目录 A预制体GUID B预制体GUID]\n",
+               stderr);
     return 2;
   }
   int status = 1;
@@ -1120,7 +1246,7 @@ int main(int argc, char** argv) {
     }
     const auto* base = SDL_GetBasePath();
     require(base != nullptr, "无法定位程序目录");
-    std::string_view utf8{external ? argv[argc - 2] : base};
+    std::string_view utf8{external ? argv[zones ? 2 : argc - 2] : base};
     fs::path path{std::u8string(utf8.begin(), utf8.end())};
     if (!external) {
       path /= "scene";
@@ -1129,7 +1255,7 @@ int main(int argc, char** argv) {
                     route   ? playback::route_test
                     : smoke ? playback::smoke_test
                             : playback::interactive,
-                    smoke && argc == 3 ? argv[2] : nullptr);
+                    second, smoke && argc == 3 ? argv[2] : nullptr);
   } catch (const std::exception& error) {
     std::fprintf(stderr, "%s\n", error.what());
   }
