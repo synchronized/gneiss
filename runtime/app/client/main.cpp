@@ -164,7 +164,7 @@ struct selection {
   std::vector<ecs::entity_id> models;
   asset::ref<texture> sky;
 };
-selection load_scene(host& h, world& owner, const fs::path& folder, caors::guid entry) {
+void install_package(host& h, world& owner, const fs::path& folder) {
   auto& manager = h.app.project()->assets();
   auto digest = manifest_digest(folder);
   auto manifest = read_file(folder / "assets.gnms", 1u << 20);
@@ -175,6 +175,10 @@ selection load_scene(host& h, world& owner, const fs::path& folder, caors::guid 
                                                std::move(manifest), digest, std::move(files))),
                       "场景分包校验失败");
   require(bool(manager.install_package(package)), "安装场景包失败");
+}
+
+selection load_scene(host& h, world& owner, caors::guid entry) {
+  auto& manager = h.app.project()->assets();
   auto& entities = owner.entities();
   selection result;
   auto preview_view = [&] {
@@ -793,10 +797,69 @@ bool draw(host& h, gpu::device& device, gpu::swapchain& chain, stage& scene,
   return present(h, device, chain, graph);
 }
 
+// 使用同一分包重建独立 World。先验证旧绑定的结构变化，候选首帧可用后再撤销旧绑定。
+void verify_switch(host& h, stage& scene, gpu::device& device, gpu::swapchain& chain,
+                   const gpu::shader_library& library, caors::guid entry, gpu::pixel_extent extent,
+                   const rd::post_filter& encode, std::uint64_t& frame) {
+  auto& data = scene.owner.entities();
+  auto& graphics = scene.graphics;
+  const auto& selection = scene.selected;
+  auto poses = extract::read(scene.owner, selection.observer, selection.light, selection.models);
+  require(poses && poses->meshes.size() >= 2, "窗口切换验收缺少模型");
+  auto first = poses->meshes.front().source;
+  auto pivot = data.create(data.group(first));
+  caors::transform moved;
+  moved.translation.y = .25f;
+  require(data.install(pivot, moved) && data.reparent(first, pivot), "移动模型父节点失败");
+  auto prior = poses->meshes.front().renderer;
+  auto next = poses->meshes.front().resources;
+  next.surface = poses->meshes[1].resources.surface;
+  require(next.surface.id() != poses->meshes.front().resources.surface.id(), "换版材质必须不同");
+  if (data.version<mesh_renderer>(first)) {
+    mesh_renderer replacement;
+    require(data.inspect<mesh_renderer>(first, [&](const auto& value) { replacement = value; }),
+            "读取模型失败");
+    replacement.surface = take(h.app.project()->assets().acquire(next.surface, 1), "材质换版失败");
+    require(data.remove<mesh_renderer>(first) && data.install(first, std::move(replacement)),
+            "重装网格失败");
+  } else {
+    require(data.remove<mesh_renderer_description>(first) && data.install(first, next),
+            "重装网格描述失败");
+  }
+  auto old =
+      take(graphics.begin_pick(scene.channel, 1, {extent.width / 2, extent.height / 2}, library),
+           "切换前发起拾取失败");
+  scene.update(extent, 0);
+  auto after = extract::read(scene.owner, selection.observer, selection.light, {&first, 1});
+  require(after && after->meshes.front().renderer.instance != prior.instance &&
+              after->meshes.front().resources.surface.id() == next.surface.id() &&
+              after->meshes.front().world != poses->meshes.front().world,
+          "旧场景未提交父级或材质变化");
+  auto* candidate = h.app.project()->create_world();
+  require(candidate != nullptr, "创建候选 World 失败");
+  stage replacement(h, *candidate, graphics, load_scene(h, *candidate, entry), device, library);
+  auto renderer_for_new = renderer(h, device, library, *candidate, replacement.selected.sky);
+  auto view = replacement.update(extent, 0);
+  require(draw(h, device, chain, replacement, renderer_for_new, encode, view, ++frame),
+          "候选场景未能呈现");
+  scene.packets->close();
+  require(scene.channels.detach(scene.owner), "解绑旧场景失败");
+  auto result = graphics.take_pick(old);
+  require(result && !*result && result->error() == rd::pick_issue::stale_object,
+          "旧拾取在场景切换后仍可交付");
+  replacement.packets->close();
+  require(replacement.channels.detach(*candidate), "解绑新场景失败");
+  if (replacement.selected.instance)
+    require(replacement.selected.instance->unload(candidate->entities()), "新场景卸载失败");
+  candidate->request_stop();
+  std::puts("CLIENT_SWITCH_OK");
+}
+
 void run(host& h, const fs::path& folder, caors::guid entry, bool smoke) {
   auto* owner = h.app.project()->create_world();
   require(owner != nullptr, "创建 World 失败");
-  auto data = load_scene(h, *owner, folder, entry);
+  install_package(h, *owner, folder);
+  auto data = load_scene(h, *owner, entry);
   auto surface = take(sdl::create_surface(h.root, h.window), "SDL 窗口不支持 Vulkan Surface");
   const std::array targets{surface.ref()};
   auto opening = h.root.request_device({.required_surfaces = targets});
@@ -924,8 +987,12 @@ void run(host& h, const fs::path& folder, caors::guid entry, bool smoke) {
       }
     }
   }
-  scene.packets->close();
-  require(scene.channels.detach(*owner), "解绑 World 失败");
+  if (smoke && !h.prefab && entry == sample_id)
+    verify_switch(h, scene, device, chain, library, entry, actual.pixels, encode, frame);
+  else {
+    scene.packets->close();
+    require(scene.channels.detach(*owner), "解绑 World 失败");
+  }
   if (scene.selected.instance)
     require(scene.selected.instance->unload(owner->entities()), "场景卸载失败");
 }

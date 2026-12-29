@@ -26,6 +26,16 @@ public:
     std::vector<record> structure;
     bool restore{}, reconcile{};
     std::size_t scanned{};
+    // 包拥有的连续存储。共享的不可变覆盖和纹理驻留由原资源所有者计费。
+    std::size_t bytes() const {
+      auto total = sizeof(packet) + values.meshes.capacity() * sizeof(mesh_pose) +
+                   removed.capacity() * sizeof(id) + structure.capacity() * sizeof(record);
+      for (const auto& pose : values.meshes) {
+        const auto& slots = pose.resources.additional_surfaces;
+        total += slots.capacity() * sizeof(slots.front());
+      }
+      return total;
+    }
   };
 
 private:
@@ -34,14 +44,16 @@ private:
   std::set<id> selected_, active_, pending_;
   std::deque<packet> packets_;
   point tail_;
+  const std::size_t budget_;
   std::uint64_t frame_{};
   bool reset_{}, full_{};
 
 public:
   mesh_queue(world& owner, service::binding channel, point initial, std::span<const id> selection,
-             std::size_t limit = 16384)
-      : channel_(std::move(channel)), tail_(initial) {
-    if (channel_ && channel_->stop == owner.get_stop_token() && !initial.sequence) {
+             std::size_t limit = 16384, std::size_t budget = 16u << 20)
+      : channel_(std::move(channel)), tail_(initial), budget_(budget) {
+    if (channel_ && channel_->stop == owner.get_stop_token() && budget) {
+      full_ = initial.sequence != 0;
       inbox_ = owner.entities().observe_changes(limit);
       for (auto entity : selection)
         select(entity, true);
@@ -104,6 +116,12 @@ public:
     if (!values)
       return false;
     next.values = std::move(*values);
+    // 超过软预算的大包独占队列，避免完整恢复永久饥饿。被拒绝时保留收件箱。
+    if (front()) {
+      const auto occupied = front()->bytes();
+      if (occupied >= budget_ || next.bytes() > budget_ - occupied)
+        return false;
+    }
     packets_.push_back(std::move(next));
     auto& stored = packets_.back();
     for (auto entity : stored.removed)

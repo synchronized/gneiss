@@ -252,8 +252,11 @@ class forward_case {
       CHECK(host.apply_meshes(channel, point, base->meshes, {}, resources));
       return;
     }
-    auto delta = host.sync_meshes(channel, base->meshes, resources);
-    CHECK(delta && *delta == 1 && host.applied(channel) == point);
+    // 已有基线重新接入时完整比较，覆盖仅资源驻留变化、ECS 无写入的帧。
+    gneiss::extract::mesh_queue queue(world, channel, *host.applied(channel), {&receiver, 1});
+    queue.invalidate_resources();
+    CHECK(queue.capture(world, observer, light) && queue.front()->reconcile &&
+          queue.apply(host, resources) && host.applied(channel) == point);
   }
   bool publish(gpu::device& device, gneiss::world& world) {
     if (loaded) {
@@ -416,7 +419,7 @@ public:
       channel = bindings.attach(world);
       CHECK(channel);
       auto point = *host.applied(channel);
-      gneiss::extract::mesh_queue queue(world, channel, point, {&receiver, 1}, 512);
+      gneiss::extract::mesh_queue queue(world, channel, point, {&receiver, 1}, 512, 4096);
       auto capture = [&] { return queue.capture(world, observer, light); };
       auto apply = [&] {
         if (!queue.apply(host, resources))
@@ -463,6 +466,9 @@ public:
           const auto& packet = *queue.front();
           auto submitted = packet.values.meshes.size() + packet.removed.size();
           CHECK(packet.scanned == scanned && packet.structure.size() == structure);
+          if (scanned == 128 && all.size() == 129)
+            CHECK(packet.bytes() > 4096 && !capture());
+          auto bytes = packet.bytes();
           CHECK(apply());
           auto before = clock::now();
           auto full = read(world, observer, light, all);
@@ -473,8 +479,9 @@ public:
           auto us = [](auto elapsed) {
             return std::chrono::duration<double, std::micro>(elapsed).count();
           };
-          std::printf("mesh full=%zu scanned=%zu submitted=%zu capture_us=%.2f full_us=%.2f\n",
-                      all.size(), scanned, submitted, us(captured - start), us(after - before));
+          std::printf(
+              "mesh full=%zu scanned=%zu submitted=%zu bytes=%zu capture_us=%.2f full_us=%.2f\n",
+              all.size(), scanned, submitted, bytes, us(captured - start), us(after - before));
         };
         compare(128, 256);
         compare(0, 0);
