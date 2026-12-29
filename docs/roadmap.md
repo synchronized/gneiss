@@ -26,13 +26,13 @@
 
 ## 审计基线
 
-以 v0.53.0 后的 main `00b5d10c` 为准。下表记录源码和测试用例覆盖范围，候选提交仍须实际验收。
-本地分支 `feat/render-mesh-delta` 的 `5b87b82d`、`c94ea082` 另行评审，未计入 main。
+以 v0.53.0 后的 `00b5d10c` 和网格增量同步提交 `5b87b82d`、`c94ea082` 为基线。
+下表记录源码和测试用例覆盖范围，候选提交仍须实际验收。
 
 | 工作包 | 已有依据 | 待补边界 |
 | --- | --- | --- |
 | 01 分层与构建 | [引擎目标](../engine/CMakeLists.txt)把提取接在 Application，[渲染目标](../engine/src/function/rendering/CMakeLists.txt)链接 World 和 Granit | 核对渲染侧对完整 World 的依赖与 RND73 的差距，验证关闭渲染的消费路径 |
-| 02 结构与增量 | [层级传播](../engine/src/function/transform/hierarchy.cpp)有脏标记和姿态修订。[渲染服务](../engine/src/function/rendering/service.cpp)已有按 World 应用增量的入口 | 分支实现完整集合比较、组件重装和基线恢复，仍逐项扫描。尚缺面向提取的结构日志和变化集合 |
+| 02 结构与增量 | [层级传播](../engine/src/function/transform/hierarchy.cpp)有脏标记和姿态修订。[渲染服务](../engine/src/function/rendering/service.cpp)按 World 比较完整集合、提交增量，支持组件重装和基线恢复 | 仍逐项扫描，尚缺面向提取的结构日志和变化集合 |
 | 03 提取与提交 | [提取器](../engine/src/application/render_extract.cpp)按指定相机、灯光和实体集合读取，[客户端](../runtime/app/client/main.cpp)同帧调用服务 | 尚缺可延迟消费的独立同步包、队列背压和关闭排空验证 |
 | 04 资源生命周期 | [网格上传](../engine/src/function/rendering/mesh_upload.cpp)已有分级读取、上传和驻留预算，[材质绑定](../engine/src/function/rendering/material_binding.cpp)可换版和退休 | 需串联跨版本峰值、提交后取消、最后一次使用与预算返还证据 |
 | 05 多视图 | [Forward 用例](../tests/integration/rendering/forward.h)已有第二视图的细节层级（LOD）反馈和释放，客户端使用单视图 | 还需两个相机实际输出、独立调整尺寸和慢视图隔离 |
@@ -48,7 +48,7 @@
 1. **01 分层与构建（026、027、049、350）**。构建无窗口、原生 Vulkan 和浏览器 WebGPU 路径。
    检查 World 不链接 GPU、提取只读已提交状态、解绑一个 World 不停止共享设备。
    列出需要完整 World 的调用点。若需改变核心依赖方向，先提交架构决策。
-2. **02 结构与增量（271、351、352）**。先复验并集成现有分支，再把创建、移除、重装按序记录，
+2. **02 结构与增量（271、351、352）**。把创建、移除、重装按序记录，
    普通字段变化按代理合并。父节点移动、直接写入、材质换版和 LOD 变化都要命中。
    对相同输入序列比较增量和完整提取结果，记录扫描量、提交量和耗时。无可靠标记处保留扫描。
 3. **03 提取与提交（351、352）**。包拥有数据，延迟子任务不能发布半份姿态。分别模拟队列满、

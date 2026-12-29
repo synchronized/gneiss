@@ -608,10 +608,8 @@ struct stage {
     auto scene = extract::read(owner, selected.observer, selected.light, selected.models);
     auto point = graphics.applied(owner);
     require(scene && point, "提取场景失败");
-    ++point->sequence;
     auto slots = bindings(*scene, *point);
-    take(graphics.apply_meshes(owner, *point, scene->meshes, {}, resources, slots),
-         "应用网格变更失败");
+    take(graphics.sync_meshes(owner, scene->meshes, resources, slots), "应用网格变更失败");
     const auto& projection = scene->projection;
     return {1,
             extent,

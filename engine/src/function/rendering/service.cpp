@@ -81,6 +81,43 @@ render::scene_result<void> service::apply_meshes(world& world, render::sync_poin
                                                  std::span<const ecs::entity_id> removed,
                                                  const mesh_resources& ready,
                                                  std::span<const slot_binding> local) {
+  auto result = submit_meshes(world, next, changed, removed, ready, local, submission::delta);
+  if (!result)
+    return caors::unexpected{result.error()};
+  return {};
+}
+
+render::scene_result<std::size_t> service::sync_meshes(world& owner,
+                                                       std::span<const extract::mesh_pose> all,
+                                                       const mesh_resources& ready,
+                                                       std::span<const slot_binding> local) {
+  auto next = applied(owner);
+  if (!next)
+    return caors::unexpected{render::scene_issue::invalid_epoch};
+  if (next->sequence == UINT64_MAX)
+    return restore_meshes(owner, all, ready, local);
+  ++next->sequence;
+  return submit_meshes(owner, *next, all, {}, ready, local, submission::reconcile);
+}
+
+render::scene_result<std::size_t> service::restore_meshes(world& owner,
+                                                          std::span<const extract::mesh_pose> all,
+                                                          const mesh_resources& ready,
+                                                          std::span<const slot_binding> local) {
+  auto current = applied(owner);
+  if (!current)
+    return caors::unexpected{render::scene_issue::invalid_epoch};
+  if (epoch_ == UINT64_MAX)
+    return caors::unexpected{render::scene_issue::exhausted};
+  return submit_meshes(owner, *current, all, {}, ready, local, submission::restore);
+}
+
+render::scene_result<std::size_t>
+service::submit_meshes(world& world, render::sync_point next,
+                       std::span<const extract::mesh_pose> changed,
+                       std::span<const ecs::entity_id> removed, const mesh_resources& ready,
+                       std::span<const slot_binding> local, submission mode) {
+  const bool restore = mode == submission::restore;
   using issue = render::scene_issue;
   auto scene = scenes_.find(&world);
   if (scene == scenes_.end() || world.stopping() ||
@@ -95,7 +132,12 @@ render::scene_result<void> service::apply_meshes(world& world, render::sync_poin
   auto& ids = scene->second.meshes;
   std::set<ecs::entity_id> seen;
   std::vector<render::change> changes;
-  changes.reserve(changed.size() + removed.size());
+  std::vector<ecs::entity_id> retired(removed.begin(), removed.end());
+  std::vector<render::object> snapshot;
+  if (restore)
+    snapshot.reserve(changed.size());
+  if (mode == submission::delta)
+    changes.reserve(changed.size() + removed.size());
   for (auto id : removed) {
     auto found = ids.find(id);
     if (found == ids.end() || !seen.insert(id).second) {
@@ -103,8 +145,13 @@ render::scene_result<void> service::apply_meshes(world& world, render::sync_poin
     }
     changes.push_back({render::operation::remove, found->second, {}});
   }
+  auto& baseline = scene->second.baseline;
+  decltype(world_scene::baseline) pending;
   decltype(world_scene::meshes) additions;
   std::vector<render::object_id*> created;
+  // 连续未变化的实体复用临时存储，只有实际提交的对象才转移所有权。
+  caors::vector<render::material> materials;
+  mesh_state state{};
   for (const auto& item : changed) {
     if (!item.source || !seen.insert(item.source).second) {
       return caors::unexpected{issue::invalid_id};
@@ -112,8 +159,7 @@ render::scene_result<void> service::apply_meshes(world& world, render::sync_poin
     auto shape = ready.meshes.find(item.resources.geometry.id());
     if (item.resources.geometry.empty() || shape == ready.meshes.end())
       return caors::unexpected{issue::invalid_object};
-    auto& change = changes.emplace_back();
-    auto& materials = change.value.materials;
+    materials.clear();
     auto bind = [&](asset::ref<material> ref) {
       if (!overrides.empty()) {
         const auto index = materials.size();
@@ -140,6 +186,25 @@ render::scene_result<void> service::apply_meshes(world& world, render::sync_poin
     for (auto ref : item.resources.additional_surfaces)
       if (!bind(ref))
         return caors::unexpected{issue::invalid_object};
+    const auto& geometry = shape->second;
+    state.world = item.world;
+    state.renderer = item.renderer;
+    state.geometry = item.resources.geometry.id();
+    state.installation = geometry.installation;
+    state.radius = geometry.radius;
+    state.levels.clear();
+    state.materials.clear();
+    for (const auto& level : geometry.levels)
+      state.levels.emplace_back(level.distance,
+                                level.resident ? level.resident->primitives().data() : nullptr);
+    for (const auto& m : materials)
+      state.materials.push_back({m.group(), m.revision(), m.alpha(), m.sidedness(), m.discarded()});
+    if (mode == submission::reconcile) {
+      auto old = baseline.find(item.source);
+      if (old != baseline.end() && old->second == state)
+        continue;
+    }
+    pending.emplace(item.source, std::move(state));
     for (const auto& level : shape->second.levels) {
       if (!level.resident)
         continue;
@@ -151,13 +216,22 @@ render::scene_result<void> service::apply_meshes(world& world, render::sync_poin
           return caors::unexpected{issue::invalid_object};
       }
     }
-    if (auto found = ids.find(item.source); found != ids.end()) {
-      change.op = render::operation::update;
-      change.id = found->second;
+    // 同一实体卸下再装的组件是新代理，不能沿用旧对象身份。
+    auto found = ids.find(item.source);
+    if (!restore && found != ids.end() &&
+        baseline.at(item.source).renderer.instance != item.renderer.instance) {
+      retired.push_back(item.source);
+      changes.push_back({render::operation::remove, found->second, {}});
+      found = ids.end();
+    }
+    auto& object = restore ? snapshot.emplace_back() : changes.emplace_back().value;
+    object.materials = std::move(materials);
+    if (!restore && found != ids.end()) {
+      changes.back().op = render::operation::update;
+      changes.back().id = found->second;
     } else {
       created.push_back(&additions[item.source]);
     }
-    auto& object = change.value;
     for (int c = 0; c < 4; ++c) {
       for (int r = 0; r < 4; ++r) {
         object.world[c][r] = item.world[c][r];
@@ -179,6 +253,16 @@ render::scene_result<void> service::apply_meshes(world& world, render::sync_poin
   }
   if (!overrides.empty())
     return caors::unexpected{issue::invalid_object};
+  if (mode == submission::reconcile) {
+    for (const auto& [source, id] : ids) {
+      if (!seen.contains(source)) {
+        retired.push_back(source);
+        changes.push_back({render::operation::remove, id, {}});
+      }
+    }
+    if (changes.empty())
+      return std::size_t{0};
+  }
   // 对象身份由 apply 返回。先用无效身份预分配节点，避免提交后分配失败使两个索引分离。
   auto& versions = scene->second.versions;
   using node = decltype(world_scene::versions)::node_type;
@@ -191,9 +275,17 @@ render::scene_result<void> service::apply_meshes(world& world, render::sync_poin
       nodes.push_back(versions.extract(slot));
     }
   }
-  auto result = scene->second.scene.apply(next, changes);
+  auto result = restore ? scene->second.scene.replace({epoch_ + 1, 0}, snapshot)
+                        : scene->second.scene.apply(next, changes);
   if (!result) {
     return caors::unexpected{result.error()};
+  }
+  if (restore) {
+    ++epoch_;
+    versions.clear();
+    ids.clear();
+    baseline.clear();
+    scene->second.views.clear();
   }
   // 所有节点在提交前分配。Granit 成功后按创建顺序填回身份。
   for (std::size_t i = 0; i < created.size(); ++i) {
@@ -201,15 +293,18 @@ render::scene_result<void> service::apply_meshes(world& world, render::sync_poin
     nodes[i].key() = *created[i];
     versions.insert(std::move(nodes[i]));
   }
-  for (auto id : removed) {
+  for (auto id : retired) {
     versions.erase(ids.at(id));
+    baseline.erase(id);
     ids.erase(id);
   }
   ids.merge(additions);
-  for (const auto& item : changed) {
-    versions.at(ids.at(item.source)) = ready.meshes.at(item.resources.geometry.id()).version;
+  for (const auto& [source, submitted] : pending) {
+    versions.at(ids.at(source)) = ready.meshes.at(submitted.geometry).version;
+    baseline.erase(source);
   }
-  return {};
+  baseline.merge(pending);
+  return restore ? snapshot.size() : changes.size();
 }
 
 render::material_result<std::vector<service::mesh_level>>
