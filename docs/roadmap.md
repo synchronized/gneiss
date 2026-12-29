@@ -33,10 +33,10 @@
 | --- | --- | --- |
 | 01 分层与构建 | [引擎目标](../engine/CMakeLists.txt)把提取接在 Application，[渲染目标](../engine/src/function/rendering/CMakeLists.txt)通过[应用层绑定](../engine/src/application/render_binding.h)与 World 协作，独立链接 Granit | 持续复核无窗口消费、解绑与停止接纳 |
 | 02 结构与增量 | [层级传播](../engine/src/function/transform/hierarchy.cpp)有脏标记和姿态修订。[渲染服务](../engine/src/function/rendering/service.cpp)按 World 比较完整集合、提交增量，支持组件重装和基线恢复 | 仍逐项扫描，尚缺面向提取的结构日志和变化集合 |
-| 03 提取与提交 | [提取器](../engine/src/application/render_extract.cpp)按指定相机、灯光和实体集合读取，[客户端](../runtime/app/client/main.cpp)同帧调用服务 | 尚缺可延迟消费的独立同步包、队列背压和关闭排空验证 |
+| 03 提取与提交 | [提取器](../engine/src/application/render_extract.cpp)按指定相机、灯光和实体集合读取，[客户端](../runtime/app/client/main.cpp)同帧调用服务 | 已用延迟交付夹具验证拒绝重试和快照背压。尚需接入生产同步包、实测容量和关闭排空 |
 | 04 资源生命周期 | [网格上传](../engine/src/function/rendering/mesh_upload.cpp)已有分级读取、上传和驻留预算，[材质绑定](../engine/src/function/rendering/material_binding.cpp)可换版和退休 | 需串联跨版本峰值、提交后取消、最后一次使用与预算返还证据 |
 | 05 多视图 | [Forward 用例](../tests/integration/rendering/forward.h)已有第二视图的细节层级（LOD）反馈和释放，客户端使用单视图 | 还需两个相机实际输出、独立调整尺寸和慢视图隔离 |
-| 06 拾取 | Forward 用例已读回像素，服务维护实体到渲染对象的映射 | 尚缺异步命中到业务实体的反查与过期判定 |
+| 06 拾取 | 客户端异步拾取并核对组件安装身份，离屏用例覆盖遮罩、重装和视图关闭 | 仍需组合验证跨 World 切换、视口变化与在途回读 |
 | 07 集成与退出 | [GPU 用例](../tests/integration/rendering/gpu.cpp)覆盖双 World 绑定与解绑，客户端有窗口缩放和场景卸载路径 | 需组合验证场景替换、未完成上传、待回读和停止新帧 |
 | 08 发布 | [验收工作流](../.github/workflows/verify.yml)提供手动检查，Web 作业调用 Caors 浏览器测试 | 单独核实 Vulkan 与 WebGPU 的渲染结果，补齐候选提交和制品证据 |
 
@@ -74,8 +74,7 @@
 - **Caors**（[默认版本](../cmake/dependencies/caors_pin.cmake)）。复用任务句柄和取消请求。
   在 03、04、07 验证停止接纳后仍能观察到任务终态。若无法排空，先用独立任务复现，区分调度问题和宿主停止推进。
 - **Granit**（[默认版本](../cmake/dependencies/granit.cmake)）。复用 Scene、快照与异步拾取。
-  0.93.0 的 `standard/picking/picking.h` 中，`pick_request` 使用物理像素，标准贴图遮罩按 UV0 裁剪。
-  先用 UV1 和纹理变换构造可见性不同的样本，比较实际绘制与拾取。若不一致，请上游评估复用
-  Forward 的遮罩采样规则，验收覆盖两种后端的透明孔洞与可见像素。另在 04 核实最后使用完成证据。
+  0.93.0 的拾取头文件注释只提到 UV0，实际实现会检查 UV1。持续用[同一遮罩样本](../tests/integration/rendering/forward.h)
+  对照两种后端的透明孔洞和可见像素。另在 04 核实最后使用完成证据。
 - **Gneiss** 负责结构日志、变化判定、资产版本、预算策略、视图坐标和业务身份复核。
   保留最小复现、固定依赖版本和期望结果后再提出通用上游需求。

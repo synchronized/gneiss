@@ -365,14 +365,21 @@ service::begin_forward(const binding& channel, const observation& input,
     }
   }
   auto [slot, created] = entry.views.try_emplace(input.id);
+  auto& state = slot->second;
+  auto area = state.viewport;
+  if (!area || area->width != input.extent.width || area->height != input.extent.height)
+    area = std::make_shared<const gpu::pixel_extent>(input.extent);
   auto result =
-      renderer.begin(device_, slot->second, {view, input.sun, input.shadows, input.exposure});
+      renderer.begin(device_, state.forward, {view, input.sun, input.shadows, input.exposure});
   if (!result) {
     if (created) {
       entry.views.erase(slot);
     }
     return caors::unexpected{result.error()};
   }
+  state.viewport = std::move(area);
+  state.camera = input.camera;
+  state.point = entry.scene.applied();
   return desired;
 }
 std::optional<render::material_result<render::forward_recipe>>
@@ -381,13 +388,78 @@ service::take_forward(const binding& channel, std::uint64_t id) {
   if (it != scenes_.end() && !channel->stop.stop_requested()) {
     auto& views = it->second.views;
     if (auto slot = views.find(id); slot != views.end())
-      return slot->second.try_take(device_);
+      return slot->second.forward.try_take(device_);
   }
   return caors::unexpected{render::material_issue::stale};
 }
 bool service::release_view(const binding& channel, std::uint64_t id) {
   auto it = scenes_.find(channel);
   return it != scenes_.end() && it->second.views.erase(id) != 0;
+}
+
+render::pick_result<service::pick> service::begin_pick(const binding& channel,
+                                                       std::uint64_t view_id,
+                                                       render::pick_point pixel,
+                                                       const gpu::shader_library& library) {
+  using issue = render::pick_issue;
+  auto found = scenes_.find(channel);
+  if (found == scenes_.end() || channel->stop.stop_requested())
+    return caors::unexpected{issue::stale_object};
+  auto& entry = found->second;
+  auto it = entry.views.find(view_id);
+  if (it == entry.views.end() || !entry.published || it->second.point != entry.published->applied())
+    return caors::unexpected{issue::stale_object};
+  const auto& state = it->second;
+  auto extent = *state.viewport;
+  if (pixel.x >= extent.width || pixel.y >= extent.height)
+    return caors::unexpected{issue::invalid_parameter};
+  render::view frame;
+  if (!frame.consume(*entry.published, state.camera, extent))
+    return caors::unexpected{issue::invalid_parameter};
+  auto draws = render::draw_list::collect(device_, frame.objects());
+  if (!draws)
+    return caors::unexpected{issue::incompatible};
+  auto request =
+      render::pick_request::begin(device_, library, *draws, frame.view_projection(), extent, pixel);
+  if (!request)
+    return caors::unexpected{request.error()};
+  pick result;
+  result.channel_ = channel;
+  result.viewport_ = state.viewport;
+  result.data_.emplace(pick::readback{std::move(*request), {}});
+  for (const auto& [entity, id] : entry.meshes)
+    result.data_->sources.emplace(id, entry.baseline.at(entity).renderer);
+  return result;
+}
+
+std::optional<render::pick_result<std::optional<ecs::stamp>>> service::take_pick(pick& pending) {
+  using issue = render::pick_issue;
+  using result = render::pick_result<std::optional<ecs::stamp>>;
+  if (!pending.data_)
+    return result{caors::unexpected{issue::consumed}};
+  auto it = scenes_.find(pending.channel_);
+  if (it == scenes_.end() || pending.viewport_.expired() ||
+      pending.channel_->stop.stop_requested()) {
+    pending.data_.reset();
+    return result{caors::unexpected{issue::stale_object}};
+  }
+  auto& entry = it->second;
+  auto ready = pending.data_->request.try_take(device_, entry.scene);
+  if (!ready)
+    return {};
+  auto data = std::move(*pending.data_);
+  pending.data_.reset();
+  if (!*ready)
+    return result{caors::unexpected{ready->error()}};
+  if (!**ready)
+    return result{std::optional<ecs::stamp>{}};
+  auto hit = data.sources.find(***ready);
+  if (hit == data.sources.end())
+    return result{caors::unexpected{issue::invalid_id}};
+  auto current = entry.meshes.find(hit->second.entity);
+  if (current == entry.meshes.end() || current->second != hit->first)
+    return result{caors::unexpected{issue::stale_object}};
+  return result{std::optional{hit->second}};
 }
 
 std::optional<gpu::capture_id> service::start() {

@@ -60,10 +60,28 @@ struct host {
   const char* capture{};
   std::optional<rd::post_filter> preview;
   bool prefab{};
+  std::optional<rd::pick_point> click{};
+  bool mapping_changed{};
 
   void pump() {
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
+      if (event.type == SDL_EVENT_WINDOW_RESIZED ||
+          event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED ||
+          event.type == SDL_EVENT_WINDOW_MINIMIZED) {
+        mapping_changed = true;
+        click.reset();
+      }
+      if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN &&
+          event.button.windowID == SDL_GetWindowID(window) &&
+          event.button.button == SDL_BUTTON_LEFT) {
+        int w{}, h{};
+        auto size = pixels();
+        double x = event.button.x, y = event.button.y;
+        if (size.width && SDL_GetWindowSize(window, &w, &h) && x >= 0 && y >= 0 && x < w && y < h)
+          click = rd::pick_point{static_cast<std::uint32_t>(x * size.width / w),
+                                 static_cast<std::uint32_t>(y * size.height / h)};
+      }
       if (event.type == SDL_EVENT_QUIT ||
           (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED &&
            event.window.windowID == SDL_GetWindowID(window)) ||
@@ -688,11 +706,17 @@ void run(host& h, const fs::path& folder, caors::guid entry, bool smoke) {
   std::uint64_t frame = 0;
   unsigned shown = 0;
   bool resized = false, outdated = false;
+  std::optional<service::pick> picking;
+  bool checked_pick = false;
   auto last = clock_type::now();
 
   for (;;) {
     h.pump();
     auto pixels = h.pixels();
+    if (std::exchange(h.mapping_changed, false) || !pixels.width || outdated) {
+      picking.reset();
+      h.click.reset();
+    }
     if (!pixels.width) {
       SDL_Delay(16);
       last = clock_type::now();
@@ -700,6 +724,8 @@ void run(host& h, const fs::path& folder, caors::guid entry, bool smoke) {
     }
     if (outdated || pixels.width != requested.width || pixels.height != requested.height ||
         chain.state() == gpu::target_state::outdated) {
+      picking.reset();
+      h.click.reset();
       take(chain.request_reconfigure(config(pixels)), "交换链重配失败");
       while (chain.state() == gpu::target_state::reconfiguring) {
         h.pump();
@@ -726,11 +752,46 @@ void run(host& h, const fs::path& folder, caors::guid entry, bool smoke) {
       outdated = true;
       continue;
     }
+    // 仅接收与已呈现目标匹配的点击。新点击撤销旧请求，停止轮询不阻塞下一帧。
+    if (!h.mapping_changed) {
+      if (smoke && resized && !picking && !checked_pick)
+        h.click = rd::pick_point{view.extent.width / 2, view.extent.height / 2};
+      if (auto pixel = std::exchange(h.click, {})) {
+        picking.reset();
+        auto request = graphics.begin_pick(scene.channel, view.id, *pixel, library);
+        if (request)
+          picking.emplace(std::move(*request));
+        else
+          require(!smoke, "发起拾取失败");
+      }
+      if (picking) {
+        if (auto result = graphics.take_pick(*picking)) {
+          picking.reset();
+          if (*result) {
+            bool hit = false;
+            if (auto picked = **result) {
+              auto& entities = owner->entities();
+              auto current = entities.version<mesh_renderer>(picked->entity);
+              if (!current)
+                current = entities.version<mesh_renderer_description>(picked->entity);
+              hit = current && current->instance == picked->instance;
+              require(!smoke || hit, "拾取命中已失效的对象");
+              if (!hit)
+                continue;
+            }
+            if (!smoke)
+              SDL_SetWindowTitle(h.window, hit ? "Gneiss · 已选中网格" : "Gneiss");
+            checked_pick = true;
+          } else
+            require(!smoke, "读取拾取结果失败");
+        }
+      }
+    }
     if (smoke) {
       ++shown;
       if (shown == 1) {
         require(SDL_SetWindowSize(h.window, 720, 480), "请求窗口缩放失败");
-      } else if (resized && shown >= 3) {
+      } else if (resized && checked_pick && shown >= 3) {
         break;
       }
     }

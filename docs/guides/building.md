@@ -69,7 +69,7 @@ ctest --test-dir build/foundation -C Release --output-on-failure --no-tests=erro
 
 ## 可选图形构建与离屏验证
 
-`GNEISS_PRODUCT` 选择当前构建需要的图形依赖。产品名仅表示构建配置，客户端和编辑器还没有独立入口。
+`GNEISS_PRODUCT` 选择当前构建需要的图形依赖。原生 CLIENT 可另行启用[窗口入口](#运行原生窗口客户端)，编辑器尚无独立入口。
 
 | 配置 | 图形后端 | 限制 |
 | --- | --- | --- |
@@ -84,7 +84,7 @@ Caors 0.24.x 与可选 Tracy 目标。选择源码是为了让 Clang 构建和 C
 `gneiss_assetc` 和 `gneiss_client_assetc` 共用解析入口，执行 `--help` 查看当前工具支持的参数。
 父工程也可以预先提供 `CLI11::CLI11`。引擎运行时无需链接 CLI11。
 标准 Forward 光照入口将视图资源放在组 0、材质放在组 1。独立材质入口仍使用组 0。
-窗口只编译 `forward-renderer,base-color,pbr,post` 所需程序。双后端测试使用全量标准归档，检查基色贴图与完整贴图模板的绑定组和资源槽。
+窗口只编译 `forward-renderer,base-color,pbr,post,picking` 所需程序。双后端测试使用全量标准归档，检查基色贴图与完整贴图模板的绑定组和资源槽。
 切换版本后先重建宿主的 `gneiss_shader_cases`，再编译使用这些样本的 CLIENT 和 WEB。
 静态 Caors 配静态 Granit。预编译 SDK 不包含 Tracy Client，本入口不额外加载 SDK。
 图形库只用于构建树，当前安装包仍提供无图形的基础接口。切换产品建议使用独立目录。
@@ -132,6 +132,10 @@ ctest --test-dir build/window -R "^gneiss_client_" --output-on-failure
 
 [客户端](../../runtime/app/client/CMakeLists.txt)通过 Granit 的 SDL3 解析规则复用已有目标或安装包，源码回退使用 SDL 3.4.10。
 离线源码构建还需缓存该归档。窗口与事件由 SDL3 处理，Surface、交换链和呈现由 Granit 处理。
+在窗口内用鼠标左键拾取网格。坐标从窗口单位换算为物理像素，命中时标题显示“已选中网格”，点击背景恢复原始标题。
+回读异步完成，新点击替代未完成的旧请求。窗口缩放、最小化或交换链重配会丢弃旧请求。
+冒烟测试在调整尺寸后发起中心像素拾取并等待回读完成，具体命中与遮罩由离屏用例验证。
+
 单独构建 `gneiss_client` 只嵌入标准 Shader 库，不生成示例场景。可关闭
 `GNEISS_BUILD_ASSET_TOOLS`，保留 `GNEISS_BUILD_SHADER_TOOLS`，启动时显式指定已有分包和入口 GUID。
 开启资产工具后，`gneiss_client_demo` 同时构建窗口宿主和示例数据。`gneiss_client_assetc` 导出[项目组件描述](../reference/cooking.md#项目组件描述)，通用 `gneiss_assetc` 将[示例场景和渲染资产](../../examples/crystals/assets)打包到程序旁的 `scene` 目录。

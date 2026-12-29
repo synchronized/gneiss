@@ -33,6 +33,8 @@ struct read_color {
 class forward_case {
   gneiss::render_bindings bindings;
   service::binding channel;
+  std::optional<service::pick> center, background, removed_pick;
+  bool reinstalled{};
   gpu::shader_library library;
   std::optional<render::environment_request> environment;
   std::optional<render::environment_map> map;
@@ -587,6 +589,22 @@ public:
       if (!next)
         return false;
       CHECK(*next && host.take_forward(channel, view.id)->failed());
+      if (frame == 1 || frame == 11) {
+        auto outside = host.begin_pick(channel, view.id, {64, 32}, library);
+        CHECK(!outside && outside.error() == render::pick_issue::invalid_parameter);
+        auto hit = host.begin_pick(channel, view.id, {32, 32}, library);
+        auto miss = host.begin_pick(channel, view.id,
+                                    frame == 11 ? render::pick_point{23, 32} : render::pick_point{},
+                                    library);
+        CHECK(hit && miss);
+        center.emplace(std::move(*hit));
+        background.emplace(std::move(*miss));
+      }
+      if (frame == 4) {
+        auto old = host.begin_pick(channel, view.id, {14, 32}, library);
+        CHECK(old);
+        removed_pick.emplace(std::move(*old));
+      }
       auto& recipe = **next;
       recipe.definition.add(render::requirement::required,
                             [key = recipe.color](const auto&) { return read_color{key}; });
@@ -618,6 +636,47 @@ public:
     if (!result)
       return false;
     CHECK(*result);
+    // 故意跨帧轮询。相机或光照更新不改变已发出请求的像素映射。
+    if ((frame == 2 || frame == 11) && center) {
+      auto picked = host.take_pick(*center);
+      if (!picked)
+        return false;
+      CHECK(*picked && **picked && (***picked).entity == receiver);
+      auto stamp = ecs.version<gneiss::mesh_renderer>(receiver);
+      if (!stamp)
+        stamp = ecs.version<gneiss::mesh_renderer_description>(receiver);
+      CHECK(stamp && stamp->instance == (***picked).instance);
+      CHECK(host.take_pick(*center)->error() == render::pick_issue::consumed);
+      center.reset();
+    }
+    if ((frame == 2 || frame == 11) && background) {
+      auto missed = host.take_pick(*background);
+      if (!missed)
+        return false;
+      CHECK(*missed && !**missed);
+      background.reset();
+    }
+    if (frame == 4 && removed_pick) {
+      if (!reinstalled) {
+        // 同一实体仍在，组件重装后像素也不变。旧回读必须按代理身份作废。
+        auto before = read(world, observer, light, {&blocker, 1});
+        CHECK(before && ecs.remove<gneiss::mesh_renderer_description>(blocker));
+        CHECK(ecs.install(blocker, before->meshes.front().resources));
+        auto after = read(world, observer, light, {&blocker, 1});
+        CHECK(after &&
+              after->meshes.front().renderer.instance != before->meshes.front().renderer.instance);
+        auto point = *host.applied(channel);
+        ++point.sequence;
+        CHECK(host.apply_meshes(channel, point, after->meshes, {}, resources));
+        reinstalled = true;
+      }
+      auto gone = host.take_pick(*removed_pick);
+      if (!gone)
+        return false;
+      CHECK(!*gone && gone->error() == render::pick_issue::stale_object);
+      removed_pick.reset();
+      std::puts("SHADER_OK=pick");
+    }
     auto bytes = (**result).bytes.view();
     CHECK(bytes.size() == 64 * 64 * 4);
     auto pixel = [&](int x, int channel) {
@@ -744,6 +803,9 @@ public:
     } else {
       if (frame == 11) {
         CHECK(pixel(32, 2) > pixel(32, 0) + 30 && pixel(32, 2) > pixel(32, 1) + 30);
+        CHECK(pixel(23, 0) == pixel(0, 0) && pixel(23, 1) == pixel(0, 1) &&
+              pixel(23, 2) == pixel(0, 2));
+        std::puts("SHADER_OK=pick-mask");
         std::puts("SHADER_OK=forward-uv1");
         edit_receiver(host, world, assets);
         graph.reset();
@@ -809,13 +871,14 @@ public:
         detail.reset();
         std::puts("SHADER_OK=forward-lod");
         std::puts("SHADER_OK=forward-package");
-        // 红、红、蓝、红。只有 UV1 的 0.375 加上槽偏移 0.25 才命中蓝色。
+        // 中心仅在 UV1 加 0.25 偏移后命中蓝色，左侧三角形内的像素落在透明孔洞。
         CHECK(assets.install_package(loaded->mapped));
         service::flat_mesh mapped{{}, 1.1f, {}, 10};
         for (std::size_t i = 0; i < std::size(triangle); i += 6) {
           auto vertex = std::span{triangle}.subspan(i, 6);
           mapped.vertices.insert(mapped.vertices.end(), vertex.begin(), vertex.end());
-          mapped.vertices.insert(mapped.vertices.end(), {0.125f, 0.5f, 0.375f, 0.5f});
+          mapped.vertices.insert(mapped.vertices.end(),
+                                 {0.125f, 0.5f, 0.375f + 0.625f * vertex[0], 0.5f});
         }
         vertices.emplace(host.upload(std::move(mapped)));
         graph.reset();
@@ -844,8 +907,11 @@ public:
         second.id = 2;
         second.importance = 2;
         auto other = host.begin_forward(channel, second, *renderer);
-        CHECK(other && other->size() == 1 && other->front().importance == 2 &&
-              host.release_view(channel, second.id));
+        CHECK(other && other->size() == 1 && other->front().importance == 2);
+        auto abandoned = host.begin_pick(channel, second.id, {32, 32}, library);
+        CHECK(abandoned && host.release_view(channel, second.id));
+        auto gone = host.take_pick(*abandoned);
+        CHECK(gone && !*gone && gone->error() == render::pick_issue::stale_object);
         demands = *feedback;
         demands.push_back(other->front());
         check_admission(host, world, assets);

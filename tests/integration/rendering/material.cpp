@@ -506,9 +506,15 @@ float4 fs() : SV_Target0 {
     const auto map_id = caors::guid::literal("11a06555-0ee9-4bc8-94b9-a738c855aa10");
     const auto filter_id = caors::guid::literal("11a06555-0ee9-4bc8-94b9-a738c855aa11");
     auto stripes = caors::guid::v5(tinted::surface_id, "stripes");
-    pixels.json = "P6\n4 1\n255\n";
-    pixels.json.append("\xff\0\0\xff\0\0\0\0\xff\xff\0\0", 12);
-    write("stripes.ppm", "texture", pixels, stripes);
+    // 4×1 RGBA PNG。仅第三个蓝色像素不透明，其他三个红色像素完全透明。
+    static constexpr unsigned char mask_png[]{
+        137, 80, 78,  71,  13,  10,  26,  10,  0,   0,   0,   13,  73, 72,  68, 82,  0,  0,  0,
+        4,   0,  0,   0,   1,   8,   6,   0,   0,   0,   249, 60,  15, 205, 0,  0,   0,  19, 73,
+        68,  65, 84,  120, 156, 99,  248, 207, 192, 192, 0,   194, 64, 242, 63, 136, 6,  0,  42,
+        230, 4,  252, 228, 98,  187, 151, 0,   0,   0,   0,   73,  69, 78,  68, 174, 66, 96, 130};
+    pixels.json.assign(reinterpret_cast<const char*>(mask_png), sizeof(mask_png));
+    write("stripes.png", "texture", pixels, stripes);
+    standard_instance.alpha = surface_alpha::mask;
     standard_base.parameters.push_back(
         {map_id, "Map", "base_color_map", asset::ref<texture>{stripes}});
     standard_base.parameters.push_back({filter_id, "Filter", "base_color_sampler",
