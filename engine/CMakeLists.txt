@@ -18,6 +18,13 @@ target_compile_features(gneiss_headers INTERFACE cxx_std_20)
 add_library(gneiss_foundation INTERFACE)
 target_link_libraries(gneiss_foundation INTERFACE gneiss_headers "$<BUILD_INTERFACE:caors::caors>")
 
+if(GNEISS_ANIMATION)
+  add_library(gneiss_animation STATIC src/function/animation/sampling.cpp)
+  target_include_directories(gneiss_animation PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src/function/animation")
+  target_link_libraries(gneiss_animation PUBLIC ozz_runtime gneiss_foundation)
+  gneiss_compile_options(gneiss_animation)
+endif()
+
 add_library(gneiss_scene_data STATIC
   src/resource/scene/scene_record.cpp
   src/resource/scene/graph.cpp

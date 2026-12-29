@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Gneiss contributors
+
+find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+set(generated "${CMAKE_CURRENT_BINARY_DIR}/generated")
+set(glb "${generated}/knight.glb")
+add_custom_command(OUTPUT "${glb}" "${glb}.meta" "${generated}/tracks.h" "${generated}/binding.h"
+  COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/prepare.py" "${GNEISS_KNIGHT_SOURCE}" "${generated}"
+  COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/assets/knight.glb.meta" "${glb}.meta"
+  DEPENDS prepare.py assets/knight.glb.meta "${GNEISS_KNIGHT_SOURCE}" VERBATIM)
+add_custom_target(knight_inputs DEPENDS "${glb}" "${glb}.meta" "${generated}/tracks.h" "${generated}/binding.h")
+add_executable(knight_bake bake.cpp)
+target_compile_features(knight_bake PRIVATE cxx_std_20)
+add_dependencies(knight_bake knight_inputs)
+target_include_directories(knight_bake PRIVATE "${generated}")
+target_link_libraries(knight_bake PRIVATE ozz_offline)
+gneiss_compile_options(knight_bake)
+add_custom_command(OUTPUT "${generated}/clips.h"
+  COMMAND knight_bake "${generated}/clips.h" DEPENDS knight_bake VERBATIM)
+add_library(knight_player STATIC player.cpp "${generated}/clips.h")
+add_dependencies(knight_player knight_inputs)
+target_include_directories(knight_player PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" PRIVATE "${generated}")
+target_link_libraries(knight_player PRIVATE gneiss_animation)
+gneiss_compile_options(knight_player)
+target_link_libraries(gneiss_client PRIVATE knight_player)
+target_compile_definitions(gneiss_client PRIVATE GNEISS_KNIGHT=1)
+set(sample "${CMAKE_CURRENT_SOURCE_DIR}/../crystals")
+set(data "${gneiss_BINARY_DIR}/runtime/client/$<CONFIG>/knight")
+set(inputs "${glb}" "${sample}/assets/textured.json" "${sample}/assets/textured.slang" "${sample}/assets/azure.ppm")
+set(metadata ${inputs})
+list(TRANSFORM metadata APPEND ".meta")
+set(outputs "${data}/assets.gnms" "${data}/manifest.txt" "${data}/part-0.gnpk")
+add_custom_command(OUTPUT ${outputs}
+  COMMAND "${CMAKE_COMMAND}" "-Dexporter=$<TARGET_FILE:gneiss_client_assetc>"
+    "-Dtool=$<TARGET_FILE:gneiss_assetc>" "-Dinputs=${inputs}" -Dcount=32
+    "-Dvalidator=${gneiss_validator}" "-Dtint=${GRANIT_TINT_EXECUTABLE}" "-Ddata=${data}"
+    -P "${sample}/cook.cmake"
+  DEPENDS gneiss_client_assetc gneiss_assetc knight_inputs "${sample}/cook.cmake" ${inputs} ${metadata}
+    "${gneiss_validator}" "${GRANIT_TINT_EXECUTABLE}" VERBATIM)
+add_custom_target(gneiss_knight_data DEPENDS ${outputs})
+set(entry "08c26a94-9b62-4f41-a2df-f2295eb2105c")
+add_custom_target(gneiss_knight_run COMMAND gneiss_client --knight "${data}" "${entry}"
+  DEPENDS gneiss_client gneiss_knight_data USES_TERMINAL VERBATIM)
+if(GNEISS_BUILD_TESTS)
+  add_custom_target(knight_test_data ALL DEPENDS gneiss_knight_data)
+  add_test(NAME gneiss_knight_window COMMAND gneiss_client --knight-test "${data}" "${entry}")
+  set_tests_properties(gneiss_knight_window PROPERTIES LABELS "gpu;window;integration"
+    PASS_REGULAR_EXPRESSION "KNIGHT_OK" TIMEOUT 120 RESOURCE_LOCK dungeon_window)
+endif()

@@ -13,7 +13,7 @@ Animation 为逻辑模块；Core 依赖 Math/Core/Base/Resource Data，不依赖
 
 ## AN02 底层库
 
-优先评估 ozz-animation 的采样、混合、SoA Pose；Gneiss 自建 Graph、状态机、事件、参数及集成。ACL 为后续压缩候选，不同时强制两套运行时。Assimp 属导入工具。允许版本化 ozz 专用 cooked payload，但稳定身份和 authoring schema 由 Gneiss 管理，不直接持久化原生内存。P0 验证 Native/Web、SIMD、版本兼容及性能，未确认库版本。
+优先评估 ozz-animation 的采样、混合、SoA Pose；Gneiss 自建 Graph、状态机、事件、参数及集成。ACL 为后续压缩候选，不同时强制两套运行时。Assimp 属导入工具。允许版本化 ozz 专用 cooked payload，但稳定身份和 authoring schema 由 Gneiss 管理，不直接持久化原生内存。P0 选用 ozz-animation 0.17.0，按[采样对照](../../tests/integration/animation/README.md)验证 Native/Web、SIMD、版本兼容及性能。
 
 ## AN03 数据与所有权
 

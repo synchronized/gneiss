@@ -46,6 +46,8 @@ ctest --test-dir build/55anw -V
 - 真实样本使用同一份原始 TRS 轨道，参考路径采用双精度线性插值和最短弧球面插值。
   121 个时刻覆盖 Idle、Walking_A、两者混合及两个实例共享 Walking_A 错时循环和倒放。
   绑定姿态与 cgltf 世界矩阵对照，同时核对顶点回到原位。
+  `engine_palette_max` 比较[窗口使用的引擎采样器](../../../engine/src/function/animation/sampling.cpp)
+  与独立展开 ozz 局部姿态后计算的蒙皮矩阵，取最大列向量差。另测非法父索引、输出长度和非有限时间。
 - `local_max` 取平移、缩放和同半球四元数的最大向量差，`palette_max` 为蒙皮矩阵最大列向量差。
   `vertex_max` 是全部顶点与参考结果的最大距离，`separation` 是共享片段的两个实例间最大顶点距离。
   二者都使用模型单位。阈值只适用于此样本。

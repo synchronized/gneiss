@@ -467,7 +467,7 @@ public:
         CHECK(resources.install(shape_id, **v, std::array{0.f, 2.5f, 4.f}));
         CHECK(!resources.evict(*(**v).source) && !resources.refine(**v));
       } else {
-        CHECK(resources.install(shape_id, std::move(**v), std::array{0.f}));
+        CHECK(resources.install(shape_id, **v, std::array{0.f}));
       }
       CHECK(!host.applied(channel) && !host.begin_forward(channel, view, *renderer));
       channel = bindings.attach(world);
@@ -489,6 +489,16 @@ public:
       CHECK(!apply() && queue.front()->frame == 1 && host.applied(channel) == point);
       CHECK(!host.sync_meshes(channel, base->meshes, resources));
       resources.materials.emplace(surface_id, *material);
+      if (!loaded) {
+        // 同一实体的变形不得跨网格安装代提交，失败不推进同步点。
+        auto source = resources.slot(point, base->meshes.front(), 0);
+        CHECK(source);
+        ++source->installation;
+        resources.deformed.emplace(receiver, service::mesh_resources::deformation{*source, **v});
+        CHECK(!host.sync_meshes(channel, base->meshes, resources) &&
+              host.applied(channel) == point);
+        resources.deformed.clear();
+      }
       CHECK(apply() && capture());
       CHECK(!host.apply_meshes(channel, point, base->meshes, {}, resources));
       CHECK(queue.front()->frame == 2 && apply() && host.publish(channel)->objects().empty());

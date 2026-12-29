@@ -90,6 +90,12 @@ public:
     };
     std::optional<target> slot(granit::rendering::sync_point point, const extract::mesh_pose& pose,
                                std::size_t index) const;
+    // 单级网格的逐实例变形。持有已上传的完整几何，提交时复核安装代与组件版本。
+    struct deformation {
+      target binding;
+      geometry result;
+    };
+    std::map<ecs::entity_id, deformation> deformed;
     // 换版前检查该槽全部已驻留图元的顶点布局，包含仍在使用的粗级。
     granit::rendering::forward_layout_issue
     check_layout(caors::guid mesh, std::size_t index,

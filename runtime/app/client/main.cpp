@@ -6,6 +6,9 @@
 #include "components.h"
 #include "render_queue.h"
 #include "standard.h"
+#ifdef GNEISS_KNIGHT
+#include "player.h"
+#endif
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <algorithm>
@@ -60,6 +63,11 @@ struct host {
   const char* capture{};
   std::optional<rd::post_filter> preview;
   bool prefab{};
+#ifdef GNEISS_KNIGHT
+  bool check_knights{};
+  std::array<std::uint64_t, 2> last_pixels{};
+  unsigned checked_frames{};
+#endif
   std::optional<rd::pick_point> click{};
   bool mapping_changed{};
 
@@ -340,6 +348,24 @@ void verify_frame(host& h, gpu::readback_data image) {
   const auto bytes = image.bytes.view();
   require(image.width && image.height && bytes.size() == 4ull * image.width * image.height,
           "读回尺寸无效");
+#ifdef GNEISS_KNIGHT
+  if (h.check_knights) {
+    std::array<std::uint64_t, 2> pixels{};
+    for (std::size_t y = 0; y < image.height; ++y)
+      for (std::size_t x = 0; x < image.width; ++x) {
+        auto& digest = pixels[x >= image.width / 2 ? 1 : 0];
+        auto offset = (y * image.width + x) * 4;
+        for (std::size_t c = 0; c < 3; ++c)
+          digest = digest * 131 + std::to_integer<unsigned>(bytes[offset + c]);
+      }
+    require(pixels[0] != pixels[1] && pixels[0] != h.last_pixels[0] &&
+                pixels[1] != h.last_pixels[1],
+            "双角色画面未独立变化");
+    h.last_pixels = pixels;
+    ++h.checked_frames;
+    return;
+  }
+#endif
   auto center = (std::size_t{image.height / 2} * image.width + image.width / 2) * 4;
   // 在相机中心线两侧按像素高度定位，窗口宽高比变化时仍落在三个模型内部。
   auto offset = std::size_t{image.height} * 3 / 8;
@@ -724,6 +750,37 @@ struct stage {
     }
     return result;
   }
+#ifdef GNEISS_KNIGHT
+  std::optional<knight::players> actors;
+  double seconds{};
+  ecs::entity_id left_actor{};
+  void animate(const extract::scene& scene) {
+    using table = service::mesh_resources;
+    require(scene.meshes.size() == 2 && resources.mesh_count() == 1,
+            "骑士预制体需要两个共享网格实例");
+    if (!left_actor)
+      left_actor = scene.meshes[0].world[3][0] < scene.meshes[1].world[3][0]
+                       ? scene.meshes[0].source
+                       : scene.meshes[1].source;
+    auto poses = actors->sample(seconds);
+    std::map<ecs::entity_id, table::deformation> next;
+    for (const auto& item : scene.meshes) {
+      auto binding = resources.slot(packets->front()->base, item, 0);
+      require(binding &&
+                  binding->mesh_id == caors::guid::literal("1f2073ad-9811-4287-b836-bba3135a3597"),
+              "骑士网格与绑定不符");
+      auto& pose = poses[item.source == left_actor ? 0 : 1];
+      service::flat_mesh flat;
+      flat.vertices = std::move(pose.vertices);
+      flat.radius = pose.radius;
+      flat.vertex_width = 8;
+      auto upload = graphics.upload(std::move(flat));
+      auto result = runtime.wait([&] { return upload.poll(); }, "上传角色姿态失败");
+      next.emplace(item.source, table::deformation{*binding, std::move(result)});
+    }
+    resources.deformed.swap(next);
+  }
+#endif
   service::observation update(gpu::pixel_extent extent, float delta) {
     auto& entities = owner.entities();
     for (auto id : selected.models) {
@@ -744,10 +801,18 @@ struct stage {
     }
     require(entities.propagate(), "场景姿态传播失败");
     refresh_shared();
+#ifdef GNEISS_KNIGHT
+    if (actors)
+      packets->invalidate_resources();
+#endif
     if (!local.empty())
       packets->invalidate_resources();
     require(packets->capture(owner, selected.observer, selected.light), "提取场景失败");
     auto* scene = &packets->front()->values;
+#ifdef GNEISS_KNIGHT
+    if (actors)
+      animate(*scene);
+#endif
     auto slots = bindings(*scene, packets->front()->base);
     const auto& projection = scene->projection;
     service::observation view{
@@ -1157,7 +1222,7 @@ struct zone_route {
   }
 };
 
-enum class playback { interactive, smoke_test, route_test, views, turnback };
+enum class playback { knights, knight_test, interactive, smoke_test, route_test, views, turnback };
 
 void run(host& h, const fs::path& folder, caors::guid entry, playback mode, caors::guid second) {
   const bool turnback = mode == playback::turnback;
@@ -1179,11 +1244,18 @@ void run(host& h, const fs::path& folder, caors::guid entry, playback mode, caor
   service graphics(device);
   auto library =
       take(gpu::shader_library::load_archive(gneiss_standard::archive()), "标准 Shader 归档无效");
-  if (smoke || views) {
+#ifdef GNEISS_KNIGHT
+  h.check_knights = mode == playback::knight_test;
+#endif
+  if (smoke || views || mode == playback::knight_test) {
     h.preview =
         filter(h, device, library, rd::post_effect::encode_srgb, gpu::texture_format::rgba8_unorm);
   }
   stage scene(h, *owner, graphics, std::move(data), device, library, bool(second));
+#ifdef GNEISS_KNIGHT
+  if (mode == playback::knights || h.check_knights)
+    scene.actors.emplace();
+#endif
   std::optional<zone_route> zones;
   if (second) {
     zones.emplace();
@@ -1259,6 +1331,10 @@ void run(host& h, const fs::path& folder, caors::guid entry, playback mode, caor
       zones->advance(scene, device, probe.step, turnback);
     if (route)
       probe.move(owner->entities(), scene.selected.observer);
+#ifdef GNEISS_KNIGHT
+    if (scene.actors)
+      scene.seconds = h.check_knights ? static_cast<double>(shown) / 24.0 : scene.seconds + delta;
+#endif
     auto view = scene.update(actual.pixels, static_cast<float>(delta));
     if (views && debug && probe.step == 190) {
       debug->close(scene, device, forward, view, frame, probe.step);
@@ -1270,6 +1346,12 @@ void run(host& h, const fs::path& folder, caors::guid entry, playback mode, caor
       outdated = true;
       continue;
     }
+#ifdef GNEISS_KNIGHT
+    if (h.check_knights && ++shown == 48) {
+      require(h.checked_frames == shown, "窗口验证帧数不符");
+      break;
+    }
+#endif
     if (zones)
       zones->verify(scene, probe.step, views);
     if (route) {
@@ -1358,7 +1440,7 @@ int client(const fs::path& folder, caors::guid entry, playback mode, caors::guid
     host h{app, root, window.get(), capture, {}};
     run(h, folder, entry, mode, second);
   } catch (const quit&) {
-    if (smoke) {
+    if (smoke || mode == playback::knight_test) {
       status = 1;
     }
   } catch (const std::exception& error) {
@@ -1399,7 +1481,12 @@ int main(int argc, char** argv) {
     second = *parsed;
   }
   auto entry = sample_id;
-  bool external = route || argc == (smoke ? 4 : 3);
+  bool knights = false, knight_test = false;
+#ifdef GNEISS_KNIGHT
+  knights = argc == 4 && std::string_view{argv[1]} == "--knight";
+  knight_test = argc == 4 && std::string_view{argv[1]} == "--knight-test";
+#endif
+  bool external = knights || knight_test || route || argc == (smoke ? 4 : 3);
   if (external) {
     auto parsed = caors::guid::parse(argv[zones ? 3 : argc - 1]);
     if (!parsed || parsed->is_nil()) {
@@ -1425,12 +1512,16 @@ int main(int argc, char** argv) {
       path /= "scene";
     }
     status = client(path, entry,
-                    views      ? playback::views
-                    : turnback ? playback::turnback
-                    : route    ? playback::route_test
-                    : smoke    ? playback::smoke_test
-                               : playback::interactive,
+                    knights       ? playback::knights
+                    : knight_test ? playback::knight_test
+                    : views       ? playback::views
+                    : turnback    ? playback::turnback
+                    : route       ? playback::route_test
+                    : smoke       ? playback::smoke_test
+                                  : playback::interactive,
                     second, smoke && argc == 3 ? argv[2] : nullptr);
+    if (knight_test && status == 0)
+      std::puts("KNIGHT_OK");
   } catch (const std::exception& error) {
     std::fprintf(stderr, "%s\n", error.what());
   }

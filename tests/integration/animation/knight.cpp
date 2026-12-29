@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Gneiss contributors
 
 // 固定 Knight 样本的离线对照。所有骨架空间均相对单位变换的 Rig。
+#include "sampling.h"
 #define CGLTF_IMPLEMENTATION
 #include <algorithm>
 #include <array>
@@ -13,6 +14,7 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <glm/gtc/type_ptr.hpp>
+#include <limits>
 #include <memory>
 #include <ozz/animation/offline/animation_builder.h>
 #include <ozz/animation/offline/raw_animation.h>
@@ -342,6 +344,14 @@ void verify(const model& mesh, const raw& idle, const raw& walk, const anim::Ani
   blend.layers = ozz::make_span(layers);
   blend.rest_pose = {rest.data(), rest.size()};
   blend.output = {mixed.data(), mixed.size()};
+  gneiss::animation::sampler left(count), right(count);
+  std::array<glm::mat4, count> lhs, rhs;
+  auto invalid = mesh.parents;
+  invalid[1] = 1;
+  CHECK(!left.sample(a, 0, invalid, lhs));
+  CHECK(!left.sample(a, 0, mesh.parents, std::span(lhs).first(count - 1)));
+  CHECK(!left.sample(a, std::numeric_limits<double>::infinity(), mesh.parents, lhs));
+  double engine_error = 0;
   double separation = 0;
   for (int i = 0; i <= 120; ++i) {
     float t = i / 120.f;
@@ -372,6 +382,21 @@ void verify(const model& mesh, const raw& idle, const raw& walk, const anim::Ani
     error.measure(mesh, reference(walk, u), p);
     error.measure(mesh, reference(walk, v), q);
     auto m = mesh.matrices(p), n = mesh.matrices(q);
+    // 同窗口消费链检查实例隔离、倒放与跨循环端点的父子矩阵。
+    CHECK(left.sample(b, double(t) * b.duration(), mesh.parents, lhs));
+    CHECK(right.sample(b, (0.25 - double(t)) * b.duration(), mesh.parents, rhs));
+    for (int joint_index = 0; joint_index < count; ++joint_index) {
+      auto compare = [&](auto actual, auto expected) {
+        mat transform = mat(actual) * mesh.inverse[joint_index];
+        for (int col = 0; col < 4; ++col) {
+          double value = glm::length(transform[col] - expected[col]);
+          CHECK(std::isfinite(value));
+          engine_error = std::max(engine_error, value);
+        }
+      };
+      compare(lhs[joint_index], m[joint_index]);
+      compare(rhs[joint_index], n[joint_index]);
+    }
     for (auto& vertex : mesh.vertices)
       separation =
           std::max(separation, glm::distance(skin_vertex(m, vertex), skin_vertex(n, vertex)));
@@ -379,6 +404,8 @@ void verify(const model& mesh, const raw& idle, const raw& walk, const anim::Ani
   std::printf("vertices=%zu local_max=%.9g palette_max=%.9g vertex_max=%.9g separation=%.9g\n",
               mesh.vertices.size(), error.local_max, error.matrix_max, error.vertex_max,
               separation);
+  std::printf("engine_palette_max=%.9g\n", engine_error);
+  CHECK(engine_error < 1e-4);
   CHECK(separation > 0.01 && error.local_max < 0.004 && error.matrix_max < 0.008 &&
         error.vertex_max < 0.002);
 }
