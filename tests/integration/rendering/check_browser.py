@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 
-def run(directory, chrome, disabled, shaders=False, shader_asset=False):
+def run(directory, chrome, disabled, shaders=False, shader_asset=False, loss=False):
     done = threading.Event()
     output = []
 
@@ -20,10 +20,21 @@ def run(directory, chrome, disabled, shaders=False, shader_asset=False):
         def do_GET(self):
             path = urlsplit(self.path).path
             if path == "/":
-                body = b"""<script>
+                args = b"['--loss']" if loss else (b"['--disabled']" if disabled else b"[]")
+                body = b"""<canvas id="target" width="64" height="64"></canvas><script>
+                let signalLoss;
+                if (ARGS.includes('--loss')) {
+                    const getLost = Object.getOwnPropertyDescriptor(GPUDevice.prototype, 'lost').get;
+                    const simulated = new Promise(resolve => { signalLoss = resolve; });
+                    Object.defineProperty(GPUDevice.prototype, 'lost', {get() {
+                        return Promise.race([getLost.call(this), simulated]);
+                    }});
+                }
                 var lines = [];
                 function report(s) {
                     lines.push(s);
+                    if (s === 'INJECT_DEVICE_LOSS')
+                        signalLoss({reason:'unknown', message:'test device loss'});
                     if (s === 'GNEISS_GPU_DONE' || s === 'ABORT')
                         fetch('/result', {method:'POST', body:lines.join(String.fromCharCode(10))});
                 }
@@ -31,7 +42,7 @@ def run(directory, chrome, disabled, shaders=False, shader_asset=False):
                 var Module = {arguments: ARGS, print:report, printErr:report,
                               onAbort: () => report('ABORT')};
                 </script><script src="gneiss_gpu_test.js"></script>""".replace(
-                    b"ARGS", b"['--disabled']" if disabled else b"[]")
+                    b"ARGS", args)
                 mime = "text/html"
             elif path in ("/gneiss_gpu_test.js", "/gneiss_gpu_test.wasm"):
                 body = (directory / path[1:]).read_bytes()
@@ -67,12 +78,17 @@ def run(directory, chrome, disabled, shaders=False, shader_asset=False):
                 process.terminate()
                 server.shutdown()
     print(output)
+    if loss:
+        for marker in ("INJECT_DEVICE_LOSS", "TARGET_DRAINED", "DEVICE_LOSS_DRAINED", "GNEISS_GPU_DONE"):
+            if output.count(marker) != 1:
+                raise SystemExit(f"设备丢失验收未完成 {marker}")
+        return
     if shader_asset:
         for name in ("blue-asset", "material-inherited", "material-shared", "material-mixed", "material-edited",
                      "material-local", "material-external", "material-reloaded", "material-override",
                      "material-swap", "material-cross", "material-depth-rejected",
                      "material-alpha", "material-repeat", "lighting", "forward", "forward-package",
-                     "pick", "pick-mask", "pick-switch", "forward-lod", "forward-uv1", "forward-slot", "forward-reload"):
+                     "pick", "pick-mask", "pick-switch", "draw-retired", "forward-lod", "forward-uv1", "forward-slot", "forward-reload"):
             if output.count(f"SHADER_OK={name}") != 1:
                 raise SystemExit(f"未完成 Shader 资产绘制 {name}")
     if shaders:
@@ -93,3 +109,4 @@ if __name__ == "__main__":
     args = parser.parse_args()
     for off in (False, True):
         run(args.build / "tests/integration/rendering", args.chrome, off, args.shaders, args.shader_asset)
+    run(args.build / "tests/integration/rendering", args.chrome, False, loss=True)

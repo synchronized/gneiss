@@ -684,12 +684,26 @@ public:
         return false;
       auto result = graph->submit(device);
       CHECK(result && result->status == gpu::submit_status::accepted && result->download);
+      if (frame == 9) {
+        auto usage = device.memory_usage();
+        CHECK(usage && usage->resources.backing >= usage->resources.in_flight);
+        std::printf("last draw resources=%llu staging=%llu\n",
+                    static_cast<unsigned long long>(usage->resources.in_flight),
+                    static_cast<unsigned long long>(usage->staging.in_flight));
+      }
       download = std::move(result->download);
     }
     auto result = download->status();
     if (!result)
       return false;
     CHECK(*result);
+    if (frame == 9) {
+      auto usage = device.memory_usage();
+      CHECK(usage);
+      if (usage->resources.in_flight || usage->staging.in_flight)
+        return false;
+      std::puts("SHADER_OK=draw-retired");
+    }
     // 故意跨帧轮询。相机或光照更新不改变已发出请求的像素映射。
     if ((frame == 2 || frame == 11) && center) {
       auto picked = host.take_pick(*center);
