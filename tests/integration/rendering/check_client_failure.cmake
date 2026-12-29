@@ -61,9 +61,9 @@ set(no_uv ${no_light} "${broken}/scene.json")
 list(REMOVE_ITEM no_uv "${sample}/faceted.glb")
 file(COPY_FILE "${sample}/faceted.glb.meta" "${broken}/plain.obj.meta")
 file(WRITE "${broken}/plain.obj" "v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nf 1/1 2/2 3/3\n")
-check_missing(tangent "应用网格变更失败" "${broken}/plain.obj" ${no_uv})
+check_missing(tangent "法线贴图需要有效切线" "${broken}/plain.obj" ${no_uv})
 file(WRITE "${broken}/plain.obj" "v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvn 0 0 1\nf 1/1/1 2/1/1 3/1/1\n")
-check_missing(degenerate "网格基础级无效" "${broken}/plain.obj" ${no_uv})
+check_missing(degenerate "法线贴图需要有效切线" "${broken}/plain.obj" ${no_uv})
 
 # 模板的固定依赖不完整时，构建阶段就必须拒绝发布。
 foreach(missing IN ITEMS surface.slang normal.ppm)

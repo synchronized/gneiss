@@ -63,9 +63,14 @@ public:
     std::optional<mesh_level> source{};
     std::uint32_t vertex_width{6};
     std::vector<std::uint32_t> ends{};
+    // 共用顶点流时，按图元隐藏无法生成的切线属性。
+    std::vector<bool> missing_tangents{};
   };
   static asset::result<flat_mesh> prepare_flat_mesh(const asset::mesh_residency& geometry,
                                                     std::size_t lod);
+  static asset::result<flat_mesh> expand_mesh(const mesh& layout,
+                                              std::span<const std::byte> positions,
+                                              std::span<const std::byte> indices, std::size_t lod);
   class mesh_upload;
   struct mesh_resources {
     struct geometry {
@@ -86,8 +91,13 @@ public:
     std::optional<target> slot(granit::rendering::sync_point point, const extract::mesh_pose& pose,
                                std::size_t index) const;
     // 换版前检查该槽全部已驻留图元的顶点布局，包含仍在使用的粗级。
-    bool accepts(caors::guid mesh, std::size_t index,
+    granit::rendering::forward_layout_issue
+    check_layout(caors::guid mesh, std::size_t index,
                  const granit::rendering::material& binding) const;
+    bool accepts(caors::guid mesh, std::size_t index,
+                 const granit::rendering::material& binding) const {
+      return check_layout(mesh, index, binding) == granit::rendering::forward_layout_issue::none;
+    }
     // 每个网格先安装最粗级。距离从零严格递增，缺级保留原下标。
     bool install(caors::guid id, geometry base, std::span<const float> distances);
     // 仅接纳当前固定版本的精细级。回收只撤销本表的持有，场景更新后旧快照仍可绘制。
@@ -134,6 +144,7 @@ public:
     float radius_;
     std::optional<mesh_level> source_;
     std::vector<std::uint32_t> ends_;
+    std::vector<bool> missing_tangents_;
     std::optional<granit::rendering::geometry_upload_request> request_;
     granit::rendering::scene_issue failure_{granit::rendering::scene_issue::invalid_object};
   };

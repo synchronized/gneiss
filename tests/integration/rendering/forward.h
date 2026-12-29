@@ -44,6 +44,42 @@ class forward_case {
   std::optional<render::post_request> post;
   std::optional<render::forward_renderer> renderer;
   std::optional<service::mesh_upload> vertices;
+  std::optional<service::mesh_upload> palette;
+
+  static service::flat_mesh palette_mesh() {
+    // 两个图元共用顶点流。第一个取色于图集的一条线，第二个可以生成切线。
+    float data[][10] = {{0, 0, 0, 0, 0, 0, 1, 1, 0.25f, 0.5f},
+                        {1, 0, 0, 1, 0, 0, 1, 1, 0, 0},
+                        {0, 1, 0, 1, 0, 0, 1, 1, 0, 0},
+                        {0, 1, 0, 0, 1, 0, 1, 1, 0, 0}};
+    std::uint32_t indices[]{0, 1, 2, 0, 1, 3, 3, 6};
+    auto expand = [&] {
+      return service::expand_mesh({4, 6}, std::as_bytes(std::span{data}),
+                                  std::as_bytes(std::span{indices}), 0);
+    };
+    auto mesh = expand();
+    CHECK(mesh && mesh->vertex_width == 14 && mesh->missing_tangents.size() == 2 &&
+          mesh->missing_tangents[0] && !mesh->missing_tangents[1]);
+    CHECK(mesh->vertices[4] > 0.7f && mesh->vertices[5] > 0.7f && mesh->vertices[12] == 0.25f &&
+          mesh->vertices[13] == 0.5f);
+    indices[2] = 1;
+    CHECK(!expand());
+    indices[2] = 4;
+    CHECK(!expand());
+    indices[2] = 2;
+    data[2][3] = std::numeric_limits<float>::quiet_NaN();
+    CHECK(!expand());
+
+    // UV 全相同也可以使用有效的作者切线，保留镜像方向。
+    float supplied[][12] = {{0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, -1},
+                            {1, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, -1},
+                            {0, 1, 0, 0, 0, 0, 0, 1, 1, 0, 0, -1}};
+    auto authored = service::expand_mesh({3, 3}, std::as_bytes(std::span{supplied}),
+                                         std::as_bytes(std::span{indices}.first(3)), 0);
+    CHECK(authored && authored->missing_tangents.empty() && authored->vertices[8] == 1 &&
+          authored->vertices[11] == -1);
+    return std::move(*mesh);
+  }
   std::optional<render::material_instance> surface;
   std::optional<render::prepared_material> prepared;
   std::optional<render::material> material;
@@ -295,6 +331,7 @@ public:
   explicit forward_case(gpu::device& device, std::span<const std::byte> bytes,
                         gneiss::application& app, gneiss::world& world, service& host)
       : project(*app.project()), bindings(project, host) {
+    palette.emplace(host.upload(palette_mesh()));
     auto malformed = host.upload({{0.f, 0.f, 0.f, 0.f, 0.f, 1.f}, 1.f});
     auto rejected = malformed.poll();
     CHECK(rejected && !*rejected && rejected->error() == render::scene_issue::invalid_object);
@@ -340,6 +377,22 @@ public:
   }
   bool poll(service& host, gneiss::world& world, gpu::device& device,
             gneiss::asset::manager& assets) {
+    if (palette) {
+      auto result = palette->poll();
+      if (!result)
+        return false;
+      CHECK(*result);
+      auto parts = (**result).value.primitives();
+      using inputs = render::forward_inputs;
+      using issue = render::forward_layout_issue;
+      CHECK(parts.size() == 2);
+      for (auto mode : {inputs::basic, inputs::textured, inputs::mapped_no_normal})
+        CHECK(render::check_forward_layout(parts[0].source, mode) == issue::none);
+      CHECK(render::check_forward_layout(parts[0].source, inputs::mapped) ==
+            issue::missing_tangent);
+      CHECK(render::check_forward_layout(parts[1].source, inputs::mapped) == issue::none);
+      palette.reset();
+    }
     if (!map) {
       auto next = environment->try_take(device);
       if (!next)

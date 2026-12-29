@@ -42,38 +42,45 @@ asset::result<service::flat_mesh> service::prepare_flat_mesh(const asset::mesh_r
   if (!level) {
     return caors::unexpected{asset::error::missing};
   }
-  const auto positions = geometry.positions.view();
-  auto indices = level->view();
-  const auto full_size = 4ULL * geometry.version->indices;
+  auto result = expand_mesh(*geometry.version, geometry.positions.view(), level->view(), lod);
+  if (result)
+    result->source.emplace(geometry.version, lod);
+  return result;
+}
+
+asset::result<service::flat_mesh> service::expand_mesh(const mesh& layout,
+                                                       std::span<const std::byte> positions,
+                                                       std::span<const std::byte> indices,
+                                                       std::size_t lod) {
+  const auto full_size = 4ULL * layout.indices;
   flat_mesh out;
   if (indices.size() > full_size && lod == 0) {
     auto ranges = indices.subspan(full_size);
     std::uint32_t first{};
     while (ranges.size() >= 4) {
       auto end = word(ranges, 0);
-      if (end <= first || end % 3 || end > geometry.version->indices)
+      if (end <= first || end % 3 || end > layout.indices)
         return caors::unexpected{asset::error::decode};
       out.ends.push_back(end);
       first = end;
       ranges = ranges.subspan(4);
     }
-    if (!ranges.empty() || first != geometry.version->indices)
+    if (!ranges.empty() || first != layout.indices)
       return caors::unexpected{asset::error::decode};
     indices = indices.first(full_size);
   }
-  const auto width = upload_width(positions.size(), geometry.version->vertices);
+  const auto width = upload_width(positions.size(), layout.vertices);
   const bool authored = width >= 12;
   const bool uv1 = width == 10 || width == 14;
   const bool uv0 = width >= 8;
-  const bool supplied = positions.size() == (uv1 ? 56ull : 48ull) * geometry.version->vertices;
+  const bool supplied = positions.size() == (uv1 ? 56ull : 48ull) * layout.vertices;
   const auto stride = (supplied   ? 48ull
                        : authored ? 32ull
                        : uv0      ? 20ull
                                   : 12ull) +
                       (uv1 ? 8ull : 0ull);
-  if (positions.size() != stride * geometry.version->vertices || indices.empty() ||
-      indices.size() % 12 != 0 || indices.size() > full_size ||
-      (lod == 0 && indices.size() != full_size)) {
+  if (positions.size() != stride * layout.vertices || indices.empty() || indices.size() % 12 != 0 ||
+      indices.size() > full_size || (lod == 0 && indices.size() != full_size)) {
     return caors::unexpected{asset::error::decode};
   }
   // 按角展开。限制单次展开的暂存空间，避免高复用索引放大内存。
@@ -81,16 +88,20 @@ asset::result<service::flat_mesh> service::prepare_flat_mesh(const asset::mesh_r
     return caors::unexpected{asset::error::budget};
   }
   out.vertex_width = width;
-  out.source.emplace(geometry.version, lod);
+  std::size_t part{};
+  if (authored && !supplied)
+    out.missing_tangents.resize(std::max<std::size_t>(1, out.ends.size()));
   out.vertices.reserve(indices.size() / 4 * width);
   for (std::size_t triangle = 0; triangle < indices.size(); triangle += 12) {
+    if (part < out.ends.size() && triangle / 4 == out.ends[part])
+      ++part;
     std::array<caors::vec3, 3> points;
     std::array<caors::vec2, 3> coords{}, secondary{};
     std::array<caors::vec3, 3> normals{};
     std::array<caors::vec4, 3> tangents{};
     for (std::size_t i = 0; i < points.size(); ++i) {
       const auto index = word(indices, triangle + (i * 4));
-      if (index >= geometry.version->vertices) {
+      if (index >= layout.vertices) {
         return caors::unexpected{asset::error::bounds};
       }
       const auto position = positions.subspan(stride * index, stride);
@@ -108,6 +119,9 @@ asset::result<service::flat_mesh> service::prepare_flat_mesh(const asset::mesh_r
           normals[i][j] = std::bit_cast<float>(word(position, 20 + sizeof(float) * j));
         points[i][j] = std::bit_cast<float>(word(position, sizeof(float) * j));
       }
+      if (!std::isfinite(coords[i].x) || !std::isfinite(coords[i].y) ||
+          !std::isfinite(secondary[i].x) || !std::isfinite(secondary[i].y))
+        return caors::unexpected{asset::error::decode};
       out.radius = std::max(out.radius, glm::length(points[i]));
     }
     auto normal = glm::cross(points[1] - points[0], points[2] - points[0]);
@@ -118,31 +132,39 @@ asset::result<service::flat_mesh> service::prepare_flat_mesh(const asset::mesh_r
     normal /= length;
     // 按翻转后的 UV 计算每个三角形的切线基。镜像 UV 通过切线的 w 分量保留方向。
     glm::dvec3 tangent{}, bitangent{};
-    if (authored && !supplied) {
+    if (authored && !supplied && !out.missing_tangents[part]) {
       auto u = glm::dvec2(coords[1]) - glm::dvec2(coords[0]);
       auto v = glm::dvec2(coords[2]) - glm::dvec2(coords[0]);
       auto det = u.x * v.y - u.y * v.x;
-      if (!std::isfinite(det) || det == 0)
-        return caors::unexpected{asset::error::decode};
-      auto a = glm::dvec3(points[1]) - glm::dvec3(points[0]);
-      auto b = glm::dvec3(points[2]) - glm::dvec3(points[0]);
-      tangent = (a * v.y - b * u.y) / det;
-      bitangent = (b * u.x - a * v.x) / det;
+      if (det == 0) {
+        out.missing_tangents[part] = true;
+      } else {
+        auto a = glm::dvec3(points[1]) - glm::dvec3(points[0]);
+        auto b = glm::dvec3(points[2]) - glm::dvec3(points[0]);
+        tangent = (a * v.y - b * u.y) / det;
+        bitangent = (b * u.x - a * v.x) / det;
+      }
     }
     for (std::size_t i = 0; i < points.size(); ++i) {
       const auto& p = points[i];
       caors::vec4 direction{};
       if (authored) {
         const auto n = glm::normalize(glm::dvec3(normals[i]));
+        if (!std::isfinite(glm::length(n)))
+          return caors::unexpected{asset::error::decode};
+        normal = caors::vec3(n);
         if (supplied)
           tangent = glm::dvec3(tangents[i]);
         const auto projected = tangent - n * glm::dot(n, tangent);
         const auto hand = supplied ? tangents[i].w : glm::dot(glm::cross(n, tangent), bitangent);
         if (!std::isfinite(hand) || hand == 0 || (supplied && std::abs(hand) != 1) ||
-            !(glm::length(projected) > 0))
-          return caors::unexpected{asset::error::decode};
-        normal = caors::vec3(n);
-        direction = caors::vec4(caors::vec3(glm::normalize(projected)), hand < 0 ? -1.f : 1.f);
+            !(glm::length(projected) > 0) || !std::isfinite(glm::length(projected))) {
+          if (supplied)
+            return caors::unexpected{asset::error::decode};
+          out.missing_tangents[part] = true;
+        } else {
+          direction = caors::vec4(caors::vec3(glm::normalize(projected)), hand < 0 ? -1.f : 1.f);
+        }
       }
       out.vertices.insert(out.vertices.end(), {p.x, p.y, p.z, normal.x, normal.y, normal.z});
       if (uv0)
@@ -166,7 +188,10 @@ render::scene_issue upload_issue(caors::error error) {
 
 service::mesh_upload::mesh_upload(gpu::device& device, flat_mesh data)
     : device_(device), radius_(data.radius), source_(std::move(data.source)),
-      ends_(std::move(data.ends)) {
+      ends_(std::move(data.ends)), missing_tangents_(std::move(data.missing_tangents)) {
+  if (!missing_tangents_.empty() &&
+      missing_tangents_.size() != std::max<std::size_t>(1, ends_.size()))
+    return;
   const std::size_t width = data.vertex_width;
   if ((width != 6 && width != 8 && width != 10 && width != 12 && width != 14) ||
       data.vertices.empty() || data.vertices.size() % (3 * width) != 0 ||
@@ -217,14 +242,30 @@ service::mesh_upload::poll() {
   if (!*shape) {
     return caors::unexpected{upload_issue(shape->error())};
   }
+  // 只共享缓冲区，不向材质暴露退化图元的切线占位字节。UV1 仍在位置 4。
+  std::optional<render::geometry> without_tangent;
+  if (std::ranges::find(missing_tangents_, true) != missing_tangents_.end()) {
+    const auto& full = **shape;
+    auto attributes = full.attributes();
+    std::vector<render::vertex_attribute> filtered(attributes.begin(), attributes.end());
+    std::erase_if(filtered, [](const auto& attribute) { return attribute.location == 3; });
+    auto view = render::geometry::create(device_, full.vertex_count(), full.streams(), filtered);
+    if (!view)
+      return caors::unexpected{upload_issue(view.error())};
+    without_tangent.emplace(std::move(*view));
+  }
+  auto source = [&](std::size_t index) -> const render::geometry& {
+    return without_tangent && missing_tangents_[index] ? *without_tangent : **shape;
+  };
   std::vector<render::primitive> parts;
   std::uint32_t first{};
   for (auto end : ends_) {
-    parts.push_back({**shape, first, end - first, static_cast<std::uint32_t>(parts.size())});
+    parts.push_back(
+        {source(parts.size()), first, end - first, static_cast<std::uint32_t>(parts.size())});
     first = end;
   }
   auto mesh = parts.empty()
-                  ? render::mesh::create(device_, **shape)
+                  ? render::mesh::create(device_, source(0))
                   : render::mesh::create(device_, parts, static_cast<std::uint32_t>(parts.size()));
   if (!mesh) {
     return caors::unexpected{upload_issue(mesh.error())};

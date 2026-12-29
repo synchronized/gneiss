@@ -148,7 +148,7 @@ ctest --test-dir build/window -R "^gneiss_client_" --output-on-failure
 两次都检查青色主体在预览左侧。晶体场景还检查预览中央的玫红色，Prefab 检查中央的背景。
 预览相机随验收结束销毁，无需修改场景资产。Crystals 还会在旧场景中移动父节点、重装网格组件、
 更换材质并发起拾取。在独立 World 呈现替换场景后解绑旧场景，检查旧请求失效。
-测试还会验证清单损坏、缺少方向光、缺少材质实例、槽数不符、贴图缺少 UV0、完整贴图缺少切线、UV 退化和缺少环境纹理时的错误退出路径。
+测试还会验证清单损坏、缺少方向光、缺少材质实例、槽数不符、贴图缺少 UV0、法线贴图缺少有效切线（包括 UV 退化且无法生成切线）和缺少环境纹理时的错误退出路径。
 
 也可传入两个参数 `分包目录 入口GUID`。入口可用场景或[静态 GLB 生成的 Prefab](../reference/glb-reimport.md#从静态-glb-生成-prefab)。
 Prefab 入口使用 `.meta` 中 `glb.prefab.*` 行末的资产 GUID。相机和方向光都缺失时，客户端为 Prefab
@@ -247,8 +247,8 @@ cmake --build build/shader-host --target gneiss_shader_cases
 驻留变化后需要重新提交受影响的场景代理。渲染服务按当前视图快照中的 Granit 对象身份反查资产版本。
 Granit 在发起几何上传时复制输入，提交完成后才交付网格。发起请求和每次轮询各占一次上传推进额度。
 撤销请求会放弃结果，已接纳的提交仍由设备完成。平面着色路径按三角形展开顶点，
-单次展开上限为 64 MiB，拒绝退化三角形。标准 Forward 要求单材质槽和符合 Granit
-`standard_surface` 的材质布局。用例引用上游 `surface.slangh`，由 Granit 标准管线负责绘制。
+单次展开上限为 64 MiB，拒绝零面积三角形。标准 Forward 按图元检查材质槽和 Granit
+`standard_surface` 所需的顶点属性。测试覆盖同一顶点流中退化 UV 图元与有效切线图元并存的情况。用例引用上游 `surface.slangh`，由 Granit 标准管线负责绘制。
 未启用宿主资产工具时，用例使用内置三角形和标准材质，仅验证绘制与换色。
 
 #### Slang 归档与模块依赖

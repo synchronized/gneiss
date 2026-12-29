@@ -51,31 +51,35 @@ service::mesh_resources::slot(render::sync_point point, const extract::mesh_pose
 }
 
 namespace {
-bool compatible(const auto& source, const render::material& binding) {
+render::forward_layout_issue layout_issue(const auto& source, const render::material& binding) {
   auto count = binding.definition().resource_parameters().size();
   auto inputs = count == 0   ? render::forward_inputs::basic
                 : count == 2 ? render::forward_inputs::textured
                 : count == 8 ? render::forward_inputs::mapped_no_normal
                              : render::forward_inputs::mapped;
-  return render::check_forward_layout(source, inputs) == render::forward_layout_issue::none;
+  return render::check_forward_layout(source, inputs);
 }
 }
 
-bool service::mesh_resources::accepts(caors::guid mesh, std::size_t index,
+render::forward_layout_issue
+service::mesh_resources::check_layout(caors::guid mesh, std::size_t index,
                                       const render::material& binding) const {
   auto shape = meshes.find(mesh);
   if (shape == meshes.end() || !render::standard_surface::matches(binding.definition()))
-    return false;
+    return render::forward_layout_issue::invalid_layout;
   for (const auto& level : shape->second.levels) {
     if (!level.resident)
       continue;
     if (index >= level.resident->material_slots())
-      return false;
+      return render::forward_layout_issue::invalid_layout;
     for (const auto& part : level.resident->primitives())
-      if (part.material_slot == index && !compatible(part.source, binding))
-        return false;
+      if (part.material_slot == index) {
+        auto issue = layout_issue(part.source, binding);
+        if (issue != render::forward_layout_issue::none)
+          return issue;
+      }
   }
-  return true;
+  return render::forward_layout_issue::none;
 }
 
 render::scene_result<void> service::apply_meshes(const binding& channel, render::sync_point next,
@@ -214,7 +218,8 @@ service::submit_meshes(const binding& channel, render::sync_point next,
         return caors::unexpected{issue::invalid_object};
       for (const auto& part : level.resident->primitives()) {
         if (!part.source.valid_for(device_) ||
-            !compatible(part.source, materials[part.material_slot]))
+            layout_issue(part.source, materials[part.material_slot]) !=
+                render::forward_layout_issue::none)
           return caors::unexpected{issue::invalid_object};
       }
     }

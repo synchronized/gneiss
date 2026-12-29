@@ -513,6 +513,15 @@ struct stage {
         require(resources.install(m.geometry.id(), std::move(ready), std::array{0.f}),
                 "窗口样例需要单级网格");
       }
+      auto check = [&](asset::ref<material> ref, std::size_t index) {
+        auto issue =
+            resources.check_layout(m.geometry.id(), index, resources.materials.at(ref.id()));
+        require(issue != rd::forward_layout_issue::missing_tangent,
+                "法线贴图需要有效切线，请提供作者切线或检查 UV0 和法线");
+      };
+      check(m.surface, 0);
+      for (std::size_t i = 0; i < m.additional_surfaces.size(); ++i)
+        check(m.additional_surfaces[i], i + 1);
       if (!native) {
         require(entities.install(id, std::move(m)), "安装模型材质失败");
         // 旧模型的内嵌转速只在入口读取，独立组件优先。
