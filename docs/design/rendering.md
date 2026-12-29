@@ -20,7 +20,7 @@
 
 ## RND09–15 同步
 
-- RND09：增量 Delta + 初始化/恢复 Full Snapshot；结构 Journal 与 Dirty Set 分离。
+- RND09：增量 Delta + 初始化/恢复 Full Snapshot；结构 Journal 与 Dirty Set 分离。变化交付和积压归属见 [ADR-138](../engineering/decisions/README.md#adr-138-ecs-变化交付与绑定积压)。
 - RND10：代理身份为 channel + source entity（含 generation）+ stable local_id；Bridge 在当前通道及同步基线内映射到带有效代次的 Granit Render Object ID；重用必须有明确销毁/创建边界，不能让旧更新命中新代理。Picking 回 Game 验证身份。
 - RND11：显式 Extract System + 轻量注册，读取多个组件、生成多个代理；不使用 Meta 自动复制。并行提取使用独立 Writer，稳定合并，禁止冲突写入。
 - RND12：EnTT 引用写入不保证 on_update；结构事件可靠记录，Transform/Animation 主动输出变化，其他候选比较有效字段。Dirty 仅优化，不能漏掉直接写入；无可靠标记则扫描比较，不 memcmp 任意对象。
