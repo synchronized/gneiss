@@ -45,6 +45,9 @@ add_custom_target(gneiss_dungeon_run
 add_custom_target(gneiss_dungeon_zones
   COMMAND gneiss_client --zones "${data}" "${zone_a}" "${zone_b}"
   DEPENDS gneiss_dungeon_demo USES_TERMINAL VERBATIM)
+add_custom_target(gneiss_dungeon_views
+  COMMAND gneiss_client --views "${data}" "${zone_a}" "${zone_b}"
+  DEPENDS gneiss_dungeon_demo USES_TERMINAL VERBATIM)
 add_custom_target(gneiss_dungeon_turnback
   COMMAND gneiss_client --turnback "${data}" "${zone_a}" "${zone_b}"
   DEPENDS gneiss_dungeon_demo USES_TERMINAL VERBATIM)
@@ -53,15 +56,15 @@ if(GNEISS_BUILD_TESTS)
   add_test(NAME gneiss_dungeon_route COMMAND "${CMAKE_COMMAND}"
     "-Dclient=$<TARGET_FILE:gneiss_client>" "-Ddata=${data}" "-Dentry=${entry}"
     -P "${gneiss_SOURCE_DIR}/tests/integration/rendering/check_dungeon.cmake")
-  foreach(case IN ITEMS zones instances)
+  foreach(case IN ITEMS zones instances views)
     set(second "${zone_b}")
     if(case STREQUAL "instances")
       set(second "${zone_a}")
     endif()
     add_test(NAME gneiss_dungeon_${case} COMMAND "${CMAKE_COMMAND}"
       "-Dclient=$<TARGET_FILE:gneiss_client>" "-Ddata=${data}" "-Dentry=${zone_a}"
-      "-Dsecond=${second}" -P "${gneiss_SOURCE_DIR}/tests/integration/rendering/check_dungeon.cmake")
+      "-Dcase=${case}" "-Dsecond=${second}" -P "${gneiss_SOURCE_DIR}/tests/integration/rendering/check_dungeon.cmake")
   endforeach()
-  set_tests_properties(gneiss_dungeon_route gneiss_dungeon_zones gneiss_dungeon_instances
+  set_tests_properties(gneiss_dungeon_route gneiss_dungeon_zones gneiss_dungeon_instances gneiss_dungeon_views
     PROPERTIES LABELS "gpu;window;integration" TIMEOUT 120 RESOURCE_LOCK dungeon_window)
 endif()

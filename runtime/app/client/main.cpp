@@ -382,8 +382,8 @@ void verify_frame(host& h, gpu::readback_data image) {
 }
 
 // 一旦提交已接纳，只能重试呈现，不能再次提交同一组命令。
-bool present(host& h, gpu::device& d, gpu::swapchain& chain,
-             granit::render_graph::execution& graph) {
+bool present(host& h, gpu::device& d, gpu::swapchain& chain, granit::render_graph::execution& graph,
+             bool verify) {
   take(graph.begin(d), "开始录制失败");
   while (!take(graph.poll(d), "录制失败")) {
     h.pump();
@@ -425,7 +425,7 @@ bool present(host& h, gpu::device& d, gpu::swapchain& chain,
     break;
   }
   h.wait([&] { return sent.observer->status(); }, "绘制未正常完成");
-  if (h.preview) {
+  if (verify) {
     require(sent.download.has_value(), "缺少窗口验收读回");
     verify_frame(h, h.wait([&] { return sent.download->status(); }, "窗口帧读回失败"));
   }
@@ -473,6 +473,8 @@ struct stage {
   bool streaming{};
   std::uint32_t first_mip{};
   bool detail_failed{};
+  std::size_t detail_uploads{};
+  std::uint64_t detail_read_bytes{}, detail_upload_bytes{};
   stage(host& h, world& w, service& api, selection data, gpu::device& device,
         const gpu::shader_library& library, bool stream = false)
       : owner(w), graphics(api), channels(*h.app.project(), api), selected(std::move(data)),
@@ -597,20 +599,43 @@ struct stage {
     entry.reported = false;
     return true;
   }
-  void stream(std::span<const service::mesh_level> desired) {
+  void stream(std::span<const service::mesh_level> desired, bool constrained) {
     if (!streaming)
       return;
     // 双区样本共用一套图集，使用可见楼梯的精细级需求驱动图集切换。
-    first_mip = desired.empty() ? 2u : 0u;
+    // 地牢图集为 1024² RGBA8，预算包含当前绑定和待发布的完整链。
+    constexpr auto atlas_bytes = [](std::size_t side) {
+      std::size_t bytes{};
+      for (; side; side /= 2)
+        bytes += side * side * 4;
+      return bytes;
+    };
+    constexpr auto full = atlas_bytes(1024);
+    constexpr auto coarse = atlas_bytes(256);
+    const std::size_t budget = constrained ? 5632u * 1024 : 6u << 20;
+    std::size_t current{};
+    for (const auto& [_, entry] : shared)
+      current += entry.slot.current()->texture_bytes;
+    const bool fits = current == full || current <= budget - full;
+    first_mip = desired.empty() || !fits ? 2u : 0u;
     for (auto& [_, entry] : shared)
       entry.watch.request_mip(first_mip);
     if (desired.empty())
       detail_failed = false;
     if (detail_failed)
       return;
+    // 图集升级时允许并行读取，等新绑定发布或失败后再启动精细顶点上传。
+    const bool defer =
+        first_mip == 0 && current == coarse &&
+        std::ranges::none_of(shared, [](const auto& item) { return item.second.reported; });
     auto progress = graphics.stream_meshes(
         render_tasks(owner), runtime.app.project()->assets(), resources, desired,
-        {1, 1, desired.empty() ? 0u : 1u, 1u << 20, 1u << 20, 1u << 20, 2});
+        {1, defer ? 0u : 1u, desired.empty() ? 0u : 1u, 1u << 20, 1u << 20, 1u << 20, 2});
+    // 每轮最多启动一次。uploads 还包括对在途任务的轮询，只有启动时才记字节。
+    if (progress.upload_bytes)
+      ++detail_uploads;
+    detail_read_bytes += progress.read_bytes;
+    detail_upload_bytes += progress.upload_bytes;
     if (!progress.changed.empty())
       packets->invalidate_resources();
     if (progress.failed) {
@@ -747,6 +772,8 @@ class debug_preview {
   std::optional<granit::render_graph::execution> graph_;
   std::optional<gpu::readback> download_;
   unsigned completed_{};
+  bool dungeon_{};
+  std::vector<service::mesh_level> demand_;
 
   void verify(const gpu::readback_data& image, bool prefab) const {
     const auto bytes = image.bytes.view();
@@ -759,6 +786,16 @@ class debug_preview {
     std::printf("debug %ux%u left=(%d,%d,%d) center=(%d,%d,%d)\n", image.width, image.height,
                 color(left), color(left + 1), color(left + 2), color(center), color(center + 1),
                 color(center + 2));
+    if (dungeon_) {
+      bool varied = false;
+      for (std::size_t i = 4; i < bytes.size(); i += 4)
+        if (std::abs(color(i) - color(0)) > 10) {
+          varied = true;
+          break;
+        }
+      require(varied, "地牢预览缺少可辨识画面");
+      return;
+    }
     // 预览相机右移，青色主体应从窗口中央移至预览左侧。
     require(color(left + 1) > color(left) + 20 && color(left + 2) > color(left) + 20,
             "离屏相机未看到左侧青色主体");
@@ -770,19 +807,35 @@ class debug_preview {
   }
 
 public:
-  explicit debug_preview(stage& scene) {
+  explicit debug_preview(stage& scene, bool dungeon = false) : dungeon_(dungeon) {
     auto& data = scene.owner.entities();
     camera_ = data.create(data.group(scene.selected.observer));
     caors::transform offset;
-    offset.translation.x = scene.runtime.prefab ? 1.475f : 1.85f;
+    if (dungeon_)
+      offset.translation = {0.f, 1.85f, -6.6f};
+    else
+      offset.translation.x = scene.runtime.prefab ? 1.475f : 1.85f;
     require(data.install(camera_, offset) && data.install(camera_, extract::camera{}) &&
-                data.reparent(camera_, scene.selected.observer),
+                (dungeon_ || data.reparent(camera_, scene.selected.observer)),
             "创建调试相机失败");
   }
   bool done() const { return completed_ == 2; }
+  void close(stage& scene, gpu::device& device, const rd::forward_renderer& renderer,
+             const service::observation& main, std::uint64_t frame, unsigned step) {
+    // 排空期间主帧号不再递增，不能在这里启动新一轮预览或等待主帧推进。
+    require(done() || (completed_ == 1 && started_ && frame - started_ >= 2),
+            "关闭前未按路线生成两次低频预览");
+    while (!done()) {
+      scene.runtime.pump();
+      advance(scene, device, renderer, main, frame, step);
+      SDL_Delay(1);
+    }
+    require(scene.owner.entities().destroy(camera_), "地牢预览相机释放失败");
+  }
+  const auto& demand() const { return demand_; }
   void advance(stage& scene, gpu::device& device, const rd::forward_renderer& renderer,
-               const service::observation& main, std::uint64_t frame) {
-    if (done())
+               const service::observation& main, std::uint64_t frame, unsigned step = 0) {
+    if (done() || (dungeon_ && step < (completed_ ? 126u : 40u)))
       return;
     auto& graphics = scene.graphics;
     auto& h = scene.runtime;
@@ -791,6 +844,8 @@ public:
       require(bool(pose), "调试相机尚未提交");
       auto view = main;
       view.id = id;
+      if (dungeon_)
+        view.shadows.resolution = 256;
       size_ = completed_ ? gpu::pixel_extent{192, 128} : gpu::pixel_extent{128, 96};
       view.extent = size_;
       const auto& lens = pose->projection;
@@ -801,7 +856,7 @@ public:
                      lens.far_distance,
                      lens.vertical_fov,
                      lens.orthographic_height};
-      take(graphics.begin_forward(scene.channel, view, renderer), "准备离屏视图失败");
+      demand_ = take(graphics.begin_forward(scene.channel, view, renderer), "准备离屏视图失败");
       started_ = frame;
       return;
     }
@@ -814,7 +869,7 @@ public:
       graph_.reset();
       require(graphics.release_view(scene.channel, id), "释放调试视图失败");
       ++completed_;
-      if (done())
+      if (done() && !dungeon_)
         require(scene.owner.entities().destroy(camera_), "释放调试相机失败");
       started_ = 0;
       return;
@@ -849,12 +904,14 @@ public:
 
 bool draw(host& h, gpu::device& device, gpu::swapchain& chain, stage& scene,
           const rd::forward_renderer& forward, const rd::post_filter& encode,
-          const service::observation& view, std::uint64_t frame) {
+          const service::observation& view, std::uint64_t frame, debug_preview* preview = nullptr,
+          unsigned step = 0) {
   auto desired =
       take(scene.graphics.begin_forward(scene.channel, view, forward), "准备 Forward 视图失败");
   auto recipe = h.wait([&] { return scene.graphics.take_forward(scene.channel, view.id); },
                        "生成 Forward 绘制失败");
-  if (h.preview) {
+  const bool verify = h.preview && !preview;
+  if (verify) {
     auto copy = take(h.preview->apply(recipe.color), "创建验收颜色转换失败");
     recipe.definition.add(rd::requirement::required, [copy](const auto&) { return copy; });
     recipe.definition.add_texture_readback("Gneiss.Client", copy.color());
@@ -866,9 +923,19 @@ bool draw(host& h, gpu::device& device, gpu::swapchain& chain, stage& scene,
                                             gpu::texture_format::rgba16_float}),
                     "渲染图构建失败");
   granit::render_graph::execution graph(std::move(built.plan));
-  if (!present(h, device, chain, graph))
+  if (!present(h, device, chain, graph, verify))
     return false;
-  scene.stream(desired);
+  const bool constrained = preview && step < 80;
+  if (preview) {
+    preview->advance(scene, device, forward, view, frame, step);
+    const auto& extra = preview->demand();
+    if (step == 60 || step == 110 || step == 180)
+      std::printf("views step=%u main=%zu preview=%zu constrained=%d\n", step, desired.size(),
+                  extra.size(), int(constrained));
+    // 低频视图在两次绘制间持续需要上一次的级别。由服务按版本和级别去重。
+    desired.insert(desired.end(), extra.begin(), extra.end());
+  }
+  scene.stream(desired, constrained);
   return true;
 }
 
@@ -1067,9 +1134,9 @@ struct zone_route {
     }
   }
 
-  void verify(stage& current, unsigned step) const {
-    if (step != 0 && step != 16 && step != 20 && step != 115 && step != 125 && step != 180 &&
-        step != 220 && step != 240)
+  void verify(stage& current, unsigned step, bool views = false) const {
+    if (!(views && (step == 60 || step == 210)) && step != 0 && step != 16 && step != 20 &&
+        step != 115 && step != 125 && step != 180 && step != 220 && step != 240)
       return;
     auto snapshot = take(current.graphics.publish(current.channel), "分区快照发布失败");
     require(snapshot.objects().size() == current.selected.models.size(), "分区快照模型数不符");
@@ -1082,16 +1149,20 @@ struct zone_route {
     for (const auto& [_, entry] : current.shared)
       bytes += entry.slot.current()->texture_bytes;
     std::printf("stream step=%u fine=%zu texture_bytes=%zu\n", step, fine, bytes);
+    std::printf("details step=%u uploads=%zu read_bytes=%llu upload_bytes=%llu\n", step,
+                current.detail_uploads, static_cast<unsigned long long>(current.detail_read_bytes),
+                static_cast<unsigned long long>(current.detail_upload_bytes));
     std::printf("zones step=%u objects=%zu meshes=%zu\n", step, snapshot.objects().size(),
                 current.resources.mesh_count());
   }
 };
 
-enum class playback { interactive, smoke_test, route_test, turnback };
+enum class playback { interactive, smoke_test, route_test, views, turnback };
 
 void run(host& h, const fs::path& folder, caors::guid entry, playback mode, caors::guid second) {
   const bool turnback = mode == playback::turnback;
-  const bool route = mode == playback::route_test || turnback;
+  const bool views = mode == playback::views;
+  const bool route = views || mode == playback::route_test || turnback;
   const bool smoke = mode == playback::smoke_test;
   route_probe probe;
   if (turnback)
@@ -1108,7 +1179,7 @@ void run(host& h, const fs::path& folder, caors::guid entry, playback mode, caor
   service graphics(device);
   auto library =
       take(gpu::shader_library::load_archive(gneiss_standard::archive()), "标准 Shader 归档无效");
-  if (smoke) {
+  if (smoke || views) {
     h.preview =
         filter(h, device, library, rd::post_effect::encode_srgb, gpu::texture_format::rgba8_unorm);
   }
@@ -1124,8 +1195,8 @@ void run(host& h, const fs::path& folder, caors::guid entry, playback mode, caor
                 static_cast<unsigned long long>(graphics.material_allocations().surface_defaults));
   auto forward = renderer(h, device, library, *owner, scene.selected.sky);
   std::optional<debug_preview> debug;
-  if (smoke)
-    debug.emplace(scene);
+  if (smoke || views)
+    debug.emplace(scene, views);
   auto config = [&](gpu::pixel_extent extent) {
     auto caps = take(device.query_surface(surface.ref()), "查询 Surface 失败");
     return take(caps.recommend(extent), "无法为窗口选择交换链");
@@ -1189,12 +1260,18 @@ void run(host& h, const fs::path& folder, caors::guid entry, playback mode, caor
     if (route)
       probe.move(owner->entities(), scene.selected.observer);
     auto view = scene.update(actual.pixels, static_cast<float>(delta));
-    if (!draw(h, device, chain, scene, forward, encode, view, ++frame)) {
+    if (views && debug && probe.step == 190) {
+      debug->close(scene, device, forward, view, frame, probe.step);
+      debug.reset();
+      h.preview.reset();
+    }
+    if (!draw(h, device, chain, scene, forward, encode, view, ++frame,
+              views && debug ? &*debug : nullptr, probe.step)) {
       outdated = true;
       continue;
     }
     if (zones)
-      zones->verify(scene, probe.step);
+      zones->verify(scene, probe.step, views);
     if (route) {
       if (probe.presented(device, scene.selected.models.size(), view.camera.eye.z))
         break;
@@ -1311,7 +1388,8 @@ int main(int argc, char** argv) {
   SDL_SetMainReady();
   bool smoke = (argc >= 2 && argc <= 4) && std::string_view{argv[1]} == "--smoke";
   bool turnback = argc == 5 && std::string_view{argv[1]} == "--turnback";
-  bool zones = turnback || (argc == 5 && std::string_view{argv[1]} == "--zones");
+  bool views = argc == 5 && std::string_view{argv[1]} == "--views";
+  bool zones = views || turnback || (argc == 5 && std::string_view{argv[1]} == "--zones");
   bool route = zones || (argc == 4 && std::string_view{argv[1]} == "--route");
   caors::guid second{};
   if (zones) {
@@ -1330,7 +1408,7 @@ int main(int argc, char** argv) {
     entry = *parsed;
   } else if (argc != 1 && !smoke) {
     std::fputs("用法 gneiss_client [--smoke [预览.png] | [--smoke|--route] 分包目录 "
-               "场景或预制体GUID | --zones|--turnback 分包目录 A预制体GUID B预制体GUID]\n",
+               "场景或预制体GUID | --zones|--views|--turnback 分包目录 A预制体GUID B预制体GUID]\n",
                stderr);
     return 2;
   }
@@ -1347,10 +1425,11 @@ int main(int argc, char** argv) {
       path /= "scene";
     }
     status = client(path, entry,
-                    turnback ? playback::turnback
-                    : route  ? playback::route_test
-                    : smoke  ? playback::smoke_test
-                             : playback::interactive,
+                    views      ? playback::views
+                    : turnback ? playback::turnback
+                    : route    ? playback::route_test
+                    : smoke    ? playback::smoke_test
+                               : playback::interactive,
                     second, smoke && argc == 3 ? argv[2] : nullptr);
   } catch (const std::exception& error) {
     std::fprintf(stderr, "%s\n", error.what());
