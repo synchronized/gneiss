@@ -663,6 +663,115 @@ struct stage {
   }
 };
 
+// 离屏视图每次只推进一步。主窗口无需轮询等待这条路径的准备、录制或读回。
+class debug_preview {
+  static constexpr std::uint64_t id = 2;
+  ecs::entity_id camera_{};
+  gpu::pixel_extent size_{};
+  std::uint64_t started_{};
+  std::optional<granit::render_graph::execution> graph_;
+  std::optional<gpu::readback> download_;
+  unsigned completed_{};
+
+  void verify(const gpu::readback_data& image, bool prefab) const {
+    const auto bytes = image.bytes.view();
+    require(image.width == size_.width && image.height == size_.height &&
+                bytes.size() == 4ull * image.width * image.height,
+            "离屏预览目标尺寸不符");
+    auto center = (std::size_t{image.height / 2} * image.width + image.width / 2) * 4;
+    auto left = center - 4 * (std::size_t{image.height} * 3 / 8);
+    auto color = [&](std::size_t offset) { return std::to_integer<int>(bytes[offset]); };
+    std::printf("debug %ux%u left=(%d,%d,%d) center=(%d,%d,%d)\n", image.width, image.height,
+                color(left), color(left + 1), color(left + 2), color(center), color(center + 1),
+                color(center + 2));
+    // 预览相机右移，青色主体应从窗口中央移至预览左侧。
+    require(color(left + 1) > color(left) + 20 && color(left + 2) > color(left) + 20,
+            "离屏相机未看到左侧青色主体");
+    if (prefab)
+      require(color(left + 1) > color(center + 1) + 40, "离屏预制体背景不符");
+    else
+      require(color(center) > color(center + 2) && color(center + 2) > color(center + 1),
+              "离屏相机未对准右侧晶体");
+  }
+
+public:
+  explicit debug_preview(stage& scene) {
+    auto& data = scene.owner.entities();
+    camera_ = data.create(data.group(scene.selected.observer));
+    caors::transform offset;
+    offset.translation.x = scene.runtime.prefab ? 1.475f : 1.85f;
+    require(data.install(camera_, offset) && data.install(camera_, extract::camera{}) &&
+                data.reparent(camera_, scene.selected.observer),
+            "创建调试相机失败");
+  }
+  bool done() const { return completed_ == 2; }
+  void advance(stage& scene, gpu::device& device, const rd::forward_renderer& renderer,
+               const service::observation& main, std::uint64_t frame) {
+    if (done())
+      return;
+    auto& graphics = scene.graphics;
+    auto& h = scene.runtime;
+    if (!started_) {
+      auto pose = extract::read(scene.owner, camera_, scene.selected.light, {});
+      require(bool(pose), "调试相机尚未提交");
+      auto view = main;
+      view.id = id;
+      size_ = completed_ ? gpu::pixel_extent{192, 128} : gpu::pixel_extent{128, 96};
+      view.extent = size_;
+      const auto& lens = pose->projection;
+      view.camera = {pose->eye,
+                     pose->forward,
+                     pose->up,
+                     lens.near_distance,
+                     lens.far_distance,
+                     lens.vertical_fov,
+                     lens.orthographic_height};
+      take(graphics.begin_forward(scene.channel, view, renderer), "准备离屏视图失败");
+      started_ = frame;
+      return;
+    }
+    if (download_) {
+      auto image = download_->status();
+      if (!image)
+        return;
+      verify(take(std::move(*image), "离屏读回失败"), h.prefab);
+      download_.reset();
+      graph_.reset();
+      require(graphics.release_view(scene.channel, id), "释放调试视图失败");
+      ++completed_;
+      if (done())
+        require(scene.owner.entities().destroy(camera_), "释放调试相机失败");
+      started_ = 0;
+      return;
+    }
+    // 保留旧视图跨过两个已呈现帧，再消费其配方。
+    if (frame - started_ < 2)
+      return;
+    if (!graph_) {
+      auto result = graphics.take_forward(scene.channel, id);
+      if (!result)
+        return;
+      auto recipe = take(std::move(*result), "离屏视图配方失败");
+      auto copy = take(h.preview->apply(recipe.color), "离屏颜色转换失败");
+      recipe.definition.add(rd::requirement::required, [copy](const auto&) { return copy; });
+      recipe.definition.add_texture_readback("Gneiss.Debug", copy.color());
+      auto pipeline = take(recipe.definition.instantiate(device), "离屏管线失败");
+      auto built = take(pipeline.build(device, {started_, id, completed_ + 1u, size_.width,
+                                                size_.height, gpu::texture_format::rgba16_float}),
+                        "离屏图构建失败");
+      graph_.emplace(std::move(built.plan));
+      take(graph_->begin(device), "离屏图录制失败");
+    }
+    if (!take(graph_->poll(device), "离屏图推进失败"))
+      return;
+    auto sent = take(graph_->submit(device), "离屏提交失败");
+    if (sent.retry_after_poll())
+      return;
+    require(sent.accepted() && sent.download.has_value(), "设备拒绝离屏读回");
+    download_ = std::move(sent.download);
+  }
+};
+
 bool draw(host& h, gpu::device& device, gpu::swapchain& chain, stage& scene,
           const rd::forward_renderer& forward, const rd::post_filter& encode,
           const service::observation& view, std::uint64_t frame) {
@@ -704,6 +813,9 @@ void run(host& h, const fs::path& folder, caors::guid entry, bool smoke) {
     std::printf("surface_defaults=%llu\n",
                 static_cast<unsigned long long>(graphics.material_allocations().surface_defaults));
   auto forward = renderer(h, device, library, *owner, scene.selected.sky);
+  std::optional<debug_preview> debug;
+  if (smoke)
+    debug.emplace(scene);
   auto config = [&](gpu::pixel_extent extent) {
     auto caps = take(device.query_surface(surface.ref()), "查询 Surface 失败");
     return take(caps.recommend(extent), "无法为窗口选择交换链");
@@ -804,9 +916,10 @@ void run(host& h, const fs::path& folder, caors::guid entry, bool smoke) {
     }
     if (smoke) {
       ++shown;
+      debug->advance(scene, device, forward, view, frame);
       if (shown == 1) {
         require(SDL_SetWindowSize(h.window, 720, 480), "请求窗口缩放失败");
-      } else if (resized && checked_pick && shown >= 3) {
+      } else if (resized && checked_pick && debug->done()) {
         break;
       }
     }

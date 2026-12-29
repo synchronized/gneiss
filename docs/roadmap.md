@@ -35,8 +35,8 @@
 | 02 结构与增量 | [层级传播](../engine/src/function/transform/hierarchy.cpp)有脏标记和姿态修订。[渲染服务](../engine/src/function/rendering/service.cpp)按 World 比较完整集合、提交增量，支持组件重装和基线恢复 | [按绑定提取](../engine/src/application/render_queue.h)按结构和姿态变化选取实体，资源换版保留完整比较。继续复核 LOD 驱动的更新 |
 | 03 提取与提交 | [提取器](../engine/src/application/render_extract.cpp)按指定相机、灯光和实体集合读取，[客户端](../runtime/app/client/main.cpp)同帧调用服务 | 客户端和离屏测试共用两槽同步队列。继续核对大包内存和关闭排空 |
 | 04 资源生命周期 | [网格上传](../engine/src/function/rendering/mesh_upload.cpp)已有分级读取、上传和驻留预算，[材质绑定](../engine/src/function/rendering/material_binding.cpp)可换版和退休 | 需串联跨版本峰值、提交后取消、最后一次使用与预算返还证据 |
-| 05 多视图 | [Forward 用例](../tests/integration/rendering/forward.h)已有第二视图的细节层级（LOD）反馈和释放，客户端使用单视图 | 还需两个相机实际输出、独立调整尺寸和慢视图隔离 |
-| 06 拾取 | 客户端异步拾取并核对组件安装身份，离屏用例覆盖遮罩、重装和视图关闭 | 仍需组合验证跨 World 切换、视口变化与在途回读 |
+| 05 多视图 | [Forward 用例](../tests/integration/rendering/forward.h)已有第二视图的细节层级（LOD）反馈和释放，客户端窗口验收用独立调试相机读回离屏图像 | 已覆盖延迟消费、窗口缩放和预览释放重建，继续核对资源退休 |
+| 06 拾取 | 客户端异步拾取并核对组件安装身份，离屏用例覆盖遮罩、重装和视图关闭 | 离屏用例在拾取未消费时切换 World、改变视口并核对旧结果失效 |
 | 07 集成与退出 | [GPU 用例](../tests/integration/rendering/gpu.cpp)覆盖双 World 绑定与解绑，客户端有窗口缩放和场景卸载路径 | 需组合验证场景替换、未完成上传、待回读和停止新帧 |
 | 08 发布 | [验收工作流](../.github/workflows/verify.yml)提供手动检查，Web 作业调用 Caors 浏览器测试 | 单独核实 Vulkan 与 WebGPU 的渲染结果，补齐候选提交和制品证据 |
 

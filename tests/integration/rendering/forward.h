@@ -33,6 +33,7 @@ struct read_color {
 };
 
 class forward_case {
+  gneiss::project_host& project;
   gneiss::render_bindings bindings;
   service::binding channel;
   std::optional<service::pick> center, background, removed_pick;
@@ -290,7 +291,7 @@ class forward_case {
 public:
   explicit forward_case(gpu::device& device, std::span<const std::byte> bytes,
                         gneiss::application& app, gneiss::world& world, service& host)
-      : bindings(*app.project(), host) {
+      : project(*app.project()), bindings(project, host) {
     auto malformed = host.upload({{0.f, 0.f, 0.f, 0.f, 0.f, 1.f}, 1.f});
     auto rejected = malformed.poll();
     CHECK(rejected && !*rejected && rejected->error() == render::scene_issue::invalid_object);
@@ -939,9 +940,57 @@ public:
         ++frame;
         return false;
       }
+      // 即使同一视图编号恢复原尺寸，旧请求也不能跨过目标代次。
+      auto resized = host.begin_pick(channel, view.id, {32, 32}, library);
+      auto alternate = view;
+      alternate.extent.width = 80;
+      CHECK(resized && host.begin_forward(channel, alternate, *renderer));
+      auto stale_size = host.take_pick(*resized);
+      CHECK(stale_size && !*stale_size && stale_size->error() == render::pick_issue::stale_object);
+      CHECK(host.take_pick(*resized)->error() == render::pick_issue::consumed);
       CHECK(host.release_view(channel, view.id) && !host.release_view(channel, view.id));
-      CHECK(host.begin_forward(channel, view, *renderer) && bindings.detach(world));
-      CHECK(host.take_forward(channel, view.id)->failed());
+      CHECK(host.begin_forward(channel, view, *renderer));
+      auto in_flight = host.begin_pick(channel, view.id, {32, 32}, library);
+      CHECK(in_flight);
+      // 替换候选失败时继续使用原场景。新 World 独立提交相机、灯光和网格后才解绑旧场景。
+      auto* replacement = project.create_world();
+      CHECK(replacement);
+      auto other = bindings.attach(*replacement);
+      auto& data = replacement->entities();
+      auto eye = data.create(), lamp = data.create(), model = data.create();
+      auto original = host.applied(channel);
+      auto mesh = read(world, observer, light, {&receiver, 1});
+      caors::transform eye_pose;
+      eye_pose.translation.z = 2.f;
+      CHECK(other && mesh && data.install(eye, camera{}) && data.install(eye, eye_pose) &&
+            data.install(model, mesh->meshes.front().resources) && data.propagate());
+      gneiss::extract::mesh_queue incoming(*replacement, other, *host.applied(other), {&model, 1});
+      CHECK(!incoming.capture(*replacement, eye, lamp) && host.applied(channel) == original &&
+            host.publish(channel) && host.applied(other)->sequence == 0);
+      CHECK(data.install(lamp, sun{}) && incoming.capture(*replacement, eye, lamp));
+      auto next_view = view;
+      const auto& values = incoming.front()->values;
+      const auto& lens = values.projection;
+      next_view.camera = {values.eye,
+                          values.forward,
+                          values.up,
+                          lens.near_distance,
+                          lens.far_distance,
+                          lens.vertical_fov,
+                          lens.orthographic_height};
+      next_view.sun = {values.direction, values.light.lux, values.light.color};
+      CHECK(incoming.apply(host, resources) && host.begin_forward(other, next_view, *renderer));
+      CHECK(bindings.detach(world));
+      auto stale_world = host.take_pick(*in_flight);
+      CHECK(stale_world && !*stale_world &&
+            stale_world->error() == render::pick_issue::stale_object);
+      CHECK(host.take_pick(*in_flight)->error() == render::pick_issue::consumed);
+      CHECK(host.take_forward(channel, view.id)->failed() &&
+            host.publish(other)->objects().size() == 1);
+      incoming.close();
+      CHECK(bindings.detach(*replacement));
+      replacement->request_stop();
+      std::puts("SHADER_OK=pick-switch");
       std::puts("SHADER_OK=forward");
       return true;
     }
