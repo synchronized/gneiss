@@ -29,15 +29,15 @@
 以 v0.53.0 后的 `00b5d10c` 和网格增量同步提交 `5b87b82d`、`c94ea082` 为基线。
 下表记录源码和测试用例覆盖范围，候选提交仍须实际验收。
 
-| 工作包 | 已有依据 | 待补边界 |
+| 工作包 | 已有依据 | 验收范围 |
 | --- | --- | --- |
 | 01 分层与构建 | [引擎目标](../engine/CMakeLists.txt)把提取接在 Application，[渲染目标](../engine/src/function/rendering/CMakeLists.txt)通过[应用层绑定](../engine/src/application/render_binding.h)与 World 协作，独立链接 Granit | 持续复核无窗口消费、解绑与停止接纳 |
-| 02 结构与增量 | [层级传播](../engine/src/function/transform/hierarchy.cpp)有脏标记和姿态修订。[渲染服务](../engine/src/function/rendering/service.cpp)按 World 比较完整集合、提交增量，支持组件重装和基线恢复 | [按绑定提取](../engine/src/application/render_queue.h)按结构和姿态变化选取实体，资源换版保留完整比较。继续复核 LOD 驱动的更新 |
-| 03 提取与提交 | [提取器](../engine/src/application/render_extract.cpp)按指定相机、灯光和实体集合读取，[客户端](../runtime/app/client/main.cpp)同帧调用服务 | 客户端和离屏测试共用两槽同步队列。继续核对大包内存和关闭排空 |
-| 04 资源生命周期 | [网格上传](../engine/src/function/rendering/mesh_upload.cpp)已有分级读取、上传和驻留预算，[材质绑定](../engine/src/function/rendering/material_binding.cpp)可换版和退休 | 需串联跨版本峰值、提交后取消、最后一次使用与预算返还证据 |
+| 02 结构与增量 | [层级传播](../engine/src/function/transform/hierarchy.cpp)有脏标记和姿态修订。[渲染服务](../engine/src/function/rendering/service.cpp)按 World 比较完整集合、提交增量，支持组件重装和基线恢复 | [按绑定提取](../engine/src/application/render_queue.h)按结构和姿态变化选取实体，资源换版保留完整比较。LOD 变化后复核完整基线 |
+| 03 提取与提交 | [提取器](../engine/src/application/render_extract.cpp)按指定相机、灯光和实体集合读取，[客户端](../runtime/app/client/main.cpp)同帧调用服务 | 客户端和离屏测试共用两槽同步队列。包内连续存储按 16 MiB 软预算控制，超大包独占队列，待提交收件箱单独限量 |
+| 04 资源生命周期 | [网格上传](../engine/src/function/rendering/mesh_upload.cpp)已有分级读取、上传和驻留预算，[材质绑定](../engine/src/function/rendering/material_binding.cpp)可换版和退休 | 隔离上传用例核对新旧版本逻辑字节和取消后的归还，旧图在撤销驻留后提交并检查在途占用归零 |
 | 05 多视图 | [Forward 用例](../tests/integration/rendering/forward.h)已有第二视图的细节层级（LOD）反馈和释放，客户端窗口验收用独立调试相机读回离屏图像 | 已覆盖延迟消费、窗口缩放和预览释放重建，继续核对资源退休 |
 | 06 拾取 | 客户端异步拾取并核对组件安装身份，离屏用例覆盖遮罩、重装和视图关闭 | 离屏用例在拾取未消费时切换 World、改变视口并核对旧结果失效 |
-| 07 集成与退出 | [GPU 用例](../tests/integration/rendering/gpu.cpp)覆盖双 World 绑定与解绑，客户端有窗口缩放和场景卸载路径 | 需组合验证场景替换、未完成上传、待回读和停止新帧 |
+| 07 集成与退出 | [GPU 用例](../tests/integration/rendering/gpu.cpp)覆盖双 World 绑定与解绑，客户端有窗口缩放和场景卸载路径 | 窗口验证跨 World 切换与拾取失效，Chrome 验证画布失效、上传期间模拟丢设备和重复关闭 |
 | 08 发布 | [验收工作流](../.github/workflows/verify.yml)提供手动检查，Web 作业调用 Caors 浏览器测试 | 单独核实 Vulkan 与 WebGPU 的渲染结果，补齐候选提交和制品证据 |
 
 ## 执行顺序和通过条件
@@ -75,6 +75,6 @@
   在 03、04、07 验证停止接纳后仍能观察到任务终态。若无法排空，先用独立任务复现，区分调度问题和宿主停止推进。
 - **Granit**（[默认版本](../cmake/dependencies/granit.cmake)）。复用 Scene、快照与异步拾取。
   0.93.0 的拾取头文件注释只提到 UV0，实际实现会检查 UV1。持续用[同一遮罩样本](../tests/integration/rendering/forward.h)
-  对照两种后端的透明孔洞和可见像素。另在 04 核实最后使用完成证据。
+  对照两种后端的透明孔洞和可见像素。最后使用的完成证据见 [Forward 用例](../tests/integration/rendering/forward.h)。
 - **Gneiss** 负责结构日志、变化判定、资产版本、预算策略、视图坐标和业务身份复核。
   保留最小复现、固定依赖版本和期望结果后再提出通用上游需求。
