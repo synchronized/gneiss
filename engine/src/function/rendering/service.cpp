@@ -14,20 +14,22 @@ service::~service() {
   if (active_)
     stop(*active_);
 }
-bool service::attach(world& world) {
-  if (world.stopping() || scenes_.contains(&world) || epoch_ == UINT64_MAX)
-    return false;
+service::binding service::attach(std::stop_token stop) {
+  if (stop.stop_requested() || epoch_ == UINT64_MAX)
+    return {};
   granit::rendering::scene scene{2};
-  if (scene.replace({++epoch_, 0}, {}).failed())
-    return false;
-  scenes_.emplace(&world, world_scene{std::move(scene), {}});
-  return true;
+  if (scene.replace({epoch_ + 1, 0}, {}).failed())
+    return {};
+  auto key = std::make_shared<const binding_tag>(binding_tag{std::move(stop)});
+  scenes_.emplace(key, world_scene{std::move(scene), {}});
+  ++epoch_;
+  return key;
 }
-bool service::detach(world& world) { return scenes_.erase(&world) != 0; }
+bool service::detach(const binding& key) { return scenes_.erase(key) != 0; }
 namespace render = granit::rendering;
-std::optional<render::sync_point> service::applied(world& world) const {
-  auto it = scenes_.find(&world);
-  if (it == scenes_.end() || world.stopping())
+std::optional<render::sync_point> service::applied(const binding& channel) const {
+  auto it = scenes_.find(channel);
+  if (it == scenes_.end() || channel->stop.stop_requested())
     return {};
   return it->second.scene.applied();
 }
@@ -76,18 +78,18 @@ bool service::mesh_resources::accepts(caors::guid mesh, std::size_t index,
   return true;
 }
 
-render::scene_result<void> service::apply_meshes(world& world, render::sync_point next,
+render::scene_result<void> service::apply_meshes(const binding& channel, render::sync_point next,
                                                  std::span<const extract::mesh_pose> changed,
                                                  std::span<const ecs::entity_id> removed,
                                                  const mesh_resources& ready,
                                                  std::span<const slot_binding> local) {
-  auto result = submit_meshes(world, next, changed, removed, ready, local, submission::delta);
+  auto result = submit_meshes(channel, next, changed, removed, ready, local, submission::delta);
   if (!result)
     return caors::unexpected{result.error()};
   return {};
 }
 
-render::scene_result<std::size_t> service::sync_meshes(world& owner,
+render::scene_result<std::size_t> service::sync_meshes(const binding& owner,
                                                        std::span<const extract::mesh_pose> all,
                                                        const mesh_resources& ready,
                                                        std::span<const slot_binding> local) {
@@ -100,7 +102,7 @@ render::scene_result<std::size_t> service::sync_meshes(world& owner,
   return submit_meshes(owner, *next, all, {}, ready, local, submission::reconcile);
 }
 
-render::scene_result<std::size_t> service::restore_meshes(world& owner,
+render::scene_result<std::size_t> service::restore_meshes(const binding& owner,
                                                           std::span<const extract::mesh_pose> all,
                                                           const mesh_resources& ready,
                                                           std::span<const slot_binding> local) {
@@ -113,14 +115,14 @@ render::scene_result<std::size_t> service::restore_meshes(world& owner,
 }
 
 render::scene_result<std::size_t>
-service::submit_meshes(world& world, render::sync_point next,
+service::submit_meshes(const binding& channel, render::sync_point next,
                        std::span<const extract::mesh_pose> changed,
                        std::span<const ecs::entity_id> removed, const mesh_resources& ready,
                        std::span<const slot_binding> local, submission mode) {
   const bool restore = mode == submission::restore;
   using issue = render::scene_issue;
-  auto scene = scenes_.find(&world);
-  if (scene == scenes_.end() || world.stopping() ||
+  auto scene = scenes_.find(channel);
+  if (scene == scenes_.end() || channel->stop.stop_requested() ||
       scene->second.scene.applied().epoch != next.epoch) {
     return caors::unexpected{issue::invalid_epoch};
   }
@@ -308,10 +310,10 @@ service::submit_meshes(world& world, render::sync_point next,
 }
 
 render::material_result<std::vector<service::mesh_level>>
-service::begin_forward(world& world, const observation& input,
+service::begin_forward(const binding& channel, const observation& input,
                        const render::forward_renderer& renderer) {
-  auto it = scenes_.find(&world);
-  if (it == scenes_.end() || world.stopping())
+  auto it = scenes_.find(channel);
+  if (it == scenes_.end() || channel->stop.stop_requested())
     return caors::unexpected{render::material_issue::stale};
   if (!input.id)
     return caors::unexpected{render::material_issue::invalid_parameter};
@@ -359,17 +361,17 @@ service::begin_forward(world& world, const observation& input,
   return desired;
 }
 std::optional<render::material_result<render::forward_recipe>>
-service::take_forward(world& world, std::uint64_t id) {
-  auto it = scenes_.find(&world);
-  if (it != scenes_.end() && !world.stopping()) {
+service::take_forward(const binding& channel, std::uint64_t id) {
+  auto it = scenes_.find(channel);
+  if (it != scenes_.end() && !channel->stop.stop_requested()) {
     auto& views = it->second.views;
     if (auto slot = views.find(id); slot != views.end())
       return slot->second.try_take(device_);
   }
   return caors::unexpected{render::material_issue::stale};
 }
-bool service::release_view(world& world, std::uint64_t id) {
-  auto it = scenes_.find(&world);
+bool service::release_view(const binding& channel, std::uint64_t id) {
+  auto it = scenes_.find(channel);
   return it != scenes_.end() && it->second.views.erase(id) != 0;
 }
 
@@ -388,10 +390,10 @@ bool service::stop(gpu::capture_id capture) {
   return true;
 }
 
-std::optional<gpu::submission> service::clear(world& world, gpu::texture_view_ref target,
+std::optional<gpu::submission> service::clear(const binding& channel, gpu::texture_view_ref target,
                                               std::uint64_t frame) {
-  auto it = scenes_.find(&world);
-  if (it == scenes_.end() || world.stopping())
+  auto it = scenes_.find(channel);
+  if (it == scenes_.end() || channel->stop.stop_requested())
     return {};
   auto snapshot = it->second.scene.publish();
   if (snapshot.failed())

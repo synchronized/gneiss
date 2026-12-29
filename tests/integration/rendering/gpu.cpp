@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Gneiss contributors
 
-#include "service.h"
+#include "render_binding.h"
 #include <cstdio>
 #include <cstdlib>
 #include <gneiss/application/application.h>
@@ -58,24 +58,34 @@ struct probe {
     auto* right = project.create_world();
     CHECK(left && right && project.owns(*left) && project.owns(*right));
     renderer.emplace(*device);
-    CHECK(renderer->attach(*left) && renderer->attach(*right));
-    CHECK(!renderer->attach(*left));
+    gneiss::render_bindings bindings(project, *renderer);
+    auto first_binding = bindings.attach(*left);
+    auto second_binding = bindings.attach(*right);
+    CHECK(first_binding && second_binding && first_binding != second_binding);
+    CHECK(!bindings.attach(*left));
     CHECK(app.tick(std::chrono::milliseconds{0}));
     a = renderer->start();
     CHECK(bool(a) == device->profiling_capabilities().render && (!disabled || !a));
-    first = renderer->clear(*left, view->ref(), 1);
-    CHECK(first && renderer->detach(*left));
+    first = renderer->clear(first_binding, view->ref(), 1);
+    CHECK(first && bindings.detach(*left));
+    CHECK(!bindings.detach(*left));
+    auto replacement = bindings.attach(*left);
+    CHECK(replacement && replacement != first_binding && !renderer->applied(first_binding));
+    CHECK(renderer->applied(replacement));
     left->request_stop();
-    CHECK(!renderer->clear(*left, view->ref(), 2));
+    CHECK(!renderer->applied(replacement) && !renderer->clear(replacement, view->ref(), 2));
+    CHECK(bindings.detach(*left));
+    CHECK(!bindings.attach(*left) && !render_tasks(*left).open);
+    CHECK(!renderer->clear(first_binding, view->ref(), 2));
     if (a) {
       CHECK(renderer->stop(*a));
       b = renderer->start();
       CHECK(b && a != b && !renderer->stop(*a) && device->capturing());
     }
     CHECK(app.tick(std::chrono::milliseconds{17}));
-    second = renderer->clear(*right, view->ref(), 2);
+    second = renderer->clear(second_binding, view->ref(), 2);
     CHECK(second && (!b || renderer->stop(*b)));
-    CHECK(renderer->detach(*right));
+    CHECK(bindings.detach(*right));
 #ifdef GNEISS_SHADER_CASES
     scene = right;
     shaders.start(app, *right);

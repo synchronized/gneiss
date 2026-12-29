@@ -4,7 +4,7 @@
 #define SDL_MAIN_HANDLED
 #include "compatibility.h"
 #include "components.h"
-#include "service.h"
+#include "render_binding.h"
 #include "standard.h"
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -385,6 +385,8 @@ bool present(host& h, gpu::device& d, gpu::swapchain& chain,
 struct stage {
   world& owner;
   service& graphics;
+  render_bindings channels;
+  service::binding channel;
   service::mesh_resources resources;
   selection selected;
   struct surface {
@@ -419,7 +421,8 @@ struct stage {
   const gpu::shader_library& shaders;
   stage(host& h, world& w, service& api, selection data, gpu::device& device,
         const gpu::shader_library& library)
-      : owner(w), graphics(api), selected(std::move(data)), runtime(h), shaders(library) {
+      : owner(w), graphics(api), channels(*h.app.project(), api), selected(std::move(data)),
+        runtime(h), shaders(library) {
     auto& entities = owner.entities();
     auto& manager = h.app.project()->assets();
     std::set<caors::guid> uploaded;
@@ -460,8 +463,12 @@ struct stage {
                 .first->second;
         // 首帧要求完整绑定。构造失败时 stage 的析构函数不会执行。
         try {
-          h.wait([&] { return entry.slot.refresh_surface(owner, entry.watch, shaders, retired); },
-                 "准备材质绑定失败");
+          h.wait(
+              [&] {
+                return entry.slot.refresh_surface(render_tasks(owner), entry.watch, shaders,
+                                                  retired);
+              },
+              "准备材质绑定失败");
         } catch (...) {
           drain();
           throw;
@@ -496,10 +503,12 @@ struct stage {
         }
       }
     }
-    require(graphics.attach(owner), "无法绑定渲染世界");
+    channel = channels.attach(owner);
+    require(bool(channel), "无法绑定渲染世界");
   }
   bool refresh(surface& entry, const rendering::material_slot::accepts& compatible) {
-    auto result = entry.slot.refresh_surface(owner, entry.watch, shaders, retired, compatible);
+    auto result =
+        entry.slot.refresh_surface(render_tasks(owner), entry.watch, shaders, retired, compatible);
     if (!result)
       return false;
     if (!*result) {
@@ -606,10 +615,10 @@ struct stage {
     }
     require(entities.propagate(), "场景姿态传播失败");
     auto scene = extract::read(owner, selected.observer, selected.light, selected.models);
-    auto point = graphics.applied(owner);
+    auto point = graphics.applied(channel);
     require(scene && point, "提取场景失败");
     auto slots = bindings(*scene, *point);
-    take(graphics.sync_meshes(owner, scene->meshes, resources, slots), "应用网格变更失败");
+    take(graphics.sync_meshes(channel, scene->meshes, resources, slots), "应用网格变更失败");
     const auto& projection = scene->projection;
     return {1,
             extent,
@@ -624,8 +633,8 @@ struct stage {
 bool draw(host& h, gpu::device& device, gpu::swapchain& chain, stage& scene,
           const rd::forward_renderer& forward, const rd::post_filter& encode,
           const service::observation& view, std::uint64_t frame) {
-  take(scene.graphics.begin_forward(scene.owner, view, forward), "准备 Forward 视图失败");
-  auto recipe = h.wait([&] { return scene.graphics.take_forward(scene.owner, view.id); },
+  take(scene.graphics.begin_forward(scene.channel, view, forward), "准备 Forward 视图失败");
+  auto recipe = h.wait([&] { return scene.graphics.take_forward(scene.channel, view.id); },
                        "生成 Forward 绘制失败");
   if (h.preview) {
     auto copy = take(h.preview->apply(recipe.color), "创建验收颜色转换失败");
@@ -726,7 +735,7 @@ void run(host& h, const fs::path& folder, caors::guid entry, bool smoke) {
       }
     }
   }
-  require(graphics.detach(*owner), "解绑 World 失败");
+  require(scene.channels.detach(*owner), "解绑 World 失败");
   if (scene.selected.instance)
     require(scene.selected.instance->unload(owner->entities()), "场景卸载失败");
 }

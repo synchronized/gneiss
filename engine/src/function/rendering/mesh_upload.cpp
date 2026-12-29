@@ -389,13 +389,13 @@ std::vector<const service::mesh_level*> service::select_meshes(mesh_resources& r
   return targets;
 }
 
-service::mesh_progress service::stream_meshes(world& owner, asset::manager& assets,
+service::mesh_progress service::stream_meshes(const task_admission& tasks, asset::manager& assets,
                                               mesh_resources& ready,
                                               std::span<const mesh_level> desired,
                                               mesh_budget budget) {
   mesh_progress out;
   const auto tick = ++ready.tick;
-  if (owner.stopping()) {
+  if (!tasks.open) {
     desired = {};
   }
   const auto targets = select_meshes(ready, desired, budget);
@@ -405,7 +405,7 @@ service::mesh_progress service::stream_meshes(world& owner, asset::manager& asse
         entry.jobs, [&](const auto& item) { return entry.details[item.first].used != tick; });
   }
   for (const auto* target : targets) {
-    advance_mesh(owner, assets, ready, *target, budget, out);
+    advance_mesh(tasks, assets, ready, *target, budget, out);
   }
   trim_meshes(ready, budget, out);
   std::ranges::sort(out.changed);
@@ -414,8 +414,9 @@ service::mesh_progress service::stream_meshes(world& owner, asset::manager& asse
   return out;
 }
 
-void service::advance_mesh(world& owner, asset::manager& assets, mesh_resources& ready,
-                           const mesh_level& target, mesh_budget budget, mesh_progress& out) {
+void service::advance_mesh(const task_admission& tasks, asset::manager& assets,
+                           mesh_resources& ready, const mesh_level& target, mesh_budget budget,
+                           mesh_progress& out) {
   auto id = target.version.reference().id();
   auto& entry = ready.meshes.at(id);
   auto index = target.index;
@@ -427,7 +428,7 @@ void service::advance_mesh(world& owner, asset::manager& assets, mesh_resources&
   auto it = entry.jobs.find(index);
   if (it == entry.jobs.end()) {
     if (out.reads < budget.reads && info.read_bytes <= budget.read_bytes - out.read_bytes) {
-      auto task = owner.spawn(read_detail(assets, target));
+      auto task = tasks.read_mesh(read_detail(assets, target));
       if (task) {
         entry.jobs[index].read.emplace(std::move(*task));
         ++out.reads;

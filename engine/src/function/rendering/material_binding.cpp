@@ -138,12 +138,12 @@ asset::result<std::uint64_t> material_watch::apply(std::span<const change> chang
   return revision_;
 }
 
-asset::result<std::optional<material_update>> material_watch::poll(world& scene) {
+asset::result<std::optional<material_update>> material_watch::poll(const task_admission& tasks) {
   using enum asset::error;
   if (source_.empty())
     return caors::unexpected{invalid};
   auto status = source_.status();
-  if (scene.stopping() || status.state == asset::phase::closed ||
+  if (!tasks.open || status.state == asset::phase::closed ||
       status.state == asset::phase::removed) {
     // 句柄退役后再无可交付的结果。读任务只持有固定输入，不借用观察者。
     reading_.reset();
@@ -179,7 +179,7 @@ asset::result<std::optional<material_update>> material_watch::poll(world& scene)
     auto snapshot = source_.try_snapshot();
     if (!snapshot)
       return caors::unexpected{stale};
-    auto task = scene.spawn(read_usage(assets_, *snapshot, usage_));
+    auto task = tasks.read_material(read_usage(assets_, *snapshot, usage_));
     if (!task)
       return caors::unexpected{busy};
     reading_.emplace(std::move(*task));
@@ -237,7 +237,7 @@ asset::result<std::optional<material_update>> material_watch::poll(world& scene)
       if (found != base_->pixels.end()) {
         item.pixels = found->second;
       } else {
-        auto task = scene.spawn(asset::load_mips(assets_, *version, 0));
+        auto task = tasks.read_texture(asset::load_mips(assets_, *version, 0));
         if (!task)
           return caors::unexpected{busy};
         item.reading.emplace(std::move(*task));
@@ -763,7 +763,8 @@ render::material_result<void> material_slot::update(std::uint64_t revision,
   return {};
 }
 
-render::material_result<void> material_slot::update_surface(world& scene, material_update update,
+render::material_result<void> material_slot::update_surface(const task_admission& tasks,
+                                                            material_update update,
                                                             const gpu::shader_library& library) {
   if (preparing_ || update.sequence <= latest_)
     return caors::unexpected{issue::stale};
@@ -771,7 +772,7 @@ render::material_result<void> material_slot::update_surface(world& scene, materi
   candidate_.reset();
   if (!update.input)
     return caors::unexpected{issue::invalid_resource};
-  auto task = scene.spawn(owner_.prepare_surface(std::move(*update.input), library));
+  auto task = tasks.prepare(owner_.prepare_surface(std::move(*update.input), library));
   if (!task)
     return caors::unexpected{issue::allocation_failed};
   preparing_.emplace(std::move(*task));
@@ -787,16 +788,16 @@ void material_slot::retire(std::vector<preparation>& retired) {
 }
 
 std::optional<render::material_result<void>>
-material_slot::refresh_surface(world& scene, material_watch& watch,
+material_slot::refresh_surface(const task_admission& tasks, material_watch& watch,
                                const gpu::shader_library& library,
                                std::vector<preparation>& retired, const accepts& compatible) {
-  auto change = watch.poll(scene);
+  auto change = watch.poll(tasks);
   if (!change || *change || watch.refreshing())
     retire(retired);
   if (!change)
     return caors::unexpected{issue::invalid_resource};
   if (*change) {
-    auto submitted = update_surface(scene, std::move(**change), library);
+    auto submitted = update_surface(tasks, std::move(**change), library);
     if (!submitted)
       return submitted;
   }

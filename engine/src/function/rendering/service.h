@@ -6,12 +6,12 @@
 #include "material_binding.h"
 #include "mesh_input.h"
 #include <array>
-#include <gneiss/function/world/world.h>
 #include <granit/rendering/geometry_upload.h>
 #include <granit/standard/forward/forward.h>
 #include <map>
 #include <optional>
 #include <span>
+#include <stop_token>
 #include <unordered_map>
 
 namespace gneiss::rendering {
@@ -39,10 +39,15 @@ public:
     std::uint64_t textures{}, samplers{}, surface_defaults{};
   };
   resource_counts material_allocations() const { return allocations_; }
-  bool attach(world& world);
-  bool detach(world& world);
+  // 标识只保活一次绑定的身份。解绑立即撤销资格，旧包不保活场景或设备。
+  struct binding_tag {
+    std::stop_token stop;
+  };
+  using binding = std::shared_ptr<const binding_tag>;
+  binding attach(std::stop_token stop);
+  bool detach(const binding& channel);
   // 设备线程读取当前世界基线。变更失败不推进序号。
-  std::optional<granit::rendering::sync_point> applied(world& world) const;
+  std::optional<granit::rendering::sync_point> applied(const binding& channel) const;
   enum class mesh_priority { background, prefetch, visible };
   struct mesh_level {
     asset::snapshot<mesh> version;
@@ -145,8 +150,9 @@ public:
   // 同一世界和设备独占资源表。每轮传入所有视图的完整精细级需求，按优先级、重要度和输入顺序选择。
   // 按级数和字节数限制读取、上传和精细级驻留。新读取需持续 stable_ticks 轮。
   // 上传字节在发起设备请求时计一次，驻留仅计表内顶点。调用方重交 changed 对应的代理。
-  mesh_progress stream_meshes(world& owner, asset::manager& assets, mesh_resources& ready,
-                              std::span<const mesh_level> desired, mesh_budget budget);
+  mesh_progress stream_meshes(const task_admission& tasks, asset::manager& assets,
+                              mesh_resources& ready, std::span<const mesh_level> desired,
+                              mesh_budget budget);
   struct slot_binding {
     mesh_resources::target target;
     granit::rendering::material binding;
@@ -154,19 +160,19 @@ public:
   // changed 中每个实体提供完整的局部绑定，省略的槽恢复共享材质。旧目标或重复目标整批拒绝。
   // 单网格通道，每实体一个代理。未列出的实体保留，资源换版时重交受影响的代理。
   granit::rendering::scene_result<void>
-  apply_meshes(world& world, granit::rendering::sync_point next,
+  apply_meshes(const binding& channel, granit::rendering::sync_point next,
                std::span<const extract::mesh_pose> changed, std::span<const ecs::entity_id> removed,
                const mesh_resources& ready, std::span<const slot_binding> local = {});
 
   // 完整网格集合，缺席即移除。返回实际提交的操作数，无变化时保持同步点。
   granit::rendering::scene_result<std::size_t>
-  sync_meshes(world& owner, std::span<const extract::mesh_pose> all, const mesh_resources& ready,
-              std::span<const slot_binding> local = {});
+  sync_meshes(const binding& owner, std::span<const extract::mesh_pose> all,
+              const mesh_resources& ready, std::span<const slot_binding> local = {});
 
   // 断序无法补齐时用完整集合重建基线。局部绑定按当前代验证，成功后须重新取目标。
   granit::rendering::scene_result<std::size_t>
-  restore_meshes(world& owner, std::span<const extract::mesh_pose> all, const mesh_resources& ready,
-                 std::span<const slot_binding> local = {});
+  restore_meshes(const binding& owner, std::span<const extract::mesh_pose> all,
+                 const mesh_resources& ready, std::span<const slot_binding> local = {});
 
   struct observation {
     std::uint64_t id;
@@ -180,16 +186,16 @@ public:
   // 同一世界的非零视图编号独占阴影缓存。换配置前释放视图。只在开始时读取当前快照。
   // 成功时返回本视图所需的精细级（包含已驻留级），同一快照的同级需求合并。反馈不持有设备对象。
   granit::rendering::material_result<std::vector<mesh_level>>
-  begin_forward(world& world, const observation& input,
+  begin_forward(const binding& channel, const observation& input,
                 const granit::rendering::forward_renderer& renderer);
   // 空表示等待。配方由调用方追加输出并提交。释放视图或解绑世界会撤销未取出的结果。
   std::optional<granit::rendering::material_result<granit::rendering::forward_recipe>>
-  take_forward(world& world, std::uint64_t id);
-  bool release_view(world& world, std::uint64_t id);
+  take_forward(const binding& channel, std::uint64_t id);
+  bool release_view(const binding& channel, std::uint64_t id);
   std::optional<granit::gpu::capture_id> start();
   bool stop(granit::gpu::capture_id capture);
-  std::optional<granit::gpu::submission> clear(world& world, granit::gpu::texture_view_ref target,
-                                               std::uint64_t frame);
+  std::optional<granit::gpu::submission>
+  clear(const binding& channel, granit::gpu::texture_view_ref target, std::uint64_t frame);
   struct timing {
     granit::gpu::capture_id capture;
     std::uint64_t scene_epoch, frame;
@@ -203,7 +209,7 @@ private:
   granit::rendering::material_result<material_request>
   build_material(const material_input& input, const granit::gpu::shader_library* forward);
   std::shared_ptr<const granit::rendering::surface_default_resources> defaults_;
-  void advance_mesh(world& owner, asset::manager& assets, mesh_resources& ready,
+  void advance_mesh(const task_admission& tasks, asset::manager& assets, mesh_resources& ready,
                     const mesh_level& target, mesh_budget budget, mesh_progress& out);
   static std::vector<const mesh_level*>
   select_meshes(mesh_resources& ready, std::span<const mesh_level> desired, mesh_budget budget);
@@ -219,7 +225,7 @@ private:
   resource_counts allocations_;
   enum class submission { delta, reconcile, restore };
   granit::rendering::scene_result<std::size_t>
-  submit_meshes(world& owner, granit::rendering::sync_point next,
+  submit_meshes(const binding& owner, granit::rendering::sync_point next,
                 std::span<const extract::mesh_pose> changed,
                 std::span<const ecs::entity_id> removed, const mesh_resources& ready,
                 std::span<const slot_binding> local, submission mode);
@@ -250,10 +256,22 @@ private:
         versions{};
     std::map<ecs::entity_id, mesh_state> baseline{};
   };
-  std::map<world*, world_scene> scenes_;
+  std::map<binding, world_scene> scenes_;
   std::uint64_t epoch_{};
   std::optional<granit::gpu::capture_id> active_;
   std::array<std::optional<association>, 64> pending_{};
   std::size_t cursor_{}, unmatched_{};
+};
+
+// 仅在同步调用期间借用上层的接纳能力。请求只保存返回的任务句柄。
+struct task_admission {
+  template <class T>
+  using submit =
+      std::function<caors::result<caors::join_handle<T>, caors::submit_error>(caors::task<T>&&)>;
+  bool open;
+  submit<asset::result<material_input>> read_material;
+  submit<asset::result<asset::texture_residency>> read_texture;
+  submit<asset::result<service::flat_mesh>> read_mesh;
+  submit<granit::rendering::material_result<material_request>> prepare;
 };
 }

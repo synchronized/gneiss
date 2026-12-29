@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Gneiss contributors
 
 #pragma once
+#include "render_binding.h"
 #include "render_extract.h"
-#include "service.h"
 #include "tinted.h"
 #include <gneiss/function/ecs/entity_store.h>
 #include <gneiss/function/scene/mesh_renderer.h>
@@ -30,6 +30,8 @@ struct read_color {
 };
 
 class forward_case {
+  gneiss::render_bindings bindings;
+  service::binding channel;
   gpu::shader_library library;
   std::optional<render::environment_request> environment;
   std::optional<render::environment_map> map;
@@ -118,7 +120,7 @@ class forward_case {
   }
   void check_admission(service& host, gneiss::world& world, gneiss::asset::manager& assets) {
     auto step = [&](std::span<const service::mesh_level> input, service::mesh_budget limit) {
-      auto progress = host.stream_meshes(world, assets, resources, input, limit);
+      auto progress = host.stream_meshes(render_tasks(world), assets, resources, input, limit);
       CHECK(!progress.failed && !progress.uploads && progress.changed.empty());
       return progress;
     };
@@ -156,7 +158,7 @@ class forward_case {
     auto current = gneiss::extract::read(world, observer, light, {&receiver, 1});
     CHECK(current);
     auto& item = current->meshes.front();
-    auto point = *host.applied(world);
+    auto point = *host.applied(channel);
     CHECK(!resources.slot(point, item, 1));
     CHECK(ecs.install(peer, pose) && ecs.install(peer, item.resources) && ecs.propagate());
     using change = gneiss::rendering::material_watch::change;
@@ -180,26 +182,26 @@ class forward_case {
     target = resources.slot(point, next->meshes.front(), 0);
     CHECK(target && target->renderer == *changed);
     loaded->local.sync(next->meshes.front().overrides->at(0));
-    auto update = loaded->local.poll(world);
+    auto update = loaded->local.poll(render_tasks(world));
     CHECK(update && *update && (*update)->input);
     auto previous = stripe->current();
     CHECK(previous && slot->current());
     // 先让旧蓝色输入进入准备，再用红色覆盖。旧任务完成也不得回写。
     auto sequence = (*update)->sequence;
     loaded->local.sync({});
-    auto blue = loaded->local.poll(world);
+    auto blue = loaded->local.poll(render_tasks(world));
     CHECK(blue && *blue && (*blue)->input && (*blue)->sequence > sequence);
-    CHECK(stripe->update_surface(world, std::move(**blue), library));
+    CHECK(stripe->update_surface(render_tasks(world), std::move(**blue), library));
     CHECK(stripe->pending() && stripe->current() == previous);
     retired = stripe->discard();
     CHECK(retired && !stripe->pending() && stripe->current() == previous);
-    auto stale = stripe->update_surface(world, std::move(**update), library);
+    auto stale = stripe->update_surface(render_tasks(world), std::move(**update), library);
     CHECK(!stale && stale.error() == render::material_issue::stale);
     loaded->local.sync(next->meshes.front().overrides->at(0));
     CHECK(loaded->local.refreshing());
-    auto red_input = loaded->local.poll(world);
+    auto red_input = loaded->local.poll(render_tasks(world));
     CHECK(red_input && *red_input && !loaded->local.refreshing());
-    CHECK(stripe->update_surface(world, std::move(**red_input), library));
+    CHECK(stripe->update_surface(render_tasks(world), std::move(**red_input), library));
     CHECK(stripe->pending() && stripe->current() == previous);
   }
   void bind_receiver(service& host, gneiss::world& world, gneiss::asset::manager& assets,
@@ -207,11 +209,11 @@ class forward_case {
     const std::array entities{receiver, peer};
     auto batch = gneiss::extract::read(world, observer, light, entities);
     CHECK(batch && target);
-    auto point = *host.applied(world);
+    auto point = *host.applied(channel);
     ++point.sequence;
     service::slot_binding local{*target, binding};
     auto apply = [&](std::span<const service::slot_binding> slots) {
-      return host.apply_meshes(world, point, batch->meshes, {}, resources, slots);
+      return host.apply_meshes(channel, point, batch->meshes, {}, resources, slots);
     };
     const std::array duplicate{local, local};
     CHECK(!apply(duplicate));
@@ -222,9 +224,9 @@ class forward_case {
     CHECK(!apply({&local, 1}));
     local.target = *target;
     CHECK(apply({&local, 1}));
-    auto unchanged = host.sync_meshes(world, batch->meshes, resources, {&local, 1});
-    CHECK(unchanged && *unchanged == 0 && host.applied(world) == point);
-    CHECK(!host.sync_meshes(world, batch->meshes, resources, duplicate));
+    auto unchanged = host.sync_meshes(channel, batch->meshes, resources, {&local, 1});
+    CHECK(unchanged && *unchanged == 0 && host.applied(channel) == point);
+    CHECK(!host.sync_meshes(channel, batch->meshes, resources, duplicate));
     // 清除最后一项后旧组件修订上的在途绑定失效，已提交的帧仍可使用旧值。
     const gneiss::mesh_renderer::change clear[]{{tinted::standard_ids::base_color, {}},
                                                 {tinted::standard_ids::emission_metallic, {}}};
@@ -237,24 +239,24 @@ class forward_case {
   }
   void sync_receiver(service& host, gneiss::world& world) {
     auto base = gneiss::extract::read(world, observer, light, {&receiver, 1});
-    auto point = *host.applied(world);
+    auto point = *host.applied(channel);
     ++point.sequence;
     CHECK(base);
     if (peer) {
-      CHECK(host.apply_meshes(world, point, base->meshes, {}, resources));
+      CHECK(host.apply_meshes(channel, point, base->meshes, {}, resources));
       return;
     }
-    auto delta = host.sync_meshes(world, base->meshes, resources);
-    CHECK(delta && *delta == 1 && host.applied(world) == point);
+    auto delta = host.sync_meshes(channel, base->meshes, resources);
+    CHECK(delta && *delta == 1 && host.applied(channel) == point);
   }
   bool publish(gpu::device& device, gneiss::world& world) {
     if (loaded) {
-      auto result = slot->refresh_surface(world, loaded->watch, library, draining);
+      auto result = slot->refresh_surface(render_tasks(world), loaded->watch, library, draining);
       if (!result)
         return false;
       CHECK(*result && slot->current());
       material.emplace(slot->current()->binding);
-      CHECK(!slot->refresh_surface(world, loaded->watch, library, draining));
+      CHECK(!slot->refresh_surface(render_tasks(world), loaded->watch, library, draining));
     } else {
       auto result = surface->try_publish(device, *prepared);
       if (!result)
@@ -282,7 +284,8 @@ class forward_case {
 
 public:
   explicit forward_case(gpu::device& device, std::span<const std::byte> bytes,
-                        gneiss::application& app, gneiss::world& world, service& host) {
+                        gneiss::application& app, gneiss::world& world, service& host)
+      : bindings(*app.project(), host) {
     auto malformed = host.upload({{0.f, 0.f, 0.f, 0.f, 0.f, 1.f}, 1.f});
     auto rejected = malformed.poll();
     CHECK(rejected && !*rejected && rejected->error() == render::scene_issue::invalid_object);
@@ -403,28 +406,29 @@ public:
       } else {
         CHECK(resources.install(shape_id, std::move(**v), std::array{0.f}));
       }
-      CHECK(!host.applied(world) && !host.begin_forward(world, view, *renderer));
-      CHECK(host.attach(world));
-      auto point = *host.applied(world);
+      CHECK(!host.applied(channel) && !host.begin_forward(channel, view, *renderer));
+      channel = bindings.attach(world);
+      CHECK(channel);
+      auto point = *host.applied(channel);
       ++point.sequence;
-      CHECK(!host.apply_meshes(world, point, base->meshes, {}, resources));
-      CHECK(!host.sync_meshes(world, base->meshes, resources));
+      CHECK(!host.apply_meshes(channel, point, base->meshes, {}, resources));
+      CHECK(!host.sync_meshes(channel, base->meshes, resources));
       resources.materials.emplace(surface_id, *material);
-      CHECK(host.apply_meshes(world, point, base->meshes, {}, resources) &&
-            !host.apply_meshes(world, point, base->meshes, {}, resources) &&
-            host.applied(world) == point);
+      CHECK(host.apply_meshes(channel, point, base->meshes, {}, resources) &&
+            !host.apply_meshes(channel, point, base->meshes, {}, resources) &&
+            host.applied(channel) == point);
       auto sync = [&](const auto& poses, std::size_t count) {
-        auto result = host.sync_meshes(world, poses, resources);
+        auto result = host.sync_meshes(channel, poses, resources);
         if (count)
           ++point.sequence;
-        CHECK(result && *result == count && host.applied(world) == point);
+        CHECK(result && *result == count && host.applied(channel) == point);
       };
       auto poses = base->meshes;
       sync(poses, 0);
       poses.front().world[3].x += 1.f;
       poses.push_back(poses.front());
-      CHECK(!host.sync_meshes(world, poses, resources) && host.applied(world) == point);
-      CHECK(!host.restore_meshes(world, poses, resources) && host.applied(world) == point);
+      CHECK(!host.sync_meshes(channel, poses, resources) && host.applied(channel) == point);
+      CHECK(!host.restore_meshes(channel, poses, resources) && host.applied(channel) == point);
       poses.pop_back();
       sync(poses, 1);
       sync(poses, 0);
@@ -435,27 +439,27 @@ public:
       sync(poses, 0);
       auto invalid = poses;
       invalid.front().world[3].x = std::numeric_limits<float>::quiet_NaN();
-      auto rejected = host.restore_meshes(world, invalid, resources);
+      auto rejected = host.restore_meshes(channel, invalid, resources);
       CHECK(!rejected && rejected.error() == render::scene_issue::invalid_object);
       sync(poses, 0);
       auto stale = point;
       ++stale.sequence;
-      auto restored = host.restore_meshes(world, base->meshes, resources);
+      auto restored = host.restore_meshes(channel, base->meshes, resources);
       CHECK(restored && *restored == 1);
-      point = *host.applied(world);
+      point = *host.applied(channel);
       CHECK(point.epoch > stale.epoch && !point.sequence);
-      CHECK(!host.apply_meshes(world, stale, base->meshes, {}, resources));
+      CHECK(!host.apply_meshes(channel, stale, base->meshes, {}, resources));
       sync(base->meshes, 0);
-      auto empty = host.restore_meshes(world, {}, resources);
-      CHECK(empty && !*empty && host.applied(world)->epoch > point.epoch);
-      point = *host.applied(world);
+      auto empty = host.restore_meshes(channel, {}, resources);
+      CHECK(empty && !*empty && host.applied(channel)->epoch > point.epoch);
+      point = *host.applied(channel);
       sync(base->meshes, 1);
       auto wrong = view;
       wrong.camera.forward = {};
-      CHECK(!host.begin_forward(world, wrong, *renderer));
-      auto initial = host.begin_forward(world, view, *renderer);
+      CHECK(!host.begin_forward(channel, wrong, *renderer));
+      auto initial = host.begin_forward(channel, view, *renderer);
       CHECK(initial && initial->size() == (loaded ? 1U : 0U));
-      CHECK(!host.begin_forward(world, view, *renderer));
+      CHECK(!host.begin_forward(channel, view, *renderer));
       frame = 1;
     }
     if (frame == 11 && vertices) {
@@ -463,7 +467,7 @@ public:
         // 新材质需要 UV，旧网格只有位置与法线。发布失败须保留绿色绑定。
         auto previous = slot->current();
         auto changed = slot->refresh_surface(
-            world, loaded->watch, library, draining,
+            render_tasks(world), loaded->watch, library, draining,
             [&](const auto& binding) { return resources.accepts(shape_id, 0, binding); });
         if (!changed)
           return false;
@@ -482,21 +486,20 @@ public:
       vertices.reset();
     }
     if (frame == 11 && !stripe) {
-      auto recovered =
-          slot->refresh_surface(world, loaded->watch, library, draining, [&](const auto& binding) {
-            return resources.accepts(shape_id, 0, binding);
-          });
+      auto recovered = slot->refresh_surface(
+          render_tasks(world), loaded->watch, library, draining,
+          [&](const auto& binding) { return resources.accepts(shape_id, 0, binding); });
       if (!recovered)
         return false;
       CHECK(*recovered && slot->current());
       resources.materials.insert_or_assign(surface_id, slot->current()->binding);
       sync_receiver(host, world);
-      CHECK(host.begin_forward(world, view, *renderer));
+      CHECK(host.begin_forward(channel, view, *renderer));
       // 独立的局部候选与共享绑定并存。
       stripe.emplace(host);
     }
     if (frame == 11 && !stripe->current()) {
-      auto ready = stripe->refresh_surface(world, loaded->local, library, draining);
+      auto ready = stripe->refresh_surface(render_tasks(world), loaded->local, library, draining);
       if (!ready)
         return false;
       CHECK(*ready && stripe->current());
@@ -513,16 +516,17 @@ public:
       CHECK(*ready && stripe->current());
       auto previous = stripe->current();
       CHECK(!stripe->update_surface(
-          world, {0, UINT64_MAX, caors::unexpected{gneiss::asset::error::invalid}}, library));
+          render_tasks(world), {0, UINT64_MAX, caors::unexpected{gneiss::asset::error::invalid}},
+          library));
       CHECK(!stripe->pending() && stripe->current() == previous);
       bind_receiver(host, world, assets, previous->binding);
-      CHECK(host.begin_forward(world, view, *renderer));
+      CHECK(host.begin_forward(channel, view, *renderer));
     }
     if (!graph) {
-      auto next = host.take_forward(world, view.id);
+      auto next = host.take_forward(channel, view.id);
       if (!next)
         return false;
-      CHECK(*next && host.take_forward(world, view.id)->failed());
+      CHECK(*next && host.take_forward(channel, view.id)->failed());
       auto& recipe = **next;
       recipe.definition.add(render::requirement::required,
                             [key = recipe.color](const auto&) { return read_color{key}; });
@@ -535,7 +539,7 @@ public:
       CHECK(graph->begin(device));
       if (frame == 9) {
         // 旧图尚未提交。撤销驻留并更新场景，当前图仍须画出精细级。
-        auto drop = host.stream_meshes(world, assets, resources, demands, {0, 0, 0});
+        auto drop = host.stream_meshes(render_tasks(world), assets, resources, demands, {0, 0, 0});
         CHECK(drop.changed.size() == 1 && drop.changed.front() == shape_id && !drop.resident &&
               !drop.pending && !resources.evict(*detail));
         sync_receiver(host, world);
@@ -580,25 +584,25 @@ public:
       CHECK(ecs.propagate());
       auto caster = read(world, observer, light, {&blocker, 1});
       CHECK(caster);
-      auto point = *host.applied(world);
+      auto point = *host.applied(channel);
       ++point.sequence;
       auto gap = point;
       ++gap.sequence;
-      CHECK(!host.apply_meshes(world, gap, caster->meshes, {}, resources));
-      CHECK(host.apply_meshes(world, point, caster->meshes, {}, resources));
+      CHECK(!host.apply_meshes(channel, gap, caster->meshes, {}, resources));
+      CHECK(host.apply_meshes(channel, point, caster->meshes, {}, resources));
     } else if (frame == 4) {
       shadowed = pixel(32, 0);
       auto snapshot = read(world, observer, light, {&blocker, 1});
       CHECK(snapshot && ecs.destroy(blocker));
       CHECK(!read(world, observer, light, {&blocker, 1}) &&
             snapshot->meshes.front().world[3].z == 0.55f);
-      auto point = *host.applied(world);
+      auto point = *host.applied(channel);
       ++point.sequence;
-      CHECK(!host.apply_meshes(world, point, snapshot->meshes, {&blocker, 1}, resources));
+      CHECK(!host.apply_meshes(channel, point, snapshot->meshes, {&blocker, 1}, resources));
       auto remaining = read(world, observer, light, {&receiver, 1});
       CHECK(remaining);
-      auto delta = host.sync_meshes(world, remaining->meshes, resources);
-      CHECK(delta && *delta == 1 && host.applied(world) == point);
+      auto delta = host.sync_meshes(channel, remaining->meshes, resources);
+      CHECK(delta && *delta == 1 && host.applied(channel) == point);
       if (loaded) {
         CHECK(assets.install_package(loaded->replacement));
       } else {
@@ -613,11 +617,11 @@ public:
         return false;
       resources.materials.insert_or_assign(surface_id, *material);
       auto base = read(world, observer, light, {&receiver, 1});
-      auto point = *host.applied(world);
+      auto point = *host.applied(channel);
       ++point.sequence;
-      CHECK(base && !host.apply_meshes(world, point, {}, {&blocker, 1}, resources));
-      auto delta = host.sync_meshes(world, base->meshes, resources);
-      CHECK(delta && *delta == 1 && host.applied(world) == point);
+      CHECK(base && !host.apply_meshes(channel, point, {}, {&blocker, 1}, resources));
+      auto delta = host.sync_meshes(channel, base->meshes, resources);
+      CHECK(delta && *delta == 1 && host.applied(channel) == point);
     } else if (frame == 6 && loaded) {
       CHECK(pixel(32, 1) > pixel(32, 0) + 30 && pixel(16, 0) == pixel(16, 1));
       if (!replacement) {
@@ -630,11 +634,11 @@ public:
         return false;
       }
       if (!uploaded) {
-        auto blocked =
-            host.stream_meshes(world, assets, resources, demands, {0, 1, 1, 0, fine_bytes - 1});
+        auto blocked = host.stream_meshes(render_tasks(world), assets, resources, demands,
+                                          {0, 1, 1, 0, fine_bytes - 1});
         CHECK(!blocked.uploads && !blocked.upload_bytes && blocked.pending == 1);
       }
-      auto progress = host.stream_meshes(world, assets, resources, demands,
+      auto progress = host.stream_meshes(render_tasks(world), assets, resources, demands,
                                          {0, 1, 1, 0, fine_bytes, fine_bytes});
       uploaded += progress.upload_bytes;
       CHECK(uploaded <= fine_bytes);
@@ -650,7 +654,8 @@ public:
       CHECK(current && current->revision() > detail->version.revision());
       service::mesh_level newer{*current, detail->index};
       CHECK(!resources.evict(newer));
-      auto stale = host.stream_meshes(world, assets, resources, {&newer, 1}, {1, 1, 1});
+      auto stale =
+          host.stream_meshes(render_tasks(world), assets, resources, {&newer, 1}, {1, 1, 1});
       CHECK(!stale.reads && !stale.pending && stale.changed.empty() && stale.resident == 1);
       replacement.reset();
       sync_receiver(host, world);
@@ -661,12 +666,14 @@ public:
       } else {
         CHECK(pixel(16, 0) == pixel(16, 1) && pixel(32, 1) > pixel(32, 0) + 30);
         // 中间级进入设备请求阶段后再切回近景，下一轮须撤销交付。
-        auto upload = host.stream_meshes(world, assets, resources, demands, {0, 1, 1});
+        auto upload =
+            host.stream_meshes(render_tasks(world), assets, resources, demands, {0, 1, 1});
         CHECK(!upload.failed && upload.pending == 1 && upload.changed.empty());
         if (!upload.uploads) {
           return false;
         }
-        auto paused = host.stream_meshes(world, assets, resources, demands, {0, 0, 1});
+        auto paused =
+            host.stream_meshes(render_tasks(world), assets, resources, demands, {0, 0, 1});
         CHECK(!paused.uploads && paused.pending == 1 && paused.changed.empty());
       }
       caors::transform pose;
@@ -688,28 +695,29 @@ public:
         CHECK(pixel(32, 0) > pixel(32, 2) + 30 && pixel(52, 2) > pixel(52, 0) + 30);
         loaded->watch.sync({});
         auto before = slot->current();
-        CHECK(before && !slot->refresh_surface(world, loaded->watch, library, draining));
+        CHECK(before &&
+              !slot->refresh_surface(render_tasks(world), loaded->watch, library, draining));
         CHECK(slot->pending());
         auto handle = assets.acquire(gneiss::asset::ref<gneiss::material>{surface_id});
         CHECK(handle);
         gneiss::rendering::material_watch reading{assets, std::move(*handle), "surface"};
-        auto waiting = reading.poll(world);
+        auto waiting = reading.poll(render_tasks(world));
         CHECK(waiting && !*waiting && reading.refreshing());
         CHECK(assets.remove(surface_id));
-        auto stopped = reading.poll(world);
+        auto stopped = reading.poll(render_tasks(world));
         CHECK(!stopped && stopped.error() == gneiss::asset::error::removed &&
               !reading.refreshing());
-        auto removed = slot->refresh_surface(world, loaded->watch, library, draining);
+        auto removed = slot->refresh_surface(render_tasks(world), loaded->watch, library, draining);
         CHECK(removed && !*removed && !slot->pending() && slot->current() == before);
         sync_receiver(host, world);
         graph.reset();
         download.reset();
         ++frame;
-        CHECK(host.begin_forward(world, view, *renderer));
+        CHECK(host.begin_forward(channel, view, *renderer));
         return false;
       } else if (frame == 13) {
         CHECK(pixel(32, 2) > pixel(32, 0) + 30 && pixel(52, 2) > pixel(52, 0) + 30);
-        auto removed = loaded->local.poll(world);
+        auto removed = loaded->local.poll(render_tasks(world));
         CHECK(!removed && removed.error() == gneiss::asset::error::removed);
         draining.clear();
         std::puts("SHADER_OK=forward-reload");
@@ -721,7 +729,7 @@ public:
         CHECK(frame == 10 && pixel(16, 0) == pixel(16, 1));
         // 同时恢复两级，每轮最多发起一次读取和推进一次上传。
         const std::array both{*detail, service::mesh_level{detail->version, 1}};
-        auto restore = host.stream_meshes(world, assets, resources, both, {1, 1, 2});
+        auto restore = host.stream_meshes(render_tasks(world), assets, resources, both, {1, 1, 2});
         CHECK(!restore.failed && restore.reads <= 1 && restore.uploads <= 1 &&
               restore.changed.size() <= 1);
         if (restore.resident != 2) {
@@ -729,10 +737,11 @@ public:
           return false;
         }
         CHECK(restore.resident_bytes == fine_bytes + fine_bytes / 2);
-        auto touch = host.stream_meshes(world, assets, resources, {&both.back(), 1}, {0, 0, 2});
+        auto touch = host.stream_meshes(render_tasks(world), assets, resources, {&both.back(), 1},
+                                        {0, 0, 2});
         CHECK(touch.resident == 2 && touch.changed.empty());
-        auto trim =
-            host.stream_meshes(world, assets, resources, {}, {0, 0, 2, 0, 0, fine_bytes / 2});
+        auto trim = host.stream_meshes(render_tasks(world), assets, resources, {},
+                                       {0, 0, 2, 0, 0, fine_bytes / 2});
         CHECK(trim.resident == 1 && trim.resident_bytes == fine_bytes / 2 &&
               trim.changed.size() == 1 && trim.changed.front() == shape_id &&
               !resources.evict(both.front()) && resources.evict(both.back()));
@@ -754,9 +763,9 @@ public:
         ++frame;
         return false;
       }
-      CHECK(host.release_view(world, view.id) && !host.release_view(world, view.id));
-      CHECK(host.begin_forward(world, view, *renderer) && host.detach(world));
-      CHECK(host.take_forward(world, view.id)->failed());
+      CHECK(host.release_view(channel, view.id) && !host.release_view(channel, view.id));
+      CHECK(host.begin_forward(channel, view, *renderer) && bindings.detach(world));
+      CHECK(host.take_forward(channel, view.id)->failed());
       std::puts("SHADER_OK=forward");
       return true;
     }
@@ -765,7 +774,7 @@ public:
     ++frame;
     CHECK(ecs.propagate());
     sample(world);
-    auto feedback = host.begin_forward(world, view, *renderer);
+    auto feedback = host.begin_forward(channel, view, *renderer);
     CHECK(feedback);
     if (loaded) {
       CHECK(feedback->size() == 1 && feedback->front().index == (frame == 8 ? 1U : 0U));
@@ -774,20 +783,21 @@ public:
         auto second = view;
         second.id = 2;
         second.importance = 2;
-        auto other = host.begin_forward(world, second, *renderer);
+        auto other = host.begin_forward(channel, second, *renderer);
         CHECK(other && other->size() == 1 && other->front().importance == 2 &&
-              host.release_view(world, second.id));
+              host.release_view(channel, second.id));
         demands = *feedback;
         demands.push_back(other->front());
         check_admission(host, world, assets);
       } else if (frame == 8) {
         demands = *feedback;
-        auto middle = host.stream_meshes(world, assets, resources, demands, {1, 0, 1});
+        auto middle =
+            host.stream_meshes(render_tasks(world), assets, resources, demands, {1, 0, 1});
         CHECK(middle.reads == 1 && middle.pending == 1 && middle.resident == 1 &&
               middle.changed.empty());
       } else if (frame == 9) {
         demands = *feedback;
-        auto back = host.stream_meshes(world, assets, resources, demands, {1, 1, 1});
+        auto back = host.stream_meshes(render_tasks(world), assets, resources, demands, {1, 1, 1});
         CHECK(back.cancelled == 1 && !back.pending && !back.reads && !back.uploads &&
               back.resident == 1 && back.changed.empty());
       }

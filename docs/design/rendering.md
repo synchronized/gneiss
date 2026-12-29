@@ -153,15 +153,14 @@ public:
 ```
 RND71：submit 为引擎请求而非 GPU submit；显式关闭排空。RND72：Gneiss 聚焦提取、Bridge、资产需求和领域 Feature，目录遵循 GC-A04。物理 Target 待构建核验。RND73：依赖 Granit/Asset/ECS/Math/Async/Jobs/Core/Base，Logic Extract 集成在 Application/Editor 上层，不反向依赖完整 World。RND74：历史 GR01–30 能力按交接版本逐项核验。
 
-### RND73 的绑定与任务边界（待确认）
+### RND73 的绑定与任务边界
 
 在 `bce77679`，[渲染目标](../../engine/src/function/rendering/CMakeLists.txt)公开链接 World。
 [服务](../../engine/src/function/rendering/service.cpp)用 World 地址查找场景，在绑定、同步、绘制与反馈时检查停止状态。
 [材质](../../engine/src/function/rendering/material_binding.cpp)和[网格](../../engine/src/function/rendering/mesh_upload.cpp)
 还通过 World 启动读取和准备任务。同步调用期间地址稳定，但延迟包不能靠地址区分解绑后再次绑定的场景。
 
-建议由 Application 侧在 Game 域协调绑定，沿用现有宿主对服务的所有权和 World 对任务的管理。
-以下为候选调用流程，具体接口待验证。
+[ADR-137](../engineering/decisions/README.md#adr-137-渲染绑定与任务接纳)确定依赖方向。以下是目标调用流程，延迟包和拾取须分别验收。
 
 1. **绑定。** 宿主创建服务。Application 侧检查 World 归属与接纳状态，拒绝重复绑定。
    服务创建场景并返回仅在该服务实例内有效的绑定标识。分配失败不发布映射，代次耗尽拒绝复用。
@@ -174,9 +173,8 @@ RND71：submit 为引擎请求而非 GPU submit；显式关闭排空。RND72：G
 4. **停止。** 上层先关闭该绑定的接纳并撤销发布资格，服务拒绝旧包，已提交工作保活至完成。
    即使没有新帧也推进回收。解绑一个 World 不关闭共享设备，其他绑定仍可提交。
 
-迁移时同时收紧[目标依赖](../../cmake/testing/architecture.cmake)与[头文件边界](../../cmake/testing/check_isolation.cmake)，
+验收时同时检查[目标依赖](../../cmake/testing/architecture.cmake)与[头文件边界](../../cmake/testing/check_isolation.cmake)，
 保持无窗口构建独立。用双 World、同一 World 重绑、旧包迟到、任务拒绝和无新帧排空验证。
-若暂留直接依赖，可少改同步调用方，但仍须单独隔离延迟请求身份，且 RND73 继续未满足。
 
 ## 验收与限制
 
