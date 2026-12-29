@@ -13,4 +13,4 @@
 | [design](design/README.md) | 目标契约、未决问题与实施边界 |
 | [engineering](engineering/README.md) | 工程规范、有效决策与验收清单 |
 
-版本变化和历史查询见[变更日志](../CHANGELOG.md)。
+近期交付范围见[滚动路线图](roadmap.md)。版本变化和历史查询见[变更日志](../CHANGELOG.md)。
