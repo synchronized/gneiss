@@ -118,6 +118,7 @@ class forward_case {
   std::optional<gneiss::rendering::material_slot> slot;
   std::vector<gneiss::rendering::material_slot::preparation> draining;
   bool rejected_layout{};
+  std::size_t coarse_bytes{};
   std::optional<gneiss::rendering::material_slot> stripe;
   std::optional<gneiss::rendering::material_slot::preparation> retired;
   std::optional<service::mesh_resources::target> target;
@@ -660,6 +661,7 @@ public:
       CHECK(*uploaded_mesh &&
             resources.install(shape_id, std::move(**uploaded_mesh), std::array{0.f}));
       vertices.reset();
+      loaded->watch.request_mip(1);
     }
     if (frame == 11 && !stripe) {
       auto recovered = slot->refresh_surface(
@@ -668,6 +670,13 @@ public:
       if (!recovered)
         return false;
       CHECK(*recovered && slot->current());
+      if (!coarse_bytes) {
+        coarse_bytes = slot->current()->texture_bytes;
+        CHECK(coarse_bytes > 0);
+        loaded->watch.request_mip(0);
+        return false;
+      }
+      CHECK(slot->current()->texture_bytes > coarse_bytes);
       resources.materials.insert_or_assign(surface_id, slot->current()->binding);
       sync_receiver(host, world);
       CHECK(host.begin_forward(channel, view, *renderer));

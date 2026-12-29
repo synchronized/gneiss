@@ -40,8 +40,10 @@ bool pinned_textures(const asset::material_residency& surface, const material_pa
 }
 }
 
-caors::task<asset::result<material_input>>
-read_material(asset::manager& assets, asset::material_residency surface, std::size_t pass) {
+caors::task<asset::result<material_input>> read_material(asset::manager& assets,
+                                                         asset::material_residency surface,
+                                                         std::size_t pass,
+                                                         std::uint32_t first_mip) {
   if (!surface.definition || pass >= surface.definition->passes.size() || !surface.instance)
     co_return caors::unexpected{asset::error::decode};
   auto& selected = surface.definition->passes[pass];
@@ -89,7 +91,8 @@ read_material(asset::manager& assets, asset::material_residency surface, std::si
       pixels.emplace(id, same->second);
       continue;
     }
-    auto block = co_await asset::load_mips(assets, version, 0);
+    auto block =
+        co_await asset::load_mips(assets, version, std::min(first_mip, version->levels - 1u));
     if (!block)
       co_return caors::unexpected{block.error()};
     // 材质整组发布。精细级失败时保留已有材质，不把降级结果缓存为完整版本。
@@ -101,8 +104,9 @@ read_material(asset::manager& assets, asset::material_residency surface, std::si
 }
 
 namespace {
-caors::task<asset::result<material_input>>
-read_usage(asset::manager& assets, asset::snapshot<material> expected, std::string usage) {
+caors::task<asset::result<material_input>> read_usage(asset::manager& assets,
+                                                      asset::snapshot<material> expected,
+                                                      std::string usage, std::uint32_t first_mip) {
   auto surface = asset::resolve_material(expected);
   if (!surface) {
     co_return caors::unexpected{surface.error()};
@@ -111,8 +115,26 @@ read_usage(asset::manager& assets, asset::snapshot<material> expected, std::stri
   if (passes.size() != 1) {
     co_return caors::unexpected{asset::error::decode};
   }
-  co_return co_await read_material(assets, std::move(*surface), passes.front());
+  co_return co_await read_material(assets, std::move(*surface), passes.front(), first_mip);
 }
+}
+
+void material_watch::request_mip(std::uint32_t first) {
+  if (first == first_mip_)
+    return;
+  first_mip_ = first;
+  if (reading_)
+    (void)reading_->request_cancel();
+  reading_.reset();
+  base_.reset();
+  for (auto& [_, item] : images_) {
+    if (item.reading)
+      (void)item.reading->request_cancel();
+    item.reading.reset();
+    item.pixels.reset();
+    item.failure.reset();
+  }
+  dirty_ = true;
 }
 
 void material_watch::sync(const asset::material_overrides& values) {
@@ -179,7 +201,7 @@ asset::result<std::optional<material_update>> material_watch::poll(const task_ad
     auto snapshot = source_.try_snapshot();
     if (!snapshot)
       return caors::unexpected{stale};
-    auto task = tasks.read_material(read_usage(assets_, *snapshot, usage_));
+    auto task = tasks.read_material(read_usage(assets_, *snapshot, usage_, first_mip_));
     if (!task)
       return caors::unexpected{busy};
     reading_.emplace(std::move(*task));
@@ -237,7 +259,8 @@ asset::result<std::optional<material_update>> material_watch::poll(const task_ad
       if (found != base_->pixels.end()) {
         item.pixels = found->second;
       } else {
-        auto task = tasks.read_texture(asset::load_mips(assets_, *version, 0));
+        auto task = tasks.read_texture(
+            asset::load_mips(assets_, *version, std::min(first_mip_, (*version)->levels - 1u)));
         if (!task)
           return caors::unexpected{busy};
         item.reading.emplace(std::move(*task));
@@ -270,9 +293,10 @@ asset::result<std::optional<material_update>> material_watch::poll(const task_ad
 }
 
 // 快照本身保活描述符，同一资产重新加载即使 GUID 相同也不能命中旧表示。
-// 完整 mip 链与默认视图。相同像素按采样色彩空间隔离设备缓存。
+// 连续尾级映射到独立纹理，从设备第零级开始。缓存按采样色彩空间和首级隔离。
 struct material_request::image_entry {
   gpu::texture_format format;
+  std::uint32_t first;
   asset::snapshot<texture> version;
   std::optional<asset::texture_residency> pixels;
   // 请求借用像素，须在 pixels 释放前结束或析构。
@@ -283,25 +307,25 @@ struct material_request::image_entry {
   std::optional<issue> failure;
 
   image_entry(gpu::device& device, asset::texture_residency data, gpu::texture_format f)
-      : format(f), version(data.version), pixels(std::move(data)) {
+      : format(f), first(data.first), version(data.version), pixels(std::move(data)) {
     std::vector<gpu::borrowed_texture_upload_source> sources;
-    if (version->levels > pixels->levels.size()) {
+    if (first >= version->levels || version->levels > pixels->levels.size()) {
       failure = issue::upload_failed;
       return;
     }
-    for (std::uint32_t mip = 0; mip < version->levels; ++mip) {
+    for (std::uint32_t mip = first; mip < version->levels; ++mip) {
       const auto& level = pixels->levels[mip];
       if (!level) {
         failure = issue::upload_failed;
         return;
       }
-      sources.push_back({.mip = mip, .bytes = level->view()});
+      sources.push_back({.mip = mip - first, .bytes = level->view()});
     }
     auto upload = gpu::texture_upload_request::begin_borrowed(
         device,
-        {.width = version->width,
-         .height = version->height,
-         .mip_levels = version->levels,
+        {.width = std::max(1u, version->width >> first),
+         .height = std::max(1u, version->height >> first),
+         .mip_levels = version->levels - first,
          .format = format,
          .usage = gpu::texture_usage::sampled | gpu::texture_usage::copy_dst},
         sources);
@@ -313,7 +337,7 @@ struct material_request::image_entry {
   }
   std::size_t bytes() const {
     std::size_t total{};
-    for (std::uint32_t i = 0; i < version->levels; ++i)
+    for (std::uint32_t i = first; i < version->levels; ++i)
       total += 4ull * std::max(1u, version->width >> i) * std::max(1u, version->height >> i);
     return total;
   }
@@ -494,7 +518,7 @@ service::build_material(const material_input& input, const gpu::shader_library* 
           return caors::unexpected{issue::invalid_resource};
         auto& desc = *image->second;
         if (!desc.width || !desc.height || desc.width > 4096 || desc.height > 4096 ||
-            pixels->second.first || pixels->second.failure ||
+            pixels->second.first >= desc.levels || pixels->second.failure ||
             !same_version(pixels->second.version, image->second))
           return caors::unexpected{issue::invalid_resource};
         ++image_count;
@@ -647,9 +671,15 @@ service::build_material(const material_input& input, const gpu::shader_library* 
     const auto format = texture_format_for(id);
     auto& pixels = input.pixels.at(id);
     auto& selected = result.images_[id];
-    std::erase_if(images_, [](auto& entry) { return entry->failure.has_value(); });
+    // 移除另一精度的缓存引用。已提交的快照和并行候选独立保活。
+    std::erase_if(images_, [&](auto& entry) {
+      return entry->failure.has_value() ||
+             (entry->format == format && entry->first != pixels.first &&
+              same_version(entry->version, version));
+    });
     auto found = std::ranges::find_if(images_, [&](auto& entry) {
-      return entry->format == format && same_version(entry->version, version);
+      return entry->format == format && entry->first == pixels.first &&
+             same_version(entry->version, version);
     });
     if (found != images_.end()) {
       selected = *found;
@@ -738,11 +768,15 @@ std::optional<render::material_result<published_material>> material_request::pol
                            r.front == front_winding::clockwise ? gpu::front_face::clockwise
                                                                : gpu::front_face::counter_clockwise,
                            {r.constant, r.slope, r.clamp}};
+  std::size_t bytes{};
+  for (const auto& [_, image] : images_)
+    bytes += image->bytes();
   return published_material{std::move(program_),
                             std::move(**result),
                             {modes[static_cast<std::size_t>(state_.depth)], state_.write_depth},
                             blends[static_cast<std::size_t>(state_.blend)],
-                            raster};
+                            raster,
+                            bytes};
 }
 
 render::material_result<void> material_slot::update(std::uint64_t revision,

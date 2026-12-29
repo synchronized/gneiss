@@ -22,7 +22,7 @@ private:
   friend class material_watch;
   std::map<caors::guid, material_value> local_;
   friend caors::task<asset::result<material_input>>
-  read_material(asset::manager&, asset::material_residency, std::size_t);
+  read_material(asset::manager&, asset::material_residency, std::size_t, std::uint32_t);
   material_input(asset::material_residency source, std::size_t index,
                  granit::gpu::shader_program selected,
                  std::map<caors::guid, asset::texture_residency> data)
@@ -33,8 +33,10 @@ private:
   granit::gpu::shader_program program;
   std::map<caors::guid, asset::texture_residency> pixels;
 };
-caors::task<asset::result<material_input>>
-read_material(asset::manager& assets, asset::material_residency surface, std::size_t pass);
+caors::task<asset::result<material_input>> read_material(asset::manager& assets,
+                                                         asset::material_residency surface,
+                                                         std::size_t pass,
+                                                         std::uint32_t first_mip = 0);
 
 // 同一驻留句柄、唯一用途和绘制槽之间的更新。发布序号仅在该关联内用于排序。
 struct material_update {
@@ -49,6 +51,8 @@ class material_watch {
 public:
   material_watch(asset::manager& assets, asset::handle<material> source, std::string usage)
       : assets_(assets), source_(std::move(source)), usage_(std::move(usage)) {}
+  // 设置可采样的最高精度。变化时撤回旧读取，已发布绑定保持到候选就绪。
+  void request_mip(std::uint32_t first);
   using change = asset::material_overrides::change;
   // 从场景组件取得一份独立的已提交意图，后续换版仍由观察者重新验证。
   void sync(const asset::material_overrides& values);
@@ -77,6 +81,7 @@ private:
   std::optional<material_input> base_;
   std::uint64_t observed_{}, revision_{}, sequence_{};
   bool dirty_{};
+  std::uint32_t first_mip_{};
   std::optional<caors::join_handle<asset::result<material_input>>> reading_;
 };
 
@@ -88,6 +93,8 @@ struct published_material {
   granit::gpu::depth_state depth;
   granit::gpu::blend_mode blend;
   granit::gpu::raster_state raster;
+  // 当前绑定中纹理的总逻辑字节，按材质参数计。
+  std::size_t texture_bytes{};
   void configure(granit::gpu::graphics_pipeline_desc& pipeline) const {
     pipeline.depth = depth;
     pipeline.blend = blend;

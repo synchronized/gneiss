@@ -470,10 +470,13 @@ struct stage {
   }
   host& runtime;
   const gpu::shader_library& shaders;
+  bool streaming{};
+  std::uint32_t first_mip{};
+  bool detail_failed{};
   stage(host& h, world& w, service& api, selection data, gpu::device& device,
-        const gpu::shader_library& library)
+        const gpu::shader_library& library, bool stream = false)
       : owner(w), graphics(api), channels(*h.app.project(), api), selected(std::move(data)),
-        runtime(h), shaders(library) {
+        runtime(h), shaders(library), streaming(stream), first_mip(stream ? 2u : 0u) {
     prepare_models(selected.models, device);
     channel = channels.attach(owner);
     require(bool(channel), "无法绑定渲染世界");
@@ -519,6 +522,7 @@ struct stage {
                              rendering::material_watch{manager, std::move(handle), "surface"},
                              graphics)
                 .first->second;
+        entry.watch.request_mip(first_mip);
         // 首帧要求完整绑定。构造失败时 stage 的析构函数不会执行。
         try {
           h.wait(
@@ -545,8 +549,13 @@ struct stage {
             take(service::prepare_flat_mesh(levels, geometry.chunk_count() - 2), "网格基础级无效");
         auto upload = graphics.upload(std::move(mesh));
         auto ready = h.wait([&] { return upload.poll(); }, "上传几何失败");
-        require(resources.install(m.geometry.id(), std::move(ready), std::array{0.f}),
-                "窗口样例需要单级网格");
+        // 楼梯在 14 个场景单位内请求精细级，最粗级始终存在。
+        constexpr std::array distances{0.f, 14.f};
+        auto count = geometry.chunk_count() - 1;
+        require(count <= (streaming ? distances.size() : 1u) &&
+                    resources.install(m.geometry.id(), std::move(ready),
+                                      std::span{distances}.first(count)),
+                "窗口样例不支持该网格级数");
       }
       auto check = [&](asset::ref<material> ref, std::size_t index) {
         auto issue =
@@ -587,6 +596,27 @@ struct stage {
     }
     entry.reported = false;
     return true;
+  }
+  void stream(std::span<const service::mesh_level> desired) {
+    if (!streaming)
+      return;
+    // 双区样本共用一套图集，使用可见楼梯的精细级需求驱动图集切换。
+    first_mip = desired.empty() ? 2u : 0u;
+    for (auto& [_, entry] : shared)
+      entry.watch.request_mip(first_mip);
+    if (desired.empty())
+      detail_failed = false;
+    if (detail_failed)
+      return;
+    auto progress = graphics.stream_meshes(
+        render_tasks(owner), runtime.app.project()->assets(), resources, desired,
+        {1, 1, desired.empty() ? 0u : 1u, 1u << 20, 1u << 20, 1u << 20, 2});
+    if (!progress.changed.empty())
+      packets->invalidate_resources();
+    if (progress.failed) {
+      detail_failed = true;
+      std::fputs("精细网格加载失败，保留粗级\n", stderr);
+    }
   }
   void refresh_shared() {
     std::optional<extract::scene> all;
@@ -820,7 +850,8 @@ public:
 bool draw(host& h, gpu::device& device, gpu::swapchain& chain, stage& scene,
           const rd::forward_renderer& forward, const rd::post_filter& encode,
           const service::observation& view, std::uint64_t frame) {
-  take(scene.graphics.begin_forward(scene.channel, view, forward), "准备 Forward 视图失败");
+  auto desired =
+      take(scene.graphics.begin_forward(scene.channel, view, forward), "准备 Forward 视图失败");
   auto recipe = h.wait([&] { return scene.graphics.take_forward(scene.channel, view.id); },
                        "生成 Forward 绘制失败");
   if (h.preview) {
@@ -835,7 +866,10 @@ bool draw(host& h, gpu::device& device, gpu::swapchain& chain, stage& scene,
                                             gpu::texture_format::rgba16_float}),
                     "渲染图构建失败");
   granit::render_graph::execution graph(std::move(built.plan));
-  return present(h, device, chain, graph);
+  if (!present(h, device, chain, graph))
+    return false;
+  scene.stream(desired);
+  return true;
 }
 
 // 使用同一分包重建独立 World。先验证旧绑定的结构变化，候选首帧可用后再撤销旧绑定。
@@ -922,6 +956,12 @@ struct route_probe {
                   step == half && half == 120 ? "B" : "A", step, models, eye_z, elapsed.count(),
                   static_cast<unsigned long long>(resources),
                   static_cast<unsigned long long>(staging));
+      std::printf("memory step=%u logical=%llu backing=%llu physical=%s\n", step,
+                  static_cast<unsigned long long>(usage.resources.logical),
+                  static_cast<unsigned long long>(usage.resources.backing),
+                  usage.resources.actual_physical
+                      ? std::to_string(*usage.resources.actual_physical).c_str()
+                      : "unknown");
       std::fflush(stdout);
     }
     return step++ == 2 * half;
@@ -1028,11 +1068,20 @@ struct zone_route {
   }
 
   void verify(stage& current, unsigned step) const {
-    if (step != 0 && step != 16 && step != 20 && step != 115 && step != 125 && step != 220 &&
-        step != 240)
+    if (step != 0 && step != 16 && step != 20 && step != 115 && step != 125 && step != 180 &&
+        step != 220 && step != 240)
       return;
     auto snapshot = take(current.graphics.publish(current.channel), "分区快照发布失败");
     require(snapshot.objects().size() == current.selected.models.size(), "分区快照模型数不符");
+    std::size_t fine{}, bytes{};
+    for (const auto& object : snapshot.objects()) {
+      auto& levels = object.value.levels;
+      if (levels.size() > 1 && levels.front().resident)
+        ++fine;
+    }
+    for (const auto& [_, entry] : current.shared)
+      bytes += entry.slot.current()->texture_bytes;
+    std::printf("stream step=%u fine=%zu texture_bytes=%zu\n", step, fine, bytes);
     std::printf("zones step=%u objects=%zu meshes=%zu\n", step, snapshot.objects().size(),
                 current.resources.mesh_count());
   }
@@ -1063,7 +1112,7 @@ void run(host& h, const fs::path& folder, caors::guid entry, playback mode, caor
     h.preview =
         filter(h, device, library, rd::post_effect::encode_srgb, gpu::texture_format::rgba8_unorm);
   }
-  stage scene(h, *owner, graphics, std::move(data), device, library);
+  stage scene(h, *owner, graphics, std::move(data), device, library, bool(second));
   std::optional<zone_route> zones;
   if (second) {
     zones.emplace();

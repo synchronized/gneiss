@@ -17,22 +17,23 @@ set(zone_a "94456fc1-4c21-4de9-8359-f67bbbc8da83")
 set(zone_b "031f2396-24f6-4eff-bbb1-dceb11a07718")
 set(a "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/a.json")
 set(b "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/b.json")
-add_custom_command(OUTPUT "${a}" "${a}.meta" "${b}" "${b}.meta"
+set(stairs "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/stairs.obj")
+add_custom_command(OUTPUT "${stairs}" "${stairs}.meta" "${a}" "${a}.meta" "${b}" "${b}.meta"
   COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>"
-  COMMAND gneiss_dungeon_split "${glb}" "${glb}.meta" "${a}" "${zone_a}" "${b}" "${zone_b}"
+  COMMAND gneiss_dungeon_split "${glb}" "${glb}.meta" "${a}" "${zone_a}" "${b}" "${zone_b}" "${stairs}"
   DEPENDS gneiss_dungeon_split "${glb}" "${glb}.meta" VERBATIM)
-set(inputs "${glb}" "${a}" "${b}"
+set(inputs "${stairs}" "${glb}" "${a}" "${b}"
   "${sample}/assets/textured.json" "${sample}/assets/textured.slang" "${sample}/assets/azure.ppm")
 set(metadata ${inputs})
 list(TRANSFORM metadata APPEND ".meta")
-# 七个网格、图集、材质、三个预制体和三个模板输入。每包一个资产。
+# 七个原网格、多级楼梯、图集、材质、三个预制体和三个模板输入。每包一个资产。
 set(outputs "${data}/assets.gnms" "${data}/manifest.txt")
-foreach(i RANGE 0 14)
+foreach(i RANGE 0 15)
   list(APPEND outputs "${data}/part-${i}.gnpk")
 endforeach()
 add_custom_command(OUTPUT ${outputs}
   COMMAND "${CMAKE_COMMAND}" "-Dexporter=$<TARGET_FILE:gneiss_client_assetc>"
-    "-Dtool=$<TARGET_FILE:gneiss_assetc>" "-Dinputs=${inputs}" -Dcount=1 -Dparts=15
+    "-Dtool=$<TARGET_FILE:gneiss_assetc>" "-Dinputs=${inputs}" -Dcount=1 -Dparts=16
     "-Dvalidator=${gneiss_validator}" "-Dtint=${GRANIT_TINT_EXECUTABLE}" "-Ddata=${data}"
     -P "${sample}/cook.cmake"
   DEPENDS gneiss_client_assetc gneiss_assetc "${sample}/cook.cmake" ${inputs} ${metadata}
