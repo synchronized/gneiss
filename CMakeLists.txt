@@ -56,6 +56,7 @@ if(GNEISS_BUILD_WINDOWED)
   if(TARGET gneiss_shader_program)
     add_subdirectory(tools/assetc/client)
     add_subdirectory(examples/crystals)
+    add_subdirectory(examples/dungeon)
   endif()
 endif()
 

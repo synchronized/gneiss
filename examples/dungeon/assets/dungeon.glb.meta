@@ -1,0 +1,22 @@
+GNMETA1 024049f9-2c05-4b78-b03c-23adf096251c 1
++ glb.image.local.ae92264a-ff28-4a91-b021-6c9fc0188b25 2ac7e00f-e7ae-4617-82ee-c2c3351bdbb6
++ glb.material.local.655216b7-da2c-47fd-83e3-9d76ed3793fe 768efb2f-deee-49a8-aafe-273ac62f40c0
++ glb.mesh.local.19327c42-252a-46a7-b17c-98d6dbeb9081 c7c0c56e-0885-4c43-b02a-03a2cd73127d
++ glb.mesh.local.1e33fdfb-1b57-4ffe-bd12-613ccb0aad3d 89acd86f-c825-4dff-bc66-7313f7355b86
++ glb.mesh.local.a05ddce8-8cc0-4680-b858-0045fdd9e55e 2fe05a92-f329-4eef-95c0-122844c9df47
++ glb.mesh.local.a3a8a218-c6af-47d7-98b6-6b2666d51bac 0262207c-6364-4955-9870-e5aea4de3da3
++ glb.mesh.local.b9567c0a-3c27-49b2-a97b-d0c8f0f3f1ac 2cf99c0d-aa74-403d-9ca7-715f98cbff87
++ glb.mesh.local.d060dbb8-5895-422a-8fd3-38c6459f9b5c 933a65bc-b344-4c74-8a99-e4f6d34926fd
++ glb.mesh.local.d9204552-6030-4d45-b25c-390f6cad6ec1 49b4593d-9e6d-43d3-a56c-b085d3aa23b9
++ glb.prefab.99f30584-5718-52c2-8ef4-abf057ca992e 67235907-f36f-4120-927f-265fdb7bacf5
+T 4f2524f4-e7fa-4d0a-aa6d-8bbacd5803e9
+S 4695bc9a96376475d0fdd404eb139adc953fa17d28929ebcc5f58a480144452f
+L image.0 glb.image.local.ae92264a-ff28-4a91-b021-6c9fc0188b25 20e288f73b7390a7
+L material.0 glb.material.local.655216b7-da2c-47fd-83e3-9d76ed3793fe 4adbf4d71c09006e
+L mesh.0 glb.mesh.local.b9567c0a-3c27-49b2-a97b-d0c8f0f3f1ac a17a3f7d4f20ba5e
+L mesh.1 glb.mesh.local.1e33fdfb-1b57-4ffe-bd12-613ccb0aad3d 58656ee69d7486aa
+L mesh.2 glb.mesh.local.a3a8a218-c6af-47d7-98b6-6b2666d51bac 5d04b63637275228
+L mesh.3 glb.mesh.local.19327c42-252a-46a7-b17c-98d6dbeb9081 aa8023a2a2b67add
+L mesh.4 glb.mesh.local.d060dbb8-5895-422a-8fd3-38c6459f9b5c b7c3562bcd94b8c6
+L mesh.5 glb.mesh.local.d9204552-6030-4d45-b25c-390f6cad6ec1 db408bebd191468d
+L mesh.6 glb.mesh.local.a05ddce8-8cc0-4680-b858-0045fdd9e55e f3c243a61344f22a

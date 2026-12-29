@@ -864,11 +864,49 @@ void verify_switch(host& h, stage& scene, gpu::device& device, gpu::swapchain& c
   std::puts("CLIENT_SWITCH_OK");
 }
 
-void run(host& h, const fs::path& folder, caors::guid entry, bool smoke) {
+// 按成功呈现的帧序号采样。最小化和交换链重建期间重试同一位置。
+struct route_probe {
+  static constexpr unsigned half = 120;
+  clock_type::time_point start{clock_type::now()};
+  unsigned step{};
+  std::uint64_t resources{}, staging{};
+
+  void move(ecs::entity_store& entities, ecs::entity_id observer) const {
+    auto version = entities.version<caors::transform>(observer);
+    caors::transform eye;
+    const auto distance = step <= half ? step : 2 * half - step;
+    eye.translation = {0.f, 1.85f, 5.4f - 12.f * static_cast<float>(distance) / half};
+    require(version && entities.replace(*version, eye), "更新路线相机失败");
+  }
+
+  bool presented(gpu::device& device, std::size_t models, float eye_z) {
+    auto usage = take(device.memory_usage(), "读取设备内存统计失败");
+    resources = std::max(resources, usage.resources.logical);
+    staging = std::max(staging, usage.staging.backing);
+    if (step % half == 0) {
+      auto elapsed = std::chrono::duration<double, std::milli>(clock_type::now() - start);
+      std::printf("route=%s step=%u models=%zu eye_z=%.2f elapsed_ms=%.2f peak_logical_bytes=%llu "
+                  "peak_staging_backing=%llu\n",
+                  step == half ? "B" : "A", step, models, eye_z, elapsed.count(),
+                  static_cast<unsigned long long>(resources),
+                  static_cast<unsigned long long>(staging));
+      std::fflush(stdout);
+    }
+    return step++ == 2 * half;
+  }
+};
+
+enum class playback { interactive, smoke_test, route_test };
+
+void run(host& h, const fs::path& folder, caors::guid entry, playback mode) {
+  const bool route = mode == playback::route_test;
+  const bool smoke = mode == playback::smoke_test;
+  route_probe probe;
   auto* owner = h.app.project()->create_world();
   require(owner != nullptr, "创建 World 失败");
   install_package(h, *owner, folder);
   auto data = load_scene(h, *owner, entry);
+  require(!route || h.prefab, "固定路线需要预制体");
   auto surface = take(sdl::create_surface(h.root, h.window), "SDL 窗口不支持 Vulkan Surface");
   const std::array targets{surface.ref()};
   auto opening = h.root.request_device({.required_surfaces = targets});
@@ -946,10 +984,20 @@ void run(host& h, const fs::path& folder, caors::guid entry, bool smoke) {
     last = now;
     require(h.app.tick(simulation_clock::seconds{delta}), "模拟帧失败");
 
+    if (route)
+      probe.move(owner->entities(), scene.selected.observer);
     auto view = scene.update(actual.pixels, static_cast<float>(delta));
     if (!draw(h, device, chain, scene, forward, encode, view, ++frame)) {
       outdated = true;
       continue;
+    }
+    if (route) {
+      if (probe.presented(device, scene.selected.models.size(), view.camera.eye.z))
+        break;
+      auto remaining = std::chrono::milliseconds(33) - (clock_type::now() - now);
+      if (remaining > clock_type::duration::zero())
+        SDL_Delay(static_cast<Uint32>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(remaining).count()));
     }
     // 仅接收与已呈现目标匹配的点击。新点击撤销旧请求，停止轮询不阻塞下一帧。
     if (!h.mapping_changed) {
@@ -1006,7 +1054,8 @@ void run(host& h, const fs::path& folder, caors::guid entry, bool smoke) {
     require(scene.selected.instance->unload(owner->entities()), "场景卸载失败");
 }
 
-int client(const fs::path& folder, caors::guid entry, bool smoke, const char* capture) {
+int client(const fs::path& folder, caors::guid entry, playback mode, const char* capture) {
+  const bool smoke = mode == playback::smoke_test;
   using window_ptr = std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)>;
   window_ptr window(
       SDL_CreateWindow("Gneiss", 960, 600, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY),
@@ -1021,7 +1070,7 @@ int client(const fs::path& folder, caors::guid entry, bool smoke, const char* ca
   try {
     require(app.start(client_scene::register_types) == start_result::ready, "应用启动失败");
     host h{app, root, window.get(), capture, {}};
-    run(h, folder, entry, smoke);
+    run(h, folder, entry, mode);
   } catch (const quit&) {
     if (smoke) {
       status = 1;
@@ -1049,8 +1098,9 @@ int client(const fs::path& folder, caors::guid entry, bool smoke, const char* ca
 int main(int argc, char** argv) {
   SDL_SetMainReady();
   bool smoke = (argc >= 2 && argc <= 4) && std::string_view{argv[1]} == "--smoke";
+  bool route = argc == 4 && std::string_view{argv[1]} == "--route";
   auto entry = sample_id;
-  bool external = argc == (smoke ? 4 : 3);
+  bool external = route || argc == (smoke ? 4 : 3);
   if (external) {
     auto parsed = caors::guid::parse(argv[argc - 1]);
     if (!parsed || parsed->is_nil()) {
@@ -1058,8 +1108,9 @@ int main(int argc, char** argv) {
     }
     entry = *parsed;
   } else if (argc != 1 && !smoke) {
-    std::fputs("用法 gneiss_client [--smoke [预览.png] | [--smoke] 分包目录 场景或预制体GUID]\n",
-               stderr);
+    std::fputs(
+        "用法 gneiss_client [--smoke [预览.png] | [--smoke|--route] 分包目录 场景或预制体GUID]\n",
+        stderr);
     return 2;
   }
   int status = 1;
@@ -1074,7 +1125,11 @@ int main(int argc, char** argv) {
     if (!external) {
       path /= "scene";
     }
-    status = client(path, entry, smoke, smoke && argc == 3 ? argv[2] : nullptr);
+    status = client(path, entry,
+                    route   ? playback::route_test
+                    : smoke ? playback::smoke_test
+                            : playback::interactive,
+                    smoke && argc == 3 ? argv[2] : nullptr);
   } catch (const std::exception& error) {
     std::fprintf(stderr, "%s\n", error.what());
   }
