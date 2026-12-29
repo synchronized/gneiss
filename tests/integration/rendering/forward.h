@@ -9,6 +9,7 @@
 #include <gneiss/function/scene/mesh_renderer.h>
 #include <granit/gpu/shader_library.h>
 #include <granit/standard/material/surface.h>
+#include <limits>
 
 namespace shader_test {
 namespace rg = granit::render_graph;
@@ -423,9 +424,31 @@ public:
       poses.front().world[3].x += 1.f;
       poses.push_back(poses.front());
       CHECK(!host.sync_meshes(world, poses, resources) && host.applied(world) == point);
+      CHECK(!host.restore_meshes(world, poses, resources) && host.applied(world) == point);
       poses.pop_back();
       sync(poses, 1);
       sync(poses, 0);
+      sync(base->meshes, 1);
+      poses = base->meshes;
+      ++poses.front().renderer.instance;
+      sync(poses, 2);
+      sync(poses, 0);
+      auto invalid = poses;
+      invalid.front().world[3].x = std::numeric_limits<float>::quiet_NaN();
+      auto rejected = host.restore_meshes(world, invalid, resources);
+      CHECK(!rejected && rejected.error() == render::scene_issue::invalid_object);
+      sync(poses, 0);
+      auto stale = point;
+      ++stale.sequence;
+      auto restored = host.restore_meshes(world, base->meshes, resources);
+      CHECK(restored && *restored == 1);
+      point = *host.applied(world);
+      CHECK(point.epoch > stale.epoch && !point.sequence);
+      CHECK(!host.apply_meshes(world, stale, base->meshes, {}, resources));
+      sync(base->meshes, 0);
+      auto empty = host.restore_meshes(world, {}, resources);
+      CHECK(empty && !*empty && host.applied(world)->epoch > point.epoch);
+      point = *host.applied(world);
       sync(base->meshes, 1);
       auto wrong = view;
       wrong.camera.forward = {};

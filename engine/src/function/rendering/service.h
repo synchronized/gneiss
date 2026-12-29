@@ -158,10 +158,15 @@ public:
                std::span<const extract::mesh_pose> changed, std::span<const ecs::entity_id> removed,
                const mesh_resources& ready, std::span<const slot_binding> local = {});
 
-  // 完整网格集合，缺席即移除。返回实际提交的代理数，无变化时保持同步点。
+  // 完整网格集合，缺席即移除。返回实际提交的操作数，无变化时保持同步点。
   granit::rendering::scene_result<std::size_t>
   sync_meshes(world& owner, std::span<const extract::mesh_pose> all, const mesh_resources& ready,
               std::span<const slot_binding> local = {});
+
+  // 断序无法补齐时用完整集合重建基线。局部绑定按当前代验证，成功后须重新取目标。
+  granit::rendering::scene_result<std::size_t>
+  restore_meshes(world& owner, std::span<const extract::mesh_pose> all, const mesh_resources& ready,
+                 std::span<const slot_binding> local = {});
 
   struct observation {
     std::uint64_t id;
@@ -212,11 +217,12 @@ private:
   std::vector<std::shared_ptr<material_request::image_entry>> images_;
   std::map<sampler_desc, std::shared_ptr<material_request::sampler_entry>> samplers_;
   resource_counts allocations_;
+  enum class submission { delta, reconcile, restore };
   granit::rendering::scene_result<std::size_t>
   submit_meshes(world& owner, granit::rendering::sync_point next,
                 std::span<const extract::mesh_pose> changed,
                 std::span<const ecs::entity_id> removed, const mesh_resources& ready,
-                std::span<const slot_binding> local, bool complete);
+                std::span<const slot_binding> local, submission mode);
   struct mesh_state {
     caors::mat4 world;
     ecs::stamp renderer;
