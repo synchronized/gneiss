@@ -1,0 +1,166 @@
+[
+  {
+    "name": "root",
+    "id": "2b307c49-3734-4af5-a653-bb4876d5a813"
+  },
+  {
+    "name": "hips",
+    "id": "ec350995-6127-4469-90a4-c5bb219e06de"
+  },
+  {
+    "name": "spine",
+    "id": "5b8d2363-5bc5-463a-bf7f-d9f757c7a025"
+  },
+  {
+    "name": "chest",
+    "id": "94108c4e-ab8f-475f-9051-8a66f6d31c44"
+  },
+  {
+    "name": "upperarm.l",
+    "id": "85cfd3b4-30f6-4211-bf83-8e903ce69c71"
+  },
+  {
+    "name": "lowerarm.l",
+    "id": "cd6b7a4d-6c95-48f6-951a-92d99166d0d9"
+  },
+  {
+    "name": "wrist.l",
+    "id": "7ee8bff3-e03c-4efe-b4a2-ab03da1e22cc"
+  },
+  {
+    "name": "hand.l",
+    "id": "0adb2737-84ae-4df7-a590-ace6d83cd080"
+  },
+  {
+    "name": "handslot.l",
+    "id": "6ed0d284-21e7-461b-9d66-795c15d56d9d"
+  },
+  {
+    "name": "upperarm.r",
+    "id": "a9b07393-c0d2-4639-a41c-60423e2aefee"
+  },
+  {
+    "name": "lowerarm.r",
+    "id": "a6134ded-1513-4c3c-8eb5-7f669aba93be"
+  },
+  {
+    "name": "wrist.r",
+    "id": "f6d1b4a1-b2c9-43d4-bd5f-b4844d496e64"
+  },
+  {
+    "name": "hand.r",
+    "id": "e7c1b219-3d9a-4a7c-89d6-31586cc008cd"
+  },
+  {
+    "name": "handslot.r",
+    "id": "09aad522-83de-4f16-9137-732dbc3f2745"
+  },
+  {
+    "name": "head",
+    "id": "c25590f3-c592-482d-b7dd-c302e3b2bdd1"
+  },
+  {
+    "name": "upperleg.l",
+    "id": "0b332c16-922d-4c5b-a5c5-0b2b5429cee8"
+  },
+  {
+    "name": "lowerleg.l",
+    "id": "64352f66-51f2-4cd5-9239-e7e9cc7ec3f3"
+  },
+  {
+    "name": "foot.l",
+    "id": "86aa0396-7057-4756-9fef-9160576363d8"
+  },
+  {
+    "name": "toes.l",
+    "id": "27695e3b-3f59-4949-908d-33e636e9392f"
+  },
+  {
+    "name": "upperleg.r",
+    "id": "330457a1-525f-493b-89eb-8079d0a6b65f"
+  },
+  {
+    "name": "lowerleg.r",
+    "id": "f9d67c75-9a45-4ccb-bc94-c78a83c73766"
+  },
+  {
+    "name": "foot.r",
+    "id": "baf26cea-6a3a-4203-8dd9-01aa967f5bfa"
+  },
+  {
+    "name": "toes.r",
+    "id": "754d1bfe-8761-4724-a028-5d53dfd08e14"
+  },
+  {
+    "name": "kneeIK.l",
+    "id": "0314790a-72a5-4437-a50e-8c193ff43db6"
+  },
+  {
+    "name": "control-toe-roll.l",
+    "id": "c07b84d2-6064-41b0-a869-b86b0600fb63"
+  },
+  {
+    "name": "control-heel-roll.l",
+    "id": "9e317123-47db-41d6-9a9c-7d765446ae91"
+  },
+  {
+    "name": "control-foot-roll.l",
+    "id": "3c06171c-497f-4991-81f9-678ec6bdee2c"
+  },
+  {
+    "name": "heelIK.l",
+    "id": "94e58e50-b25e-454b-b7ce-408cc2c0c26e"
+  },
+  {
+    "name": "IK-foot.l",
+    "id": "75c63e3d-1786-42b9-81fc-2027d4b8bfc1"
+  },
+  {
+    "name": "IK-toe.l",
+    "id": "081a5ec7-355d-44a4-985e-2e1768484e70"
+  },
+  {
+    "name": "kneeIK.r",
+    "id": "8f907396-706d-4dd4-bbf0-0ec188df5ee6"
+  },
+  {
+    "name": "control-toe-roll.r",
+    "id": "4cf152c2-9f9f-4392-8548-06e668e19988"
+  },
+  {
+    "name": "control-heel-roll.r",
+    "id": "61547327-e970-4452-9b45-bb249221c2e5"
+  },
+  {
+    "name": "control-foot-roll.r",
+    "id": "d1526a60-ee78-4bb3-b1b5-c920da1030aa"
+  },
+  {
+    "name": "heelIK.r",
+    "id": "10b72708-8efb-4c16-aea4-b6d7b144f8e4"
+  },
+  {
+    "name": "IK-foot.r",
+    "id": "6c93bf84-7952-4306-ab48-cb6e613a9e50"
+  },
+  {
+    "name": "IK-toe.r",
+    "id": "c8c66523-a9a6-4dd1-b3fa-010c4392d3f7"
+  },
+  {
+    "name": "elbowIK.l",
+    "id": "a91fad82-67ca-4260-b8c3-536074f7c91b"
+  },
+  {
+    "name": "handIK.l",
+    "id": "205f2639-6056-4994-9069-a8a74392b0f2"
+  },
+  {
+    "name": "elbowIK.r",
+    "id": "31b30cb4-4ff1-4a18-adaa-6f6650646b50"
+  },
+  {
+    "name": "handIK.r",
+    "id": "152692da-28d1-4208-883a-3cb96c2b65f7"
+  }
+]

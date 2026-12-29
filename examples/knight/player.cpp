@@ -14,11 +14,13 @@
 #include <ozz/base/maths/soa_transform.h>
 #include <span>
 #include <stdexcept>
+#include <string_view>
 
 namespace knight {
 namespace {
 #include "binding.h"
 #include "clips.h"
+static_assert(std::string_view(clip_layout) == mesh_layout, "动画和网格的关节布局不匹配");
 namespace anim = ozz::animation;
 constexpr int joints = static_cast<int>(std::size(parent));
 static_assert(joints == 41 && std::size(inverse_bind) == joints);

@@ -10,6 +10,8 @@ import sys
 import uuid
 from pathlib import Path
 
+from layout import resolve
+
 source, folder = map(Path, sys.argv[1:])
 data = source.read_bytes()
 if hashlib.sha256(data).hexdigest() != "60428e3abc09ba83e595d256e3af8c5c976b46cdae599f0802fc82b4a3445168":
@@ -100,8 +102,11 @@ result["scenes"][0]["extras"]["gneiss_prefab_id"] = uid("single_scene")
 write_prefab("solo.glb")
 
 # 轨道固定为完整的 LINEAR TRS。紧凑下标只用于本次一起生成的输入。
-parents = {child: i for i, n in enumerate(doc["nodes"]) for child in n.get("children", [])}
+schema = json.loads(Path(__file__).with_name("assets").joinpath("joints.json").read_text("utf-8"))
+joints, order, inverse, bones, layout = resolve(
+    schema, doc["nodes"], joints, read(skin["inverseBindMatrices"]), bones)
 with (folder / "tracks.h").open("w", encoding="utf-8", newline="\n") as tracks:
+    tracks.write(f'constexpr char track_layout[] = "{layout}";\n')
     for name in ["Idle", "Walking_A"]:
         clip = next(a for a in doc["animations"] if a["name"] == name)
         tracks.write("constexpr key " + name + "[] = {\n")
@@ -120,9 +125,9 @@ with (folder / "binding.h").open("w", encoding="utf-8", newline="\n") as binding
             binding.write("{" + ",".join(repr(v) + ("f" if kind == "float" else "") for v in row) + "},\n")
         binding.write("};\n")
 
-    order = [joints.index(parents[j]) if parents[j] in joints else -1 for j in joints]
+    binding.write(f'constexpr char mesh_layout[] = "{layout}";\n')
     binding.write("constexpr int parent[] = {" + ",".join(map(str, order)) + "};\n")
-    table("inverse_bind", read(skin["inverseBindMatrices"]))
+    table("inverse_bind", inverse)
     table("bones", bones, "unsigned")
     table("weights", weights)
     table("positions", positions)

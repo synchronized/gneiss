@@ -6,10 +6,10 @@ set(generated "${CMAKE_CURRENT_BINARY_DIR}/generated")
 set(solo "${generated}/solo.glb")
 set(glb "${generated}/knight.glb")
 add_custom_command(OUTPUT "${solo}" "${solo}.meta" "${glb}" "${glb}.meta" "${generated}/tracks.h" "${generated}/binding.h"
-  COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/prepare.py" "${GNEISS_KNIGHT_SOURCE}" "${generated}"
+  COMMAND Python3::Interpreter -B "${CMAKE_CURRENT_SOURCE_DIR}/prepare.py" "${GNEISS_KNIGHT_SOURCE}" "${generated}"
   COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/assets/knight.glb.meta" "${glb}.meta"
   COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/assets/solo.glb.meta" "${solo}.meta"
-  DEPENDS assets/solo.glb.meta prepare.py assets/knight.glb.meta "${GNEISS_KNIGHT_SOURCE}" VERBATIM)
+  DEPENDS layout.py assets/joints.json assets/solo.glb.meta prepare.py assets/knight.glb.meta "${GNEISS_KNIGHT_SOURCE}" VERBATIM)
 add_custom_target(knight_inputs DEPENDS "${glb}" "${glb}.meta" "${generated}/tracks.h" "${generated}/binding.h")
 add_executable(knight_bake bake.cpp)
 target_compile_features(knight_bake PRIVATE cxx_std_20)
@@ -45,6 +45,7 @@ add_custom_target(gneiss_knight_run COMMAND gneiss_client --knight "${data}" "${
   DEPENDS gneiss_client gneiss_knight_data USES_TERMINAL VERBATIM)
 if(GNEISS_BUILD_TESTS)
   add_custom_target(knight_test_data ALL DEPENDS gneiss_knight_data)
+  add_test(NAME gneiss_knight_layout COMMAND Python3::Interpreter -B "${CMAKE_CURRENT_SOURCE_DIR}/check_layout.py")
   add_test(NAME gneiss_knight_window COMMAND gneiss_client --knight-test "${data}" "${entry}")
   set_tests_properties(gneiss_knight_window PROPERTIES LABELS "gpu;window;integration"
     PASS_REGULAR_EXPRESSION "KNIGHT_OK" TIMEOUT 120 RESOURCE_LOCK dungeon_window)

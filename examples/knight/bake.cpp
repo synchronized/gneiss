@@ -58,6 +58,7 @@ int main(int argc, char** argv) {
   if (argc != 2)
     return 2;
   std::ofstream out(argv[1], std::ios::binary);
+  out << "constexpr char clip_layout[] = \"" << track_layout << "\";\n";
   if (!save(out, "idle", Idle) || !save(out, "walking", Walking_A))
     return 1;
   out.close();
