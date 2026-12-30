@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Gneiss contributors
 
 cmake_minimum_required(VERSION 3.23)
-project(gneiss VERSION 0.54.0 LANGUAGES CXX)
+project(gneiss VERSION 0.55.0 LANGUAGES CXX)
 
 if(PROJECT_IS_TOP_LEVEL)
   set_property(GLOBAL PROPERTY USE_FOLDERS ON)
