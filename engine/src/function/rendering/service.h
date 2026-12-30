@@ -65,6 +65,7 @@ public:
     std::vector<std::uint32_t> ends{};
     // 共用顶点流时，按图元隐藏无法生成的切线属性。
     std::vector<bool> missing_tangents{};
+    std::vector<granit::rendering::skin_vertex> skin{};
   };
   static asset::result<flat_mesh> prepare_flat_mesh(const asset::mesh_residency& geometry,
                                                     std::size_t lod);
@@ -90,10 +91,11 @@ public:
     };
     std::optional<target> slot(granit::rendering::sync_point point, const extract::mesh_pose& pose,
                                std::size_t index) const;
-    // 单级网格的逐实例变形。持有已上传的完整几何，提交时复核安装代与组件版本。
+    // 单级网格的逐实例变形。持有不可变关节矩阵，提交时复核安装代与组件版本。
     struct deformation {
       target binding;
-      geometry result;
+      granit::rendering::joint_palette palette;
+      float radius;
     };
     std::map<ecs::entity_id, deformation> deformed;
     // 换版前检查该槽全部已驻留图元的顶点布局，包含仍在使用的粗级。
@@ -276,6 +278,7 @@ private:
                 std::span<const slot_binding> local, submission mode);
   struct mesh_state {
     caors::mat4 world;
+    granit::rendering::joint_palette palette;
     ecs::stamp renderer;
     caors::guid geometry;
     std::uint64_t installation;

@@ -44,7 +44,9 @@ class forward_case {
   std::optional<render::post_request> post;
   std::optional<render::forward_renderer> renderer;
   std::optional<service::mesh_upload> vertices;
-  std::optional<service::mesh_upload> palette;
+  std::optional<service::mesh_upload> palette, skinned;
+  std::optional<render::palette_request> pose_upload;
+  render::joint_palette pose_version;
 
   static service::flat_mesh palette_mesh() {
     // 两个图元共用顶点流。第一个取色于图集的一条线，第二个可以生成切线。
@@ -333,6 +335,25 @@ public:
                         gneiss::application& app, gneiss::world& world, service& host)
       : project(*app.project()), bindings(project, host) {
     palette.emplace(host.upload(palette_mesh()));
+    // 退化 UV 隐藏切线时仍需保留关节数，不能切回静态着色器。
+    service::flat_mesh skin_triangle;
+    skin_triangle.vertex_width = 12;
+    skin_triangle.radius = 1.1f;
+    skin_triangle.missing_tangents = {true};
+    for (int i = 0; i < 3; ++i) {
+      auto first = triangle + 6 * i;
+      skin_triangle.vertices.insert(skin_triangle.vertices.end(), first, first + 6);
+      skin_triangle.vertices.insert(skin_triangle.vertices.end(), 6, 0.f);
+    }
+    skin_triangle.skin.resize(3, {{0, 1, 0, 0}, {0.25f, 0.75f, 0, 0}});
+    skinned.emplace(host.upload(std::move(skin_triangle)));
+    std::array matrices{caors::mat4{1.f}, caors::mat4{1.f}};
+    matrices[1][3][3] = 0.f;
+    CHECK(!render::palette_request::begin(device, matrices));
+    matrices[1][3][3] = 1.f;
+    auto upload_pose = render::palette_request::begin(device, matrices);
+    CHECK(upload_pose);
+    pose_upload.emplace(std::move(*upload_pose));
     auto malformed = host.upload({{0.f, 0.f, 0.f, 0.f, 0.f, 1.f}, 1.f});
     auto rejected = malformed.poll();
     CHECK(rejected && !*rejected && rejected->error() == render::scene_issue::invalid_object);
@@ -378,6 +399,22 @@ public:
   }
   bool poll(service& host, gneiss::world& world, gpu::device& device,
             gneiss::asset::manager& assets) {
+    if (pose_upload) {
+      auto ready = pose_upload->try_take(device);
+      if (!ready)
+        return false;
+      CHECK(*ready && (**ready).size() == 2);
+      pose_version = std::move(**ready);
+      pose_upload.reset();
+    }
+    if (skinned) {
+      auto ready = skinned->poll();
+      if (!ready)
+        return false;
+      CHECK(*ready &&
+            (**ready).value.primitives().front().source.required_joints() == pose_version.size());
+      skinned.reset();
+    }
     if (palette) {
       auto result = palette->poll();
       if (!result)
@@ -494,7 +531,8 @@ public:
         auto source = resources.slot(point, base->meshes.front(), 0);
         CHECK(source);
         ++source->installation;
-        resources.deformed.emplace(receiver, service::mesh_resources::deformation{*source, **v});
+        resources.deformed.emplace(
+            receiver, service::mesh_resources::deformation{*source, pose_version, 1.f});
         CHECK(!host.sync_meshes(channel, base->meshes, resources) &&
               host.applied(channel) == point);
         resources.deformed.clear();

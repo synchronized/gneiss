@@ -215,13 +215,22 @@ service::mesh_upload::mesh_upload(gpu::device& device, flat_mesh data)
     attributes[3] = attributes[4];
     attributes[3].offset = 8 * sizeof(float);
   }
+  auto fields = std::span{attributes}.first(width == 14 ? 5 : width >= 10 ? 4 : width == 8 ? 3 : 2);
+  // 通过原始缓冲重新创建几何会丢失上传时验证的关节数。
+  // 统一缺少切线时在上传前裁掉属性，保持蒙皮元数据与 UV1 偏移。
+  if (!data.skin.empty() && std::ranges::find(missing_tangents_, true) != missing_tangents_.end()) {
+    if (std::ranges::find(missing_tangents_, false) != missing_tangents_.end() || width < 12)
+      return;
+    fields = fields.first(width == 14 ? 4 : 3);
+    if (width == 14)
+      attributes[3] = attributes[4];
+    missing_tangents_.clear();
+  }
   auto request = render::geometry_upload_request::begin(
       device_, {.vertex_count = static_cast<std::uint32_t>(data.vertices.size() / width),
                 .streams = {&stream, 1},
-                .attributes = std::span{attributes}.first(width == 14   ? 5
-                                                          : width >= 10 ? 4
-                                                          : width == 8  ? 3
-                                                                        : 2)});
+                .attributes = fields,
+                .skin = data.skin});
   if (request) {
     request_.emplace(std::move(*request));
   } else {

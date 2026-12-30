@@ -194,16 +194,14 @@ service::submit_meshes(const binding& channel, render::sync_point next,
         return caors::unexpected{issue::invalid_object};
     const auto& geometry = shape->second;
     auto radius = geometry.radius;
-    auto* levels = &geometry.levels;
-    caors::vector<render::lod_level> posed;
+    state.palette = {};
     if (auto it = ready.deformed.find(item.source); it != ready.deformed.end()) {
-      const auto& [binding, result] = it->second;
-      if (geometry.levels.size() != 1 || ready.slot(next, item, 0) != binding || result.source ||
-          !(result.radius > 0) || !std::isfinite(result.radius))
+      const auto& [binding, palette, bounds] = it->second;
+      if (geometry.levels.size() != 1 || ready.slot(next, item, 0) != binding || !palette.size() ||
+          !(bounds > 0) || !std::isfinite(bounds))
         return caors::unexpected{issue::invalid_object};
-      posed.push_back({0, result.value});
-      levels = &posed;
-      radius = result.radius;
+      state.palette = palette;
+      radius = bounds;
     }
     state.world = item.world;
     state.renderer = item.renderer;
@@ -212,7 +210,7 @@ service::submit_meshes(const binding& channel, render::sync_point next,
     state.radius = radius;
     state.levels.clear();
     state.materials.clear();
-    for (const auto& level : *levels)
+    for (const auto& level : geometry.levels)
       state.levels.emplace_back(level.distance,
                                 level.resident ? level.resident->primitives().data() : nullptr);
     for (const auto& m : materials)
@@ -223,13 +221,14 @@ service::submit_meshes(const binding& channel, render::sync_point next,
         continue;
     }
     pending.emplace(item.source, std::move(state));
-    for (const auto& level : *levels) {
+    for (const auto& level : geometry.levels) {
       if (!level.resident)
         continue;
       if (level.resident->material_slots() != materials.size())
         return caors::unexpected{issue::invalid_object};
       for (const auto& part : level.resident->primitives()) {
-        if (!part.source.valid_for(device_) ||
+        if (bool(part.source.required_joints()) != bool(pending.at(item.source).palette.size()) ||
+            !part.source.valid_for(device_) ||
             layout_issue(part.source, materials[part.material_slot]) !=
                 render::forward_layout_issue::none)
           return caors::unexpected{issue::invalid_object};
@@ -267,7 +266,8 @@ service::submit_meshes(const binding& channel, render::sync_point next,
     }
     const auto& center = item.world[3];
     object.bounds = caors::math::sphere{{center.x, center.y, center.z}, radius * std::sqrt(bound)};
-    object.levels = *levels;
+    object.levels = geometry.levels;
+    object.pose = pending.at(item.source).palette;
   }
   if (!overrides.empty())
     return caors::unexpected{issue::invalid_object};

@@ -65,6 +65,7 @@ struct host {
   bool prefab{};
 #ifdef GNEISS_KNIGHT
   bool check_knights{};
+  bool skinned{};
   std::array<std::uint64_t, 2> last_pixels{};
   unsigned checked_frames{};
 #endif
@@ -576,6 +577,16 @@ struct stage {
                            "网格基础级读取失败");
         auto mesh =
             take(service::prepare_flat_mesh(levels, geometry.chunk_count() - 2), "网格基础级无效");
+#ifdef GNEISS_KNIGHT
+        if (runtime.skinned &&
+            (m.surface.id() == actor_material ||
+             m.geometry.id() == caors::guid::literal("1f2073ad-9811-4287-b836-bba3135a3597"))) {
+          auto influences = knight::binding();
+          mesh.skin.reserve(influences.size());
+          for (auto& influence : influences)
+            mesh.skin.push_back({influence.joints, influence.weights});
+        }
+#endif
         auto upload = graphics.upload(std::move(mesh));
         auto ready = h.wait([&] { return upload.poll(); }, "上传几何失败");
         // 楼梯在 14 个场景单位内请求精细级，最粗级始终存在。
@@ -817,7 +828,7 @@ struct stage {
     }
     seconds = static_cast<double>(step) / 24.0;
   }
-  void animate(const extract::scene& scene) {
+  void animate(const extract::scene& scene, gpu::device& device) {
     using table = service::mesh_resources;
     require(party[0] || (scene.meshes.size() == 2 && resources.mesh_count() == 1),
             "骑士预制体需要两个共享网格实例");
@@ -827,6 +838,7 @@ struct stage {
                        : scene.meshes[1].source;
     auto poses = actors->sample(seconds, bool(party[0]), !party[0] || bool(party[1]));
     std::map<ecs::entity_id, table::deformation> next;
+    std::map<ecs::entity_id, rd::palette_request> uploads;
     for (const auto& item : scene.meshes) {
       if (party[0] && item.source != members[0] && item.source != members[1])
         continue;
@@ -837,19 +849,34 @@ struct stage {
                                 : caors::guid::literal("1f2073ad-9811-4287-b836-bba3135a3597")),
               "骑士网格与绑定不符");
       auto& pose = poses[item.source == left_actor ? 0 : 1];
-      service::flat_mesh flat;
-      flat.vertices = std::move(pose.vertices);
-      flat.radius = pose.radius;
-      flat.vertex_width = 8;
-      auto upload = graphics.upload(std::move(flat));
-      auto result = runtime.wait([&] { return upload.poll(); }, "上传角色姿态失败");
-      next.emplace(item.source, table::deformation{*binding, std::move(result)});
+      auto request =
+          take(rd::palette_request::begin(device, pose.matrices), "创建关节矩阵请求失败");
+      uploads.emplace(item.source, std::move(request));
+      next.emplace(item.source, table::deformation{*binding, {}, pose.radius});
+    }
+    // 一次推进全部在途姿态。旧场景仍持有上一帧版本，整组成功后再替换。
+    while (!uploads.empty()) {
+      runtime.pump();
+      for (auto it = uploads.begin(); it != uploads.end();) {
+        auto result = it->second.try_take(device);
+        if (!result) {
+          ++it;
+          continue;
+        }
+        auto& palette = next.at(it->first).palette;
+        palette = take(std::move(*result), "关节矩阵上传失败");
+        require(palette.size() == poses.front().matrices.size(), "关节矩阵数量不符");
+        it = uploads.erase(it);
+      }
+      if (!uploads.empty())
+        SDL_Delay(1);
     }
     require(next.size() == (party[0] && !party[1] ? 1u : 2u), "角色变形数量不符");
     resources.deformed.swap(next);
   }
 #endif
-  service::observation update(gpu::pixel_extent extent, float delta) {
+  service::observation update(gpu::pixel_extent extent, float delta, gpu::device& device) {
+    (void)device;
     auto& entities = owner.entities();
     for (auto id : selected.models) {
       float spin{};
@@ -879,7 +906,7 @@ struct stage {
     auto* scene = &packets->front()->values;
 #ifdef GNEISS_KNIGHT
     if (actors)
-      animate(*scene);
+      animate(*scene, device);
 #endif
     auto slots = bindings(*scene, packets->front()->base);
     const auto& projection = scene->projection;
@@ -1108,7 +1135,7 @@ void verify_switch(host& h, stage& scene, gpu::device& device, gpu::swapchain& c
   auto old =
       take(graphics.begin_pick(scene.channel, 1, {extent.width / 2, extent.height / 2}, library),
            "切换前发起拾取失败");
-  scene.update(extent, 0);
+  scene.update(extent, 0, device);
   auto after = extract::read(scene.owner, selection.observer, selection.light, {&first, 1});
   require(after && after->meshes.front().renderer.instance != prior.instance &&
               after->meshes.front().resources.surface.id() == next.surface.id() &&
@@ -1118,7 +1145,7 @@ void verify_switch(host& h, stage& scene, gpu::device& device, gpu::swapchain& c
   require(candidate != nullptr, "创建候选 World 失败");
   stage replacement(h, *candidate, graphics, load_scene(h, *candidate, entry), device, library);
   auto renderer_for_new = renderer(h, device, library, *candidate, replacement.selected.sky);
-  auto view = replacement.update(extent, 0);
+  auto view = replacement.update(extent, 0, device);
   require(draw(h, device, chain, replacement, renderer_for_new, encode, view, ++frame),
           "候选场景未能呈现");
   scene.packets->close();
@@ -1343,6 +1370,7 @@ void run(host& h, const fs::path& folder, caors::guid entry, playback mode, caor
       take(gpu::shader_library::load_archive(gneiss_standard::archive()), "标准 Shader 归档无效");
 #ifdef GNEISS_KNIGHT
   h.check_knights = mode == playback::knight_test;
+  h.skinned = journey || h.check_knights || mode == playback::knights;
 #endif
   if (smoke || views || mode == playback::knight_test) {
     h.preview =
@@ -1436,7 +1464,7 @@ void run(host& h, const fs::path& folder, caors::guid entry, playback mode, caor
     else if (scene.actors)
       scene.seconds = h.check_knights ? static_cast<double>(shown) / 24.0 : scene.seconds + delta;
 #endif
-    auto view = scene.update(actual.pixels, static_cast<float>(delta));
+    auto view = scene.update(actual.pixels, static_cast<float>(delta), device);
 #ifdef GNEISS_KNIGHT
     if (journey)
       view.camera.eye = scene.follow(0);

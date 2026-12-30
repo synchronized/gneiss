@@ -77,14 +77,14 @@ ctest --test-dir build/foundation -C Release --output-on-failure --no-tests=erro
 | CLIENT、EDITOR | Vulkan | Windows、Linux 原生目标 |
 | WEB | WebGPU | Emscripten 浏览器，需要 emdawnwebgpu Port，禁用原生音频设备 |
 
-[依赖声明](../../cmake/dependencies/granit.cmake)固定 Granit v0.93.0 发布源码及摘要，沿用父工程的缓存、
+[依赖声明](../../cmake/dependencies/granit.cmake)固定 Granit v0.94.0 发布源码及摘要，沿用父工程的缓存、
 Caors 0.24.x 与可选 Tracy 目标。选择源码是为了让 Clang 构建和 CPU 插桩共享同一运行库。
-升级至 Granit 0.93.0 时同步重编宿主、插件与 Shader 工具，重新生成 Shader 归档和绘制样本。
+升级至 Granit 0.94.0 时同步重编宿主、插件与 Shader 工具，重新生成 Shader 归档和绘制样本。
 离线构建资产命令行工具或宿主 Shader 编译器前，需在共享依赖缓存中准备 CLI11 2.7.2 归档。
 `gneiss_assetc` 和 `gneiss_client_assetc` 共用解析入口，执行 `--help` 查看当前工具支持的参数。
 父工程也可以预先提供 `CLI11::CLI11`。引擎运行时无需链接 CLI11。
 标准 Forward 光照入口将视图资源放在组 0、材质放在组 1。独立材质入口仍使用组 0。
-窗口只编译 `forward-renderer,base-color,pbr,post,picking` 所需程序。双后端测试使用全量标准归档，检查基色贴图与完整贴图模板的绑定组和资源槽。
+窗口只编译 `forward-renderer,base-color,pbr,post,picking,skinning` 所需程序。双后端测试使用全量标准归档，检查基色贴图与完整贴图模板的绑定组和资源槽。
 切换版本后先重建宿主的 `gneiss_shader_cases`，再编译使用这些样本的 CLIENT 和 WEB。
 静态 Caors 配静态 Granit。预编译 SDK 不包含 Tracy Client，本入口不额外加载 SDK。
 图形库只用于构建树，当前安装包仍提供无图形的基础接口。切换产品建议使用独立目录。
@@ -367,7 +367,7 @@ JSON 和生成头仅供实验，未接入正式资产格式。反射数组大小
   自动生成的源码归档不能通过该摘要。EnTT、miniaudio 和 miniz 仍按 Git 子模块固定，离线前按需初始化。
 - 已有安装包可分别指定 `CaorsBuild_DIR` 和 `caors_DIR`，两者均指向相应 Config 文件的目录。
   也可用 `CAORS_TOOLS_ARCHIVE` 指定固定工具归档的绝对路径。切换源码和安装包时使用新构建目录。
-- 父工程先加载兼容的 CaorsBuild 0.3.0 至 0.4 之前的版本（构建 Granit 0.93.0 时必须为 0.3.0），调用 `caors_configure_dependencies` 设置全局策略，
+- 父工程先加载兼容的 CaorsBuild 0.3.0 至 0.4 之前的版本（构建 Granit 0.94.0 时必须为 0.3.0），调用 `caors_configure_dependencies` 设置全局策略，
   再用 `caors_declare_dependency` 精确锁定 `caors` 和可选的 `libuv`。Gneiss 仅提供目录默认值，
   接受 0.24.x 的 core 和 1.52.1 至 2.0 之前的 libuv。相同版本须匹配摘要。
   多个子工程共享时建议由父工程先 `caors_add_dependency(caors ...)`，再 `add_subdirectory`。

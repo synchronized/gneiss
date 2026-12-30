@@ -75,9 +75,11 @@ ctest --test-dir build/window -R '^gneiss_journey_window$' -V
   混用不相容的生成文件时编译失败。入口仍核对完整 GLB 摘要，不能直接替换其他模型。
   运行 `ctest --test-dir build/window -R '^gneiss_knight_layout$' -V` 验证顺序变化及不兼容输入。
 - [引擎采样器](../../engine/src/function/animation/sampling.cpp)按父先子后生成模型空间矩阵。
-  [示例播放器](player.cpp)在 CPU 计算蒙皮位置和法线，每帧上传两份顶点流。
-  渲染服务核对组件和网格安装代，按实体使用变形结果，静态网格继续共享。
-  这条路径有逐帧上传成本，尚未覆盖顶点着色器蒙皮和根运动。
+  [示例播放器](player.cpp)将模型矩阵右乘逆绑定矩阵，按每个关节影响的顶点半径估计保守包围球。
+  顶点与四关节权重在网格准备时上传一次，两个实例共享。每帧按实例提交 41 个矩阵，
+  由 Granit 标准顶点着色器蒙皮。渲染服务校验组件和网格安装代，旧快照保留旧矩阵。
+  当前只接入单级角色网格。同一蒙皮网格内暂不支持同时包含有效切线和缺失切线的图元。
+  CPU 数值对照见[采样实验](../../tests/integration/animation/README.md)。
 - [ozz-animation](https://github.com/guillaumeblanc/ozz-animation/blob/744eb9d99f606eda849acb0b1204f7a3dc20bca1/LICENSE.md)
   使用 MIT 许可。相比自行维护采样和压缩代码，采用该库需要维护归档版本兼容和重建流程。
   库类型限于内部实现，默认构建不获取此依赖。分发含该库的程序时须附带其版权与许可声明。

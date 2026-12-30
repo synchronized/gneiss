@@ -39,33 +39,47 @@ anim::Animation load(std::span<const unsigned char> data) {
 }
 
 frame deform(gneiss::animation::sampler& sampler, const anim::Animation& clip, double time) {
-  glm::mat4 matrices[joints];
+  frame result;
+  auto& matrices = result.matrices;
   if (!sampler.sample(clip, time, parent, matrices))
     throw std::runtime_error("角色采样失败");
   for (int i = 0; i < joints; ++i)
     matrices[i] *= glm::make_mat4(inverse_bind[i]);
-  // 先按唯一顶点蒙皮，再按 Forward 的三角形输入展开。
-  std::vector<std::array<float, 8>> vertices(std::size(positions));
-  frame result;
-  for (size_t i = 0; i < vertices.size(); ++i) {
-    glm::mat4 skin(0.f);
-    for (int k = 0; k < 4; ++k)
-      skin += matrices[bones[i][k]] * weights[i][k];
-    auto p = glm::vec3(skin * glm::vec4(glm::make_vec3(positions[i]), 1));
-    auto n =
-        glm::normalize(glm::transpose(glm::inverse(glm::mat3(skin))) * glm::make_vec3(normals[i]));
-    if (!std::isfinite(glm::dot(p, p)) || !std::isfinite(glm::dot(n, n)))
-      throw std::runtime_error("角色顶点变形无效");
-    result.radius = std::max(result.radius, glm::length(p));
-    vertices[i] = {p.x, p.y, p.z, n.x, n.y, n.z, texcoords[i][0], texcoords[i][1]};
-  }
-  result.vertices.reserve(std::size(indices) * 8);
-  for (auto& index : indices) {
-    auto& v = vertices[index[0]];
-    result.vertices.insert(result.vertices.end(), v.begin(), v.end());
+  // 非负归一化权重的混合位于各关节变换后包围球的凸包内。
+  // 预先计算每个关节影响的原始半径，每帧只变换关节，不重算顶点。
+  static const auto radii = [] {
+    std::array<float, joints> radii_by_joint{};
+    for (size_t i = 0; i < std::size(positions); ++i) {
+      auto r = glm::length(glm::make_vec3(positions[i]));
+      for (int k = 0; k < 4; ++k)
+        if (weights[i][k] > 0) {
+          auto& value = radii_by_joint.at(bones[i][k]);
+          value = std::max(value, r);
+        }
+    }
+    return radii_by_joint;
+  }();
+  for (size_t i = 0; i < matrices.size(); ++i) {
+    auto m = glm::mat3(matrices[i]);
+    auto gram = glm::transpose(m) * m;
+    float bound = 0;
+    for (int j = 0; j < 3; ++j)
+      bound = std::max(bound, std::abs(gram[j][0]) + std::abs(gram[j][1]) + std::abs(gram[j][2]));
+    auto radius = glm::length(glm::vec3(matrices[i][3])) + std::sqrt(bound) * radii[i];
+    result.radius = std::max(result.radius, radius * 1.0001f);
   }
   return result;
 }
+}
+
+std::vector<influence> binding() {
+  std::vector<influence> out;
+  out.reserve(std::size(indices));
+  for (auto& index : indices) {
+    auto i = index[0];
+    out.push_back({std::to_array(bones[i]), std::to_array(weights[i])});
+  }
+  return out;
 }
 
 struct players::state {

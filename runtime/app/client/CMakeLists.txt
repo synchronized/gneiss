@@ -24,7 +24,7 @@ if(WIN32 AND TARGET Tracy::TracyClient AND gneiss_profile_backend STREQUAL "TRAC
   endif()
 endif()
 add_custom_command(OUTPUT "${archive}"
-  COMMAND granit_shader_compiler standard --features forward-renderer,base-color,pbr,post,picking --target vulkan "${headers}" "${archive}" "${gneiss_validator}"
+  COMMAND granit_shader_compiler standard --features forward-renderer,base-color,pbr,post,picking,skinning --target vulkan "${headers}" "${archive}" "${gneiss_validator}"
   DEPENDS ${compiler_deps} ${programs} "${gneiss_validator}" VERBATIM)
 
 add_library(gneiss_client_components STATIC
