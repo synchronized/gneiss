@@ -771,11 +771,13 @@ struct stage {
   std::array<std::optional<scene::instance>, 2> party;
   std::array<ecs::entity_id, 2> members{};
   void spawn_party(gpu::device& device) {
-    actors.emplace();
+    if (!actors)
+      actors.emplace();
+    const auto first = party[0] ? 1u : 0u;
     auto& entities = owner.entities();
     auto source = asset::ref<scene::prefab_asset>{
         caors::guid::literal("6baac1ff-d3ed-4c9e-aee1-519748701b05")};
-    for (std::size_t i = 0; i < party.size(); ++i) {
+    for (std::size_t i = first; i < party.size(); ++i) {
       auto preparing =
           take(scene::prepared::instantiate_async(*runtime.app.project(), owner, source, 1),
                "角色请求未接纳");
@@ -790,8 +792,9 @@ struct stage {
     }
     require(members[0] != members[1] && party[0]->id() != party[1]->id(), "角色身份重复");
     left_actor = members[0];
-    prepare_models(members, device);
-    for (auto id : members) {
+    auto added = std::span{members}.subspan(first);
+    prepare_models(added, device);
+    for (auto id : added) {
       packets->select(id, true);
       selected.models.push_back(id);
     }
@@ -1169,7 +1172,11 @@ struct route_probe {
     require(version && entities.replace(*version, eye), "更新路线相机失败");
   }
 
-  bool presented(gpu::device& device, std::size_t models, float eye_z) {
+  std::vector<double> durations;
+  bool presented(gpu::device& device, std::size_t models, float eye_z,
+                 clock_type::time_point begin) {
+    durations.push_back(
+        std::chrono::duration<double, std::milli>(clock_type::now() - begin).count());
     auto usage = take(device.memory_usage(), "读取设备内存统计失败");
     resources = std::max(resources, usage.resources.logical);
     staging = std::max(staging, usage.staging.backing);
@@ -1188,7 +1195,16 @@ struct route_probe {
                       : "unknown");
       std::fflush(stdout);
     }
-    return step++ == 2 * half;
+    if (step++ != 2 * half)
+      return false;
+    std::sort(durations.begin(), durations.end());
+    std::printf("presented=%zu work_ms_p50=%.2f work_ms_p95=%.2f work_ms_max=%.2f in_flight=%llu "
+                "staging_in_flight=%llu\n",
+                durations.size(), durations[durations.size() / 2],
+                durations[durations.size() * 95 / 100], durations.back(),
+                static_cast<unsigned long long>(usage.resources.in_flight),
+                static_cast<unsigned long long>(usage.staging.in_flight));
+    return true;
   }
 };
 
@@ -1331,6 +1347,7 @@ struct zone_route {
 
 enum class playback {
   journey,
+  stress,
   knights,
   knight_test,
   interactive,
@@ -1342,7 +1359,10 @@ enum class playback {
 
 void run(host& h, const fs::path& folder, caors::guid entry, playback mode, caors::guid second) {
   const bool turnback = mode == playback::turnback;
-  const bool journey = mode == playback::journey;
+  const bool journey = mode == playback::journey || mode == playback::stress;
+#ifdef GNEISS_KNIGHT
+  unsigned lap = 1;
+#endif
   const bool views = journey || mode == playback::views;
   const bool route = views || mode == playback::route_test || turnback;
   const bool smoke = mode == playback::smoke_test;
@@ -1481,8 +1501,34 @@ void run(host& h, const fs::path& folder, caors::guid entry, playback mode, caor
     if (zones)
       zones->verify(scene, probe.step, views);
     if (route) {
-      if (probe.presented(device, scene.selected.models.size(), view.camera.eye.z))
+      if (probe.presented(device, scene.selected.models.size(), view.camera.eye.z, now)) {
+#ifdef GNEISS_KNIGHT
+        if (mode == playback::stress) {
+          std::printf("journey lap=%u\n", lap);
+          if (lap++ < 3) {
+            require(!debug && !scene.party[1] && zones->active[0] && !zones->active[1],
+                    "新一轮仍有旧分区或角色");
+            auto retired = scene.members[1];
+            require(!zones->loading && zones->next_step == probe.step, "分区切换尚未完成");
+            zones->next_step = 0;
+            probe = route_probe{};
+            scene.spawn_party(device);
+            require(scene.members[1] != retired && !owner->entities().alive(retired),
+                    "角色重建后旧身份仍有效");
+            h.preview = filter(h, device, library, rd::post_effect::encode_srgb,
+                               gpu::texture_format::rgba8_unorm);
+            debug.emplace(scene, true);
+            continue;
+          }
+          // 保留未取回的拾取请求，验证解绑后旧视图的结果失效。
+          auto pending = graphics.begin_pick(
+              scene.channel, view.id, {view.extent.width / 2, view.extent.height / 2}, library);
+          require(bool(pending), "退出前发起拾取失败");
+          picking.emplace(std::move(*pending));
+        }
+#endif
         break;
+      }
       auto remaining = std::chrono::milliseconds(33) - (clock_type::now() - now);
       if (remaining > clock_type::duration::zero())
         SDL_Delay(static_cast<Uint32>(
@@ -1538,6 +1584,12 @@ void run(host& h, const fs::path& folder, caors::guid entry, playback mode, caor
   else {
     scene.packets->close();
     require(scene.channels.detach(*owner), "解绑 World 失败");
+    if (mode == playback::stress) {
+      require(picking.has_value(), "压力测试未完成退出拾取");
+      auto stale = graphics.take_pick(*picking);
+      require(stale && !*stale && stale->error() == rd::pick_issue::stale_object,
+              "旧拾取未随场景解绑失效");
+    }
   }
 #ifdef GNEISS_KNIGHT
   for (auto& actor : scene.party)
@@ -1571,7 +1623,8 @@ int client(const fs::path& folder, caors::guid entry, playback mode, caors::guid
     host h{app, root, window.get(), capture, {}};
     run(h, folder, entry, mode, second);
   } catch (const quit&) {
-    if (smoke || mode == playback::knight_test || mode == playback::journey) {
+    if (smoke || mode == playback::knight_test || mode == playback::journey ||
+        mode == playback::stress) {
       status = 1;
     }
   } catch (const std::exception& error) {
@@ -1602,9 +1655,10 @@ int main(int argc, char** argv) {
   bool smoke = (argc >= 2 && argc <= 4) && std::string_view{argv[1]} == "--smoke";
   bool turnback = argc == 5 && std::string_view{argv[1]} == "--turnback";
   bool views = argc == 5 && std::string_view{argv[1]} == "--views";
-  bool journey = false;
+  bool journey = false, stress = false;
 #ifdef GNEISS_KNIGHT
-  journey = argc == 5 && std::string_view{argv[1]} == "--journey";
+  stress = argc == 5 && std::string_view{argv[1]} == "--journey-stress";
+  journey = stress || (argc == 5 && std::string_view{argv[1]} == "--journey");
 #endif
   bool zones =
       journey || views || turnback || (argc == 5 && std::string_view{argv[1]} == "--zones");
@@ -1648,7 +1702,8 @@ int main(int argc, char** argv) {
       path /= "scene";
     }
     status = client(path, entry,
-                    journey       ? playback::journey
+                    stress        ? playback::stress
+                    : journey     ? playback::journey
                     : knights     ? playback::knights
                     : knight_test ? playback::knight_test
                     : views       ? playback::views

@@ -44,6 +44,14 @@ set(entry "08c26a94-9b62-4f41-a2df-f2295eb2105c")
 add_custom_target(gneiss_knight_run COMMAND gneiss_client --knight "${data}" "${entry}"
   DEPENDS gneiss_client gneiss_knight_data USES_TERMINAL VERBATIM)
 if(GNEISS_BUILD_TESTS)
+  add_executable(knight_export_pose export_pose.cpp)
+  target_link_libraries(knight_export_pose PRIVATE knight_player)
+  target_compile_features(knight_export_pose PRIVATE cxx_std_20)
+  gneiss_compile_options(knight_export_pose)
+  set_target_properties(knight_export_pose PROPERTIES FOLDER Tests)
+  add_custom_command(OUTPUT "${generated}/walking_pose.h"
+    COMMAND knight_export_pose "${generated}/walking_pose.h" DEPENDS knight_export_pose VERBATIM)
+  add_custom_target(knight_gpu_inputs DEPENDS "${generated}/walking_pose.h" knight_inputs)
   add_custom_target(knight_test_data ALL DEPENDS gneiss_knight_data)
   add_test(NAME gneiss_knight_layout COMMAND Python3::Interpreter -B "${CMAKE_CURRENT_SOURCE_DIR}/check_layout.py")
   add_test(NAME gneiss_knight_window COMMAND gneiss_client --knight-test "${data}" "${entry}")
@@ -70,6 +78,10 @@ add_custom_command(OUTPUT ${outputs}
 add_custom_target(gneiss_journey_data DEPENDS ${outputs})
 set(route --journey "${journey}" 94456fc1-4c21-4de9-8359-f67bbbc8da83 031f2396-24f6-4eff-bbb1-dceb11a07718)
 add_custom_target(gneiss_journey_run COMMAND gneiss_client ${route}
+  DEPENDS gneiss_journey_data USES_TERMINAL VERBATIM)
+set(stress ${route})
+list(POP_FRONT stress)
+add_custom_target(gneiss_journey_stress COMMAND gneiss_client --journey-stress ${stress}
   DEPENDS gneiss_journey_data USES_TERMINAL VERBATIM)
 if(GNEISS_BUILD_TESTS)
   add_dependencies(knight_test_data gneiss_journey_data)

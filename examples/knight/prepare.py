@@ -131,4 +131,5 @@ with (folder / "binding.h").open("w", encoding="utf-8", newline="\n") as binding
     table("bones", bones, "unsigned")
     table("weights", weights)
     table("positions", positions)
+    table("normals", normals)
     table("indices", indices, "unsigned")

@@ -62,6 +62,38 @@ ctest --test-dir build/window -R '^gneiss_journey_window$' -V
 程序核对采样点的快照数量、网格共享和逐实例变形身份。完整返回并退出后输出
 `JOURNEY_OK`。原有双骑士窗口仍使用直接包含两个模型的单个预制体。
 
+## 重复穿越与蒙皮对照
+
+用同一 World 连续运行三轮。每轮返回 A 后卸载第二个骑士，关闭低频预览。
+下一轮保持第一个骑士和常驻场景，重建另一个实例与预览。最后带未取回的拾取请求解绑并排空。
+
+```powershell
+cmake --build build/window --target gneiss_journey_stress
+```
+
+每轮记录 241 次成功呈现的帧处理时间（不含主动限帧等待）、资源逻辑峰值、暂存后备及末帧在途字节。
+`physical=unknown` 表示设备未提供物理占用。用同一步的对象、网格与字节数比较各轮。
+
+按[绘制样本构建步骤](../../docs/guides/building.md)准备 `GNEISS_SHADER_CASES`。
+先在启用测试的原生窗口工程生成骑士输入，再把同一个目录传给原生和 Web 构建。
+
+```powershell
+cmake --build build/window --target knight_gpu_inputs
+$cases = "-DGNEISS_KNIGHT_CASES=$PWD/build/window/examples/knight/generated"
+cmake -S . -B build/window $cases
+cmake --build build/window --target gneiss_gpu_test
+ctest --test-dir build/window -R '^gneiss_gpu_test$' -V
+# 在已激活 Emscripten 的环境中，复用已配置的 Web 工程。
+cmake -S . -B build/web $cases
+cmake --build build/web --target gneiss_gpu_test
+python tests/integration/rendering/check_browser.py build/web --chrome "C:/Program Files/Google/Chrome/Application/chrome.exe" --shaders --shader-asset --knight
+```
+
+对照使用同一份原生行走姿态。CPU 逐顶点变形和 GPU 蒙皮分别绘制到 64×64 目标。
+检查颜色、遮挡和投影阴影，并在提交前换用另一姿态，复核旧画面及其拾取命中。
+任一 RGB 通道相差超过 2 计入差异。三角形不允许差异，骑士轮廓允许最多 4 个像素的栅格化差异。
+这里通过画面验证深度测试，未单独读回深度缓冲。浏览器运行离屏对照，完整跨区路线使用原生窗口。
+
 ## 数据和边界
 
 - [转换脚本](prepare.py)核对原文件摘要，仅处理固定样本的六个蒙皮部件。按同一顺序生成

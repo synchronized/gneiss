@@ -4,6 +4,7 @@
 #pragma once
 #include "render_binding.h"
 #include "render_queue.h"
+#include "skin_compare.h"
 #include "tinted.h"
 #include <chrono>
 #include <cstdio>
@@ -16,9 +17,6 @@
 
 namespace shader_test {
 namespace rg = granit::render_graph;
-namespace render = granit::rendering;
-namespace gpu = granit::gpu;
-using service = gneiss::rendering::service;
 
 struct read_color {
   render::key<rg::version> key;
@@ -33,6 +31,8 @@ struct read_color {
 };
 
 class forward_case {
+  skin_compare skin;
+  float reference_radius{};
   gneiss::project_host& project;
   gneiss::render_bindings bindings;
   service::binding channel;
@@ -474,6 +474,7 @@ public:
       if (!v)
         return false;
       CHECK(*v);
+      reference_radius = (**v).radius;
       auto consumed = vertices->poll();
       CHECK(consumed && !*consumed);
       observer = ecs.create();
@@ -766,6 +767,33 @@ public:
       bind_receiver(host, world, assets, previous->binding);
       CHECK(host.begin_forward(channel, view, *renderer));
     }
+    auto install_caster = [&](render::joint_palette pose) {
+      auto caster = read(world, observer, light, {&blocker, 1});
+      CHECK(caster && skin.shape);
+      auto& item = caster->meshes.front();
+      if (skin.phase >= 2)
+        item.world[3].y = -0.4f;
+      service::mesh_resources table;
+      CHECK(table.install(shape_id, *skin.shape, std::array{0.f}));
+      table.materials.emplace(surface_id, *material);
+      auto point = *host.applied(channel);
+      ++point.sequence;
+      if (pose.size()) {
+        auto target = table.slot(point, item, 0);
+        CHECK(target);
+        table.deformed.emplace(
+            blocker,
+            service::mesh_resources::deformation{
+                *target, pose, skin.phase == 1 && pose == skin.pose ? reference_radius : 6.f});
+      }
+      CHECK(host.apply_meshes(channel, point, caster->meshes, {}, table));
+    };
+    if (skin.pending) {
+      if (!skin.ready(device))
+        return false;
+      install_caster(skin.pose);
+      CHECK(host.begin_forward(channel, view, *renderer));
+    }
     if (!graph) {
       auto next = host.take_forward(channel, view.id);
       if (!next)
@@ -782,7 +810,12 @@ public:
         center.emplace(std::move(*hit));
         background.emplace(std::move(*miss));
       }
-      if (frame == 4) {
+      if (frame == 4 && skin.pose.size()) {
+        auto pick = host.begin_pick(channel, view.id, skin.point, library);
+        CHECK(pick);
+        skin.hit.emplace(std::move(*pick));
+      }
+      if (frame == 4 && !skin.phase) {
         auto old = host.begin_pick(channel, view.id, {14, 32}, library);
         CHECK(old);
         removed_pick.emplace(std::move(*old));
@@ -797,6 +830,9 @@ public:
       CHECK(built);
       graph.emplace(std::move(built->plan));
       CHECK(graph->begin(device));
+      // 已经建好的图和拾取仍应使用旧姿态。
+      if (frame == 4 && skin.pose.size())
+        install_caster(skin.shifted);
       if (frame == 9) {
         // 旧图尚未提交。撤销驻留并更新场景，当前图仍须画出精细级。
         auto drop = host.stream_meshes(render_tasks(world), assets, resources, demands, {0, 0, 0});
@@ -906,7 +942,22 @@ public:
       CHECK(!host.apply_meshes(channel, gap, caster->meshes, {}, resources));
       CHECK(host.apply_meshes(channel, point, caster->meshes, {}, resources));
     } else if (frame == 4) {
-      shadowed = pixel(32, 0);
+      if (!skin.phase)
+        shadowed = pixel(32, 0);
+      if (skin.hit) {
+        auto picked = host.take_pick(*skin.hit);
+        if (!picked)
+          return false;
+        CHECK(*picked && **picked && (***picked).entity == blocker);
+        skin.hit.reset();
+      }
+      if (skin.compare(bytes)) {
+        ++skin.phase;
+        download.reset();
+        graph.reset();
+        skin.begin(host, device, triangle);
+        return false;
+      }
       auto snapshot = read(world, observer, light, {&blocker, 1});
       CHECK(snapshot && ecs.destroy(blocker));
       CHECK(!read(world, observer, light, {&blocker, 1}) &&

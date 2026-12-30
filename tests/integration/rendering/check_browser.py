@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 
-def run(directory, chrome, disabled, shaders=False, shader_asset=False, loss=False):
+def run(directory, chrome, disabled, shaders=False, shader_asset=False, loss=False, knight=False):
     done = threading.Event()
     output = []
 
@@ -83,11 +83,13 @@ def run(directory, chrome, disabled, shaders=False, shader_asset=False, loss=Fal
             if output.count(marker) != 1:
                 raise SystemExit(f"设备丢失验收未完成 {marker}")
         return
+    if knight and output.count("SHADER_OK=knight") != 1:
+        raise SystemExit("骑士蒙皮对照未完成")
     if shader_asset:
         for name in ("blue-asset", "material-inherited", "material-shared", "material-mixed", "material-edited",
                      "material-local", "material-external", "material-reloaded", "material-override",
                      "material-swap", "material-cross", "material-depth-rejected",
-                     "material-alpha", "material-repeat", "lighting", "forward", "forward-package",
+                     "material-alpha", "material-repeat", "lighting", "skin", "forward", "forward-package",
                      "pick", "pick-mask", "pick-switch", "draw-retired", "forward-lod", "forward-uv1", "forward-slot", "forward-reload"):
             if output.count(f"SHADER_OK={name}") != 1:
                 raise SystemExit(f"未完成 Shader 资产绘制 {name}")
@@ -106,7 +108,10 @@ if __name__ == "__main__":
     parser.add_argument("--chrome", required=True)
     parser.add_argument("--shaders", action="store_true")
     parser.add_argument("--shader-asset", action="store_true")
+    parser.add_argument("--knight", action="store_true", help="要求完成真实骑士蒙皮对照")
     args = parser.parse_args()
+    if args.knight and not (args.shader_asset and args.shaders):
+        parser.error("--knight 需要 --shaders 和 --shader-asset")
     for off in (False, True):
-        run(args.build / "tests/integration/rendering", args.chrome, off, args.shaders, args.shader_asset)
+        run(args.build / "tests/integration/rendering", args.chrome, off, args.shaders, args.shader_asset, knight=args.knight)
     run(args.build / "tests/integration/rendering", args.chrome, False, loss=True)
