@@ -838,7 +838,7 @@ struct stage {
                        : scene.meshes[1].source;
     auto poses = actors->sample(seconds, bool(party[0]), !party[0] || bool(party[1]));
     std::map<ecs::entity_id, table::deformation> next;
-    std::map<ecs::entity_id, rd::palette_request> uploads;
+    std::array<ecs::entity_id, 2> ids{};
     for (const auto& item : scene.meshes) {
       if (party[0] && item.source != members[0] && item.source != members[1])
         continue;
@@ -848,30 +848,23 @@ struct stage {
                       (party[0] ? caors::guid::literal("cce61959-f985-4a98-9111-7ee35f33e7c4")
                                 : caors::guid::literal("1f2073ad-9811-4287-b836-bba3135a3597")),
               "骑士网格与绑定不符");
-      auto& pose = poses[item.source == left_actor ? 0 : 1];
-      auto request =
-          take(rd::palette_request::begin(device, pose.matrices), "创建关节矩阵请求失败");
-      uploads.emplace(item.source, std::move(request));
-      next.emplace(item.source, table::deformation{*binding, {}, pose.radius});
+      const auto index = item.source == left_actor ? 0u : 1u;
+      require(!ids[index], "角色重复绑定");
+      ids[index] = item.source;
+      next.emplace(item.source, table::deformation{*binding, {}, poses[index].radius});
     }
-    // 一次推进全部在途姿态。旧场景仍持有上一帧版本，整组成功后再替换。
-    while (!uploads.empty()) {
-      runtime.pump();
-      for (auto it = uploads.begin(); it != uploads.end();) {
-        auto result = it->second.try_take(device);
-        if (!result) {
-          ++it;
-          continue;
-        }
-        auto& palette = next.at(it->first).palette;
-        palette = take(std::move(*result), "关节矩阵上传失败");
-        require(palette.size() == poses.front().matrices.size(), "关节矩阵数量不符");
-        it = uploads.erase(it);
-      }
-      if (!uploads.empty())
-        SDL_Delay(1);
+    const auto count = party[0] && !party[1] ? 1u : 2u;
+    require(ids[0] && next.size() == count, "角色变形数量不符");
+    // 按角色顺序提交，避免依赖场景遍历顺序。整批成功后再替换上一帧。
+    const std::array<rd::palette_matrices, 2> batch{poses[0].matrices, poses[1].matrices};
+    auto request = take(rd::palette_batch_request::begin(device, std::span{batch}.first(count)),
+                        "创建关节矩阵批次失败");
+    auto palettes = runtime.wait([&] { return request.try_take(device); }, "批量上传关节矩阵失败");
+    require(palettes.size() == count, "返回姿态数量不符");
+    for (std::size_t i = 0; i < count; ++i) {
+      require(palettes[i].size() == batch[i].size(), "关节矩阵数量不符");
+      next.at(ids[i]).palette = std::move(palettes[i]);
     }
-    require(next.size() == (party[0] && !party[1] ? 1u : 2u), "角色变形数量不符");
     resources.deformed.swap(next);
   }
 #endif

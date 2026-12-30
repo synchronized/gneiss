@@ -45,7 +45,7 @@ class forward_case {
   std::optional<render::forward_renderer> renderer;
   std::optional<service::mesh_upload> vertices;
   std::optional<service::mesh_upload> palette, skinned;
-  std::optional<render::palette_request> pose_upload;
+  std::optional<render::palette_batch_request> pose_upload;
   render::joint_palette pose_version;
 
   static service::flat_mesh palette_mesh() {
@@ -339,19 +339,22 @@ public:
     service::flat_mesh skin_triangle;
     skin_triangle.vertex_width = 12;
     skin_triangle.radius = 1.1f;
-    skin_triangle.missing_tangents = {true};
-    for (int i = 0; i < 3; ++i) {
-      auto first = triangle + 6 * i;
+    skin_triangle.ends = {3, 6};
+    skin_triangle.missing_tangents = {true, false};
+    for (int i = 0; i < 6; ++i) {
+      auto first = triangle + 6 * (i % 3);
       skin_triangle.vertices.insert(skin_triangle.vertices.end(), first, first + 6);
-      skin_triangle.vertices.insert(skin_triangle.vertices.end(), 6, 0.f);
+      skin_triangle.vertices.insert(skin_triangle.vertices.end(), {0.f, 0.f, 1.f, 0.f, 0.f, 1.f});
     }
-    skin_triangle.skin.resize(3, {{0, 1, 0, 0}, {0.25f, 0.75f, 0, 0}});
+    skin_triangle.skin.resize(6, {{0, 1, 0, 0}, {0.25f, 0.75f, 0, 0}});
     skinned.emplace(host.upload(std::move(skin_triangle)));
     std::array matrices{caors::mat4{1.f}, caors::mat4{1.f}};
     matrices[1][3][3] = 0.f;
     CHECK(!render::palette_request::begin(device, matrices));
+    const std::array<render::palette_matrices, 2> batch{std::span{matrices}.first(1), matrices};
+    CHECK(!render::palette_batch_request::begin(device, batch));
     matrices[1][3][3] = 1.f;
-    auto upload_pose = render::palette_request::begin(device, matrices);
+    auto upload_pose = render::palette_batch_request::begin(device, batch);
     CHECK(upload_pose);
     pose_upload.emplace(std::move(*upload_pose));
     auto malformed = host.upload({{0.f, 0.f, 0.f, 0.f, 0.f, 1.f}, 1.f});
@@ -404,15 +407,23 @@ public:
       if (!ready)
         return false;
       CHECK(*ready && (**ready).size() == 2);
-      pose_version = std::move(**ready);
+      CHECK((**ready)[0].size() == 1 && (**ready)[1].size() == 2);
+      pose_version = std::move((**ready)[1]);
       pose_upload.reset();
     }
     if (skinned) {
       auto ready = skinned->poll();
       if (!ready)
         return false;
-      CHECK(*ready &&
-            (**ready).value.primitives().front().source.required_joints() == pose_version.size());
+      CHECK(*ready);
+      auto parts = (**ready).value.primitives();
+      CHECK(parts.size() == 2);
+      for (const auto& part : parts)
+        CHECK(part.source.required_joints() == pose_version.size());
+      CHECK(render::check_forward_layout(parts[0].source, render::forward_inputs::mapped) ==
+            render::forward_layout_issue::missing_tangent);
+      CHECK(render::check_forward_layout(parts[1].source, render::forward_inputs::mapped) ==
+            render::forward_layout_issue::none);
       skinned.reset();
     }
     if (palette) {
